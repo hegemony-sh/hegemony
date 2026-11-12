@@ -516,8 +516,11 @@ alone is what belongs to the newest release:
 
 ### Before naming the first LTS line
 
-No LTS line is named yet. What has to hold first is tracked in
-[`TODO.md`](../../TODO.md#releases).
+No LTS line is named yet. `1.x` is the intended first one: it is confirmed,
+and its dates are added to [`SECURITY.md`](../../SECURITY.md#long-term-support-lines),
+once the conditions tracked in [`TODO.md`](../../TODO.md#releases) hold, at the
+latest before 2.0.0. Its `1.x` branch is cut from the last 1.y tag when 2.0.0
+is released (see [Create the maintenance branch](#create-the-maintenance-branch)).
 
 Whether the support period meets the Cyber Resilience Act is a separate
 question from these mechanics.
@@ -531,6 +534,10 @@ semantic-release uses [Conventional Commits](https://www.conventionalcommits.org
 | `fix(...)` | PATCH (1.0.1 → 1.0.2) | `fix(api): handle null device` |
 | `feat(...)` | MINOR (1.0.1 → 1.1.0) | `feat(ui): add device filter` |
 | `feat(...)!` or `BREAKING CHANGE:` | MAJOR (1.0.1 → 2.0.0) | `feat(api)!: rename endpoint` |
+
+A change that breaks an interface the [Compatibility and Deprecation
+Policy](../operations/compatibility-policy.md) covers needs a major version,
+and must have been deprecated first, as that page describes.
 
 ## Docker Images (GHCR)
 
