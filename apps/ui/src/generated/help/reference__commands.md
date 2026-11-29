@@ -117,7 +117,7 @@ Hegemony uses [Task](https://taskfile.dev/) as the canonical command runner: if 
 | `task prod:down` | Stop production stack (shorthand for compose:prod:down) |
 | `task prod:ps` | Show production stack status |
 | `task prod:logs` | Follow production logs |
-| `task release:run` | Start the Release workflow on main or an N.x line (usage: task release:run [-- 3.x]) |
+| `task release:run` | Start the Release workflow on main, next (release candidates) or an N.x line (usage: task release:run [-- next\|3.x]) |
 | `task release:verify-version-sync` | Verify release/runtime/OpenAPI/UI version metadata are in sync |
 | `task siblings:checkout` | Clone or update the four plugin repositories beside this one and check out their pinned commits |
 | `task release:manifest:check` | Verify the plugin pins, sibling checkouts and pyproject version floors are consistent (offline) |

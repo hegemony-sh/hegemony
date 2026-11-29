@@ -814,13 +814,13 @@ tasks:
 
   # ---------- Release ----------
   release:run:
-    desc: "Start the Release workflow on main or an N.x line (usage: task release:run [-- 3.x])"
+    desc: "Start the Release workflow on main, next (release candidates) or an N.x line (usage: task release:run [-- next|3.x])"
     cmds:
       - |
         BRANCH="{{.CLI_ARGS}}"
         BRANCH="${BRANCH:-main}"
-        if [ "$BRANCH" != main ] && ! printf '%s\n' "$BRANCH" | grep -Eqx '[0-9]+\.x'; then
-          echo "Usage: task release:run [-- N.x]; releases run from main or an N.x branch" >&2
+        if [ "$BRANCH" != main ] && [ "$BRANCH" != next ] && ! printf '%s\n' "$BRANCH" | grep -Eqx '[0-9]+\.x'; then
+          echo "Usage: task release:run [-- next|N.x]; releases run from main, next or an N.x branch" >&2
           exit 1
         fi
         gh workflow run release.yml --ref "$BRANCH"

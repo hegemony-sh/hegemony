@@ -20,6 +20,8 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 - **`main`** — the default branch and the only long-lived one. Every feature
   and fix pull request targets `main`, and releases are cut from it.
+- **`next`** — the release-candidate branch. A release dispatched on it makes
+  a pre-release, `X.Y.Z-rc.N`. See [Release Candidates](#release-candidates).
 - **`N.x`** — a long-term-support (LTS) line for major version `N`, cut from
   its last release tag. Receives cherry-picked security fixes only. See
   [Long-Term Support Lines](#long-term-support-lines).
@@ -33,11 +35,12 @@ Release → Run workflow), or from a checkout:
 
 ```bash
 task release:run          # main
+task release:run -- next  # a release candidate
 task release:run -- 3.x   # an LTS line
 ```
 
 The workflow releases the branch it is dispatched on, and stops with an error
-on any branch other than `main` or an `N.x` line. On `main`, start it once the
+on any branch other than `main`, `next` or an `N.x` line. On `main`, start it once the
 CI push run on the latest commit is green: it covers more than the pull
 request checks do (the UI dependency audit, for one).
 
@@ -403,6 +406,26 @@ The tag lookup uses `SIBLING_REPOS_TOKEN` or `GITHUB_TOKEN` when one is set,
 like `release:manifest:build`. The plugin repositories are public, so no token
 is needed.
 
+## Release Candidates
+
+`.releaserc.json` lists `next` as a pre-release branch (`prerelease: "rc"`). A
+release dispatched on it publishes `X.Y.Z-rc.N`: a GitHub pre-release, never
+marked Latest, with images tagged `:X.Y.Z-rc.N` and `:<sha>` (never `:X.Y` or
+`:latest`).
+The demo is not notified; only a release from `main` notifies it.
+
+1. Create `next` from `main` when a release candidate is wanted, and open the
+   pull requests for that release into `next`. CI and the Semgrep scan run on
+   them, and on every push to `next`, as on `main`.
+2. Start a candidate with `task release:run -- next`. Fixes merged into `next`
+   and another run give `rc.2`, `rc.3` and so on.
+3. When a candidate is good, merge `next` into `main` (a merge commit, not a
+   squash, so `main` holds the same commits) and start the release on `main`.
+   It publishes `X.Y.Z` from the same commits.
+
+The first public release, 1.0.0, follows this path: `1.0.0-rc.N` from `next`,
+then `1.0.0` from `main`.
+
 ## Urgent Fixes
 
 An urgent fix takes the same path as any other change, followed by a release:
@@ -559,6 +582,8 @@ ghcr.io/hegemony-sh/hegemony/egress-nflog
   after a newer one was tagged moves it. If the newer release's images fail
   to publish, `:latest` stays on the older one until they do.
 - `:X.Y.Z` — specific release version (e.g., `:1.0.1`)
+- `:X.Y.Z-rc.N` — a release candidate from `next` (e.g., `:1.0.0-rc.1`); it
+  never gets `:X.Y` or `:latest`
 - `:X.Y` — latest patch within minor (e.g., `:1.0`)
 - `:<sha>` — specific commit SHA
 

@@ -108,7 +108,7 @@ def _run_step(
 
 
 def test_semantic_release_releases_from_main_and_maintenance_branches() -> None:
-    """``main`` stays the one release branch; ``N.x`` are maintenance branches.
+    """``main`` is the release branch, ``N.x`` maintenance and ``next`` pre-release.
 
     ``+([0-9]).x`` is a micromatch extglob for ``3.x``, ``12.x``. The default
     channel (``false``) matters: semantic-release otherwise gives each
@@ -118,7 +118,19 @@ def test_semantic_release_releases_from_main_and_maintenance_branches() -> None:
     a second image publish of a version already published.
     """
     releaserc = json.loads((REPO_ROOT / ".releaserc.json").read_text(encoding="utf-8"))
-    assert releaserc["branches"] == [{"name": "+([0-9]).x", "channel": False}, "main"]
+    assert releaserc["branches"] == [
+        {"name": "+([0-9]).x", "channel": False},
+        "main",
+        {"name": "next", "prerelease": "rc"},
+    ]
+
+
+def test_ci_and_semgrep_check_the_release_candidate_branch() -> None:
+    """Pull requests into ``next`` and pushes to it are checked as on ``main``."""
+    for name in ("ci.yml", "semgrep.yml"):
+        triggers = _triggers(_workflow(name))
+        assert "next" in triggers["pull_request"]["branches"], name
+        assert "next" in triggers["push"]["branches"], name
 
 
 def test_the_release_workflow_is_started_by_hand_on_a_release_branch() -> None:
@@ -137,6 +149,8 @@ def test_the_release_workflow_is_started_by_hand_on_a_release_branch() -> None:
     ("ref", "allowed"),
     [
         ("refs/heads/main", True),
+        ("refs/heads/next", True),
+        ("refs/heads/nextgen", False),
         ("refs/heads/2.x", True),
         ("refs/heads/12.x", True),
         ("refs/heads/2.4.x", False),
@@ -146,7 +160,7 @@ def test_the_release_workflow_is_started_by_hand_on_a_release_branch() -> None:
     ],
 )
 def test_the_release_branch_check(ref: str, allowed: bool) -> None:
-    """The same branches as ``.releaserc.json``: ``main`` and ``N.x``."""
+    """The same branches as ``.releaserc.json``: ``main``, ``next`` and ``N.x``."""
     check = _step(_workflow("release.yml")["jobs"]["release"]["steps"], "Check the release branch")
     assert check["env"]["REF"] == "${{ github.ref }}"
     result = subprocess.run(

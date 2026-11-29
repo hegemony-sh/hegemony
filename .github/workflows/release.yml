@@ -48,16 +48,17 @@ jobs:
       new_release: ${{ steps.outcome.outputs.new_release }}
       version: ${{ steps.outcome.outputs.version }}
     steps:
-      # .releaserc.json releases from these branches only; anything else
+      # .releaserc.json releases from these branches only (next makes release
+      # candidates, X.Y.Z-rc.N); anything else
       # (a tag, a feature branch) stops here, before a credential is used.
       - name: Check the release branch
         env:
           REF: ${{ github.ref }}
         run: |
-          if [[ "$REF" == refs/heads/main || "$REF" =~ ^refs/heads/[0-9]+\.x$ ]]; then
+          if [[ "$REF" == refs/heads/main || "$REF" == refs/heads/next || "$REF" =~ ^refs/heads/[0-9]+\.x$ ]]; then
             echo "Releasing from ${REF#refs/heads/}"
           else
-            echo "::error::Releases run from main or an N.x branch, not from ${REF}. Dispatch the workflow on one of those."
+            echo "::error::Releases run from main, next or an N.x branch, not from ${REF}. Dispatch the workflow on one of those."
             exit 1
           fi
 

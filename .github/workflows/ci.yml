@@ -10,9 +10,9 @@ on:
   # requests that each passed alone can still conflict once both are merged
   # (two Alembic heads, say), and the push run reports that on main itself.
   push:
-    branches: [main]
+    branches: [main, next] # next: release candidates are cut from it
   pull_request:
-    branches: [main, "[0-9]+.x"] # N.x: LTS lines take backports by PR
+    branches: [main, next, "[0-9]+.x"] # N.x: LTS lines take backports by PR
     # labeled/unlabeled re-deliver a fresh event payload so label-gated jobs
     # (docs-freshness override, coverage E2E) see label changes without a push.
     types: [opened, synchronize, reopened, labeled, unlabeled]
