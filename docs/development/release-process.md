@@ -705,9 +705,9 @@ cannot be mistaken for the inherited ones.
 
 | File | Ruleset | Adds |
 | --- | --- | --- |
-| [`main.json`](../../.github/rulesets/main.json) | `repo-main-checks` (ID 25547476) | Required checks `CI` and `DCO`, on a branch up to date with `main`; one approving review, given after the last push; bypass for organisation administrators (the release push) |
-| [`lts.json`](../../.github/rulesets/lts.json) | `repo-lts` (ID 25547507) | The full policy for the `N.x` lines, bypass included, mirroring the combined policy of `main` below, because no organisation ruleset covers them |
-| [`next.json`](../../.github/rulesets/next.json) | `repo-next` | The same full policy for `next`, the release-candidate branch, which no organisation ruleset covers either: pull requests with one approving review and code-owner review, merge commits only, `CI` and `DCO` required, no deletion or force pushes, and bypass for organisation administrators, which the release push to `next` needs |
+| [`main.json`](../../.github/rulesets/main.json) | `repo-main-checks` (ID 28357453) | Required checks `CI` and `DCO`, on a branch up to date with `main`; one approving review, given after the last push; bypass for organisation administrators (the release push) |
+| [`lts.json`](../../.github/rulesets/lts.json) | `repo-lts` (ID 28357468) | The full policy for the `N.x` lines, bypass included, mirroring the combined policy of `main` below, because no organisation ruleset covers them |
+| [`next.json`](../../.github/rulesets/next.json) | `repo-next` (ID 28357812) | The same full policy for `next`, the release-candidate branch, which no organisation ruleset covers either: pull requests with one approving review and code-owner review, merge commits only, `CI` and `DCO` required, no deletion or force pushes, and bypass for organisation administrators, which the release push to `next` needs |
 
 The files record the live rulesets in full: the id GitHub assigned at
 import and the settings it filled in where the import left them out
