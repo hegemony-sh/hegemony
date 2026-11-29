@@ -70,28 +70,29 @@ Every stack, dev included, runs flow containers inside a Docker-in-Docker sandbo
 
 ## Local setup
 
-For the full development checkout, clone the four plugin repositories beside
-this repository before installing dependencies — their SDKs and core plugins
-are path dependencies of `uv sync` and build contexts for the compose images,
-so `uv sync` fails when any of them is missing. They are the repositories
-pinned in `.github/plugin-pins.json`, and they must sit at the pinned commits:
-the lockfile, the version floors and the release checks are all tested against
-those. From this checkout, clone them and check out the pins in one step:
+The platform installs its plugin packages (the SDKs, the core steps, probes and
+transports, the core notification transports and the Vault backend) from PyPI:
+`uv.lock` records the exact versions and their hashes, and the images install
+those files. The versions are the plugin releases pinned in
+`.github/plugin-pins.json`, and `task release:manifest:check` fails if the lock
+and the pins disagree. So `uv sync` needs no plugin checkout.
+
+The plugin packages live in their own repositories. To change a plugin and
+the platform together, put the four plugin repositories beside this one and
+install them into `.venv` in place of the PyPI packages:
 
 ```bash
-task siblings:checkout
+task siblings:checkout   # clone them, at the pinned commits
+task plugins:link        # editable installs of the packages uv.lock names
 ```
 
-Without `task`, `python3 scripts/release/checkout-sibling-pins.py` does the
-same. Run it again after a pull that moves a pin. It leaves a plugin checkout
-with uncommitted changes as it is and says so.
-
-The plugin packages live in those repos long term, while Hegemony keeps the
-app integration surface. See
-[Inventory Plugin Development](docs/development/inventory-plugins.md) for the
-expected sibling layout and provider install model.
-
-The repositories are public, so these clones need no GitHub credentials.
+`task plugins:link` leaves `uv.lock` alone; the next `uv sync` restores the
+PyPI versions. The release checks (`task release:manifest:check`) also read
+these checkouts, so run `task siblings:checkout` before them and after a pull
+that moves a pin. It leaves a plugin checkout with uncommitted changes as it is
+and says so. The repositories are public, so these clones need no GitHub
+credentials. See [Inventory Plugin Development](docs/development/inventory-plugins.md)
+for the sibling layout and the provider install model.
 
 From the Hegemony checkout, use these commands (`--all-extras` installs the
 step-handler wheels the api and worker images ship, which the tests import):

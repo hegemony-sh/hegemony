@@ -234,64 +234,9 @@ RUN useradd --create-home --shell /bin/bash appuser && \
 
 # Copy dependency files first (better layer caching)
 COPY --chown=appuser:appuser pyproject.toml uv.lock README.md /app/
-# The SDK editable path dependency must be present before `uv sync` resolves/builds it.
-# hadolint ignore=DL3022
-COPY --from=inventory_plugins --chown=appuser:appuser packages/inventory_sdk/ /hegemony-inventory-plugins/packages/inventory_sdk/
-# Notification SDK + core transports are auto-installed path deps, so they must be present
-# before `uv sync`.
-# hadolint ignore=DL3022
-COPY --from=notification_plugins --chown=appuser:appuser packages/notification_sdk/ /hegemony-notification-plugins/packages/notification_sdk/
-# hadolint ignore=DL3022
-COPY --from=notification_plugins --chown=appuser:appuser plugins/notification_core_transports/ /hegemony-notification-plugins/plugins/notification_core_transports/
-# Secret SDK + core Vault backend are auto-installed path deps, so they must be present
-# before `uv sync`.
-# hadolint ignore=DL3022
-COPY --from=secret_plugins --chown=appuser:appuser packages/secret_sdk/ /hegemony-secret-plugins/packages/secret_sdk/
-# hadolint ignore=DL3022
-COPY --from=secret_plugins --chown=appuser:appuser plugins/secret_vault/ /hegemony-secret-plugins/plugins/secret_vault/
-# Step SDK + core handlers are auto-installed path deps, so they must be present
-# before `uv sync`. Third-party handler plugins are not copied (opt-in).
-# hadolint ignore=DL3022
-COPY --from=step_plugins --chown=appuser:appuser packages/step_sdk/ /hegemony-step-plugins/packages/step_sdk/
-# hadolint ignore=DL3022
-COPY --from=step_plugins --chown=appuser:appuser plugins/steps_general/ /hegemony-step-plugins/plugins/steps_general/
-# hadolint ignore=DL3022
-COPY --from=step_plugins --chown=appuser:appuser plugins/steps_probe/ /hegemony-step-plugins/plugins/steps_probe/
-# hadolint ignore=DL3022
-COPY --from=step_plugins --chown=appuser:appuser plugins/steps_netcli/ /hegemony-step-plugins/plugins/steps_netcli/
-# hadolint ignore=DL3022
-COPY --from=step_plugins --chown=appuser:appuser plugins/steps_evidence/ /hegemony-step-plugins/plugins/steps_evidence/
-# hadolint ignore=DL3022
-COPY --from=step_plugins --chown=appuser:appuser plugins/steps_container/ /hegemony-step-plugins/plugins/steps_container/
-# hadolint ignore=DL3022
-COPY --from=step_plugins --chown=appuser:appuser plugins/steps_ansible/ /hegemony-step-plugins/plugins/steps_ansible/
-# hadolint ignore=DL3022
-COPY --from=step_plugins --chown=appuser:appuser plugins/steps_tf/ /hegemony-step-plugins/plugins/steps_tf/
-# hadolint ignore=DL3022
-COPY --from=step_plugins --chown=appuser:appuser plugins/steps_flow/ /hegemony-step-plugins/plugins/steps_flow/
-# hadolint ignore=DL3022
-COPY --from=step_plugins --chown=appuser:appuser plugins/steps_shell/ /hegemony-step-plugins/plugins/steps_shell/
-# hadolint ignore=DL3022
-COPY --from=step_plugins --chown=appuser:appuser plugins/steps_netconf/ /hegemony-step-plugins/plugins/steps_netconf/
-# hadolint ignore=DL3022
-COPY --from=step_plugins --chown=appuser:appuser plugins/steps_git/ /hegemony-step-plugins/plugins/steps_git/
-# hadolint ignore=DL3022
-COPY --from=step_plugins --chown=appuser:appuser plugins/steps_monitor/ /hegemony-step-plugins/plugins/steps_monitor/
-# hadolint ignore=DL3022
-COPY --from=step_plugins --chown=appuser:appuser plugins/steps_http/ /hegemony-step-plugins/plugins/steps_http/
-# hadolint ignore=DL3022
-COPY --from=step_plugins --chown=appuser:appuser plugins/steps_secret/ /hegemony-step-plugins/plugins/steps_secret/
-# hadolint ignore=DL3022
-COPY --from=step_plugins --chown=appuser:appuser plugins/steps_inventory/ /hegemony-step-plugins/plugins/steps_inventory/
-# hadolint ignore=DL3022
-COPY --from=step_plugins --chown=appuser:appuser plugins/steps_netbox/ /hegemony-step-plugins/plugins/steps_netbox/
-# hadolint ignore=DL3022
-COPY --from=step_plugins --chown=appuser:appuser probes/probe_net/ /hegemony-step-plugins/probes/probe_net/
-# hadolint ignore=DL3022
-COPY --from=step_plugins --chown=appuser:appuser transports/transport_netmiko/ /hegemony-step-plugins/transports/transport_netmiko/
-# The SSH glue the netmiko transport imports (its own dependency, not the platform's).
-# hadolint ignore=DL3022
-COPY --from=step_plugins --chown=appuser:appuser packages/transport_support/ /hegemony-step-plugins/packages/transport_support/
+# Plugin packages (SDKs, core steps, probes, transports, the core notification
+# transports and the Vault backend) come from PyPI: uv.lock pins each version
+# and its hashes, and `uv sync --frozen` installs and verifies exactly those.
 
 # Install dependencies using lockfile (no dev deps)
 # Increase timeout for large packages like cryptography/protobuf/temporalio.

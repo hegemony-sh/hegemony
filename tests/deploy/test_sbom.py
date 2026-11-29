@@ -702,15 +702,16 @@ def test_an_unconditional_requirement_cancels_a_marker() -> None:
 
 
 def test_first_party_distributions_are_flagged_and_unlicensed() -> None:
-    """Sibling-checkout packages are marked first-party and assert no licence.
+    """First-party packages are marked and assert no licence.
 
-    The flag is derivable from ``[tool.uv.sources]``. The licence of another
-    repository is not, so none is claimed -- see the honesty contract in
+    The flag is derivable from ``pyproject.toml``: the local path sources and
+    the pinned plugin packages. The licence of another repository is not
+    restated, so none is claimed -- see the honesty contract in
     ``docs/development/sbom.md``.
     """
     lock = python_lock.load(REPO_ROOT / "uv.lock")
     first_party = artifacts._first_party(REPO_ROOT)
-    assert first_party, "expected local path dependencies in [tool.uv.sources]"
+    assert first_party, "expected first-party packages in pyproject.toml"
 
     flagged = [
         component
@@ -720,7 +721,11 @@ def test_first_party_distributions_are_flagged_and_unlicensed() -> None:
     assert flagged
     for component in flagged:
         assert component.licenses == ()
-        assert component.purl == "", "a local checkout has no registry package URL"
+        local = ("hegemony:pypi:source", "registry") not in component.properties
+        if local:
+            assert component.purl == "", "a local checkout has no registry package URL"
+        else:
+            assert component.purl.startswith("pkg:pypi/hegemony-"), component.purl
 
 
 def test_no_component_carries_two_contradictory_hashes() -> None:
@@ -1989,7 +1994,7 @@ def test_the_licence_map_covers_every_pinned_distribution() -> None:
 
 
 def test_first_party_distributions_assert_no_licence(rendered: dict[str, dict]) -> None:
-    """Hegemony's sibling packages are flagged, never licensed.
+    """Hegemony's own packages (extensions and pinned plugins) are flagged, never licensed.
 
     Their licence is a fact about another repository, which this one cannot read
     -- and now that the map fills in everything else, a blank here has to stay a
@@ -2066,7 +2071,7 @@ def test_first_party_components_are_identifiable(rendered: dict[str, dict]) -> N
         for component in api["components"]
         if {"name": "hegemony:first-party", "value": "true"} in component.get("properties", [])
     ]
-    assert len(flagged) >= 10, "the sibling SDK and plugin wheels must be identifiable"
+    assert len(flagged) >= 10, "the plugin SDKs and wheels must be identifiable"
 
     subject = api["metadata"]["component"]
     assert subject["licenses"] == [{"license": {"id": "AGPL-3.0-or-later"}}]

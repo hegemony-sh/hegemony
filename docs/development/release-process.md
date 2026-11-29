@@ -198,10 +198,13 @@ handler catalog is generated from the pinned wheels), the two release-train
 scripts below, and Renovate. `tests/deploy/test_ci_plugin_pins.py` fails a
 workflow that hardcodes a sibling SHA.
 
-Locally, keep the sibling checkouts (`../hegemony-*-plugins`, the layout
-`CONTRIBUTING.md` prescribes) at the pinned commits; both scripts below refuse
-to reason about a checkout that is somewhere else, since the versions it reports
-would not be the pinned ones.
+The platform installs the plugin packages from PyPI: `uv.lock` records each
+version and its hashes, and the images install exactly those files. The sibling
+checkouts are for the release-train checks and for working on a plugin
+(`task plugins:link`, see `CONTRIBUTING.md`). Locally, keep them
+(`../hegemony-*-plugins`) at the pinned commits (`task siblings:checkout`);
+both scripts below refuse to reason about a checkout that is somewhere else,
+since the versions it reports would not be the pinned ones.
 
 ### The release gate and `hegemony-release.json`
 
@@ -316,10 +319,11 @@ Vulnerability-alert fixes skip the wait, and so do the plugin pins: the
 organisation's own releases and the gate, not their age, vouches for them.
 
 The `hegemony-*` requirements in `pyproject.toml` are one-minor windows,
-`hegemony-<pkg>>=X.Y.Z,<X.(Y+1).0`. `[tool.uv.sources]` overrides every one of
-them with the editable sibling checkout, so uv never enforces the range — it is
-the declared compatible range for an install without the override, so a
-separate check has to notice a pin moving past it. A `hegemony-*`
+`hegemony-<pkg>>=X.Y.Z,<X.(Y+1).0`. uv resolves them from PyPI, and
+`uv.lock` records the version it chose; a separate check has to notice a pin
+moving past the range, and that the lock took each package at exactly the
+pinned version (a re-lock could otherwise pick a newer patch than the pinned
+release names). A `hegemony-*`
 package whose source is a path inside this repository (the registry extension,
 `extensions/registry`) has no pin: its range is checked against the version in
 its own `pyproject.toml` instead, and a name that neither a pinned sibling nor
@@ -920,8 +924,8 @@ for the same reason.
 |---|---|
 | `task release:run [-- N.x]` | Start the Release workflow on `main`, or on the named LTS line |
 | `task release:verify-version-sync` | Verify package, runtime, OpenAPI, and UI version metadata are in sync |
-| `task release:manifest:check` | Verify the plugin pins, sibling checkouts and `pyproject.toml` version floors are consistent (offline; what CI runs on every PR) |
-| `task release:lock:check` | Verify `uv.lock` matches `pyproject.toml` and the sibling checkouts: with the siblings at the pinned commits, a lock written against other sibling versions fails (what CI runs on every PR) |
+| `task release:manifest:check` | Verify the plugin pins, sibling checkouts and `pyproject.toml` version floors are consistent, and that `uv.lock` takes every plugin package from PyPI at its pinned version (what CI runs on every PR) |
+| `task release:lock:check` | Verify `uv.lock` matches `pyproject.toml` (what CI runs on every PR) |
 | `task release:manifest:build` | Build `hegemony-release.json` against the plugin release tags (strict; what the release runs) |
 | `task release:floors:sync` | Move the `hegemony-*` version floors to the pinned plugin versions and refresh `uv.lock` |
 | `task release:pins:bump -- <repo> [vX.Y.Z] [--dry-run]` | Move one plugin pin to a release tag and refresh everything derived from it: sibling checkout, floors, `uv.lock`, step-handler fixture, generated docs, then the CI checks (see [Bumping a plugin pin in one command](#bumping-a-plugin-pin-in-one-command)) |

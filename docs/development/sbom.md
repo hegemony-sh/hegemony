@@ -157,15 +157,17 @@ the static-checks job) fails when a dependency bump leaves the map behind, and
 `test_every_python_licence_is_traceable_to_the_committed_map` fails if a licence
 ever appears that the map does not state.
 
-**Licences of the first-party plugin wheels.** The `hegemony-*` distributions
-resolve to sibling checkouts, and `hegemony-registry` (the registry extension the
-api image ships with) to `extensions/registry` in this repository. They are
-flagged `hegemony:first-party` -- derivable from `[tool.uv.sources]` -- but no
+**Licences of the first-party plugin wheels.** The `hegemony-*` plugin
+distributions come from PyPI at the pinned plugin releases, and
+`hegemony-registry` (the registry extension the api image ships with) from
+`extensions/registry` in this repository. They are flagged
+`hegemony:first-party` -- derivable from `pyproject.toml` -- but no
 licence is asserted, because each sibling's licence is a fact about another
 repository (the registry extension is headed for a repository of its own, under
-the platform's AGPL-3.0-or-later meanwhile). They carry no package URL either, for
-the same reason: a `pkg:pypi/...` would name a registry release that may not be
-these bytes. Those licences are checked where they are stated, by
+the platform's AGPL-3.0-or-later meanwhile). A plugin package from PyPI carries
+its `pkg:pypi/...` package URL and the hashes `uv.lock` verifies; the local
+registry extension carries none, since a `pkg:pypi/...` would name a registry
+release that may not be these bytes. Those licences are checked where they are stated, by
 `task licenses:plugins`, which also runs each plugin repository's own image
 licence gate at its pin; the images a plugin repository publishes (today
 `ghcr.io/hegemony-sh/ansible-runner`, `ghcr.io/hegemony-sh/opentofu-runner` and
@@ -252,7 +254,7 @@ Beyond the standard CycloneDX fields:
 | --- | --- |
 | `hegemony:sbom:input` | A file this document was derived from |
 | `hegemony:npm:integrity` | `absent` where the lockfile records no integrity hash |
-| `hegemony:first-party` | A distribution built from a sibling checkout, not a registry |
+| `hegemony:first-party` | Hegemony's own distribution: a pinned plugin package or a path source in this repository |
 | `hegemony:pypi:marker` | The environment marker under which a requirement applies |
 | `hegemony:pypi:wheels` | How many per-platform wheels exist, when no single hash is truthful |
 | `hegemony:pypi:sdist-sha256` | The source release's digest, named rather than left unlabelled in `hashes` |

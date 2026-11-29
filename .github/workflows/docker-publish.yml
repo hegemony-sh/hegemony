@@ -308,10 +308,6 @@ jobs:
           cache-to: type=gha,scope=${{ matrix.image }},mode=max
           build-contexts: |
             notices=.
-            inventory_plugins=./_hegemony-inventory-plugins
-            notification_plugins=./_hegemony-notification-plugins
-            secret_plugins=./_hegemony-secret-plugins
-            step_plugins=./_hegemony-step-plugins
 
       # Gates the promotion below: a CRITICAL/HIGH finding for which a fixed
       # version exists upstream fails the job before the image is reachable by

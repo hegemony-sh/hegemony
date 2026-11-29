@@ -270,3 +270,32 @@ def test_with_reviewed_adds_reviewed_packages_only_on_request() -> None:
     assert "pysnmp" not in plain
     assert "pysnmp" in gate
     assert set(plain) <= set(gate)
+
+
+def test_declared_plugin_packages_are_first_party(pyproject: Path) -> None:
+    """The plugin packages the platform declares and installs from PyPI are its own.
+
+    The release-train check ties each declared ``hegemony-*`` requirement to a
+    pinned plugin release, so a declared one is exempt. A ``hegemony-*`` package
+    that is only someone else's dependency is not declared, so it is not.
+    """
+    pyproject.write_text(
+        pyproject.read_text().replace(
+            'name = "hegemony"\n',
+            'name = "hegemony"\n'
+            'dependencies = ["hegemony-inventory-sdk>=0.6.1,<0.7.0", "httpx>=0.27"]\n'
+            "[project.optional-dependencies]\n"
+            "worker = [\"hegemony-steps-tf[extra]>=0.59.1,<0.60.0; python_version >= '3.12'\"]\n"
+            "[dependency-groups]\n"
+            'dev = ["hegemony-inventory-netbox>=0.6.1,<0.7.0"]\n',
+        )
+    )
+
+    result = run_script("--pyproject", str(pyproject))
+
+    assert result.returncode == 0, result.stderr
+    names = result.stdout.split()
+    for name in ("hegemony-inventory-sdk", "hegemony-steps-tf", "hegemony-inventory-netbox"):
+        assert name in names
+    assert "httpx" not in names
+    assert "hegemony-totally-not-ours" not in names
