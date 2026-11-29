@@ -68,10 +68,9 @@ jobs:
           persist-credentials: false
           token: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
 
-      # bump-version.sh runs `uv lock` / `uv run`, which must resolve the
-      # editable sibling path deps (../hegemony-*-plugins). Check them out at
-      # their pinned SHAs, exactly as CI does, or the prepare step fails with
-      # "Distribution not found at file://.../packages/inventory_sdk".
+      # The release gate in bump-version.sh (build-release-manifest.py) reads
+      # the plugin repositories at their pinned SHAs to name each plugin
+      # release and check its packages. Check them out exactly as CI does.
       - name: Checkout pinned sibling repos
         uses: ./.github/actions/checkout-siblings
         with:
@@ -79,13 +78,13 @@ jobs:
             hegemony-inventory-plugins hegemony-notification-plugins
             hegemony-secret-plugins hegemony-step-plugins
 
-      - name: Configure Git credentials
+      # No token in the remote URL: written there, it sits in .git/config for
+      # every later step to read. semantic-release authenticates its pushes
+      # itself, in memory, from GITHUB_TOKEN in its own step's environment.
+      - name: Configure Git identity
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
-          git remote set-url origin "https://x-access-token:${RELEASE_TOKEN}@github.com/${{ github.repository }}.git"
-        env:
-          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
 
       - name: Set up Python
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
@@ -114,13 +113,13 @@ jobs:
       - name: Install semantic-release
         run: |
           npm install --no-save \
-            semantic-release@24 \
-            @semantic-release/commit-analyzer@13 \
-            @semantic-release/release-notes-generator@14 \
-            @semantic-release/changelog@6 \
-            @semantic-release/exec@6 \
-            @semantic-release/git@10 \
-            "@semantic-release/github@^12.0.6"
+            semantic-release@24.2.9 \
+            @semantic-release/commit-analyzer@13.0.1 \
+            @semantic-release/release-notes-generator@14.1.1 \
+            @semantic-release/changelog@6.0.3 \
+            @semantic-release/exec@6.0.3 \
+            @semantic-release/git@10.0.1 \
+            @semantic-release/github@12.0.11
 
       # The prepare step (scripts/bump-version.sh) runs the release gate,
       # scripts/release/build-release-manifest.py, which lists each plugin
