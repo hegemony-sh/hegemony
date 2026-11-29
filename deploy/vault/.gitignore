@@ -1,0 +1,19 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Vault local development credentials - NEVER commit these
+init.json
+api_role_id
+api_secret_id
+worker_role_id
+worker_secret_id
+*.key
+*.token
+
+# Vault data (managed by Docker volume)
+data/
+
+# Audit logs
+audit/

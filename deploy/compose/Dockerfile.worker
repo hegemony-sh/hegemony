@@ -1,0 +1,350 @@
+# syntax=docker/dockerfile:1.7
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Go toolchain for every binary this image builds from source. Kept ahead of
+# the Go security releases the vendored upstreams pin themselves to -- that is
+# the entire point of building them here rather than taking upstream artifacts.
+# 1.26.11 rather than 1.26.10: 1.26.10's net/http carries GO-2026-6859, fixed
+# in 1.26.11, which govulncheck finds reachable in all three binaries built
+# below (the image scan's database does not list it yet).
+ARG GO_VERSION=1.26.11
+# Digest of golang:${GO_VERSION}-bookworm. Pinned because this image compiles
+# a binary that drives the sandbox daemon, which runs privileged, so a moved
+# tag would be a path to the host. Re-resolve when bumping
+# GO_VERSION: docker buildx imagetools inspect golang:<version>-bookworm
+ARG GO_IMAGE_DIGEST=sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0
+
+FROM golang:${GO_VERSION}-bookworm@${GO_IMAGE_DIGEST} AS shoutrrr-builder
+
+# Shoutrrr version - pinned for reproducibility
+ARG SHOUTRRR_VERSION=0.17.0
+
+# Build from source so the binary uses a patched Go stdlib even when upstream
+# release assets lag behind Go security releases.
+#
+# Built inside a throwaway module rather than installed at a version, because
+# only a main module can raise a dependency. 0.17.0 requires
+# golang.org/x/net v0.57.0 and x/text v0.40.0, which carry CVE-2026-78669
+# (fixed in x/net 0.60.0) and CVE-2026-56851 (fixed in x/text 0.41.0). No
+# shoutrrr release that builds with Go 1.26 requires a fixed x/net, so the
+# build asks for x/net v0.62.0 (v0.60.0 carries CVE-2026-78661, fixed in
+# 0.62.0), which itself requires x/crypto v0.58.0 and x/text v0.43.0. x/crypto
+# is raised to v0.59.0 too: 0.58.0 carries GO-2026-5932, fixed after it. The
+# shoutrrr source is unchanged, and the binary still names shoutrrr
+# v${SHOUTRRR_VERSION} as its main module. Drop the x/net and x/crypto
+# arguments once a release requires those versions or later.
+WORKDIR /src/shoutrrr
+RUN go mod init hegemony.invalid/shoutrrr-build \
+    && go get github.com/nicholas-fedor/shoutrrr/shoutrrr@v${SHOUTRRR_VERSION} golang.org/x/net@v0.62.0 golang.org/x/crypto@v0.59.0 \
+    && CGO_ENABLED=0 go build -o /out/shoutrrr github.com/nicholas-fedor/shoutrrr/shoutrrr
+
+# MIT asks for its text to go with every copy of the binary. Taken from the
+# module source the binary was just built from, so a version bump carries the
+# new release's own file, and a release that drops it fails the build here.
+RUN install -D -m 0644 \
+        "$(go env GOMODCACHE)/github.com/nicholas-fedor/shoutrrr@v${SHOUTRRR_VERSION}/LICENSE.md" \
+        /out/licenses/shoutrrr/LICENSE.md
+
+# The docker-ce-cli Debian package is built by upstream with GOTOOLCHAIN=local
+# pinned to the Go release named in docker/cli's own Dockerfile (1.26.10 for
+# v29.9.2), so its binary carries whatever stdlib CVEs that release has --
+# eight HIGH ones as of 29.7.2, and 29.7.2 is the newest package Docker
+# publishes for trixie. Building from the same tag with a patched toolchain is
+# the only way to clear them without waiting on an upstream respin.
+#
+# Two non-obvious requirements, both from docker/cli having no go.mod (it uses
+# vendor.mod + vendor/ deliberately, because the repo uses CalVer):
+#   * the checkout must sit at $GOPATH/src/github.com/docker/cli, and
+#   * the build must go through scripts/with-go-mod.sh, which symlinks
+#     vendor.mod into place; a plain GOPATH build silently excludes the
+#     internal/tui package, whose files are guarded by //go:build go1.25.
+# with-go-mod.sh sets GOTOOLCHAIN=local itself, so the base image's Go is the
+# one that matters here, not any GOTOOLCHAIN passed in.
+FROM golang:${GO_VERSION}-bookworm@${GO_IMAGE_DIGEST} AS docker-cli-builder
+
+# 29.8.1 rather than 29.7.2: the CLI's vendored google.golang.org/grpc moved
+# from v1.82.1 to v1.83.2, and v1.82.1 carries CVE-2026-84304 (HIGH, fixed in
+# 1.83.1), which the release gate found in /usr/bin/docker and refused to
+# promote the 4.0.1 worker image over.
+# 29.9.2 rather than 29.8.1: 29.8.x vendors golang.org/x/net v0.59.0, which
+# carries CVE-2026-78669 (HIGH, fixed in 0.60.0). 29.9.0 is the first release
+# with x/net v0.60.0; 29.9.2 is the one whose upstream build pins Go 1.26.10.
+# This image builds it with GO_VERSION instead. grpc stays at v1.83.2.
+# go-jose, x/net, klauspost/compress and x/crypto are raised in the vendor
+# tree before the build. v29.9.2 vendors:
+#   * github.com/go-jose/go-jose/v4 v4.1.5, which carries CVE-2026-116587
+#     (HIGH, fixed in 4.1.6);
+#   * golang.org/x/net v0.60.0, which carries CVE-2026-78661 (HIGH, fixed in
+#     0.62.0);
+#   * github.com/klauspost/compress v1.20.1, which carries GO-2026-6865
+#     (fixed in 1.20.2);
+#   * golang.org/x/crypto v0.57.0, which carries GO-2026-5932 (fixed after
+#     0.58.0, so v0.59.0).
+# `go get` resolves them through the Go module proxy, checked against
+# vendor.sum and the checksum database, and `go mod vendor` rewrites vendor/;
+# with-go-mod.sh puts vendor.mod in place as go.mod for both. The CLI's own
+# code is unchanged. Drop each once a release vendors that version or later.
+ARG DOCKER_CLI_VERSION=29.9.2
+# Commit behind v29.9.2. A tag is mutable; this is what the checkout is
+# actually verified against, so a retagged upstream fails the build instead of
+# silently shipping different source into an image that can reach the host
+# daemon. Update both together, from: git ls-remote --tags https://github.com/docker/cli
+ARG DOCKER_CLI_COMMIT=a82e528901260c8df6073311379eac65f92db204
+
+WORKDIR /go/src/github.com/docker/cli
+RUN git clone --depth 1 --branch "v${DOCKER_CLI_VERSION}" \
+        https://github.com/docker/cli.git . \
+    && actual="$(git rev-parse HEAD)" \
+    && if [ "$actual" != "${DOCKER_CLI_COMMIT}" ]; then \
+         echo "docker/cli v${DOCKER_CLI_VERSION} is ${actual}, expected ${DOCKER_CLI_COMMIT}" >&2; \
+         exit 1; \
+       fi \
+    && ./scripts/with-go-mod.sh go get github.com/go-jose/go-jose/v4@v4.1.6 golang.org/x/net@v0.62.0 \
+        github.com/klauspost/compress@v1.20.2 golang.org/x/crypto@v0.59.0 \
+    && ./scripts/with-go-mod.sh go mod vendor \
+    && CGO_ENABLED=0 VERSION="${DOCKER_CLI_VERSION}" \
+        ./scripts/with-go-mod.sh ./scripts/build/binary \
+    && install -D -m 0755 "$(readlink -f build/docker)" /out/docker \
+    && /out/docker --version
+
+# Apache-2.0 section 4 asks for the licence and the NOTICE file to go with the
+# binary. Copied from the checkout verified above rather than restated by hand,
+# so they are always the files of the source this binary was built from.
+RUN install -D -m 0644 -t /out/licenses/docker-cli LICENSE NOTICE
+
+# The buildx CLI plugin, which the container.build step runs as
+# `docker buildx build --push` against the sandbox daemon's BuildKit: the
+# plain `docker build` has no BuildKit secrets without it, and the Docker CLI
+# above ships no plugins. Built from source for the reason the CLI is: a
+# release binary carries whatever Go stdlib upstream built it with, and the
+# release gate scans this image. The tag is verified against its commit like
+# the CLI's, and the build uses the module's vendor/ directory. Update both
+# together, from:
+#   git ls-remote --tags https://github.com/docker/buildx (the ^{} line)
+#
+# Two vendored modules are raised before the build, because no buildx release
+# has the fixes yet (0.38.1, the latest, still vendors x/net v0.59.0):
+# github.com/moby/go-archive v0.2.0 -> v0.3.0 (CVE-2026-17106) and
+# golang.org/x/net v0.58.0 -> v0.62.0 (CVE-2026-78669, CVE-2026-78661). `go get` resolves
+# them, and the modules they require, through the Go module proxy, checked
+# against go.sum and the checksum database; `go mod vendor` then rewrites
+# vendor/. buildx's own code is unchanged. Drop the `go get` once a release
+# vendors both fixes.
+# Three more are raised the same way: github.com/containerd/containerd/v2
+# v2.3.6 -> v2.3.7 (CVE-2026-95839, HIGH, the image scan's finding),
+# github.com/klauspost/compress v1.19.2 -> v1.20.2 (GO-2026-6865) and
+# golang.org/x/crypto v0.56.0 -> v0.59.0 (GO-2026-5932, fixed after 0.58.0).
+# Drop each once a release vendors it.
+FROM golang:${GO_VERSION}-bookworm@${GO_IMAGE_DIGEST} AS buildx-builder
+
+ARG BUILDX_VERSION=0.37.2
+ARG BUILDX_COMMIT=2d379c0c3f22da0d2759d132a0ec81ca949098f0
+
+WORKDIR /src/buildx
+RUN git clone --depth 1 --branch "v${BUILDX_VERSION}" \
+        https://github.com/docker/buildx.git . \
+    && actual="$(git rev-parse HEAD)" \
+    && if [ "$actual" != "${BUILDX_COMMIT}" ]; then \
+         echo "docker/buildx v${BUILDX_VERSION} is ${actual}, expected ${BUILDX_COMMIT}" >&2; \
+         exit 1; \
+       fi \
+    && go get github.com/moby/go-archive@v0.3.0 golang.org/x/net@v0.62.0 \
+        github.com/klauspost/compress@v1.20.2 golang.org/x/crypto@v0.59.0 \
+        github.com/containerd/containerd/v2@v2.3.7 \
+    && go mod vendor \
+    && CGO_ENABLED=0 go build -mod=vendor -trimpath \
+        -ldflags "-s -w -X github.com/docker/buildx/version.Version=v${BUILDX_VERSION} -X github.com/docker/buildx/version.Revision=${BUILDX_COMMIT} -X github.com/docker/buildx/version.Package=github.com/docker/buildx" \
+        -o /out/docker-buildx ./cmd/buildx \
+    && /out/docker-buildx version
+
+# The licence, as for the CLI above. buildx ships no NOTICE file at this tag;
+# one that a later release adds is picked up rather than left behind.
+RUN install -D -m 0644 -t /out/licenses/docker-buildx LICENSE \
+    && if [ -f NOTICE ]; then install -m 0644 -t /out/licenses/docker-buildx NOTICE; fi
+
+# Digest of python:3.12-slim, which is a moving tag. Pinned so the base this
+# image is built on is a fact in the repository rather than whatever the tag
+# resolved to on the day of the build -- which is what the bill of materials
+# has to state, and could not while this floated.
+#
+# The rationale this comment used to give -- that pinning made the publish
+# workflow's build-scan-push sequence reproducible -- is obsolete. That
+# workflow now builds once, pushes by digest with no tag, scans that digest and
+# promotes the same digest to the release tags, so scanned-equals-published
+# holds unconditionally and needs no pin. Kept, and now matched by the api and
+# scheduler images, for the inventory reason above.
+#
+# Held at the same digest as Dockerfile.api and Dockerfile.scheduler on purpose:
+# three published images on one base that disagreed about which bytes would be
+# three components in the bill of materials, and a reader could not tell whether
+# that was deliberate.
+# Re-resolve with: docker buildx imagetools inspect python:3.12-slim
+FROM python:3.12-slim@sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b536e184ea
+
+WORKDIR /app
+
+# Install system dependencies + apply security patches
+# CI changes this on every run/attempt so cached layers cannot hide new
+# Debian security updates. Bump the default to refresh local builds too.
+ARG SECURITY_PATCH_REFRESH=2026-11-05
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
+    gcc \
+    libpq-dev \
+    iputils-ping \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# Set shell with pipefail for safer pipe handling
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
+# Docker CLI (client only, no daemon) for the container handler (DinD),
+# built above rather than installed from download.docker.com. Dropping that
+# apt repository also removes a third-party keyring and network dependency
+# from the runtime image.
+COPY --from=docker-cli-builder /out/docker /usr/bin/docker
+# ...and its buildx plugin, where the CLI looks for system-wide plugins (a
+# step's own DOCKER_CONFIG holds logins only, never plugins).
+COPY --from=buildx-builder /out/docker-buildx /usr/libexec/docker/cli-plugins/docker-buildx
+
+# Install Shoutrrr CLI for notification delivery.
+# Supports Discord, Slack, Teams, Telegram, and many other services.
+COPY --from=shoutrrr-builder /out/shoutrrr /usr/local/bin/shoutrrr
+
+# The upstream licence and NOTICE files of the three programs above, one
+# directory each, beside the THIRD-PARTY-NOTICES.md section that names them.
+COPY --from=docker-cli-builder /out/licenses/ /usr/share/doc/hegemony/third-party/
+COPY --from=buildx-builder /out/licenses/ /usr/share/doc/hegemony/third-party/
+COPY --from=shoutrrr-builder /out/licenses/ /usr/share/doc/hegemony/third-party/
+
+# Install uv for fast, reproducible dependency management.
+# Pinned by digest as well as tag: this image builds a Docker CLI that drives
+# the privileged sandbox daemon, so every build input is a path to the host
+# and none of them may be mutable. Re-resolve on a version bump with:
+#   docker buildx imagetools inspect ghcr.io/astral-sh/uv:<version>
+COPY --from=ghcr.io/astral-sh/uv:0.9.28@sha256:59240a65d6b57e6c507429b45f01b8f2c7c0bbeee0fb697c41a39c6a8e3a4cfb /uv /usr/local/bin/uv
+
+# Create non-root user BEFORE copying files (avoids slow chown -R on venv)
+RUN useradd --create-home --shell /bin/bash appuser && \
+    chown appuser:appuser /app && \
+    mkdir -p /data/artifacts && chown appuser:appuser /data/artifacts && \
+    mkdir -p /data/shared && chown appuser:appuser /data/shared
+
+# Copy dependency files first (better layer caching)
+COPY --chown=appuser:appuser pyproject.toml uv.lock README.md /app/
+# The SDK editable path dependency must be present before `uv sync` resolves/builds it.
+# hadolint ignore=DL3022
+COPY --from=inventory_plugins --chown=appuser:appuser packages/inventory_sdk/ /hegemony-inventory-plugins/packages/inventory_sdk/
+# Notification SDK + core transports are auto-installed path deps, so they must be present
+# before `uv sync`.
+# hadolint ignore=DL3022
+COPY --from=notification_plugins --chown=appuser:appuser packages/notification_sdk/ /hegemony-notification-plugins/packages/notification_sdk/
+# hadolint ignore=DL3022
+COPY --from=notification_plugins --chown=appuser:appuser plugins/notification_core_transports/ /hegemony-notification-plugins/plugins/notification_core_transports/
+# Secret SDK + core Vault backend are auto-installed path deps, so they must be present
+# before `uv sync`.
+# hadolint ignore=DL3022
+COPY --from=secret_plugins --chown=appuser:appuser packages/secret_sdk/ /hegemony-secret-plugins/packages/secret_sdk/
+# hadolint ignore=DL3022
+COPY --from=secret_plugins --chown=appuser:appuser plugins/secret_vault/ /hegemony-secret-plugins/plugins/secret_vault/
+# Step SDK + core handlers are auto-installed path deps, so they must be present
+# before `uv sync`. Third-party handler plugins are not copied (opt-in).
+# hadolint ignore=DL3022
+COPY --from=step_plugins --chown=appuser:appuser packages/step_sdk/ /hegemony-step-plugins/packages/step_sdk/
+# hadolint ignore=DL3022
+COPY --from=step_plugins --chown=appuser:appuser plugins/steps_general/ /hegemony-step-plugins/plugins/steps_general/
+# hadolint ignore=DL3022
+COPY --from=step_plugins --chown=appuser:appuser plugins/steps_probe/ /hegemony-step-plugins/plugins/steps_probe/
+# hadolint ignore=DL3022
+COPY --from=step_plugins --chown=appuser:appuser plugins/steps_netcli/ /hegemony-step-plugins/plugins/steps_netcli/
+# hadolint ignore=DL3022
+COPY --from=step_plugins --chown=appuser:appuser plugins/steps_evidence/ /hegemony-step-plugins/plugins/steps_evidence/
+# hadolint ignore=DL3022
+COPY --from=step_plugins --chown=appuser:appuser plugins/steps_container/ /hegemony-step-plugins/plugins/steps_container/
+# hadolint ignore=DL3022
+COPY --from=step_plugins --chown=appuser:appuser plugins/steps_ansible/ /hegemony-step-plugins/plugins/steps_ansible/
+# hadolint ignore=DL3022
+COPY --from=step_plugins --chown=appuser:appuser plugins/steps_tf/ /hegemony-step-plugins/plugins/steps_tf/
+# hadolint ignore=DL3022
+COPY --from=step_plugins --chown=appuser:appuser plugins/steps_flow/ /hegemony-step-plugins/plugins/steps_flow/
+# hadolint ignore=DL3022
+COPY --from=step_plugins --chown=appuser:appuser plugins/steps_shell/ /hegemony-step-plugins/plugins/steps_shell/
+# hadolint ignore=DL3022
+COPY --from=step_plugins --chown=appuser:appuser plugins/steps_netconf/ /hegemony-step-plugins/plugins/steps_netconf/
+# hadolint ignore=DL3022
+COPY --from=step_plugins --chown=appuser:appuser plugins/steps_git/ /hegemony-step-plugins/plugins/steps_git/
+# hadolint ignore=DL3022
+COPY --from=step_plugins --chown=appuser:appuser plugins/steps_monitor/ /hegemony-step-plugins/plugins/steps_monitor/
+# hadolint ignore=DL3022
+COPY --from=step_plugins --chown=appuser:appuser plugins/steps_http/ /hegemony-step-plugins/plugins/steps_http/
+# hadolint ignore=DL3022
+COPY --from=step_plugins --chown=appuser:appuser plugins/steps_secret/ /hegemony-step-plugins/plugins/steps_secret/
+# hadolint ignore=DL3022
+COPY --from=step_plugins --chown=appuser:appuser plugins/steps_inventory/ /hegemony-step-plugins/plugins/steps_inventory/
+# hadolint ignore=DL3022
+COPY --from=step_plugins --chown=appuser:appuser plugins/steps_netbox/ /hegemony-step-plugins/plugins/steps_netbox/
+# hadolint ignore=DL3022
+COPY --from=step_plugins --chown=appuser:appuser probes/probe_net/ /hegemony-step-plugins/probes/probe_net/
+# hadolint ignore=DL3022
+COPY --from=step_plugins --chown=appuser:appuser transports/transport_netmiko/ /hegemony-step-plugins/transports/transport_netmiko/
+# The SSH glue the netmiko transport imports (its own dependency, not the platform's).
+# hadolint ignore=DL3022
+COPY --from=step_plugins --chown=appuser:appuser packages/transport_support/ /hegemony-step-plugins/packages/transport_support/
+
+# Install dependencies using lockfile (no dev deps)
+# Increase timeout for large packages like cryptography/protobuf/temporalio.
+ARG UV_HTTP_TIMEOUT=300
+ENV UV_HTTP_TIMEOUT=${UV_HTTP_TIMEOUT}
+ENV UV_PROJECT_ENVIRONMENT=/opt/venv
+RUN uv sync --frozen --no-dev --extra worker
+
+# Copy application code
+COPY --chown=appuser:appuser apps/ /app/apps
+COPY --chown=appuser:appuser packages/ /app/packages
+
+# Set Python path
+ENV PYTHONPATH=/app
+ENV VIRTUAL_ENV=/opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+
+# GPL-2.0 s.3(b) and GPL-3.0 s.6 require the written source offer to ACCOMPANY
+# the object code, and this image conveys GPL binaries. The offer lived only in
+# the repository, so `docker pull` delivered the binaries without it. Copying it
+# in is what makes the offer travel with the bytes it is about.
+# Both halves of the attribution: the committed prose notices, and the
+# generated per-package list for THIS image when the build produced one. The
+# publish workflow builds one list per image from exactly what that image
+# installs, because the list states how many packages the image contains and a
+# shared list makes that false everywhere but one.
+#
+# A glob rather than naming the file, because the list is .gitignore'd -- its
+# content depends on which extra is installed -- and a plain COPY of a file
+# that is absent fails the build for anyone running `docker build` without
+# generating it first. The cost is that a stale list left in the working tree
+# is baked into a local image without comment; the publish workflow builds a
+# fresh one per image and verifies it names packages before anything is built.
+COPY THIRD-PARTY-NOTICES*.md /usr/share/doc/hegemony/
+
+# Hegemony's own licence travels with it too. AGPL-3.0 sections 4 and 6 ask for
+# a copy of the licence with every copy of the program, and this project is not
+# installed as a package, so no dist-info carries one. LICENSES/ holds every
+# text the SPDX headers in the source name, MIT among them.
+COPY LICENSE /usr/share/doc/hegemony/LICENSE
+COPY LICENSES/ /usr/share/doc/hegemony/LICENSES/
+
+# Switch to non-root user for runtime
+USER appuser
+
+# Which commit this image was built from, and when. The API reports both at
+# GET /system/version and every process logs them at start-up (see
+# packages/core/version.py); docker-publish.yml passes them. Last in the file,
+# so a new commit rebuilds no layer above.
+ARG HEGEMONY_BUILD_COMMIT=unknown
+ARG HEGEMONY_BUILD_DATE=unknown
+ENV HEGEMONY_BUILD_COMMIT=${HEGEMONY_BUILD_COMMIT} \
+    HEGEMONY_BUILD_DATE=${HEGEMONY_BUILD_DATE}
+
+# Run the worker
+CMD ["python", "-m", "apps.worker.run"]

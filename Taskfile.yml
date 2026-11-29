@@ -1,0 +1,876 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+version: "3"
+
+includes:
+  compose:
+    taskfile: deploy/compose/Taskfile.yml
+    dir: deploy/compose
+
+tasks:
+  # ---------- Python ----------
+  check:file-permissions:
+    desc: Verify source file permissions (canonical entrypoint for pre-commit/CI)
+    cmds:
+      - scripts/check-file-permissions.sh --all
+
+  py:format:
+    desc: Format Python (ruff)
+    cmds:
+      - uv run ruff format apps packages extensions scripts tests
+
+  py:lint:
+    desc: Lint Python (ruff)
+    cmds:
+      - uv run ruff check apps packages extensions scripts tests
+
+  py:lint:fix:
+    desc: Lint+fix Python (ruff)
+    cmds:
+      - uv run ruff check --fix apps packages extensions scripts tests
+
+  py:typecheck:
+    desc: Check Python types (ty)
+    cmds:
+      - uv run ty check
+
+  py:typecheck:strict:
+    desc: Check Python types strictly (fail on warnings)
+    cmds:
+      - uv run ty check --error-on-warning
+
+  py:all:
+    desc: Python format + lint + typecheck (ty)
+    cmds:
+      - task: py:format
+      - task: py:lint
+      - task: py:typecheck
+      - task: py:vulture
+
+  # ---------- UI ----------
+  ui:install:
+    desc: Install UI dependencies (npm ci)
+    cmds:
+      - npm --prefix apps/ui ci
+    sources:
+      - apps/ui/package.json
+      - apps/ui/package-lock.json
+    generates:
+      - apps/ui/node_modules/.package-lock.json
+
+  ui:format:
+    desc: Format UI (oxfmt)
+    deps: ["ui:install"]
+    cmds:
+      - npm --prefix apps/ui run format
+
+  ui:format:check:
+    desc: Check UI formatting (oxfmt)
+    deps: ["ui:install"]
+    cmds:
+      - npm --prefix apps/ui run format:check
+
+  ui:lint:
+    desc: Lint UI (oxlint)
+    deps: ["ui:install"]
+    cmds:
+      - npm --prefix apps/ui run lint
+
+  ui:lint:fix:
+    desc: Lint+fix UI (oxlint)
+    deps: ["ui:install"]
+    cmds:
+      - npm --prefix apps/ui run lint:fix
+
+  ui:lint:css:
+    desc: Lint CSS (stylelint)
+    deps: ["ui:install"]
+    cmds:
+      - npm --prefix apps/ui run lint:css
+
+  ui:lint:css:fix:
+    desc: Lint+fix CSS (stylelint)
+    deps: ["ui:install"]
+    cmds:
+      - npm --prefix apps/ui run lint:css:fix
+
+  ui:lint:tailwind:
+    desc: Lint Tailwind classes (eslint-plugin-tailwindcss)
+    deps: ["ui:install"]
+    cmds:
+      - npm --prefix apps/ui run lint:tailwind
+
+  # ---------- Markdown ----------
+  md:lint:
+    desc: Lint Markdown (markdownlint-cli2)
+    cmds:
+      - >-
+        npx --yes --package markdownlint-cli2@0.20.0 --package katex@0.16.38
+        markdownlint-cli2 "**/*.md"
+
+  md:lint:fix:
+    desc: Lint+fix Markdown (markdownlint-cli2)
+    cmds:
+      - >-
+        npx --yes --package markdownlint-cli2@0.20.0 --package katex@0.16.38
+        markdownlint-cli2 --fix "**/*.md"
+
+  docs:check-links:
+    desc: Verify local doc links and docs/*.md references from code resolve
+    cmds:
+      - uv run python scripts/check-doc-links.py
+
+  docs:screenshots:
+    desc: Regenerate documentation screenshots (docs/assets/screenshots/) from the docs-shots manifest
+    cmds:
+      - npm --prefix apps/ui run shots
+
+  docs:generate:
+    desc: Regenerate the docs index, docs/reference/ pages, and the UI help-content module
+    cmds:
+      - uv run python scripts/generate-docs.py
+
+  docs:verify-sync:
+    desc: Verify generated reference docs are in sync (fails if out of date)
+    cmds:
+      - uv run python scripts/generate-docs.py --check
+
+  docs:verify-claims:
+    desc: Verify factual claims in Markdown docs against sources of truth
+    cmds:
+      - uv run python scripts/check-doc-claims.py
+
+  docs:fixtures:refresh:
+    desc: Refresh the step-handler catalog fixture from the installed plugin wheels
+    cmds:
+      - uv run python scripts/dump-step-handler-types.py
+      - task: docs:generate
+
+  docs:verify-fixtures:
+    desc: Verify the step-handler fixture matches the installed plugin wheels
+    cmds:
+      - uv run python scripts/dump-step-handler-types.py --check
+
+  docs:all:
+    desc: Run every documentation check (lint, links, sync, claims, fixtures, meta-tests)
+    cmds:
+      - task: md:lint
+      - task: docs:check-links
+      - task: docs:verify-sync
+      - task: docs:verify-claims
+      - task: docs:verify-fixtures
+      - uv run pytest tests/docs -q
+
+  ui:typecheck:
+    desc: Typecheck UI (tsc)
+    deps: ["ui:install"]
+    cmds:
+      - npm --prefix apps/ui run typecheck
+
+  ui:e2e:install:
+    desc: Install Playwright browsers using the locked UI dependency
+    deps: ["ui:install"]
+    cmds:
+      - npm --prefix apps/ui exec -- playwright install chromium
+
+  ui:e2e:install:deps:
+    desc: Install Playwright Chromium browser and Linux OS dependencies (may prompt for sudo)
+    deps: ["ui:install"]
+    cmds:
+      - npm --prefix apps/ui exec -- playwright install --with-deps chromium
+
+  ui:e2e:
+    desc: Run all UI E2E tests
+    deps: ["ui:install", "ui:e2e:install"]
+    cmds:
+      - npm --prefix apps/ui run test:e2e
+
+  ui:e2e:smoke:
+    desc: Run UI E2E smoke tests only (@smoke, chromium)
+    deps: ["ui:install", "ui:e2e:install"]
+    cmds:
+      - npm --prefix apps/ui run test:e2e:smoke
+
+  ui:e2e:coverage:
+    desc: Run UI E2E tests with V8 coverage and generate reports
+    deps: ["ui:install", "ui:e2e:install"]
+    cmds:
+      - npm --prefix apps/ui run test:e2e:coverage
+      - npm --prefix apps/ui run coverage:report
+      - npm --prefix apps/ui run coverage:summary
+
+  ui:all:
+    desc: UI format check + lint + CSS lint + Tailwind lint + typecheck + api-headers + contract-types + page-docs + e2e-route-fallback
+    cmds:
+      - task: ui:format:check
+      - task: ui:lint
+      - task: ui:lint:css
+      - task: ui:lint:tailwind
+      - task: ui:typecheck
+      - task: ui:check:api-headers
+      - task: ui:check:contract-types
+      - task: ui:check:page-docs
+      - task: ui:check:e2e-route-fallback
+
+  ui:check:api-headers:
+    desc: Check UI API client includes Authorization headers
+    deps: ["ui:install"]
+    cmds:
+      - npm --prefix apps/ui run check:api-headers
+
+  ui:check:contract-types:
+    desc: Check contract.ts has no manually defined types (must re-export from generated api-types)
+    deps: ["ui:install"]
+    cmds:
+      - npm --prefix apps/ui run check:contract-types
+
+  ui:check:page-docs:
+    desc: Check every page component under apps/ui/src/pages carries a doc block
+    deps: ["ui:install"]
+    cmds:
+      - npm --prefix apps/ui run check:page-docs
+
+  ui:check:e2e-route-fallback:
+    desc: Check E2E route handlers use route.fallback(), not route.continue()
+    deps: ["ui:install"]
+    cmds:
+      - npm --prefix apps/ui run check:e2e-route-fallback
+
+  ui:regenerate-types-from-api:
+    desc: Generate TypeScript types from API OpenAPI spec
+    deps: ["ui:install"]
+    cmds:
+      - npm --prefix apps/ui run generate:types
+    sources:
+      - apps/api/openapi.json
+    generates:
+      - apps/ui/src/api/generated/api-types.ts
+
+  ui:verify:
+    desc: Verify UI (lint/typecheck + build + Playwright smoke E2E)
+    cmds:
+      - task: ui:all
+      - task: api:verify-types-sync
+      - npm --prefix apps/ui run build
+      - task: ui:e2e:install
+      - task: ui:e2e:smoke
+
+  # ---------- Quality ----------
+  precommit:
+    desc: Run pre-commit on all files
+    cmds:
+      - uv run pre-commit run --all-files
+
+  precommit:hook:
+    desc: "Run a specific pre-commit hook by id (usage: task precommit:hook -- <hook-id>)"
+    cmds:
+      - uv run pre-commit run {{.CLI_ARGS}} --all-files
+
+  commit:lint:
+    desc: "Lint the last commit message with commitlint (mirrors CI commit-lint job)"
+    cmds:
+      - npx --yes @commitlint/cli@19 --config commitlint.config.mjs --last
+
+  test:
+    desc: Run Python tests in parallel (pytest-xdist, loadfile)
+    cmds:
+      - uv run pytest -q -n ${PYTEST_WORKERS:-auto} --dist loadfile
+
+  test:serial:
+    desc: Run Python tests serially (debug-friendly)
+    cmds:
+      - uv run pytest -q
+
+  test:auth:
+    desc: Run auth tests (route coverage, role matrix, security audit)
+    cmds:
+      - uv run pytest tests/api/auth/test_auth.py -v
+
+  test:auth:route-coverage:
+    desc: Verify all API routes require auth
+    cmds:
+      - uv run pytest tests/api/auth/test_auth.py::TestAllRoutesRequireAuth -v --tb=short
+
+  test:audit:
+    desc: Run audit-log tests (vocabulary, coverage registry, emitter reachability, write path)
+    cmds:
+      - uv run pytest tests/api/audit tests/core/test_audit_helpers.py -v --tb=short
+
+  test:audit:coverage:
+    desc: Verify every mutating route carries an audit decision and reaches an audit emitter
+    cmds:
+      - uv run pytest tests/api/audit/test_audit_coverage.py tests/api/audit/test_audit_vocabulary.py -v --tb=short
+
+  test:schema:
+    desc: Run schema alignment tests only
+    cmds:
+      - uv run pytest tests/api/test_schema_alignment.py -v
+
+  test:cov:
+    desc: Run Python tests with coverage in parallel (pytest-xdist, loadfile)
+    cmds:
+      - >-
+        uv run pytest -n ${PYTEST_WORKERS:-auto} --dist loadfile
+        --cov=apps --cov=packages --cov-report=term-missing --cov-fail-under=65
+
+  test:cron-compat:
+    desc: Test cron expression compatibility between cronsim (backend) and cronstrue (frontend)
+    deps: ["ui:install"]
+    cmds:
+      - uv run python scripts/cron_compat_compare.py
+
+  test:cron-compat:strict:
+    desc: Test cron compatibility (fail on validation mismatches)
+    deps: ["ui:install"]
+    cmds:
+      - uv run python scripts/cron_compat_compare.py --fail-on-mismatch
+
+  # ---------- Code Quality ----------
+  py:vulture:
+    desc: Find dead Python code (vulture)
+    cmds:
+      # node_modules excluded: npm packages may vendor Python scripts (e.g.
+      # katex, pulled in by mermaid, ships a font-generation script).
+      - uv run vulture
+
+  api:openapi:lint:
+    desc: Lint OpenAPI schema (Spectral)
+    cmds:
+      - >-
+        npx --yes @stoplight/spectral-cli@6.15.0 lint apps/api/openapi.json
+        --ruleset .spectral.yaml
+
+  docker:lint:
+    desc: Lint Dockerfiles (hadolint via Docker)
+    cmds:
+      - >-
+        docker run --rm -v {{.USER_WORKING_DIR}}:/workspace -w /workspace
+        hadolint/hadolint hadolint --config .hadolint.yaml
+        deploy/compose/Dockerfile.api deploy/compose/Dockerfile.worker
+        deploy/compose/Dockerfile.scheduler deploy/compose/Dockerfile.ui
+        deploy/compose/Dockerfile.ui.prod
+
+  # ---------- License Compliance ----------
+  py:licenses:
+    desc: Check Python dependency licenses
+    cmds:
+      - uv run pip-licenses --format=markdown --order=license
+
+  py:licenses:check:
+    desc: Verify Python licenses against allowlist
+    # Run against an environment that carries the api and worker extras, because
+    # those are what the published images install. A bare `uv sync` leaves out
+    # hegemony-secret-vault (and its transitive hvac), so checking that
+    # environment would pass while saying nothing about what actually ships.
+    #
+    # The ignore list is derived from [tool.uv.sources], not hand-maintained
+    # and not matched by name prefix: every first-party distribution is AGPL
+    # like the platform itself, while a `hegemony*` prefix match would exempt
+    # any third-party distribution that happens to share the prefix, since
+    # pip-licenses matches --ignore-packages by exact name.
+    deps: [py:sync:shipped]
+    cmds:
+      - >-
+        uv run --frozen pip-licenses
+        --allow-only="$(cat .licenses-allowed.txt | grep -v '^#' | grep -v '^$' | tr '\n' ';' | sed 's/;$//')"
+        --ignore-packages $(python3 scripts/first-party-packages.py --sep ' ' --with-reviewed)
+
+  py:sync:shipped:
+    desc: Sync the dependency set the published images install (base + api + worker)
+    internal: true
+    cmds:
+      - uv sync --frozen --extra api --extra worker
+
+  ui:licenses:
+    desc: Check UI dependency licenses
+    cmds:
+      - npx --yes license-checker-rseidelsohn@4.4.2 --start apps/ui --summary
+
+  ui:licenses:check:
+    desc: Verify UI licenses against allowlist
+    cmds:
+      - >-
+        npx --yes license-checker-rseidelsohn@4.4.2 --start apps/ui
+        --onlyAllow "MIT;ISC;Apache-2.0;BSD-2-Clause;BSD-3-Clause;0BSD;CC0-1.0;Unlicense;Python-2.0;BlueOak-1.0.0;CC-BY-4.0;MPL-2.0"
+        --excludePrivatePackages
+
+  licenses:images:
+    desc: Verify every container image in deploy/ is licence-reviewed
+    # The one gate that sees the deployment surface. pip-licenses and
+    # license-checker cannot read a container image, which is how a BUSL
+    # secrets server and an AGPL object store got in unnoticed.
+    cmds:
+      - python3 scripts/check-image-licenses.py
+
+  licenses:plugins:
+    desc: Verify the pinned plugin repositories' own licences and run their image licence gates
+    # Needs the sibling checkouts (../<name> at the pins), not an installed
+    # environment. The plugins' Python dependencies are py:licenses:check's.
+    cmds:
+      - python3 scripts/check-plugin-licenses.py
+
+  licenses:notices:
+    desc: Regenerate the per-package third-party attribution list
+    # Both halves, or the output is a partial attribution that looks complete.
+    # py:sync:shipped alone leaves apps/ui/node_modules absent, so the npm
+    # section is skipped and the generator exits non-zero on a clean checkout.
+    deps: [py:sync:shipped, ui:install]
+    cmds:
+      - python3 scripts/generate-third-party-notices.py
+
+  licenses:python:
+    desc: Refresh the declared licence of every PyPI distribution uv.lock pins
+    # uv.lock has no licence field -- the key is absent from its schema -- so
+    # without this map every PyPI component in the bills of materials came out
+    # unlicensed, while the npm half sat near complete because package-lock.json
+    # does carry one. Reads PyPI rather than an installed environment, so it
+    # needs neither `uv sync` nor the sibling checkouts; a released version's
+    # metadata is immutable, so asking for the pinned version is reproducible.
+    # Not on any gate's path: licenses:python:verify is the gate.
+    cmds:
+      - python3 scripts/generate-python-licenses.py
+
+  licenses:python:verify:
+    desc: Verify the licence map still covers every distribution uv.lock pins
+    # Offline by design. It asks the one question a gate can answer without the
+    # network -- does the map still describe the lockfile -- so a dependency bump
+    # fails here until the map is refreshed. That is what stops the licence
+    # coverage rotting back towards zero one bump at a time.
+    cmds:
+      - python3 scripts/generate-python-licenses.py --check
+
+  sbom:generate:
+    desc: Write the CycloneDX bills of materials and licence summary to sbom/ (not committed; releases attach them)
+    # No `deps:` on purpose. Unlike licenses:notices, this reads committed files
+    # only -- uv.lock, THIRD-PARTY-LICENSES.json, package-lock.json, the
+    # Dockerfiles and the two allowlists --
+    # so it needs neither `uv sync` nor `npm ci` nor the sibling plugin checkouts.
+    # That is what lets CI generate it in the cheap static-checks job and lets
+    # an auditor reproduce a release's documents from a clone of its tag.
+    cmds:
+      - python3 scripts/generate-sbom.py
+
+  sbom:refresh-spdx:
+    desc: Refresh the vendored SPDX licence identifiers from the CycloneDX schema
+    # The generator is stdlib-only so an auditor can reproduce the documents from
+    # a bare clone, which is why the identifier list is vendored rather than
+    # imported. This is the one place that needs the library, and it is not on any
+    # gate's path: `test_no_vendored_spdx_id_is_rejected_by_the_schema` fails when
+    # the copy claims an identifier the schema would reject, and this is how it is
+    # brought back.
+    #
+    # It reads the enumeration from the resolved `cyclonedx-python-lib`, which is
+    # deliberately the same copy the schema-validation test uses: the authority for
+    # `license.id` is whatever validates the document, not the newest list SPDX has
+    # published. Generating against a newer library than `uv.lock` resolves is what
+    # produced 33 identifiers the validating schema rejects.
+    cmds:
+      - |
+        uv run --all-extras python - <<'PY'
+        import importlib.resources, json, pathlib, re
+        source = importlib.resources.files("cyclonedx.schema") / "_res"
+        ids = sorted(json.loads((source / "spdx.SNAPSHOT.schema.json").read_text("utf-8"))["enum"])
+        target = pathlib.Path("scripts/sbom/spdx_licenses.py")
+        # Split on the assignment at the start of a line, not on a literal spelling
+        # of it. `ruff format` rewrites `frozenset({...})` into `frozenset(\n    {`,
+        # so matching the pre-format text meant this task could not read back a file
+        # it had already produced -- it raised IndexError on the second run.
+        head = re.split(r"^SPDX_LICENSE_IDS", target.read_text("utf-8"), maxsplit=1, flags=re.M)[0]
+        entries = "".join(f'        "{identifier}",\n' for identifier in ids)
+        target.write_text(
+            head + "SPDX_LICENSE_IDS = frozenset(\n    {\n" + entries + "    }\n)\n",
+            encoding="utf-8",
+        )
+        print(f"vendored {len(ids)} SPDX licence identifiers")
+        PY
+      - uv run ruff format scripts/sbom/spdx_licenses.py
+
+  licenses:all:
+    desc: Verify all dependency licenses
+    cmds:
+      - task: licenses:python:verify
+      - task: py:licenses:check
+      - task: ui:licenses:check
+      - task: licenses:images
+      - task: licenses:plugins
+
+  reuse:lint:
+    desc: Verify REUSE 3.3 (SPDX) compliance for source files
+    cmds:
+      - uvx --from reuse==6.2.0 reuse lint
+
+  # By default this writes the first-party header, for work done for
+  # Rexonix s.r.o.: Rexonix s.r.o. as the copyright holder and Jakub Trávník
+  # as the contributor. A contributor who keeps their own copyright names
+  # themselves as HOLDER:
+  #
+  #   task reuse:annotate HOLDER='Jane Doe <jane@example.org>' CONTRIBUTOR='' -- path/to/file
+  #
+  # An empty CONTRIBUTOR leaves the SPDX-FileContributor line out, and any
+  # other value replaces the default. When HOLDER is not Rexonix s.r.o. and
+  # CONTRIBUTOR is not given, no contributor line is written.
+  #
+  # Only the first-party header uses the fixed years 2025-2026 and
+  # --merge-copyrights. Any other HOLDER gets the current year, and the
+  # copyright lines already in the file are left as they are.
+  reuse:annotate:
+    desc: "Add SPDX header to file(s). Usage: task reuse:annotate -- path/to/file [more...]"
+    vars:
+      HOLDER: '{{.HOLDER | default "Rexonix s.r.o."}}'
+      # kindIs "invalid" is true only when CONTRIBUTOR was not given at all, so
+      # CONTRIBUTOR='' stays empty instead of falling back to the default.
+      CONTRIBUTOR: >-
+        {{if not (kindIs "invalid" .CONTRIBUTOR)}}{{.CONTRIBUTOR}}{{else if eq .HOLDER "Rexonix s.r.o."}}Jakub Trávník <jakub.travnik@gmail.com>{{end}}
+    cmds:
+      - >-
+        uvx --from reuse==6.2.0 reuse annotate
+        -c "{{.HOLDER}}"
+        {{if .CONTRIBUTOR}}--contributor "{{.CONTRIBUTOR}}"{{end}}
+        -l AGPL-3.0-or-later
+        {{if eq .HOLDER "Rexonix s.r.o."}}-y 2025-2026 --merge-copyrights{{end}} {{.CLI_ARGS}}
+
+  # ---------- Security ----------
+  py:security:
+    desc: Security scan Python (bandit)
+    cmds:
+      - uv run bandit -r apps packages -x apps/api/alembic -ll
+
+  py:audit:
+    desc: Audit Python dependencies for vulnerabilities
+    cmds:
+      - uv run pip-audit
+
+  ui:audit:
+    desc: Audit UI dependencies for high/critical vulnerabilities
+    cmds:
+      - npm --prefix apps/ui run audit:ci
+
+  ui:audit:fix:
+    desc: Fix UI audit vulnerabilities and normalize lockfile
+    cmds:
+      - npm --prefix apps/ui audit fix
+      - cmd: sed -i '/"peer":\s*true,$/d' apps/ui/package-lock.json
+      - cmd: sed -i -z 's/,\n\s*"peer":\s*true\n/\n/g' apps/ui/package-lock.json
+
+  security:all:
+    desc: Run all security checks (bandit + pip-audit + npm audit + trivy)
+    cmds:
+      - task: py:security
+      - task: py:audit
+      - task: ui:audit
+      - task: security:trivy:iac
+      - task: security:semgrep
+
+  security:trivy:iac:
+    desc: Scan IaC (Dockerfiles, compose) for misconfigurations (trivy via Docker)
+    cmds:
+      - >-
+        docker run --rm -v {{.USER_WORKING_DIR}}:/workspace aquasec/trivy:0.69.0
+        config /workspace/deploy/compose --severity HIGH,CRITICAL
+
+  security:trivy:images:
+    desc: Scan Docker images for vulnerabilities (trivy via Docker, requires built images)
+    cmds:
+      - >-
+        docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.69.0
+        image hegemony-api:test --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed
+      - >-
+        docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.69.0
+        image hegemony-worker:test --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed
+      - >-
+        docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.69.0
+        image hegemony-scheduler:test --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed
+      - >-
+        docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.69.0
+        image hegemony-ui:test --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed
+      - >-
+        docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.69.0
+        image hegemony/ui:prod --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed
+
+  security:semgrep:
+    desc: Run Semgrep security analysis (via Docker)
+    cmds:
+      - >-
+        docker run --rm -v {{.USER_WORKING_DIR}}:/src semgrep/semgrep
+        semgrep scan --config auto --error .
+
+  # ---------- API ----------
+  api:export-openapi:
+    desc: Export OpenAPI spec to deterministic JSON file (requires API container running on port 8000)
+    cmds:
+      - |
+        tmp="$(mktemp)"
+        trap 'rm -f "$tmp"' EXIT
+        curl -s http://localhost:8000/openapi.json | python -m json.tool > "$tmp"
+        mv "$tmp" apps/api/openapi.json
+        chmod 644 apps/api/openapi.json
+
+  api:export-openapi-local:
+    desc: Export OpenAPI spec without running containers (uses uv, no DB/Temporal needed)
+    dir: .
+    cmds:
+      - |
+        tmp="$(mktemp)"
+        trap 'rm -f "$tmp"' EXIT
+        uv run python scripts/export-openapi.py > "$tmp"
+        mv "$tmp" apps/api/openapi.json
+        chmod 644 apps/api/openapi.json
+
+  api:regenerate:
+    desc: Export OpenAPI spec locally, lint, and regenerate TypeScript types (no containers needed)
+    cmds:
+      - task: api:export-openapi-local
+      - task: api:openapi:lint
+      - task: ui:regenerate-types-from-api
+      - task: ui:check:contract-types
+
+  api:verify-openapi-sync:
+    desc: Verify openapi.json is in sync with API code (fails if out of date)
+    dir: .
+    cmds:
+      - uv run python scripts/export-openapi.py > /tmp/openapi_generated.json
+      - |
+        if ! diff -q apps/api/openapi.json /tmp/openapi_generated.json > /dev/null 2>&1; then
+          echo "❌ openapi.json is out of sync with the API code!"
+          echo "Run 'task api:regenerate' to update it."
+          diff apps/api/openapi.json /tmp/openapi_generated.json | head -20 || true
+          exit 1
+        fi
+        echo "✓ openapi.json is in sync"
+
+  api:verify-types-sync:
+    desc: Verify generated TypeScript API types/defaults are in sync (fails if out of date)
+    deps: ["ui:install"]
+    cmds:
+      - |
+        tmp_generated="$(mktemp)"
+        tmp_defaults="$(mktemp)"
+        trap 'rm -f "$tmp_generated" "$tmp_defaults"' EXIT
+        cp apps/ui/src/api/generated/api-types.ts "$tmp_generated"
+        cp apps/ui/src/api/generated/api-defaults.ts "$tmp_defaults"
+        npm --prefix apps/ui run generate:types
+        if ! diff -q "$tmp_generated" apps/ui/src/api/generated/api-types.ts > /dev/null 2>&1; then
+          echo "❌ Generated UI API types are out of sync!"
+          echo "Run 'task api:regenerate' and commit updated generated files."
+          diff -u "$tmp_generated" apps/ui/src/api/generated/api-types.ts | head -40 || true
+          exit 1
+        fi
+        if ! diff -q "$tmp_defaults" apps/ui/src/api/generated/api-defaults.ts > /dev/null 2>&1; then
+          echo "❌ Generated UI API defaults are out of sync!"
+          echo "Run 'task api:regenerate' and commit updated generated files."
+          diff -u "$tmp_defaults" apps/ui/src/api/generated/api-defaults.ts | head -40 || true
+          exit 1
+        fi
+        echo "✓ Generated UI API types and defaults are in sync"
+
+  # ---------- Database ----------
+  db:migrate:
+    desc: Run database migrations (the platform's, then each extension's)
+    dir: "{{.TASKFILE_DIR}}/deploy/compose"
+    cmds:
+      - ENV=dev SERVICES=core bash ./dc.sh run --rm migrate
+
+  db:migrate:prod:
+    desc: Run database migrations in prod compose
+    dir: "{{.TASKFILE_DIR}}/deploy/compose"
+    cmds:
+      - ENV=prod SERVICES=core bash ./dc.sh run --rm migrate
+
+  db:revision:
+    desc: Create a new migration revision
+    dir: "{{.TASKFILE_DIR}}/deploy/compose"
+    cmds:
+      - >-
+        ENV=dev SERVICES=core bash ./dc.sh run --rm -w /app/apps/api
+        api alembic -c alembic.ini revision --autogenerate -m "{{.CLI_ARGS}}"
+
+  db:current:
+    desc: Show current migration revision
+    dir: "{{.TASKFILE_DIR}}/deploy/compose"
+    cmds:
+      - ENV=dev SERVICES=core bash ./dc.sh run --rm -w /app/apps/api api alembic -c alembic.ini current
+
+  db:history:
+    desc: Show migration history
+    dir: "{{.TASKFILE_DIR}}/deploy/compose"
+    cmds:
+      - ENV=dev SERVICES=core bash ./dc.sh run --rm -w /app/apps/api api alembic -c alembic.ini history
+
+  db:heads:
+    desc: Show current migration head(s)
+    dir: "{{.TASKFILE_DIR}}/deploy/compose"
+    cmds:
+      - ENV=dev SERVICES=core bash ./dc.sh run --rm -w /app/apps/api api alembic -c alembic.ini heads
+
+  db:downgrade:
+    desc: Downgrade one migration
+    dir: "{{.TASKFILE_DIR}}/deploy/compose"
+    cmds:
+      - ENV=dev SERVICES=core bash ./dc.sh run --rm -w /app/apps/api api alembic -c alembic.ini downgrade -1
+
+  db:downgrade:extension:
+    desc: "Take one extension's tables back to a revision (task db:downgrade:extension -- <extension> <revision|base>)"
+    dir: "{{.TASKFILE_DIR}}/deploy/compose"
+    cmds:
+      - ENV=dev SERVICES=core bash ./dc.sh run --rm migrate python -m apps.api.migrate downgrade {{.CLI_ARGS}}
+
+  # ---------- Repo ----------
+  lint:
+    desc: Run all linters + typechecks (Python + UI + Markdown)
+    cmds:
+      - task: py:lint
+      - task: ui:lint
+      - task: ui:lint:css
+      - task: ui:typecheck
+      - task: md:lint
+      - task: docs:check-links
+      - task: docs:verify-sync
+
+  fmt:
+    desc: Run all formatters (Python + UI)
+    cmds:
+      - task: py:format
+      - task: ui:format
+
+  check:
+    desc: Full local check (pre-commit + pytest)
+    cmds:
+      - task: precommit
+      - task: test
+
+  # ---------- Smoke ----------
+  smoke:api:
+    desc: Smoke test API /health (with retry)
+    cmds:
+      - curl --retry 10 --retry-delay 2 --retry-all-errors -sf http://localhost:8000/health
+
+  smoke:ui:
+    desc: Smoke test UI is reachable (with retry)
+    cmds:
+      - curl --retry 10 --retry-delay 2 --retry-all-errors -sf http://localhost:5173
+
+  smoke:otel:
+    desc: Smoke test OTel collector health endpoint (with retry)
+    cmds:
+      - curl --retry 10 --retry-delay 2 --retry-all-errors -sf http://localhost:13133/
+
+  # ---------- Convenience ----------
+  dev:up:
+    desc: Rebuild dev stack and run smoke tests
+    cmds:
+      - task: compose:dev:rebuild
+      - task: smoke:api
+      - task: smoke:ui
+      - cmd: |
+          SVCS='{{.SERVICES | default "auth,s3,otel"}}'
+          if echo ",$SVCS," | grep -q ",otel,"; then
+            task smoke:otel
+          else
+            echo "Skipping OTel smoke test (SERVICES=$SVCS)"
+          fi
+
+  dev:up:nocache:
+    desc: Rebuild dev stack and run smoke tests (no cache)
+    cmds:
+      - task: compose:dev:rebuild:nocache
+      - task: smoke:api
+      - task: smoke:ui
+      - cmd: |
+          SVCS='{{.SERVICES | default "auth,s3,otel"}}'
+          if echo ",$SVCS," | grep -q ",otel,"; then
+            task smoke:otel
+          else
+            echo "Skipping OTel smoke test (SERVICES=$SVCS)"
+          fi
+
+  dev:down:
+    desc: Stop dev stack
+    cmds:
+      - task: compose:dev:down
+
+  # ---------- Production (use compose:prod:* for full control) ----------
+  prod:up:
+    desc: Start production stack (shorthand for compose:prod:up)
+    cmds:
+      - task: compose:prod:up
+
+  prod:down:
+    desc: Stop production stack (shorthand for compose:prod:down)
+    cmds:
+      - task: compose:prod:down
+
+  prod:ps:
+    desc: Show production stack status
+    cmds:
+      - task: compose:prod:ps
+
+  prod:logs:
+    desc: Follow production logs
+    cmds:
+      - task: compose:prod:logs
+
+  # ---------- Release ----------
+  release:run:
+    desc: "Start the Release workflow on main or an N.x line (usage: task release:run [-- 3.x])"
+    cmds:
+      - |
+        BRANCH="{{.CLI_ARGS}}"
+        BRANCH="${BRANCH:-main}"
+        if [ "$BRANCH" != main ] && ! printf '%s\n' "$BRANCH" | grep -Eqx '[0-9]+\.x'; then
+          echo "Usage: task release:run [-- N.x]; releases run from main or an N.x branch" >&2
+          exit 1
+        fi
+        gh workflow run release.yml --ref "$BRANCH"
+        echo "Started the Release workflow on $BRANCH"
+
+  release:verify-version-sync:
+    desc: Verify release/runtime/OpenAPI/UI version metadata are in sync
+    cmds:
+      - uv run pytest tests/core/test_version_sync.py -q
+
+  # The release train (docs/development/release-process.md). Both scripts are
+  # stdlib-only and read the sibling checkouts beside this repository, so they
+  # run from a bare clone with python3 -- the same reason CI can run the check
+  # on every pull request without a network.
+  siblings:checkout:
+    desc: Clone or update the four plugin repositories beside this one and check out their pinned commits
+    cmds:
+      - python3 scripts/release/checkout-sibling-pins.py
+
+  release:manifest:check:
+    desc: Verify the plugin pins, sibling checkouts and pyproject version floors are consistent (offline)
+    cmds:
+      - python3 scripts/release/build-release-manifest.py --check
+      - python3 scripts/release/sync-plugin-floors.py --check
+
+  release:lock:check:
+    desc: Verify uv.lock matches pyproject.toml and the sibling checkouts (run with the siblings at the pinned commits)
+    cmds:
+      - uv lock --check
+
+  release:manifest:build:
+    desc: Build hegemony-release.json from the pins and the plugin release tags (strict; needs the plugin repos)
+    cmds:
+      - python3 scripts/release/build-release-manifest.py build
+
+  release:sdk:range:
+    desc: "Print the oldest and newest hegemony-step-sdk the platform supports (the floor and the pin)"
+    cmds:
+      - python3 scripts/release/sdk-range.py
+
+  release:floors:sync:
+    desc: Move the hegemony-* version floors in pyproject.toml to the pinned plugin versions and refresh uv.lock
+    cmds:
+      - python3 scripts/release/sync-plugin-floors.py
+      - uv lock
+
+  # One plugin pin bump end to end: pin, sibling checkout, floors, uv.lock, the
+  # step-handler fixture, the generated docs and the CI checks. Never commits or
+  # pushes; it lists what is left for a human (scripts/release/bump.py).
+  release:pins:bump:
+    desc: "Move one plugin pin to a release tag and refresh everything derived from it (usage: task release:pins:bump -- <repo> [vX.Y.Z] [--dry-run])"
+    cmds:
+      - python3 scripts/release/bump-plugin-pin.py {{.CLI_ARGS}}

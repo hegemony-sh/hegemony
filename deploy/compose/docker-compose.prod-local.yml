@@ -1,0 +1,60 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# docker-compose.prod-local.yml
+# Override: build images from local source instead of pulling from GHCR.
+# When both `image:` and `build:` are present, compose builds from source
+# and tags the result with the image name.
+#
+# Usage: SERVICES=auth,s3,otel,prod-local task compose:prod:up
+
+services:
+  api:
+    build:
+      context: ../..
+      dockerfile: deploy/compose/Dockerfile.api
+      additional_contexts:
+        inventory_plugins: ../../../hegemony-inventory-plugins
+        notification_plugins: ../../../hegemony-notification-plugins
+        secret_plugins: ../../../hegemony-secret-plugins
+        step_plugins: ../../../hegemony-step-plugins
+
+  worker:
+    build:
+      context: ../..
+      dockerfile: deploy/compose/Dockerfile.worker
+      additional_contexts:
+        inventory_plugins: ../../../hegemony-inventory-plugins
+        notification_plugins: ../../../hegemony-notification-plugins
+        secret_plugins: ../../../hegemony-secret-plugins
+        step_plugins: ../../../hegemony-step-plugins
+
+  scheduler:
+    build:
+      context: ../..
+      dockerfile: deploy/compose/Dockerfile.scheduler
+      additional_contexts:
+        inventory_plugins: ../../../hegemony-inventory-plugins
+        step_plugins: ../../../hegemony-step-plugins
+
+  ui:
+    build:
+      context: ../../apps/ui
+      dockerfile: ../../deploy/compose/Dockerfile.ui.prod
+      # The image conveys GPL binaries in its Alpine userland, so the written
+      # source offer has to travel with it. The file is at the repository root
+      # and this build's context is apps/ui, so it arrives as a named context.
+      additional_contexts:
+        notices: ../..
+
+  migrate:
+    build:
+      context: ../..
+      dockerfile: deploy/compose/Dockerfile.api
+      additional_contexts:
+        inventory_plugins: ../../../hegemony-inventory-plugins
+        notification_plugins: ../../../hegemony-notification-plugins
+        secret_plugins: ../../../hegemony-secret-plugins
+        step_plugins: ../../../hegemony-step-plugins

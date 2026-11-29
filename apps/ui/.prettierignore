@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Generated docs bundle: emitted byte-exact by scripts/generate-docs.py and
+# verified by task docs:verify-sync - formatters must not rewrite it.
+src/generated/
+
+# Generated step-handler catalog: emitted byte-exact by
+# scripts/dump-step-handler-types.py (task docs:fixtures:refresh) and verified
+# against the installed plugin wheels by task docs:verify-fixtures. oxfmt
+# collapses short JSON arrays while json.dumps always expands them, so leaving
+# both tools to format this file makes the two gates mutually unsatisfiable -
+# which is why regenerating it was a manual step nobody could automate. The
+# Python generator owns these bytes; the docs-integrity job has no Node.
+e2e/fixtures/step-handler-types.json
+
+# The registry extension's pages as GET /api/extensions serves them: emitted
+# byte-exact by `uv run python -m tests.api.registry_extension` and checked
+# against the declaration by tests/api/test_images.py. Same reason as above:
+# the Python generator owns these bytes.
+e2e/fixtures/registry-extension.json

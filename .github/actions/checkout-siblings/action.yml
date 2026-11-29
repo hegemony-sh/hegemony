@@ -1,0 +1,82 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+name: Checkout pinned sibling repos
+description: >-
+  Check out sibling plugin repositories at the commits pinned in
+  .github/plugin-pins.json — the single source of truth for sibling pins,
+  one {"ref": <tag, branch or SHA>, "commit": <40-hex SHA>} entry per
+  repository, of which the commit is what gets fetched — into _<name> inside
+  the workspace, then symlink each as ../<name> for uv path dependencies and
+  compose build contexts. Per-repo refs (branch, tag, or SHA) can be
+  overridden via the overrides input; empty override values fall back to the
+  pin, and a repository with neither an override nor a pin is an error. Must
+  run after the main repository checkout.
+inputs:
+  repos:
+    description: Space-separated sibling repository names to check out.
+    required: false
+    default: hegemony-inventory-plugins hegemony-notification-plugins hegemony-secret-plugins hegemony-step-plugins
+  overrides:
+    description: JSON object mapping repository name to a ref overriding its pin.
+    required: false
+    default: "{}"
+  token:
+    description: >-
+      Token used to fetch the sibling repos. Optional: the repos are public,
+      so the action also works unauthenticated.
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: Checkout and link sibling repos
+      shell: bash
+      env:
+        REPOS: ${{ inputs.repos }}
+        OVERRIDES: ${{ inputs.overrides }}
+        OWNER: ${{ github.repository_owner }}
+        TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+        if [ -n "$TOKEN" ]; then
+          echo "::add-mask::$TOKEN"
+        fi
+        # An override wins; otherwise the pin's commit (never its ref: the ref
+        # records what was pinned, the commit is what CI must reproduce).
+        resolve_ref() {
+          SIBLING="$1" python3 - <<'PY'
+        import json, os, re, sys
+
+        repo = os.environ["SIBLING"]
+        override = json.loads(os.environ.get("OVERRIDES") or "{}").get(repo)
+        if override:
+            print(override)
+            sys.exit(0)
+        entry = json.load(open(".github/plugin-pins.json", encoding="utf-8")).get(repo)
+        commit = entry.get("commit") if isinstance(entry, dict) else None
+        if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
+            sys.exit(
+                f"::error::{repo}: no override given and .github/plugin-pins.json has no "
+                '{"ref": ..., "commit": <40-hex>} entry for it'
+            )
+        print(commit)
+        PY
+        }
+        for repo in $REPOS; do
+          ref="$(resolve_ref "$repo")"
+          dir="_${repo}"
+          git init -q "$dir"
+          if [ -n "$TOKEN" ]; then
+            git -C "$dir" \
+              -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 | tr -d '\n')" \
+              fetch -q --depth 1 "https://github.com/${OWNER}/${repo}.git" "$ref"
+          else
+            git -C "$dir" fetch -q --depth 1 "https://github.com/${OWNER}/${repo}.git" "$ref"
+          fi
+          git -C "$dir" checkout -q --detach FETCH_HEAD
+          ln -sfnT "$GITHUB_WORKSPACE/$dir" "$GITHUB_WORKSPACE/../$repo"
+          echo "$repo @ $(git -C "$dir" rev-parse HEAD) (requested: $ref)"
+        done

@@ -1,0 +1,68 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Allowed licenses for dependencies
+# One license per line, case-insensitive matching
+# Used by pip-licenses for Python and license-checker for npm
+
+# Permissive licenses (AGPL-compatible)
+MIT
+MIT License
+BSD
+BSD License
+BSD-2-Clause
+BSD-3-Clause
+Apache 2.0
+Apache License 2.0
+Apache-2.0
+Apache Software License
+ISC
+ISC License (ISCL)
+ISC License
+Python Software Foundation License
+PSF
+PSF License
+PSF-2.0
+Zlib
+zlib/libpng License
+Unlicense
+The Unlicense
+CC0
+CC0 1.0 Universal
+WTFPL
+0BSD
+
+# Dual licenses (OR expressions)
+Apache-2.0 OR BSD-2-Clause
+BSD-2-Clause OR Apache-2.0
+Apache-2.0 OR BSD-3-Clause
+BSD-3-Clause OR Apache-2.0
+Apache Software License; BSD License
+Apache Software License; MIT License
+EPL-2.0 OR GPL-2.0-or-later
+MIT AND Python-2.0
+
+# Public domain
+Public Domain
+
+# Mozilla (weak copyleft, OK for linking)
+MPL 2.0
+MPL-2.0
+Mozilla Public License 2.0
+Mozilla Public License 2.0 (MPL 2.0)
+
+# LGPL (weak copyleft, OK for dynamic linking)
+LGPL
+LGPL-2.1
+LGPL-3.0
+GNU Lesser General Public License v2 or later (LGPLv2+)
+GNU Lesser General Public License v3 or later (LGPLv3+)
+GNU Library or Lesser General Public License (LGPL)
+
+# Artistic (Perl license, permissive)
+Artistic-2.0
+
+# 3-Clause BSD (protobuf uses this name)
+3-Clause BSD License

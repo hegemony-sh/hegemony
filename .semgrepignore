@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Path exclusions for `semgrep scan --config auto`. These trees are not shipped
+# application runtime code, so the registry audit rules that fire in them are
+# noise rather than security signal. Runtime-code false positives are suppressed
+# with justified inline `# nosemgrep` instead of being excluded here.
+
+# Alembic migrations: trusted, developer-authored SQL (sa.text / raw DDL) with
+# no user input — avoid-sqlalchemy-text / raw-query audit rules do not apply.
+# Extensions keep their own migrations, for the same reason.
+apps/api/alembic/versions/
+extensions/*/src/*/migrations/
+
+# Test code (Python + Playwright e2e): not shipped runtime; the audit/perf
+# registry rules (dynamic regex, len-all-count, …) are noise on test fixtures
+# and assertions.
+tests/
+apps/ui/e2e/
+
+# Developer and CI helper scripts (doc generators and checkers, SBOM and
+# release-manifest builders): they run from a checkout and are not shipped
+# application runtime. The exclusion rests on that, not on the scripts staying
+# clear of credentials: scripts/release/manifest.py sends a GitHub token to
+# api.github.com, scripts/check_ruleset_drift.py sends a ruleset token, and
+# several scripts make network requests. Scanning scripts/release/ would first
+# need a `semgrep scan --config auto` run that comes back clean.
+scripts/

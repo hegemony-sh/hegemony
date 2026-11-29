@@ -1,0 +1,18 @@
+{
+  "hegemony-inventory-plugins": {
+    "ref": "v0.6.1",
+    "commit": "83a90fcc0a0146b2c611069c0f7f1a74501a5abf"
+  },
+  "hegemony-notification-plugins": {
+    "ref": "v0.3.4",
+    "commit": "c41077cd35105e5937ae3843099429215d3b2f38"
+  },
+  "hegemony-secret-plugins": {
+    "ref": "v0.3.7",
+    "commit": "08f17f9e8132ade077cb867821b5fb5fd250b8e5"
+  },
+  "hegemony-step-plugins": {
+    "ref": "v0.59.1",
+    "commit": "610d9235e921b8472805fc1ae2193064c5b86656"
+  }
+}

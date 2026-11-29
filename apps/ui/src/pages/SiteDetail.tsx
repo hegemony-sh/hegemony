@@ -1,0 +1,286 @@
+// SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+// SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+//
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+/**
+ * SiteDetail Page - Shows detailed view of a site
+ */
+import { useState } from 'react';
+import { useParams, Link, useNavigate } from 'react-router-dom';
+import { ArrowLeft, Copy, Trash2, MapPin, Building, Pencil } from 'lucide-react';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { getSite, deleteSite, listSites } from '../api/client';
+import { TagList } from '../components/TagBadge';
+import { PageHeader } from '../layout/PageHeader';
+import { PermissionButton } from '@/components/PermissionButton';
+import { Badge } from '@/components/ui/badge';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { formatDateWithOffset } from '@/lib/formatters';
+import { isExternalSource, providerUrl } from '@/lib/inventory-source';
+import { siteNodeType, siteNodeTypeLabel } from '@/lib/siteNodes';
+import { useProviderNames } from '@/lib/useProviderNames';
+
+export default function SiteDetail() {
+  const { siteId } = useParams<{ siteId: string }>();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const providerName = useProviderNames();
+
+  const {
+    data: site,
+    isLoading,
+    error,
+  } = useQuery({
+    queryKey: ['site', siteId],
+    queryFn: () => getSite(siteId!),
+    enabled: !!siteId,
+  });
+
+  const { data: allSites = [] } = useQuery({
+    queryKey: ['sites'],
+    queryFn: () => listSites(undefined, true),
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: deleteSite,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['sites'] });
+      navigate('/sites');
+    },
+  });
+
+  const [showDeleteDialog, setShowDeleteDialog] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const handleDelete = async () => {
+    if (!siteId) return;
+    try {
+      setActionError(null);
+      await deleteMutation.mutateAsync(siteId);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to delete site');
+    }
+  };
+
+  const handleDeleteDialogChange = (open: boolean) => {
+    setShowDeleteDialog(open);
+    setActionError(null);
+  };
+
+  // Build full path for site
+  const getSitePath = (id: string): string => {
+    const siteMap = new Map(allSites.map((s) => [s.id, s]));
+    const path: string[] = [];
+    let current = siteMap.get(id);
+    while (current) {
+      path.unshift(current.name);
+      current = current.parent_id ? siteMap.get(current.parent_id) : undefined;
+    }
+    return path.join(' / ');
+  };
+
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center h-64">
+        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
+      </div>
+    );
+  }
+
+  if (error || !site) {
+    return (
+      <div className="space-y-4">
+        <Link to="/sites" className="inline-flex items-center gap-1 text-sm text-accent">
+          <ArrowLeft className="h-3 w-3" />
+          Back to Sites
+        </Link>
+        <div className="rounded-md border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+          {error instanceof Error ? error.message : 'Site not found'}
+        </div>
+      </div>
+    );
+  }
+
+  const parentSite = site.parent_id ? allSites.find((s) => s.id === site.parent_id) : null;
+  const isExternalSite = isExternalSource(site);
+  const nodeType = siteNodeType(site);
+  const providerLink = providerUrl(site?.descriptive);
+  const sourceId = site.provider_id || 'local';
+
+  return (
+    <div className="space-y-6">
+      <PageHeader titleEntity="Site" itemName={site.name} backTo={{ label: 'Sites', to: '/sites' }}>
+        <div className="flex items-center gap-2">
+          {!site.shared && !isExternalSite && (
+            <PermissionButton
+              requires={{ method: 'PATCH', path: '/sites/{site_id}' }}
+              variant="outline"
+              onClick={() => navigate(`/sites/${siteId}/edit`)}
+              className="gap-2"
+            >
+              <Pencil className="h-4 w-4" />
+              Edit
+            </PermissionButton>
+          )}
+          {!nodeType && (
+            <PermissionButton
+              requires={{ method: 'POST', path: '/sites' }}
+              variant="outline"
+              onClick={() => navigate(`/sites/${siteId}/duplicate`)}
+              className="gap-2"
+            >
+              <Copy className="h-4 w-4" />
+              Duplicate
+            </PermissionButton>
+          )}
+          {!site.shared && !isExternalSite && (
+            <PermissionButton
+              requires={{ method: 'DELETE', path: '/sites/{site_id}' }}
+              variant="outline"
+              onClick={() => handleDeleteDialogChange(true)}
+              className="gap-2 text-destructive hover:text-destructive"
+            >
+              <Trash2 className="h-4 w-4" />
+              Delete
+            </PermissionButton>
+          )}
+        </div>
+      </PageHeader>
+
+      {actionError && (
+        <div className="rounded-md border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+          {actionError}
+        </div>
+      )}
+
+      {isExternalSite && (
+        <div className="rounded-md border border-border bg-muted/30 px-4 py-3 text-sm">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="secondary">External Source</Badge>
+            <span className="font-medium" title={sourceId}>
+              {providerName(sourceId)}
+            </span>
+            {site.external_id && (
+              <span className="text-muted-foreground">external_id: {site.external_id}</span>
+            )}
+            {nodeType && (
+              <Badge variant="outline" title="Groups the sites beneath it; holds no devices">
+                {siteNodeTypeLabel(nodeType)}
+              </Badge>
+            )}
+            {site.sync_status === 'stale' && <Badge variant="destructive">Stale</Badge>}
+            {site.last_seen_at && (
+              <span className="text-muted-foreground">
+                last seen: {new Date(site.last_seen_at).toLocaleString()}
+              </span>
+            )}
+            {providerLink && (
+              <a
+                href={providerLink}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-primary underline underline-offset-2"
+              >
+                Open in provider
+              </a>
+            )}
+          </div>
+          <p className="mt-2 text-muted-foreground">
+            Provider-sourced sites are read-only in Hegemony. Update the provider source of truth,
+            or duplicate this site to create a local editable copy.
+          </p>
+        </div>
+      )}
+
+      <div className="grid gap-6 md:grid-cols-2">
+        {/* Basic Info */}
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Building className="h-5 w-5" />
+              Site Info
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div>
+              <p className="text-xs text-muted-foreground">Name</p>
+              <p className="font-medium">{site.name}</p>
+            </div>
+            {site.description && (
+              <div>
+                <p className="text-xs text-muted-foreground">Description</p>
+                <p>{site.description}</p>
+              </div>
+            )}
+            {parentSite && (
+              <div>
+                <p className="text-xs text-muted-foreground">Parent Site</p>
+                <Link to={`/sites/${parentSite.id}`} className="text-primary hover:underline">
+                  {getSitePath(parentSite.id)}
+                </Link>
+              </div>
+            )}
+            <div>
+              <p className="text-xs text-muted-foreground">Full Path</p>
+              <p className="font-mono text-sm">{getSitePath(site.id)}</p>
+            </div>
+            <div>
+              <p className="text-xs text-muted-foreground">Created</p>
+              <p className="font-medium">{formatDateWithOffset(site.created_at)}</p>
+            </div>
+            {site.updated_at && (
+              <div>
+                <p className="text-xs text-muted-foreground">Last Updated</p>
+                <p className="font-medium">{formatDateWithOffset(site.updated_at)}</p>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* Location & Tags */}
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <MapPin className="h-5 w-5" />
+              Location & Tags
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {site.location ? (
+              <div>
+                <p className="text-xs text-muted-foreground">Location</p>
+                <p>{site.location}</p>
+              </div>
+            ) : (
+              <div>
+                <p className="text-xs text-muted-foreground">Location</p>
+                <p className="text-muted-foreground text-sm">Not specified</p>
+              </div>
+            )}
+            <div>
+              <p className="text-xs text-muted-foreground mb-2">Tags</p>
+              {Object.keys(site.tags || {}).length > 0 ? (
+                <TagList tags={site.tags} showAll />
+              ) : (
+                <p className="text-muted-foreground text-sm">No tags</p>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      <ConfirmDialog
+        open={showDeleteDialog}
+        onOpenChange={handleDeleteDialogChange}
+        title="Delete Site"
+        description={`Are you sure you want to delete "${site.name}"? This action can be undone from the deleted items view.`}
+        confirmLabel="Delete"
+        variant="destructive"
+        onConfirm={handleDelete}
+        loading={deleteMutation.isPending}
+      />
+    </div>
+  );
+}

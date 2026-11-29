@@ -1,0 +1,72 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+name: Semgrep Security Analysis
+
+on:
+  push:
+    branches: [main]
+  # Feature pull requests target main. N.x: a backport into an LTS line
+  # arrives by pull request, and may carry edits main never saw (a conflict
+  # resolution), so it is scanned too.
+  pull_request:
+    branches: [main, "[0-9]+.x"]
+  schedule:
+    # Run weekly on Monday at 00:00 UTC
+    - cron: "0 0 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  semgrep:
+    name: Semgrep Scan
+    # With the repository public, CI_RUNNER must stay unset, or fork pull
+    # requests must require approval: a fork's workflow would otherwise run on
+    # the self-hosted host (docs/development/release-process.md, "CI Runners").
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    # A pull request event on a closed PR (a label, for one) has nothing left
+    # to scan; ci.yml skips those the same way.
+    if: github.event_name != 'pull_request' || github.event.pull_request.state == 'open'
+
+    container:
+      image: semgrep/semgrep@sha256:e520bbf05969b662ec720e3cb685e60a9ed4556b808445a1a7c1d608cea6be69 # 1.150.0
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      # --json-output writes the artifact while the findings still print to
+      # the job log, so a blocking finding is diagnosable without downloading
+      # the artifact.
+      - name: Run Semgrep
+        run: semgrep scan --config auto --error --json-output=semgrep-results.json .
+
+      - name: Upload Semgrep results
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7
+        if: always()
+        with:
+          name: semgrep-results
+          path: semgrep-results.json
+          retention-days: 30
+
+      # The image runs as root (its Dockerfile: "stay with ROOT for now"; the
+      # nonroot image is a separate target), and on a self-hosted runner the
+      # container writes straight into the runner's shared workspace. Without
+      # this step everything the job creates there stays root-owned: the
+      # checkout's refs and objects, the results file. The next job on that
+      # runner then cannot even fetch, because a pull request's merge ref lives
+      # under .git/refs/remotes/pull/<n>/, a directory root created for the new
+      # PR, and actions/checkout dies on "cannot lock ref: Permission denied"
+      # before a single test runs. Hand it all back to whoever owns the
+      # workspace's parent directory, which the runner user created; running
+      # on a runner an earlier run damaged repairs it too.
+      - name: Return the workspace to the runner's user
+        if: always()
+        run: chown -R "$(stat -c '%u:%g' "$GITHUB_WORKSPACE/..")" "$GITHUB_WORKSPACE" "$RUNNER_TEMP"

@@ -1,0 +1,888 @@
+{
+  "id": "registry",
+  "name": "Container registry",
+  "description": "The platform's own container registry: container steps keep copies of the images they pull and push the images they build, and Artifacts → Container Images browses, deletes, imports and downloads them. Needs the registry compose overlay (zot) and HEGEMONY_REGISTRY_TOKEN_KEY.",
+  "version": "0.1.0",
+  "pages": [
+    {
+      "id": "images",
+      "title": "Container Images",
+      "kind": "table",
+      "description": "The platform registry's images you can see: your organization's own and the copies its steps keep, the shared organization's, and the global ones.",
+      "source": "/images/namespaces",
+      "source_query": {},
+      "items_key": "namespaces",
+      "item_key": "namespace",
+      "columns": [
+        {
+          "key": "label",
+          "label": "Namespace",
+          "format": "text"
+        },
+        {
+          "key": "namespace",
+          "label": "Path",
+          "format": "code"
+        },
+        {
+          "key": "kind",
+          "label": "Kind",
+          "format": "badge"
+        },
+        {
+          "key": "repository_count",
+          "label": "Repositories",
+          "format": "number"
+        },
+        {
+          "key": "size_bytes",
+          "label": "Stored",
+          "format": "bytes"
+        }
+      ],
+      "row_link": {
+        "label": "Open",
+        "page": "repositories",
+        "params": {
+          "namespace": "namespace"
+        },
+        "when": []
+      },
+      "row_actions": [],
+      "links": [
+        {
+          "label": "Usage by namespace",
+          "page": "usage",
+          "params": {},
+          "when": []
+        },
+        {
+          "label": "Retention",
+          "page": "retention",
+          "params": {},
+          "when": []
+        }
+      ],
+      "actions": [],
+      "inputs": [],
+      "submit": null,
+      "refresh_seconds": 0
+    },
+    {
+      "id": "repositories",
+      "title": "Repositories",
+      "kind": "table",
+      "description": "A namespace's repositories. A cached copy's name starts with the registry it was copied from; the daily cleanup deletes it once nobody used it for as long as Retention says.",
+      "source": "/images/repositories",
+      "source_query": {
+        "namespace": "namespace"
+      },
+      "items_key": "items",
+      "item_key": "name",
+      "columns": [
+        {
+          "key": "path",
+          "label": "Repository",
+          "format": "code"
+        },
+        {
+          "key": "origin.kind",
+          "label": "Origin",
+          "format": "badge"
+        },
+        {
+          "key": "origin.upstream",
+          "label": "Copied from",
+          "format": "code"
+        },
+        {
+          "key": "tag_count",
+          "label": "Tags",
+          "format": "number"
+        },
+        {
+          "key": "size_bytes",
+          "label": "Stored",
+          "format": "bytes"
+        },
+        {
+          "key": "last_updated",
+          "label": "Updated",
+          "format": "datetime"
+        },
+        {
+          "key": "pull_count",
+          "label": "Pulls",
+          "format": "number"
+        }
+      ],
+      "row_link": {
+        "label": "Open",
+        "page": "repository",
+        "params": {
+          "name": "name"
+        },
+        "when": []
+      },
+      "row_actions": [],
+      "links": [
+        {
+          "label": "Import image",
+          "page": "import",
+          "params": {},
+          "when": [
+            "can_manage",
+            "kind!=global"
+          ]
+        },
+        {
+          "label": "Import image",
+          "page": "import-global",
+          "params": {},
+          "when": [
+            "can_manage",
+            "kind=global"
+          ]
+        },
+        {
+          "label": "Imports",
+          "page": "transfers",
+          "params": {},
+          "when": [
+            "can_manage",
+            "kind!=global"
+          ]
+        },
+        {
+          "label": "Imports",
+          "page": "transfers-global",
+          "params": {},
+          "when": [
+            "can_manage",
+            "kind=global"
+          ]
+        }
+      ],
+      "actions": [],
+      "inputs": [],
+      "submit": null,
+      "refresh_seconds": 0
+    },
+    {
+      "id": "repository",
+      "title": "Repository",
+      "kind": "table",
+      "description": "A repository's tags. Deleting a tag keeps the image while another tag points at it; a cached copy keeps its key tag (sha256_…) until that is deleted too.",
+      "source": "/images/repository",
+      "source_query": {
+        "name": "name"
+      },
+      "items_key": "tags",
+      "item_key": "tag",
+      "columns": [
+        {
+          "key": "tag",
+          "label": "Tag",
+          "format": "code"
+        },
+        {
+          "key": "digest",
+          "label": "Digest",
+          "format": "code"
+        },
+        {
+          "key": "platforms",
+          "label": "Platforms",
+          "format": "text"
+        },
+        {
+          "key": "size_bytes",
+          "label": "Size",
+          "format": "bytes"
+        },
+        {
+          "key": "pushed_at",
+          "label": "Pushed",
+          "format": "datetime"
+        },
+        {
+          "key": "last_pulled_at",
+          "label": "Last pulled",
+          "format": "datetime"
+        },
+        {
+          "key": "pull_count",
+          "label": "Pulls",
+          "format": "number"
+        },
+        {
+          "key": "is_cache_key",
+          "label": "Cache key",
+          "format": "boolean"
+        }
+      ],
+      "row_link": null,
+      "row_actions": [
+        {
+          "label": "Download",
+          "method": "GET",
+          "path": "/images/repository/archive",
+          "query": {
+            "name": "repository",
+            "tag": "tag"
+          },
+          "confirm": "",
+          "destructive": false,
+          "next_page": "",
+          "when": [
+            "can_manage",
+            "namespace!=global"
+          ],
+          "download": true
+        },
+        {
+          "label": "Download",
+          "method": "GET",
+          "path": "/platform/images/repository/archive",
+          "query": {
+            "name": "repository",
+            "tag": "tag"
+          },
+          "confirm": "",
+          "destructive": false,
+          "next_page": "",
+          "when": [
+            "can_manage",
+            "namespace=global"
+          ],
+          "download": true
+        },
+        {
+          "label": "Delete tag",
+          "method": "DELETE",
+          "path": "/images/repository/tag",
+          "query": {
+            "name": "repository",
+            "tag": "tag"
+          },
+          "confirm": "Delete this tag?",
+          "destructive": true,
+          "next_page": "",
+          "when": [
+            "can_manage",
+            "namespace!=global"
+          ],
+          "download": false
+        },
+        {
+          "label": "Delete tag",
+          "method": "DELETE",
+          "path": "/platform/images/repository/tag",
+          "query": {
+            "name": "repository",
+            "tag": "tag"
+          },
+          "confirm": "Delete this tag?",
+          "destructive": true,
+          "next_page": "",
+          "when": [
+            "can_manage",
+            "namespace=global"
+          ],
+          "download": false
+        }
+      ],
+      "links": [],
+      "actions": [
+        {
+          "label": "Delete repository",
+          "method": "DELETE",
+          "path": "/images/repository",
+          "query": {
+            "name": "name"
+          },
+          "confirm": "Delete this repository with every tag in it?",
+          "destructive": true,
+          "next_page": "images",
+          "when": [
+            "can_manage",
+            "namespace!=global"
+          ],
+          "download": false
+        },
+        {
+          "label": "Delete repository",
+          "method": "DELETE",
+          "path": "/platform/images/repository",
+          "query": {
+            "name": "name"
+          },
+          "confirm": "Delete this repository with every tag in it?",
+          "destructive": true,
+          "next_page": "images",
+          "when": [
+            "can_manage",
+            "namespace=global"
+          ],
+          "download": false
+        }
+      ],
+      "inputs": [],
+      "submit": null,
+      "refresh_seconds": 0
+    },
+    {
+      "id": "import",
+      "title": "Import an image",
+      "kind": "form",
+      "description": "Upload an OCI image layout archive (docker save on Docker 25 or later, or skopeo copy … oci-archive:…). It is checked first; the push then runs in the background, and Imports shows how far it got.",
+      "source": "",
+      "source_query": {},
+      "items_key": "items",
+      "item_key": "",
+      "columns": [],
+      "row_link": null,
+      "row_actions": [],
+      "links": [],
+      "actions": [],
+      "inputs": [
+        {
+          "key": "path",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "options": [],
+          "help": "Within the namespace, such as tools/netshoot. Its first part may not look like a registry host (a dot, or localhost).",
+          "accept": ""
+        },
+        {
+          "key": "tag",
+          "label": "Tag",
+          "type": "text",
+          "required": true,
+          "options": [],
+          "help": "Such as 1.0 or latest.",
+          "accept": ""
+        },
+        {
+          "key": "archive",
+          "label": "Archive",
+          "type": "file",
+          "required": true,
+          "options": [],
+          "help": "",
+          "accept": ".tar,application/x-tar"
+        }
+      ],
+      "submit": {
+        "label": "Import",
+        "method": "POST",
+        "path": "/images/transfers/upload",
+        "query": {
+          "path": "path",
+          "tag": "tag",
+          "filename": "archive.name"
+        },
+        "confirm": "",
+        "destructive": false,
+        "next_page": "transfers",
+        "when": [],
+        "download": false
+      },
+      "refresh_seconds": 0
+    },
+    {
+      "id": "import-global",
+      "title": "Import a global image",
+      "kind": "form",
+      "description": "Upload an OCI image layout archive (docker save on Docker 25 or later, or skopeo copy … oci-archive:…). It is checked first; the push then runs in the background, and Imports shows how far it got.",
+      "source": "",
+      "source_query": {},
+      "items_key": "items",
+      "item_key": "",
+      "columns": [],
+      "row_link": null,
+      "row_actions": [],
+      "links": [],
+      "actions": [],
+      "inputs": [
+        {
+          "key": "path",
+          "label": "Name",
+          "type": "text",
+          "required": true,
+          "options": [],
+          "help": "Within the namespace, such as tools/netshoot. Its first part may not look like a registry host (a dot, or localhost).",
+          "accept": ""
+        },
+        {
+          "key": "tag",
+          "label": "Tag",
+          "type": "text",
+          "required": true,
+          "options": [],
+          "help": "Such as 1.0 or latest.",
+          "accept": ""
+        },
+        {
+          "key": "archive",
+          "label": "Archive",
+          "type": "file",
+          "required": true,
+          "options": [],
+          "help": "",
+          "accept": ".tar,application/x-tar"
+        }
+      ],
+      "submit": {
+        "label": "Import",
+        "method": "POST",
+        "path": "/platform/images/transfers/upload",
+        "query": {
+          "path": "path",
+          "tag": "tag",
+          "filename": "archive.name"
+        },
+        "confirm": "",
+        "destructive": false,
+        "next_page": "transfers-global",
+        "when": [],
+        "download": false
+      },
+      "refresh_seconds": 0
+    },
+    {
+      "id": "transfers",
+      "title": "Imports",
+      "kind": "table",
+      "description": "Image imports, newest first. An import an API restart stopped is shown failed.",
+      "source": "/images/transfers",
+      "source_query": {},
+      "items_key": "",
+      "item_key": "id",
+      "columns": [
+        {
+          "key": "repository",
+          "label": "Repository",
+          "format": "code"
+        },
+        {
+          "key": "tag",
+          "label": "Tag",
+          "format": "code"
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "format": "badge"
+        },
+        {
+          "key": "percent",
+          "label": "Progress",
+          "format": "progress"
+        },
+        {
+          "key": "archive_name",
+          "label": "Archive",
+          "format": "text"
+        },
+        {
+          "key": "created_by",
+          "label": "By",
+          "format": "text"
+        },
+        {
+          "key": "created_at",
+          "label": "Started",
+          "format": "datetime"
+        },
+        {
+          "key": "error",
+          "label": "Error",
+          "format": "text"
+        }
+      ],
+      "row_link": null,
+      "row_actions": [],
+      "links": [],
+      "actions": [],
+      "inputs": [],
+      "submit": null,
+      "refresh_seconds": 3
+    },
+    {
+      "id": "transfers-global",
+      "title": "Global imports",
+      "kind": "table",
+      "description": "Image imports, newest first. An import an API restart stopped is shown failed.",
+      "source": "/platform/images/transfers",
+      "source_query": {},
+      "items_key": "",
+      "item_key": "id",
+      "columns": [
+        {
+          "key": "repository",
+          "label": "Repository",
+          "format": "code"
+        },
+        {
+          "key": "tag",
+          "label": "Tag",
+          "format": "code"
+        },
+        {
+          "key": "status",
+          "label": "Status",
+          "format": "badge"
+        },
+        {
+          "key": "percent",
+          "label": "Progress",
+          "format": "progress"
+        },
+        {
+          "key": "archive_name",
+          "label": "Archive",
+          "format": "text"
+        },
+        {
+          "key": "created_by",
+          "label": "By",
+          "format": "text"
+        },
+        {
+          "key": "created_at",
+          "label": "Started",
+          "format": "datetime"
+        },
+        {
+          "key": "error",
+          "label": "Error",
+          "format": "text"
+        }
+      ],
+      "row_link": null,
+      "row_actions": [],
+      "links": [],
+      "actions": [],
+      "inputs": [],
+      "submit": null,
+      "refresh_seconds": 3
+    },
+    {
+      "id": "usage",
+      "title": "Usage by namespace",
+      "kind": "table",
+      "description": "Every namespace's share of the registry's store (platform admins).",
+      "source": "/platform/images/usage",
+      "source_query": {},
+      "items_key": "",
+      "item_key": "namespace",
+      "columns": [
+        {
+          "key": "label",
+          "label": "Namespace",
+          "format": "text"
+        },
+        {
+          "key": "namespace",
+          "label": "Path",
+          "format": "code"
+        },
+        {
+          "key": "kind",
+          "label": "Kind",
+          "format": "badge"
+        },
+        {
+          "key": "repository_count",
+          "label": "Repositories",
+          "format": "number"
+        },
+        {
+          "key": "size_bytes",
+          "label": "Stored",
+          "format": "bytes"
+        }
+      ],
+      "row_link": null,
+      "row_actions": [],
+      "links": [],
+      "actions": [],
+      "inputs": [],
+      "submit": null,
+      "refresh_seconds": 0
+    },
+    {
+      "id": "retention",
+      "title": "Retention",
+      "kind": "detail",
+      "description": "When the daily cleanup deletes images from the platform registry. The rules apply to every namespace; platform admins change them. An image a run that has not finished names (the image a plan waiting for approval recorded, say) is never deleted, and neither is one pulled within the last day or one the registry has no push or pull time for. The cleanup deletes tags; an image left without tags goes at the registry's next garbage collection.",
+      "source": "/images/retention",
+      "source_query": {},
+      "items_key": "items",
+      "item_key": "",
+      "columns": [
+        {
+          "key": "cached_copies",
+          "label": "Cached copies",
+          "format": "text"
+        },
+        {
+          "key": "build_tags",
+          "label": "Build tags",
+          "format": "text"
+        },
+        {
+          "key": "other_images",
+          "label": "Other images",
+          "format": "text"
+        },
+        {
+          "key": "rules_source",
+          "label": "Rules",
+          "format": "text"
+        },
+        {
+          "key": "updated_at",
+          "label": "Saved",
+          "format": "datetime"
+        },
+        {
+          "key": "last_cleanup",
+          "label": "Last cleanup",
+          "format": "text"
+        },
+        {
+          "key": "last_cleanup_finished_at",
+          "label": "Finished",
+          "format": "datetime"
+        },
+        {
+          "key": "last_removed_images",
+          "label": "Images deleted",
+          "format": "number"
+        },
+        {
+          "key": "last_removed_tags",
+          "label": "Tags deleted",
+          "format": "number"
+        },
+        {
+          "key": "last_freed_bytes",
+          "label": "Freed, at most",
+          "format": "bytes"
+        },
+        {
+          "key": "last_failed_deletes",
+          "label": "Deletes refused",
+          "format": "number"
+        },
+        {
+          "key": "last_kept_for_runs",
+          "label": "Kept for unfinished runs",
+          "format": "number"
+        },
+        {
+          "key": "last_kept_recently_pulled",
+          "label": "Kept, pulled within a day",
+          "format": "number"
+        },
+        {
+          "key": "schedule",
+          "label": "Schedule",
+          "format": "text"
+        },
+        {
+          "key": "next_cleanup_at",
+          "label": "Next cleanup",
+          "format": "datetime"
+        }
+      ],
+      "row_link": null,
+      "row_actions": [],
+      "links": [
+        {
+          "label": "Edit rules",
+          "page": "retention-edit",
+          "params": {
+            "cache_unused_days": "cache_unused_days",
+            "cache_keep_newest": "cache_keep_newest",
+            "run_tags_max_age_days": "run_tags_max_age_days",
+            "run_tags_keep_newest": "run_tags_keep_newest"
+          },
+          "when": [
+            "can_manage"
+          ]
+        },
+        {
+          "label": "Preview",
+          "page": "retention-preview",
+          "params": {},
+          "when": [
+            "can_manage"
+          ]
+        }
+      ],
+      "actions": [
+        {
+          "label": "Run now",
+          "method": "POST",
+          "path": "/platform/images/retention/run",
+          "query": {},
+          "confirm": "Run the cleanup now? Within a minute it deletes, in every namespace, what Preview lists under the saved rules.",
+          "destructive": true,
+          "next_page": "",
+          "when": [
+            "can_manage"
+          ],
+          "download": false
+        }
+      ],
+      "inputs": [],
+      "submit": null,
+      "refresh_seconds": 10
+    },
+    {
+      "id": "retention-edit",
+      "title": "Edit retention rules",
+      "kind": "form",
+      "description": "The rules apply to every namespace from the next cleanup on; Preview then shows what they delete. 0 days means never; a count of 0 keeps none regardless.",
+      "source": "",
+      "source_query": {},
+      "items_key": "items",
+      "item_key": "",
+      "columns": [],
+      "row_link": null,
+      "row_actions": [],
+      "links": [],
+      "actions": [],
+      "inputs": [
+        {
+          "key": "cache_unused_days",
+          "label": "Delete a cached copy nobody used for (days)",
+          "type": "number",
+          "required": true,
+          "options": [],
+          "help": "A copy's last use is its newest pull or push. 0 keeps copies forever.",
+          "accept": ""
+        },
+        {
+          "key": "cache_keep_newest",
+          "label": "Always keep the newest copies of each image",
+          "type": "number",
+          "required": true,
+          "options": [],
+          "help": "How many of each image's most recently used copies stay however old they are, so a site that loses its upstream registry still has one.",
+          "accept": ""
+        },
+        {
+          "key": "run_tags_max_age_days",
+          "label": "Delete run tags older than (days)",
+          "type": "number",
+          "required": true,
+          "options": [],
+          "help": "The run-… tag container.build gives every image it pushes. An image goes with its last tag; one with a tag people set stays. 0 keeps run tags forever.",
+          "accept": ""
+        },
+        {
+          "key": "run_tags_keep_newest",
+          "label": "Always keep the newest run tags of each image",
+          "type": "number",
+          "required": true,
+          "options": [],
+          "help": "How many of each image's most recently pushed run tags stay however old.",
+          "accept": ""
+        }
+      ],
+      "submit": {
+        "label": "Save",
+        "method": "PUT",
+        "path": "/platform/images/retention",
+        "query": {},
+        "confirm": "",
+        "destructive": false,
+        "next_page": "retention",
+        "when": [],
+        "download": false
+      },
+      "refresh_seconds": 0
+    },
+    {
+      "id": "retention-preview",
+      "title": "Retention preview",
+      "kind": "table",
+      "description": "What the cleanup would delete if it ran now under the saved rules, in every namespace; nothing is deleted here. Images a run that has not finished names, and images pulled within the last day, are left out, as the cleanup leaves them. At most 1,000 rows are listed.",
+      "source": "/platform/images/retention/preview",
+      "source_query": {},
+      "items_key": "items",
+      "item_key": "",
+      "columns": [
+        {
+          "key": "repository",
+          "label": "Repository",
+          "format": "code"
+        },
+        {
+          "key": "tags",
+          "label": "Tags",
+          "format": "code"
+        },
+        {
+          "key": "deletes",
+          "label": "Deletes",
+          "format": "badge"
+        },
+        {
+          "key": "rule",
+          "label": "Rule",
+          "format": "badge"
+        },
+        {
+          "key": "last_used_at",
+          "label": "Last used",
+          "format": "datetime"
+        },
+        {
+          "key": "frees_bytes",
+          "label": "Frees, at most",
+          "format": "bytes"
+        }
+      ],
+      "row_link": null,
+      "row_actions": [],
+      "links": [
+        {
+          "label": "Retention",
+          "page": "retention",
+          "params": {},
+          "when": []
+        }
+      ],
+      "actions": [
+        {
+          "label": "Run now",
+          "method": "POST",
+          "path": "/platform/images/retention/run",
+          "query": {},
+          "confirm": "Run the cleanup now? Within a minute it deletes, in every namespace, what Preview lists under the saved rules.",
+          "destructive": true,
+          "next_page": "",
+          "when": [],
+          "download": false
+        }
+      ],
+      "inputs": [],
+      "submit": null,
+      "refresh_seconds": 0
+    }
+  ],
+  "menu": [
+    {
+      "label": "Container Images",
+      "page": "images",
+      "group": "artifacts",
+      "icon": "container"
+    }
+  ]
+}

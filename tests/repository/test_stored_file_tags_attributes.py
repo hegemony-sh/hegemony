@@ -1,0 +1,418 @@
+# SPDX-FileCopyrightText: 2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""A stored file's tags and attributes: set on upload, edited field by field, filtered.
+
+The folder has a column of its own, ``tags`` is a key=value map as on
+devices, and ``attributes`` holds any other JSON fact. ``PATCH /files/{file_id}`` changes
+only the keys it names, and ``GET /files?tags[k]=v`` filters by tag.
+"""
+
+from __future__ import annotations
+
+import io
+from datetime import UTC, datetime
+from uuid import uuid4
+
+import pytest
+import pytest_asyncio
+from fastapi import HTTPException, UploadFile
+from pydantic import ValidationError
+from sqlalchemy import select
+from starlette.requests import Request
+
+from apps.api.auth.principal import Principal
+from apps.api.models import (
+    AuditLog,
+    FileRepository as FileRepositoryModel,
+    Organization,
+    StoredFile as StoredFileModel,
+)
+from apps.api.routers.repositories import import_file, list_files, update_file, upload_file
+from apps.api.schemas import FileImportRequest, StoredFile, StoredFileUpdate
+from apps.api.stored_file_fields import MAX_FILE_TAGS
+from tests.tenancy_helpers import DEFAULT_ORG_CTX, org_context_vars
+
+pytest_plugins = ["tests.conftest_db"]
+
+
+@pytest.fixture
+def principal() -> Principal:
+    return Principal(sub="noc-engineer", username="noc", realm_roles=["operator"])
+
+
+@pytest_asyncio.fixture
+async def repo(db_session, default_org) -> FileRepositoryModel:
+    repository = FileRepositoryModel(
+        id=uuid4(),
+        org_id=default_org.id,
+        name="Firmware",
+        kind="s3",
+        endpoint_url="http://objectstore:9000",
+        bucket="hegemony",
+        prefix="files",
+    )
+    db_session.add(repository)
+    await db_session.commit()
+    return repository
+
+
+async def _file(
+    db_session,
+    repository: FileRepositoryModel,
+    filename: str,
+    *,
+    tags: dict[str, str] | None = None,
+    attributes: dict | None = None,
+    org_id=None,
+) -> StoredFileModel:
+    stored = StoredFileModel(
+        id=uuid4(),
+        org_id=org_id or repository.org_id,
+        file_repository_id=repository.id,
+        type="file",
+        filename=filename,
+        size_bytes=10,
+        sha256=uuid4().hex + uuid4().hex,
+        object_key=f"files/file/{uuid4().hex}/{filename}",
+        source="upload",
+        tags=tags or {},
+        attributes=attributes or {},
+        created_at=datetime.now(UTC).replace(tzinfo=None),
+    )
+    db_session.add(stored)
+    await db_session.commit()
+    await db_session.refresh(stored)
+    return stored
+
+
+_LIST_DEFAULTS = {
+    "file_type": None,
+    "file_repository_id": None,
+    "search": None,
+    "folder_path": None,
+    "limit": 200,
+    "offset": 0,
+}
+
+
+def _list_request(query_string: str = "") -> Request:
+    return Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/files",
+            "query_string": query_string.encode(),
+            "headers": [],
+        }
+    )
+
+
+async def _upload(db_session, repository, monkeypatch, **fields) -> StoredFile:
+    monkeypatch.setattr("apps.api.routers.repositories.put_object_stream", lambda **_: None)
+
+    async def _no_connection(db, repo):
+        return None
+
+    monkeypatch.setattr(
+        "apps.api.routers.repositories.resolve_repository_connection", _no_connection
+    )
+    defaults = {
+        "file_type": "file",
+        "expected_sha256": None,
+        "tags": None,
+        "attributes": None,
+        "folder_path": None,
+    }
+    with org_context_vars(repository.org_id):
+        return await upload_file(
+            file_repository_id=repository.id,
+            principal=None,
+            org=DEFAULT_ORG_CTX,
+            file=UploadFile(file=io.BytesIO(uuid4().bytes), filename="image.bin"),
+            db=db_session,
+            **{**defaults, **fields},
+        )
+
+
+# ── Upload ────────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_an_upload_stores_its_folder_tags_and_attributes(db_session, repo, monkeypatch):
+    stored = await _upload(
+        db_session,
+        repo,
+        monkeypatch,
+        folder_path="iosxe/17.9",
+        tags='{"role": "firmware", "retries": 3}',
+        attributes='{"platform": "iosxe", "min_ram_gb": 8}',
+    )
+
+    assert stored.folder_path == "iosxe/17.9"
+    # A scalar tag value is stored as text, as on devices and steps.
+    assert stored.tags == {"role": "firmware", "retries": "3"}
+    assert stored.attributes == {"platform": "iosxe", "min_ram_gb": 8}
+    # The answer carries the three fields and no longer the old combined one.
+    assert "metadata_json" not in stored.model_dump()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("fields", "status", "message"),
+    [
+        ({"tags": "[1, 2]"}, 422, "tags must be a JSON object"),
+        ({"tags": '{"bad key": "x"}'}, 422, "Tag key 'bad key'"),
+        ({"tags": '{"role": {"nested": 1}}'}, 422, "scalar value"),
+        ({"attributes": "not json"}, 422, "attributes must be a JSON object"),
+    ],
+)
+async def test_an_upload_with_invalid_tags_or_attributes_is_refused(
+    db_session, repo, monkeypatch, fields, status, message
+):
+    with pytest.raises(HTTPException) as exc:
+        await _upload(db_session, repo, monkeypatch, **fields)
+
+    assert exc.value.status_code == status
+    assert message in str(exc.value.detail)
+    assert (await db_session.execute(select(StoredFileModel))).scalars().all() == []
+
+
+# ── PATCH /files/{file_id} ────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_an_edit_changes_only_the_keys_it_names(db_session, repo, principal):
+    stored = await _file(
+        db_session,
+        repo,
+        "cat9k.bin",
+        tags={"role": "firmware", "stage": "test", "vendor": "cisco"},
+        attributes={"platform": "iosxe", "notes": "old", "eol": None},
+    )
+
+    with org_context_vars(repo.org_id):
+        updated = await update_file(
+            file_id=stored.id,
+            request=StoredFileUpdate(
+                tags={"stage": "golden", "owner": "noc"},
+                remove_tags=["vendor", "missing"],
+                attributes={"min_ram_gb": 8, "eol": "2030-01-01"},
+                remove_attributes=["notes"],
+            ),
+            principal=principal,
+            org=DEFAULT_ORG_CTX,
+            db=db_session,
+        )
+
+    assert updated.tags == {"role": "firmware", "stage": "golden", "owner": "noc"}
+    assert updated.attributes == {"platform": "iosxe", "eol": "2030-01-01", "min_ram_gb": 8}
+    assert updated.updated_at is not None
+
+    audit = (
+        await db_session.execute(
+            select(AuditLog).where(
+                AuditLog.resource_type == "stored_file", AuditLog.action == "update"
+            )
+        )
+    ).scalar_one()
+    assert audit.resource_id == str(stored.id)
+    assert audit.actor_sub == "noc-engineer"
+    assert audit.event_type == "entity.updated"
+    before, after = audit.details_json["before"], audit.details_json["after"]
+    assert before["tags"] == {"role": "firmware", "stage": "test", "vendor": "cisco"}
+    assert after["tags"] == updated.tags
+    assert after["attributes"] == updated.attributes
+
+
+@pytest.mark.asyncio
+async def test_changing_only_a_values_json_type_is_an_edit(db_session, repo, principal):
+    """1 and true are equal in Python but not in JSON; the edit must land."""
+    stored = await _file(db_session, repo, "a.bin", attributes={"enabled": 1, "nested": [0]})
+
+    with org_context_vars(repo.org_id):
+        await update_file(
+            file_id=stored.id,
+            request=StoredFileUpdate(attributes={"enabled": True, "nested": [False]}),
+            principal=principal,
+            org=DEFAULT_ORG_CTX,
+            db=db_session,
+        )
+
+    db_session.expunge_all()
+    fresh = (
+        await db_session.execute(select(StoredFileModel).where(StoredFileModel.id == stored.id))
+    ).scalar_one()
+    assert fresh.attributes["enabled"] is True
+    assert fresh.attributes["nested"][0] is False
+
+
+@pytest.mark.asyncio
+async def test_an_edit_that_changes_nothing_writes_no_audit_entry(db_session, repo, principal):
+    stored = await _file(db_session, repo, "a.bin", tags={"role": "firmware"})
+
+    with org_context_vars(repo.org_id):
+        updated = await update_file(
+            file_id=stored.id,
+            request=StoredFileUpdate(tags={"role": "firmware"}, remove_attributes=["absent"]),
+            principal=principal,
+            org=DEFAULT_ORG_CTX,
+            db=db_session,
+        )
+
+    assert updated.tags == {"role": "firmware"}
+    assert (await db_session.execute(select(AuditLog))).scalars().all() == []
+
+
+@pytest.mark.asyncio
+async def test_an_edit_may_not_take_the_file_over_the_tag_limit(db_session, repo, principal):
+    full = {f"k{i}": "v" for i in range(MAX_FILE_TAGS)}
+    stored = await _file(db_session, repo, "a.bin", tags=full)
+
+    with org_context_vars(repo.org_id), pytest.raises(HTTPException) as exc:
+        await update_file(
+            file_id=stored.id,
+            request=StoredFileUpdate(tags={"one_more": "v"}),
+            principal=principal,
+            org=DEFAULT_ORG_CTX,
+            db=db_session,
+        )
+
+    assert exc.value.status_code == 422
+    assert f"at most {MAX_FILE_TAGS} tags" in str(exc.value.detail)
+    await db_session.refresh(stored)
+    assert stored.tags == full
+
+
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        ({}, "Send at least one of"),
+        ({"tags": {"role": "a"}, "remove_tags": ["role"]}, "Tag 'role' is both set and removed"),
+        ({"attributes": {"x": 1}, "remove_attributes": ["x"]}, "Attribute 'x' is both"),
+        ({"tags": {"-bad": "x"}}, "must start with a letter or digit"),
+        ({"tags": {"role": "line\nbreak"}}, "control characters"),
+        ({"folder_path": "elsewhere"}, "Extra inputs are not permitted"),
+    ],
+)
+def test_an_invalid_edit_is_refused_before_it_reaches_the_file(body, message) -> None:
+    with pytest.raises(ValidationError) as exc:
+        StoredFileUpdate.model_validate(body)
+    assert message in str(exc.value)
+
+
+@pytest.mark.asyncio
+async def test_another_organizations_file_is_not_found(db_session, repo, principal):
+    other = Organization(id=uuid4(), slug="other", name="Other", is_active=True)
+    db_session.add(other)
+    await db_session.commit()
+    stored = await _file(db_session, repo, "theirs.bin", org_id=other.id)
+
+    with org_context_vars(repo.org_id), pytest.raises(HTTPException) as exc:
+        await update_file(
+            file_id=stored.id,
+            request=StoredFileUpdate(tags={"role": "mine"}),
+            principal=principal,
+            org=DEFAULT_ORG_CTX,
+            db=db_session,
+        )
+
+    assert exc.value.status_code == 404
+    await db_session.refresh(stored)
+    assert stored.tags == {}
+
+
+# ── GET /files?tags[k]=v ──────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_the_file_list_filters_by_every_named_tag(db_session, repo):
+    golden = await _file(db_session, repo, "a.bin", tags={"role": "firmware", "stage": "golden"})
+    await _file(db_session, repo, "b.bin", tags={"role": "firmware", "stage": "test"})
+    await _file(db_session, repo, "c.bin", tags={"role": "config"})
+
+    with org_context_vars(repo.org_id):
+        both = await list_files(
+            request=_list_request("tags[role]=firmware&tags[stage]=golden"),
+            tags=None,
+            db=db_session,
+            **_LIST_DEFAULTS,
+        )
+        firmware = await list_files(
+            request=_list_request("tags[role]=firmware"), tags=None, db=db_session, **_LIST_DEFAULTS
+        )
+
+    assert [item.id for item in both] == [golden.id]
+    assert both[0].tags == {"role": "firmware", "stage": "golden"}
+    assert {item.filename for item in firmware} == {"a.bin", "b.bin"}
+
+
+@pytest.mark.asyncio
+async def test_a_tag_filter_matches_the_value_exactly(db_session, repo):
+    """File tags may be empty or padded; the filter neither drops nor trims."""
+    empty = await _file(db_session, repo, "empty.bin", tags={"role": ""})
+    padded = await _file(db_session, repo, "padded.bin", tags={"role": " golden "})
+    await _file(db_session, repo, "plain.bin", tags={"role": "golden"})
+    await _file(db_session, repo, "untagged.bin")
+
+    with org_context_vars(repo.org_id):
+        by_empty = await list_files(
+            request=_list_request("tags[role]="), tags=None, db=db_session, **_LIST_DEFAULTS
+        )
+        by_padded = await list_files(
+            request=_list_request("tags[role]=%20golden%20"),
+            tags=None,
+            db=db_session,
+            **_LIST_DEFAULTS,
+        )
+
+    assert [item.id for item in by_empty] == [empty.id]
+    assert [item.id for item in by_padded] == [padded.id]
+
+
+@pytest.mark.asyncio
+async def test_a_malformed_tag_filter_is_refused(db_session, repo):
+    with org_context_vars(repo.org_id), pytest.raises(HTTPException) as exc:
+        await list_files(request=_list_request(), tags="[1]", db=db_session, **_LIST_DEFAULTS)
+
+    assert exc.value.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_an_import_refuses_bad_fields_before_it_downloads(db_session, repo, monkeypatch):
+    """A folder the API refuses is refused up front, so no object is stored
+    without a catalog row. (Tags and attributes are checked by the request
+    model itself, before the route runs.)"""
+    fetched: list[str] = []
+    monkeypatch.setattr(
+        "apps.api.routers.repositories.validate_url_for_ssrf",
+        lambda url, **_: fetched.append(url) or [],
+    )
+    with org_context_vars(repo.org_id), pytest.raises(HTTPException) as exc:
+        await import_file(
+            file_repository_id=repo.id,
+            request=FileImportRequest(url="https://example.com/a.bin", folder_path="../etc"),
+            principal=None,
+            org=DEFAULT_ORG_CTX,
+            db=db_session,
+        )
+
+    assert exc.value.status_code == 400
+    assert "path traversal" in str(exc.value.detail)
+    assert fetched == []
+
+
+def test_the_contract_documents_both_422_shapes() -> None:
+    """A bad query or body answers FastAPI's error list; a malformed tags filter
+    or an edit past a limit answers a text detail. Both shapes are documented."""
+    from apps.api.main import app
+
+    paths = app.openapi()["paths"]
+    for operation in (paths["/files"]["get"], paths["/files/{file_id}"]["patch"]):
+        schema = operation["responses"]["422"]["content"]["application/json"]["schema"]
+        assert {ref["$ref"].rsplit("/", 1)[-1] for ref in schema["anyOf"]} == {
+            "HTTPValidationError",
+            "ErrorDetail",
+        }

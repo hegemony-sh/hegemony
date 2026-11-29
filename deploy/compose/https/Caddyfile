@@ -1,0 +1,43 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+{
+	admin off
+	auto_https disable_redirects
+	default_sni {$HEGEMONY_HTTPS_UI_HOST:localhost}
+}
+
+https://{$HEGEMONY_HTTPS_UI_HOST:localhost}:{$HTTPS_UI_PORT:5443}, https://localhost:{$HTTPS_UI_PORT:5443} {
+	bind 0.0.0.0
+	tls internal
+	encode zstd gzip
+
+	# Security response headers for an upstream that sends none of
+	# them: the production UI's nginx sends them all, the Vite dev server none.
+	# Caddy sets the five together, and only when every one is missing, so an
+	# upstream's own values always win. The full Content-Security-Policy stays
+	# with the UI image, which knows the Keycloak issuer. No
+	# Strict-Transport-Security: this certificate is self-signed, and a browser
+	# that saw the header would no longer let anyone click through its warning.
+	header {
+		?X-Content-Type-Options "nosniff"
+		?X-Frame-Options "SAMEORIGIN"
+		?Referrer-Policy "same-origin"
+		?Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), midi=()"
+		?Content-Security-Policy "frame-ancestors 'self'; base-uri 'self'; object-src 'none'"
+	}
+
+	reverse_proxy {$HEGEMONY_HTTPS_UI_UPSTREAM:ui:5173}
+}
+
+https://{$HEGEMONY_HTTPS_KEYCLOAK_HOST:localhost}:{$HTTPS_KEYCLOAK_PORT:5444}, https://localhost:{$HTTPS_KEYCLOAK_PORT:5444} {
+	bind 0.0.0.0
+	tls internal
+	encode zstd gzip
+
+	reverse_proxy {$HEGEMONY_HTTPS_KEYCLOAK_UPSTREAM:keycloak:8081} {
+		header_up X-Forwarded-Port {$HEGEMONY_HTTPS_KEYCLOAK_FORWARDED_PORT:5444}
+	}
+}

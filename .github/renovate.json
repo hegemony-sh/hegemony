@@ -1,0 +1,106 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", ":semanticCommits", ":semanticCommitTypeAll(chore)"],
+  "timezone": "Etc/UTC",
+  "schedule": ["before 05:00 on monday"],
+  "semanticCommitScope": "deps",
+  "labels": ["dependencies"],
+  "prConcurrentLimit": 3,
+  "prHourlyLimit": 2,
+  "description": "Third-party releases wait a week before Renovate proposes them (minimumReleaseAge), so a version that is pulled or found malicious days after it was published never lands here first. Only Docker Hub reports when a tag was pushed, so the wait bites where the registry supplies a timestamp; timestamp-optional lets releases without one (ghcr.io) flow as before instead of sitting pending forever. Vulnerability-alert fixes skip the wait through Renovate's own vulnerabilityAlerts defaults. The Semgrep rule renovate-missing-minimum-release-age reads the value per package rule, so every rule below that names packages repeats it, and the plugin pins rule sets it to null: those tags are this organisation's own releases, and the release gate, not their age, vouches for them.",
+  "minimumReleaseAge": "7 days",
+  "minimumReleaseAgeBehaviour": "timestamp-optional",
+  "enabledManagers": ["dockerfile", "docker-compose", "custom.regex", "github-actions"],
+  "dockerfile": {
+    "description": "Bases the published images convey are pinned by digest, so a moving upstream tag cannot change what ships. That trades freshness for reproducibility, and this config is the other half of the trade: without something bumping the digests they rot silently, which is worse than floating.",
+    "pinDigests": true
+  },
+  "github-actions": {
+    "description": "Every `uses:` in the workflows and in .github/actions is pinned to a commit SHA with a version comment. zizmor checks the SHA pins in .github/workflows and .github/actions; the version comment is a convention, and Renovate needs it to propose an update for a pin. Renovate bumps the SHA and the comment together; without it the pins rot silently. Dependabot opens no action updates here (there is no .github/dependabot.yml), so the two bots do not overlap.",
+    "pinDigests": true
+  },
+  "docker-compose": {
+    "description": "Tags are bumped but NOT pinned to digests. These are services the operator runs beside Hegemony; none of their bytes are conveyed. Pinning their digests here would freeze someone else's supply chain from this repository. docs/development/sbom.md records the same reasoning for why they stay `hegemony:image:pinned: tag-only` in the bills of materials.",
+    "pinDigests": false
+  },
+  "prBodyNotes": [
+    "**If `Python Checks` fails on `Verify the release train inputs`:** this plugin pin bump crossed a version floor in `pyproject.toml` (a new minor of the plugin SDK or a wheel). Run `task release:floors:sync` and commit `pyproject.toml` and `uv.lock`; see docs/development/release-process.md."
+  ],
+  "customManagers": [
+    {
+      "description": "The plugin pins: one {ref, commit} per sibling repository in .github/plugin-pins.json. ref is the tag, commit is what CI checks out. The github-tags datasource lists the repository's tags and only tags -- never branches, whose names semver-coerced could otherwise read as versions -- so Renovate proposes the newest release tag as the ref and that tag's commit as the commit in the same edit, which is exactly the pair the release gate (scripts/release/build-release-manifest.py) requires. The plugin pins package rule admits nothing but exact vX.Y.Z tags, so a prerelease cannot be proposed either. A pin whose ref is a branch or a bare SHA is not a version and is simply left alone. The plugin repositories are public, so these lookups need no Renovate app installation on them.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/plugin-pins\\.json$/"],
+      "matchStrings": [
+        "\"(?<depName>hegemony-[a-z0-9-]+)\":\\s*\\{\\s*\"ref\":\\s*\"(?<currentValue>[^\"]+)\",\\s*\"commit\":\\s*\"(?<currentDigest>[0-9a-f]{40})\"\\s*\\}"
+      ],
+      "datasourceTemplate": "github-tags",
+      "packageNameTemplate": "hegemony-sh/{{depName}}",
+      "versioningTemplate": "semver-coerced"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "The three published Python images are deliberately held at ONE digest of python:3.12-slim. A comment in Dockerfile.worker explains why: three images on one base that disagreed about which bytes would be three components in the bills of materials, and a reader could not tell whether that was intentional. Ungrouped, Renovate would break that invariant one PR at a time.",
+      "matchManagers": ["dockerfile"],
+      "matchPackageNames": ["python"],
+      "matchFileNames": [
+        "deploy/compose/Dockerfile.api",
+        "deploy/compose/Dockerfile.worker",
+        "deploy/compose/Dockerfile.scheduler"
+      ],
+      "minimumReleaseAge": "7 days",
+      "groupName": "python base image"
+    },
+    {
+      "description": "Same invariant for the uv binary copied into all three Python images.",
+      "matchManagers": ["dockerfile"],
+      "matchPackageNames": ["ghcr.io/astral-sh/uv"],
+      "minimumReleaseAge": "7 days",
+      "groupName": "uv base image"
+    },
+    {
+      "description": "Dockerfile.ui is the dev image: Node is the RUNTIME there, a long-lived dev server, so a floating tag picking up Node security rebuilds is what it wants. Dockerfile.ui.prod is the opposite case -- Node is the compiler that produces the bundle which ships -- and stays digest-pinned. Do not pin this one.",
+      "matchManagers": ["dockerfile"],
+      "matchFileNames": ["deploy/compose/Dockerfile.ui"],
+      "matchPackageNames": ["node"],
+      "minimumReleaseAge": "7 days",
+      "pinDigests": false
+    },
+    {
+      "description": "Hegemony's own images are published by this repository's release pipeline and named in compose through ${HEGEMONY_IMAGE_TAG}. Renovate has no business bumping them.",
+      "matchPackageNames": ["ghcr.io/hegemony-sh/hegemony/**"],
+      "minimumReleaseAge": "7 days",
+      "enabled": false
+    },
+    {
+      "description": "A PostgreSQL major is a data migration with a dump-and-restore, not a dependency bump. Minor and patch updates flow; majors are a deliberate human project.",
+      "matchManagers": ["docker-compose"],
+      "matchPackageNames": ["postgres"],
+      "matchUpdateTypes": ["major"],
+      "minimumReleaseAge": "7 days",
+      "enabled": false
+    },
+    {
+      "description": "Digest-only refreshes of an unchanged tag are the routine case this config exists for -- an upstream security rebuild of python:3.12-slim or nginx:alpine. Grouped into one PR so they do not arrive as five.",
+      "matchManagers": ["dockerfile"],
+      "matchUpdateTypes": ["digest"],
+      "groupName": "base image digests"
+    },
+    {
+      "description": "The four plugin pins move together: a host release is built against all of them at once, and `task release:manifest:check` (CI, Python Checks) judges the set. One PR, so a reviewer sees the whole train and one floors sync covers it. Not a digest pin in the Docker sense: the commit is the tag's commit, and a moved commit only ever arrives with a moved ref. allowedVersions keeps the candidates to exact vX.Y.Z tags, the only refs the release gate accepts. minimumReleaseAge is null here: these tags are this organisation's own releases, and the gate checks each against its SHA256SUMS, so their age says nothing.",
+      "matchManagers": ["custom.regex"],
+      "matchDatasources": ["github-tags"],
+      "allowedVersions": "/^v\\d+\\.\\d+\\.\\d+$/",
+      "minimumReleaseAge": null,
+      "groupName": "plugin pins",
+      "commitMessageTopic": "plugin pin {{depName}}"
+    }
+  ],
+  "vulnerabilityAlerts": {
+    "description": "A known vulnerability is not weekly business. These bypass the schedule and are labelled so they are visible in the PR list. No prPriority: Renovate rejects it here (it belongs in packageRules) and needs none, since it already sorts vulnerability fixes ahead of every other update and exempts them from the hourly PR limit.",
+    "labels": ["dependencies", "security"],
+    "schedule": ["at any time"]
+  },
+  "osvVulnerabilityAlerts": true
+}

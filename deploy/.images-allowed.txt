@@ -1,0 +1,102 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# ============================================================================
+# Container image licence policy
+# ============================================================================
+#
+# Every image referenced anywhere under deploy/ -- a compose `image:`, a
+# Dockerfile `FROM`, or a `COPY --from=<registry ref>` -- must be listed here.
+# Enforced by scripts/check-image-licenses.py (task licenses:images).
+#
+# WHY THIS FILE EXISTS. .licenses-allowed.txt governs PyPI and npm packages,
+# and pip-licenses/license-checker enforce it. Neither tool can see a container
+# image. That blind spot is not theoretical: a source-available secrets server
+# (BUSL-1.1) and an AGPL object store both entered this repository through a
+# compose overlay without tripping any gate, and they are the two heaviest
+# licence obligations in the deployment. Adding an image is now an explicit,
+# reviewable edit.
+#
+# FORMAT -- four pipe-separated fields:
+#
+#     repository | SPDX licence | tier | statement
+#
+# `repository` is the image reference with tag and digest removed.
+#
+# TIERS
+#   first-party       An image Hegemony builds and pushes to ghcr.io. Its
+#                     contents are Hegemony's redistribution obligation; see
+#                     THIRD-PARTY-NOTICES.md.
+#   base-image        A layer inside a first-party image. Hegemony does convey
+#                     these bytes, so notice and source-offer duties attach even
+#                     though the OS userland is mere aggregation.
+#   external-service  A separate server reached over a documented protocol. The
+#                     compose file names a tag; the operator's Docker pulls it.
+#                     Hegemony conveys none of these bytes.
+#
+# STATEMENT is not decoration. It must say why the licence is acceptable for
+# the tier, and for anything non-permissive, what would remove it. A reviewer
+# should be able to act on this file without re-reading the whole audit.
+#
+# LICENCES UNDER REVIEW. AGPL, BUSL, SSPL, Elastic and RSAL entries are
+# reported on every run and fail under `--strict`. They are recorded rather
+# than silently allowed because their terms reach past notices and a source
+# offer -- network source obligations, or limits on who may use or offer the
+# software -- and whoever redistributes a deployment takes those on directly.
+#
+# A base image has no single licence: an unmodified distribution userland
+# carries MIT, BSD, Apache-2.0, GPL and LGPL packages together. That is mere
+# aggregation, universal to every container image, and not a defect -- but it is
+# the reason THIRD-PARTY-NOTICES.md and the written source offer have to exist.
+#
+# Such a row states an SPDX expression naming the licences that ARE known to
+# apply, strongest obligation first. It is a floor, not an inventory: the
+# userland contains more than it names. The bills of materials say so in the
+# machine-readable way, by placing these components under a `compositions`
+# entry with `aggregate: incomplete` -- "at least these, not exhaustively
+# enumerated". This field used to hold a marker, `OS-AGGREGATE`, which was
+# worse than useless: CycloneDX rendered it as `license.name`, so a scanner
+# recorded a licence by that name and a policy rule looking for GPL-2.0 did not
+# fire on a Debian userland that demonstrably contains it.
+
+# ---------------------------------------------------------------- first-party
+ghcr.io/hegemony-sh/hegemony/api | AGPL-3.0-or-later | first-party | Built from deploy/compose/Dockerfile.api. Bakes in git (GPL-2.0-only) and gcc (GPL-3.0-or-later), both exec'd or build-only, never linked -- notices in THIRD-PARTY-NOTICES.md.
+ghcr.io/hegemony-sh/hegemony/worker | AGPL-3.0-or-later | first-party | Built from deploy/compose/Dockerfile.worker. Bakes in shoutrrr (MIT), a from-source docker/cli (Apache-2.0, carries its own NOTICE) and its from-source buildx plugin (Apache-2.0) -- all attributed in THIRD-PARTY-NOTICES.md.
+ghcr.io/hegemony-sh/hegemony/scheduler | AGPL-3.0-or-later | first-party | Built from deploy/compose/Dockerfile.scheduler. Bakes in procps (GPL-2.0-or-later) for the pgrep healthcheck; exec'd, not linked.
+ghcr.io/hegemony-sh/hegemony/ui | AGPL-3.0-or-later | first-party | Built from deploy/compose/Dockerfile.ui.prod. Ships a bundled JS artifact built from several hundred MIT/ISC/BSD/Apache-2.0 packages; attribution travels in THIRD-PARTY-NOTICES.md.
+ghcr.io/hegemony-sh/hegemony/egress-nflog | AGPL-3.0-or-later | first-party | Built from deploy/compose/Dockerfile.egress-nflog, and started in every dev and prod deployment as the NFLOG sidecar of the flow-container sandbox. The payload is ulogd2 (GPL-2.0-only), exec'd by entrypoint.sh as a separate program -- aggregation, not a combined work, so no copyleft reaches Hegemony code. It is the one place Hegemony conveys a GPL binary as the point of the image, so the GPL-2.0 s.3 written offer in THIRD-PARTY-NOTICES.md is load-bearing here.
+
+# ---------------------------------------------------------------- base images
+python | Python-2.0 AND GPL-2.0-or-later AND GPL-3.0-or-later AND LGPL-2.1-or-later | base-image | CPython under Python-2.0 (PSF) on a Debian userland. Runtime base of api, worker and scheduler, all three pinned to one digest of 3.12-slim so the SBOM names the bytes rather than a moving tag.
+node | MIT AND GPL-2.0-only | base-image | Node.js is MIT; the Alpine base adds GPL-2.0-only busybox and apk-tools. Builder stage for Dockerfile.ui.prod (discarded, never conveyed) and runtime for the dev Dockerfile.ui. Pinned by digest in the former because it compiles the bundle that ships; floating in the latter, where Node is the runtime and wants security rebuilds.
+nginx | GPL-2.0-only AND BSD-2-Clause | base-image | nginx itself is BSD-2-Clause. Runtime base of the published ui image, so its Alpine userland (busybox, apk-tools: GPL-2.0-only) is conveyed and needs notices -- named in the expression, strongest first, because a policy rule reads the licence field and not this sentence. Pinned by digest.
+debian | GPL-2.0-or-later AND GPL-3.0-or-later AND LGPL-2.1-or-later | base-image | Runtime base of egress-nflog. Unmodified Debian bookworm userland, pinned by digest.
+golang | BSD-3-Clause | base-image | Go toolchain, BSD-3-Clause. Builder stage in Dockerfile.worker (shoutrrr, docker/cli, docker/buildx); discarded before the final layer.
+ghcr.io/astral-sh/uv | Apache-2.0 OR MIT | base-image | Astral uv, copied in as a static binary for dependency installation. Pinned by digest in all three Dockerfiles that copy it.
+
+# ----------------------------------------------------------- external services
+postgres | PostgreSQL | external-service | The PostgreSQL Licence is permissive (BSD-style). Separate server over the wire protocol.
+temporalio/auto-setup | MIT | external-service | Temporal Server. MIT, verified against the upstream LICENSE at the pinned tag.
+temporalio/ui | MIT | external-service | Temporal Web UI (ui-server). MIT. Profile-gated: not started by a normal deployment, opened on demand by a platform admin (docs/operations/temporal-admin-access.md).
+keycloak/keycloak | Apache-2.0 | external-service | Reached as a generic OIDC provider, not through Keycloak-specific APIs.
+caddy | Apache-2.0 | external-service | HTTPS reverse proxy overlay.
+otel/opentelemetry-collector-contrib | Apache-2.0 | external-service | OpenTelemetry Collector, contrib distribution.
+curlimages/curl | curl | external-service | The curl licence is an MIT/X derivative. One-shot init container.
+docker | Apache-2.0 | external-service | Docker Engine (dind) and CLI for the flow-container sandbox, which every dev and prod deployment starts: both launchers apply docker-compose.dind.yml whatever SERVICES names. The iptables/ip6tables the worker programs run INSIDE this container (GPL-2.0), invoked at arm's length through the Docker CLI -- Hegemony neither ships nor re-hosts it.
+versity/versitygw | Apache-2.0 | external-service | The bundled object store (s3 overlay; part of the dev, demo and prod default service sets). Apache-2.0 verified against the upstream LICENSE at the pinned tag, no open-core split. Reached only through the generic S3 API via boto3, across a process boundary. Replaced the archived (2026-04-25) AGPL MinIO server and its mc client; bucket bootstrap moved into the API, so no init image is needed at all.
+ghcr.io/project-zot/zot | Apache-2.0 | external-service | The platform container registry (registry overlay). Apache-2.0 verified against the upstream LICENSE at the pinned tag. Stores images in the object store under the platform's S3 key and takes only bearer tokens the API signs; its web page is off.
+
+# --------------------------------------------------------------- under review
+# The entries below are separate processes Hegemony does not convey, so no
+# copyleft or licence restriction reaches Hegemony's own code. They are listed
+# here because each hands an obligation to the OPERATOR, and the compose files
+# present (or presented) them as "Internal Vault" and "Internal MinIO" -- as
+# product, not as a third-party dependency the user chose. Both are gone:
+# Versity S3 Gateway replaced MinIO (AGPL) in the s3 overlay, OpenBao replaced
+# hashicorp/vault (BUSL-1.1), and nothing under deploy/ names either any more.
+# No review-tier image remains, and `--strict` passes.
+openbao/openbao | MPL-2.0 | external-service | The bundled secrets backend, and started by default in dev (DEV_DEFAULT_SERVICES); opt-in for prod. MPL-2.0 is file-level copyleft over OpenBao's own files only, and Hegemony neither modifies nor conveys them -- the compose file names a tag and the operator's runtime pulls it. Reached over the HTTP KV v2 API, across a process boundary. This is the permissively licensed replacement the hashicorp/vault entry used to call for.
+alpine/openssl | Apache-2.0 AND GPL-2.0-only | external-service | One-shot: openbao-prep generates the TLS material and seal key, then exits. The payload is OpenSSL (Apache-2.0 since 3.0) on an Alpine userland (GPL-2.0-only busybox and apk-tools). Operator-pulled and never conveyed by Hegemony, so no notice duty attaches here.
+alpine/socat | GPL-2.0-only | external-service | On-demand only: the profiled openbao-ui relay publishes the bundled OpenBao's UI to loopback for a single terminal, then exits. The payload is socat (GPL-2.0-only, verified against the project's COPYING) on an Alpine userland. GPL matters more here than for the permissive images above, which is why the non-conveyance point is worth stating plainly: the compose file names a tag the operator's Docker pulls, Hegemony ships none of its bytes, and socat is run as an unmodified separate process over a TCP socket -- so no notice or source-offer duty attaches to this repository.

@@ -1,0 +1,63 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# ============================================================================
+# Operating-system package licence policy
+# ============================================================================
+#
+# Every package installed by an `apt-get install` or `apk add` in a
+# deploy/compose/Dockerfile.* must be listed here.
+# Enforced by scripts/check-image-licenses.py (task licenses:images).
+#
+# WHY THIS FILE EXISTS. Packages installed here are different in kind from the
+# base-image userland: they are a deliberate choice made in this repository,
+# and they are conveyed inside an image Hegemony publishes to ghcr.io. No other
+# gate can see them -- pip-licenses reads PyPI metadata, license-checker reads
+# npm metadata, and neither has any view of a Debian or Alpine package. That is
+# how ulogd2 (GPL-2.0-only) and git (GPL-2.0-only) arrived without review.
+#
+# FORMAT -- four pipe-separated fields, as in .images-allowed.txt:
+#
+#     package | SPDX licence | tier | statement
+#
+# TIERS -- the tier, not the licence, is what decides whether copyleft reaches
+# Hegemony's own code:
+#
+#   exec        A separate program that a Hegemony process starts over a
+#               command line. Mere aggregation under GPL-2.0 s.2 final
+#               paragraph and GPL-3.0 s.5; no copyleft propagates. Strong
+#               copyleft is acceptable here, and creates only a notice and
+#               source-offer duty -- discharged by THIRD-PARTY-NOTICES.md.
+#
+#   linked      A library linked into a Hegemony process. It forms one work
+#               with Hegemony's own code, so its licence must be compatible
+#               with AGPL-3.0-or-later. Any licence not in
+#               COMPATIBLE_WHEN_LINKED in scripts/check-image-licenses.py is a
+#               HARD FAILURE in this tier. GPL-3.0, LGPL, AGPL-3.0 and MPL-2.0
+#               are in it; GPL-2.0-only, AGPL-1.0-only, EPL, CDDL and the
+#               source-available licences are not.
+#
+#   build-only  Present only to build something during the image build. Ideally
+#               it should not survive into the final layer at all; where it
+#               does, say so, because a compiler in a runtime image is both a
+#               licence surface and an attack surface.
+#
+# Moving a package between tiers is a licensing decision, not a cleanup. If you
+# are unsure whether something is linked, assume it is.
+
+# --------------------------------------------------------------- exec'd tools
+git | GPL-2.0-only | exec | Invoked as a subprocess from apps/api/services/git_ops.py to clone and read repositories. Nothing links libgit2 and no git source is vendored, so this is aggregation, not a combined work. Conveyed in the published api image, so it carries the GPL-2.0 s.3 source offer in THIRD-PARTY-NOTICES.md.
+ulogd2 | GPL-2.0-only | exec | The payload of the egress-nflog image. entrypoint.sh renders a config and exec's ulogd as a separate program; the worker reads its JSON output across a container boundary and a volume. No linking against libnetfilter_log from Hegemony code. NOTE: installed unpinned, which makes the corresponding source the offer names hard to identify over time -- pin it.
+ulogd2-json | GPL-2.0-only | exec | The JSON output plugin ulogd loads at runtime. Same analysis as ulogd2; both come from the same Debian source package.
+procps | GPL-2.0-or-later | exec | Provides pgrep for the scheduler container healthcheck. Executed by the container runtime, never linked. libproc2 is LGPL-2.1-or-later and is not linked by Hegemony code either.
+curl | curl | exec | Health probes. The curl licence is a permissive MIT/X derivative.
+openssh-client | SSH-OpenSSH | exec | Git over SSH. BSD-style; upstream states OpenSSH contains no GPL code.
+iputils-ping | BSD-3-Clause | exec | Reachability probes. Note the sibling iputils tools (arping, tracepath) are GPL-2.0-or-later, but only ping is installed.
+
+# ------------------------------------------------------------------ libraries
+libpq-dev | PostgreSQL | linked | The PostgreSQL client library, linked into the process by the database driver. Permissive (BSD-style), so linking carries no copyleft. This entry is the reason the 'linked' tier exists: a copyleft library in this position would be a hard failure.
+
+# ----------------------------------------------------------------- build-time
+gcc | GPL-3.0-or-later | build-only | Compiles Python wheels that have no manylinux build during `uv sync`. The GCC Runtime Library Exception covers libgcc/libstdc++, so nothing compiled with it inherits the GPL. It is NOT removed from the final layer in Dockerfile.api or Dockerfile.worker, so a GPL-3.0 toolchain is currently conveyed for no runtime purpose -- moving it to a builder stage would remove both the licence surface and an attack surface.

@@ -1,0 +1,89 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# The repository rulesets recorded under .github/rulesets/ are compared with
+# the live ones, so the recorded policy
+# cannot quietly diverge from the enforced one. The organisation rulesets
+# this repository inherits are checked the same way, by the same checker, in
+# hegemony-sh/.github. docs/development/release-process.md explains both.
+
+name: Repository ruleset drift
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/ruleset-drift.yml
+      - .github/rulesets/**
+      - scripts/check_ruleset_drift.py
+      - tests/deploy/test_ruleset_drift.py
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/ruleset-drift.yml
+      - .github/rulesets/**
+      - scripts/check_ruleset_drift.py
+      - tests/deploy/test_ruleset_drift.py
+  schedule:
+    # Daily at 06:17 UTC, the same time as the organisation check.
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ruleset-drift-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Validate drift checker and recorded rulesets
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    # A pull request event on a closed PR (a label, for one) has nothing left
+    # to check; ci.yml skips those the same way.
+    if: github.event_name != 'pull_request' || github.event.pull_request.state == 'open'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      # The checker and its tests use the standard library only, so the
+      # system interpreter does; no `uv sync`, no sibling checkouts.
+      - name: Test the drift checker
+        run: python3 -m unittest tests/deploy/test_ruleset_drift.py -v
+
+      - name: Validate recorded rulesets
+        run: python3 scripts/check_ruleset_drift.py --repo "${GITHUB_REPOSITORY}" --validate-only
+
+  drift:
+    name: Compare live repository rulesets
+    needs: validate
+    # The live comparison runs on the default branch only, for the schedule,
+    # a push and a manual run. A pull request (a fork's included) gets the
+    # offline checks above: no credential reaches it.
+    if: >-
+      github.repository == 'hegemony-sh/hegemony' &&
+      github.ref == 'refs/heads/main' &&
+      github.event_name != 'pull_request'
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      # GitHub returns a ruleset's bypass actors only to a requester with
+      # write access to the ruleset, and the checker refuses a comparison
+      # without them, so the built-in token is no use here: the secret is a
+      # fine-grained token with repository Administration: read and write
+      # (release-process.md, "Drift check"). Missing, the checker fails with
+      # a message naming it rather than passing.
+      - name: Compare live repository rulesets
+        env:
+          REPO_RULESETS_TOKEN: ${{ secrets.REPO_RULESETS_TOKEN }}
+        run: python3 scripts/check_ruleset_drift.py --repo "${GITHUB_REPOSITORY}"

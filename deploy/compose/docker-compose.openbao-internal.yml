@@ -1,0 +1,290 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# docker-compose.openbao-internal.yml
+# Optional overlay: the bundled Internal OpenBao backend, for dev/evaluation and opt-in
+# production use.
+#
+# OpenBao is the Linux Foundation fork of HashiCorp Vault. It keeps Vault's HTTP API, so
+# the same plugin and client serve both, and secret references keep their vault:// scheme.
+#
+# Three services, in start order:
+#
+#   openbao-prep  one-shot; generates the auto-unseal key and the TLS material. Runs in
+#                 its own container so neither the seal key nor the CA private key is
+#                 ever mounted into anything that serves requests.
+#   openbao       the server. Auto-unseals from the static seal key, so unlike the Vault
+#                 it replaces it comes back READY from every restart with no help.
+#   openbao-init  long-lived; provisions the mount/policies/AppRoles and then rotates
+#                 AppRole secret IDs on a timer. Rotation is the only reason it stays
+#                 alive -- there is no unseal watch loop any more.
+
+services:
+  api:
+    depends_on:
+      openbao-init:
+        condition: service_healthy
+    environment:
+      HEGEMONY_OPENBAO_INTERNAL_ENABLED: "true"
+    networks: [default, openbao]
+    volumes:
+      # CA only: the API verifies OpenBao's certificate but holds no key material.
+      # The credentials volume is mounted by the base compose file, which owns the
+      # /run/secrets target -- restating it here would be a silent duplicate.
+      - openbao-tls:/openbao/tls:ro
+
+  worker:
+    depends_on:
+      openbao-init:
+        condition: service_healthy
+    networks: [default, openbao]
+    volumes:
+      - openbao-tls:/openbao/tls:ro
+
+  openbao-prep:
+    # A one-shot, and genuinely one: unlike openbao-init below, nothing here needs to
+    # keep running. It exits, and the daemon never restarts it.
+    image: alpine/openssl:3.5.8
+    restart: "no"
+    user: root
+    entrypoint: ["/bin/sh", "-ec", "/openbao/prep.sh"]
+    environment:
+      # Must match the uid/gid OpenBao runs as inside its image, or the server cannot
+      # read its own seal key. These match openbao/openbao:2.6.2; re-check on an image
+      # bump. See the note in prep.sh.
+      OPENBAO_UID: "${OPENBAO_UID:-100}"
+      OPENBAO_GID: "${OPENBAO_GID:-1000}"
+      OPENBAO_TLS_SANS: "${OPENBAO_TLS_SANS:-DNS:openbao,DNS:localhost,IP:127.0.0.1}"
+    volumes:
+      - ../openbao/prep.sh:/openbao/prep.sh:ro
+      - openbao-seal:/openbao/seal
+      - openbao-tls:/openbao/tls
+
+  openbao:
+    image: openbao/openbao:2.6.2
+    restart: unless-stopped
+    depends_on:
+      openbao-prep:
+        condition: service_completed_successfully
+    # Every capability dropped, with no exception. IPC_LOCK used to be granted so
+    # OpenBao could mlock the root key out of swap, but OpenBao has dropped mlock
+    # support, so the capability now buys nothing -- see the note in config.hcl and
+    # the swap guidance in docs/features/openbao-internal.md.
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+    environment:
+      BAO_ADDR: "https://127.0.0.1:8200"
+      BAO_API_ADDR: "https://openbao:8200"
+      BAO_CACERT: /openbao/tls/ca.crt
+    # Deliberately `expose`, never `ports`: nothing outside the Docker network should be
+    # able to reach the bundled secret store.
+    expose:
+      - "8200"
+      # Raft's cluster port. Unused with one node, but the listener binds it and a
+      # second node would need it, so declare it rather than leave it implicit.
+      - "8201"
+    volumes:
+      - ../openbao/config.hcl:/openbao/config/config.hcl:ro
+      - openbao-seal:/openbao/seal:ro
+      - openbao-tls:/openbao/tls:ro
+      # Raft's data directory. The path is /openbao/file for an ownership reason, not
+      # a storage-engine one -- see the note in config.hcl.
+      - openbao-data:/openbao/file
+    command: ["bao", "server", "-config=/openbao/config/config.hcl"]
+    # `bao status` exits 0 only when OpenBao is unsealed. With auto-unseal a sealed
+    # server is a real fault, so -- unlike the Vault healthcheck this replaces, which
+    # passed sealedcode=200 and so reported a sealed Vault as healthy -- this one fails.
+    healthcheck:
+      test: ["CMD", "bao", "status"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 15s
+    networks: [openbao]
+
+  # Long-lived, and for one reason: rotating AppRole secret IDs. bootstrap.sh mints a
+  # fresh secret ID, writes it to the shared creds volume, waits out the worker's config
+  # cache, and only then destroys the superseded accessor. Without this loop every secret
+  # ID ever issued would stay valid forever, which is what the Vault setup did.
+  #
+  # It does NOT unseal anything. OpenBao auto-unseals itself, so a restart -- of the
+  # server, of the host -- needs no help from this container.
+  #
+  # `sh -ec` so a failed bootstrap exits non-zero and the restart policy retries it with
+  # the daemon's exponential backoff; a merely-unhealthy container is never restarted.
+  openbao-init:
+    image: openbao/openbao:2.6.2
+    restart: unless-stopped
+    user: root
+    depends_on:
+      openbao:
+        # service_started, NOT service_healthy, and the distinction is load-bearing:
+        # openbao's healthcheck is `bao status`, which fails while the server is
+        # uninitialized -- and the only thing that initializes it is this container.
+        # Waiting for healthy would deadlock the two on each other on every first boot.
+        # bootstrap.sh does the waiting itself, accepting the sealed/uninitialized exit
+        # code as "the server answered", which is all it needs before initializing.
+        condition: service_started
+    # tini as PID 1. Without it the loop below is PID 1, which the kernel exempts from
+    # default signal handling, so it would ignore SIGTERM and make every stop wait out
+    # the full grace period before SIGKILL.
+    init: true
+    environment:
+      BAO_ADDR: https://openbao:8200
+      BAO_CACERT: /openbao/tls/ca.crt
+      # Three shares, any two of which make the quorum (see bootstrap.sh).
+      OPENBAO_RECOVERY_SHARES: "${OPENBAO_RECOVERY_SHARES:-3}"
+      OPENBAO_RECOVERY_THRESHOLD: "${OPENBAO_RECOVERY_THRESHOLD:-2}"
+      # Keep in step with the network's subnet below. Empty disables the binding.
+      OPENBAO_BOUND_CIDRS: "${OPENBAO_BOUND_CIDRS:-172.29.240.0/24}"
+      OPENBAO_SECRET_ID_TTL: "${OPENBAO_SECRET_ID_TTL:-24h}"
+      OPENBAO_ROTATE_INTERVAL_SECONDS: "${OPENBAO_ROTATE_INTERVAL_SECONDS:-21600}"
+      # How long a superseded secret ID stays valid after its replacement is written.
+      # Must exceed the api/worker backend-config cache TTL (60s), or a process that
+      # has not re-read its credential file yet loses authentication mid-flight.
+      OPENBAO_REVOKE_GRACE_SECONDS: "${OPENBAO_REVOKE_GRACE_SECONDS:-120}"
+      # bootstrap.sh refuses to start unless the TTL outlasts one full rotation cycle
+      # (interval + grace), so these three move together or not at all.
+      #
+      # The readiness marker the healthcheck below watches. bootstrap.sh writes it as
+      # soon as the credential files exist -- before the revoke grace, which nothing
+      # waiting on this container needs to wait for.
+      OPENBAO_READY_MARKER: /run/bootstrap-state/ready
+    volumes:
+      - ../openbao/bootstrap.sh:/openbao/bootstrap.sh:ro
+      - ../openbao/policies:/openbao/policies:ro
+      - openbao-tls:/openbao/tls:ro
+      - openbao-creds:/run/secrets
+      - openbao-bootstrap-creds:/openbao/bootstrap-creds
+      - openbao-recovery:/openbao/recovery
+    # The readiness marker must not outlive a single container start, or the healthcheck
+    # could report ready before this run has provisioned anything. A tmpfs is recreated
+    # empty on every start, so the marker can only be true because this run made it true.
+    tmpfs:
+      - /run/bootstrap-state
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        bootstrap() {
+          # `|| return 1` rather than relying on -e: POSIX suspends -e for the whole
+          # function body when the function is called under `if !` (the loop below), so
+          # without the explicit guard a failed bootstrap would fall through and the
+          # loop would treat an unprovisioned OpenBao as a successful rotation.
+          /openbao/bootstrap.sh || return 1
+        }
+        bootstrap
+        echo "openbao-init: provisioned; rotating credentials every $${OPENBAO_ROTATE_INTERVAL_SECONDS}s"
+        while sleep "$${OPENBAO_ROTATE_INTERVAL_SECONDS}"; do
+          if ! bootstrap; then
+            echo "openbao-init: rotation failed; retrying at the next interval" >&2
+          fi
+        done
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /run/bootstrap-state/ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      # A cold start waits for openbao to come up, then init + provisioning. Failures
+      # inside the start period neither count toward retries nor mark the container
+      # unhealthy, and the first success ends it early, so a generous value costs nothing.
+      #
+      # This budget covers provisioning only, and that is the whole point: bootstrap.sh
+      # marks itself ready before the revoke grace, so no multiple of
+      # OPENBAO_REVOKE_GRACE_SECONDS has to fit inside it. It used to have to, and did
+      # not -- two 120s waits against 90s + 12x5s meant every restart with an existing
+      # secret ID went unhealthy, and api and worker gate on this health.
+      start_period: 90s
+    networks: [openbao]
+
+  # ── On-demand admin access ────────────────────────────────────────────────
+  #
+  # Both are profiled, so `up` never starts them in any environment -- the same
+  # arrangement temporal-ui uses, for the same reason: a console nobody closed must
+  # not come back at the next boot. `run --rm` ties each one to the terminal that
+  # opened it. See docs/features/openbao-internal.md.
+
+  # A TCP relay, because the port must not go on `openbao` itself: that service
+  # declares `expose` and never `ports` so the store is unreachable from the host,
+  # and a `ports:` there would publish it in production too. Relaying instead keeps
+  # that invariant literally true and confines the exposure to this profile.
+  #
+  # Passthrough, not termination: OpenBao's own TLS runs end to end through it, so
+  # the browser validates the certificate openbao-prep generated and no key material
+  # comes near this container.
+  openbao-ui:
+    image: alpine/socat:1.8.1.3
+    profiles: ["openbao-ui"]
+    restart: "no"
+    depends_on:
+      openbao:
+        condition: service_healthy
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    networks: [openbao]
+    ports:
+      - "127.0.0.1:${OPENBAO_UI_PORT:-8200}:8200"
+    command: ["TCP-LISTEN:8200,fork,reuseaddr", "TCP:openbao:8200"]
+
+  # Prints a token for that login screen, because a published port alone leaves one
+  # nobody can pass.
+  #
+  # Not a root token, and not the generate-root ceremony that would mint one: since
+  # OpenBao 2.6.0 `bao operator generate-root` calls the *authenticated*
+  # /sys/generate-root-token endpoint, so with no token to start from it answers 403
+  # permission denied -- and bootstrap.sh revokes the only root token there ever was.
+  # The recovery keys no longer close that gap on their own. See ui-token.sh.
+  #
+  # What does exist is the hegemony-api AppRole the API itself authenticates with, and
+  # its policy is what a reader wants anyway: Hegemony's own KV tree, nothing else.
+  #
+  # depends_on openbao-init rather than openbao: the credentials this reads do not
+  # exist until bootstrap has provisioned them, and its health is what says so.
+  #
+  # user: root to read those files, which bootstrap.sh writes 0600 to the app user.
+  # The volume is mounted read-only -- this reads credentials, it never writes them.
+  openbao-token:
+    image: openbao/openbao:2.6.2
+    profiles: ["openbao-token"]
+    restart: "no"
+    user: root
+    depends_on:
+      openbao-init:
+        condition: service_healthy
+    environment:
+      BAO_ADDR: https://openbao:8200
+      BAO_CACERT: /openbao/tls/ca.crt
+      CREDS_DIR: /run/secrets
+    networks: [openbao]
+    volumes:
+      - ../openbao/ui-token.sh:/openbao/ui-token.sh:ro
+      - openbao-tls:/openbao/tls:ro
+      - openbao-creds:/run/secrets:ro
+    entrypoint: ["/bin/sh", "-ec", "/openbao/ui-token.sh"]
+
+# A dedicated network, so the AppRole credentials can be bound to a CIDR that only the
+# API, the worker and OpenBao itself sit on. The subnet is pinned because that binding
+# needs a predictable range -- override it if it collides, and keep OPENBAO_BOUND_CIDRS
+# above in step.
+networks:
+  openbao:
+    ipam:
+      config:
+        - subnet: "${OPENBAO_NETWORK_SUBNET:-172.29.240.0/24}"
+
+volumes:
+  # One volume per trust boundary, so no container holds more than it needs.
+  openbao-seal: # the auto-unseal key; readable only by openbao
+  openbao-tls: # CA + server certificate; api/worker mount it read-only for the CA
+  openbao-data: # encrypted storage (Raft)
+  openbao-creds: # AppRole credentials for api/worker
+  openbao-bootstrap-creds: # the scoped bootstrap AppRole; openbao-init only
+  openbao-recovery: # recovery keys from operator init; openbao-init only

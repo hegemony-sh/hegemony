@@ -1,0 +1,618 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# =============================================================================
+# Route Map (RBAC)
+# =============================================================================
+# Maps every API route to exactly one action declared in actions.yaml.
+# Format: "<resource>:<verb>": ["METHOD[,METHOD] path", ...]
+#
+# The default policy of a route is the policy of its action. Administrators
+# reallocate actions to roles at runtime (Settings -> Permissions); a per-route
+# override remains available as an escape hatch.
+#
+# Every registered FastAPI route must appear here exactly once, and every
+# entry must correspond to a real route - both directions are asserted by
+# tests/api/auth/test_auth.py. Most specific path wins at runtime.
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# System & authentication
+# -----------------------------------------------------------------------------
+system:health:
+  - GET /health
+  - GET /ready
+system:docs:
+  - GET /docs
+  - GET /docs/oauth2-redirect
+  - GET /redoc
+  - GET /openapi.json
+  - GET /openapi.public.json
+auth:config:
+  - GET /auth/config
+  - GET /auth/bff/validate
+system:version:
+  - GET /system/version
+auth:me:
+  - GET /auth/me
+  - GET /auth/capabilities
+  - POST /auth/bff/ticket
+
+# -----------------------------------------------------------------------------
+# Organizations
+# -----------------------------------------------------------------------------
+org:list:
+  # Filtered per-caller in the router.
+  - GET /orgs
+org:view:
+  - GET /orgs/{org_ref}
+  - GET /orgs/{org_ref}/members
+org:manage:
+  - POST /orgs
+  - PATCH,DELETE /orgs/{org_ref}
+org_member:manage:
+  - POST /orgs/{org_ref}/members
+  - GET /orgs/{org_ref}/addable-users
+  - PATCH,DELETE /orgs/{org_ref}/members/{user_id}
+org_idp_mapping:manage:
+  - GET,POST /orgs/{org_ref}/idp-mappings
+  - PATCH,DELETE /orgs/{org_ref}/idp-mappings/{mapping_id}
+
+# -----------------------------------------------------------------------------
+# Worker / scheduler callbacks
+# -----------------------------------------------------------------------------
+internal:run_callbacks:
+  - POST /internal/runs
+  - GET,PATCH /internal/runs/{run_id}
+  - POST /internal/runs/{run_id}/cancel
+  - PUT /internal/runs/{run_id}/run-vars
+  - PATCH /internal/step-runs/{step_run_id}
+  - POST /internal/step-runs/{step_run_id}/window-wait/settle
+  - POST /internal/runs/{run_id}/events
+  - POST /internal/runs/{run_id}/artifacts
+  - POST /internal/runs/{run_id}/artifacts/upload
+  # A tf.* step's short-lived token for one managed state.
+  - POST /internal/runs/{run_id}/tf-state-access
+  - DELETE /internal/runs/{run_id}/tf-state-access/{token_id}
+  # A tf.apply with nothing to apply ends its run's hold on the state.
+  - POST /internal/runs/{run_id}/tf-state-hold/release
+  # What a container step gets from the platform registry and enabled
+  # extensions (registry logins, an image cache, a build target), and its
+  # revocation when the step ends.
+  - POST /internal/runs/{run_id}/step-access
+  - DELETE /internal/runs/{run_id}/step-access/{provider}
+  # A running secret.write step reads, writes and deletes secrets of its
+  # organization (handlers declaring writes_secrets, where the org allows it).
+  - POST /internal/runs/{run_id}/secrets/read
+  - POST /internal/runs/{run_id}/secrets/write
+  - POST /internal/runs/{run_id}/secrets/delete
+  # A running inventory.sync step syncs one of its organization's inventory
+  # providers (handlers declaring syncs_inventory, where an admin allows it).
+  - POST /internal/runs/{run_id}/inventory/sync
+  # A step's SSH connection checks the host key against the organization's
+  # trusted keys, learns it on first contact, and reports a mismatch.
+  - POST /internal/runs/{run_id}/ssh-host-keys/trust
+  - POST /internal/runs/{run_id}/ssh-host-keys/learn
+  - POST /internal/runs/{run_id}/ssh-host-keys/mismatch
+  # A running step asks for a download link to one file-repository file its
+  # organization may read, to hand to a target, and ends it when done.
+  - POST /internal/runs/{run_id}/file-links
+  - DELETE /internal/runs/{run_id}/file-links/{token_id}
+  - POST /internal/runs/{run_id}/approvals
+  - PATCH /internal/approvals/{approval_id}
+  - POST /internal/runs/{run_id}/step-runs
+  - GET /internal/runs/{run_id}/step-outputs
+  - GET /internal/runs/{run_id}/outputs
+  - POST /internal/runs/{run_id}/assign-shared-worker
+internal:monitor_callbacks:
+  - POST /api/v1/monitors
+  - GET /api/v1/monitors/{monitor_db_id}
+  - PATCH /api/v1/monitors/{monitor_db_id}
+  - POST /api/v1/monitor-samples/batch
+  - POST /api/v1/monitors/finalize-for-run/{run_id}
+  - POST /api/v1/monitors/set-status-for-run/{run_id}
+internal:resolve:
+  - GET /internal/flows/{flow_id}/attachments
+  - GET /internal/runs/{run_id}/attachments
+  - GET /internal/runs/{run_id}/registry-credentials
+  # The CAs a run's steps trust beyond the system store (the run org's own).
+  - GET /internal/runs/{run_id}/trusted-cas
+  - GET /internal/flows/{flow_id}/notification-subscriptions
+  # A run's step reads a notification destination of the run's organization.
+  - GET /internal/runs/{run_id}/notification-destinations/{destination_id}
+  - GET /internal/secrets-backends
+  - GET /internal/variables
+internal:scheduler:
+  - GET /internal/schedules/due
+  - POST /internal/schedules/{schedule_id}/trigger
+  - POST /internal/maintenance/tick
+internal:platform_configuration:
+  - GET /internal/platform-configuration/overrides
+internal:worker_registry:
+  - POST /internal/runtime/env-keys
+  - DELETE /internal/runtime/env-keys/{worker_id}
+  - POST /internal/workers/heartbeat
+
+# -----------------------------------------------------------------------------
+# Live streams
+# -----------------------------------------------------------------------------
+run:stream:
+  - GET /runs/{run_id}/monitors/stream
+  - GET /bff/runs/{run_id}/events/stream
+
+# -----------------------------------------------------------------------------
+# Approvals
+# -----------------------------------------------------------------------------
+approval:view:
+  - GET /approvals
+  - GET /approvals/node-defaults
+  - GET /approvals/pending
+  - GET /approvals/{approval_id}
+  - GET /runs/{run_id}/approvals
+approval:decide:
+  - POST /approvals/{approval_id}/decision
+  - POST /runs/{run_id}/approvals/{approval_id}/decision
+
+# -----------------------------------------------------------------------------
+# Inventory: sites, devices, providers, generic objects
+# -----------------------------------------------------------------------------
+site:view:
+  - GET /sites
+  - GET /sites/tree
+  - GET /sites/{site_id}
+site:manage:
+  - POST /sites
+  - PATCH /sites/{site_id}
+  - DELETE /sites/{site_id}
+  - POST /sites/{site_id}/duplicate
+  - POST /sites/{site_id}/restore
+  - POST /sites/bulk/delete
+  - POST /sites/bulk/restore
+site:purge:
+  - DELETE /sites/{site_id}/permanent
+  - POST /sites/bulk/permanent
+device:view:
+  - GET /devices
+  - GET /devices/search
+  - GET /devices/search/ids
+  - GET /devices/{device_id}
+device:manage:
+  - POST /devices
+  - PUT /devices/{device_id}
+  - DELETE /devices/{device_id}
+  - POST /devices/{device_id}/duplicate
+  - POST /devices/{device_id}/restore
+  - POST /devices/bulk/delete
+  - POST /devices/bulk/restore
+device:annotate:
+  - PATCH /devices/{device_id}/overlay
+device:purge:
+  - DELETE /devices/{device_id}/permanent
+  - POST /devices/bulk/permanent
+inventory_object:view:
+  - GET /inventory/provider-types
+  - GET /inventory/object-types
+  - GET /inventory/object-types/counts
+  - GET /inventory/objects/{object_type}
+  - GET /inventory/objects/{object_type}/resolve
+  - GET /inventory/objects/{object_type}/{object_id}
+inventory_provider:view:
+  - GET /inventory/provider-inventory
+  - GET /inventory/providers
+  - GET /inventory/providers/{provider_id}
+  - GET /inventory/providers/{provider_id}/sync-history
+inventory_provider:manage:
+  - POST /inventory/providers
+  - PATCH /inventory/providers/{provider_id}
+  - DELETE /inventory/providers/{provider_id}
+  - POST /inventory/providers/{provider_id}/restore
+  - POST /inventory/providers/{provider_id}/discover
+inventory_provider:test:
+  - POST /inventory/providers/{provider_id}/test-connection
+inventory_provider:sync:
+  - POST /inventory/providers/{provider_id}/sync
+inventory_provider:purge:
+  - DELETE /inventory/providers/{provider_id}/permanent
+  - POST /inventory/providers/{provider_id}/purge-inventory
+
+# -----------------------------------------------------------------------------
+# Workers
+# -----------------------------------------------------------------------------
+worker:view:
+  - GET /workers
+
+# -----------------------------------------------------------------------------
+# Flows
+# -----------------------------------------------------------------------------
+flow:view:
+  - GET /flows
+  # The step-handler catalog itself matches the /flows/{flow_id} pattern; the
+  # per-handler plugin documentation page needs its own rule.
+  - GET /flows/step-handler-types/{handler_id}/docs
+  - GET /flows/{flow_id}
+  - GET /flows/{flow_id}/yaml-preview
+  - POST /flows/{flow_id}/validate
+  - GET /flows/{flow_id}/versioning-info
+  - GET /flows/{flow_id}/launch-contract
+  # Committed versions
+  - GET /flows/{flow_id}/versions
+  - GET /flows/{flow_id}/versions/compare
+  - GET /flows/{flow_id}/versions/{version}
+  # Launch interface (form rendering + option-source resolution)
+  - GET /flow-interface/field-types
+  - GET /flow-interface/option-sources
+  - GET /flows/{flow_id}/interface
+  - POST /flows/{flow_id}/interface/validate
+  - POST /flows/{flow_id}/interface/options
+  - POST /flows/{flow_id}/interface/preview-resolve
+flow:manage:
+  - POST /flows
+  - PUT /flows/{flow_id}
+  # The YAML tab's editing: the check runs the save-time checks for the
+  # caller, so it sits with the save rather than with the read-only routes.
+  - POST /flows/{flow_id}/yaml/check
+  - PUT /flows/{flow_id}/yaml
+  - POST /flows/{flow_id}/duplicate
+  # Pinning is list housekeeping, but it is org-wide state a viewer should
+  # not be able to rearrange for everyone, so it sits with the other writes.
+  - PATCH /flows/{flow_id}/pin
+  # Same reasoning: the fourth trigger's on/off switch is org-wide state, so it
+  # sits with the other writes rather than with the read-only routes.
+  - PATCH /flows/{flow_id}/manual-runs
+  - POST /flows/{flow_id}/draft
+  - POST /flows/{flow_id}/revert-draft
+  # Loads an earlier version into the draft; does not change the committed version.
+  - POST /flows/{flow_id}/restore/{version}
+  - DELETE /flows/{flow_id}
+  - POST /flows/{flow_id}/restore
+flow:commit:
+  - POST /flows/{flow_id}/commit
+flow:purge:
+  - DELETE /flows/{flow_id}/permanent
+flow_attachment:view:
+  - GET /flows/{flow_id}/attachments
+  - GET /flows/{flow_id}/attachments/{attachment_id}
+  - GET /flows/{flow_id}/attachments/{attachment_id}/download
+flow_attachment:manage:
+  - POST /flows/{flow_id}/attachments
+  - POST /flows/{flow_id}/attachments/bulk
+  - POST /flows/{flow_id}/attachments/bulk-rename
+  - PATCH /flows/{flow_id}/attachments/{attachment_id}
+  - DELETE /flows/{flow_id}/attachments/{attachment_id}
+flow_subscription:view:
+  - GET /flows/{flow_id}/notifications/subscriptions
+flow_subscription:manage:
+  - POST /flows/{flow_id}/notifications/subscriptions
+  - PATCH /flows/{flow_id}/notifications/subscriptions/{subscription_id}
+  - DELETE /flows/{flow_id}/notifications/subscriptions/{subscription_id}
+flow_git:view:
+  - GET /flows/{flow_id}/git-sync-history
+flow_git:manage:
+  - PATCH /flows/{flow_id}/git
+  - POST /flows/{flow_id}/git/detach
+  - POST /flows/{flow_id}/sync-from-git
+flow_git:push:
+  - POST /flows/{flow_id}/push-to-git
+
+# -----------------------------------------------------------------------------
+# Runs
+# -----------------------------------------------------------------------------
+run:view:
+  - GET /runs
+  - GET /runs/filter-options
+  - GET /runs/{run_id}
+  - GET /runs/{run_id}/tree
+  - GET /runs/{run_id}/events
+  - GET /runs/{run_id}/artifacts/{artifact_id}/download
+  - GET /runs/{run_id}/artifacts/download-all
+  # Monitors
+  - GET /runs/{run_id}/monitors
+  - GET /runs/{run_id}/monitors/{monitor_id}
+  - GET /runs/{run_id}/monitors/{monitor_id}/samples
+run:trigger:
+  - POST /runs
+run:control:
+  - PATCH /runs/{run_id}
+  - POST /runs/{run_id}/cancel
+  - POST /runs/{run_id}/pause
+  - POST /runs/{run_id}/resume
+  - POST /runs/{run_id}/window
+  - POST /runs/{run_id}/window/start-now
+  - DELETE /runs/{run_id}
+  - POST /runs/{run_id}/restore
+run:purge:
+  - DELETE /runs/{run_id}/permanent
+
+# -----------------------------------------------------------------------------
+# Schedules & webhooks
+# -----------------------------------------------------------------------------
+schedule:view:
+  - GET /schedules
+  - GET /schedules/{schedule_id}
+  - POST /schedules/validate-cron
+schedule:manage:
+  - POST /schedules
+  - PATCH /schedules/{schedule_id}
+  - DELETE /schedules/{schedule_id}
+  - POST /schedules/{schedule_id}/restore
+schedule:trigger:
+  - POST /schedules/{schedule_id}/run
+schedule:purge:
+  - DELETE /schedules/{schedule_id}/permanent
+webhook:view:
+  - GET /webhooks
+  - GET /webhooks/{webhook_id}
+webhook:manage:
+  - POST /webhooks
+  - PATCH /webhooks/{webhook_id}
+  - DELETE /webhooks/{webhook_id}
+  - POST /webhooks/{webhook_id}/restore
+  # Dry-run validation: checks the linked flow and secret resolve; sends nothing.
+  - POST /webhooks/{webhook_id}/test
+webhook_delivery:view:
+  - GET /webhooks/{webhook_id}/deliveries
+webhook:rotate_secret:
+  - POST /webhooks/{webhook_id}/rotate-secret
+webhook:purge:
+  - DELETE /webhooks/{webhook_id}/permanent
+webhook:receive:
+  - POST /hooks/{path_token}
+
+# -----------------------------------------------------------------------------
+# Notifications
+# -----------------------------------------------------------------------------
+notification_destination:view:
+  - GET /notifications/destinations
+  - GET /notifications/destinations/{destination_id}
+  - GET /notifications/destination-types
+  - GET /notifications/flow-defaults
+notification_destination:manage:
+  - POST /notifications/destinations
+  - PATCH /notifications/destinations/{destination_id}
+  - DELETE /notifications/destinations/{destination_id}
+  - POST /notifications/destinations/{destination_id}/duplicate
+  - POST /notifications/destinations/{destination_id}/restore
+notification_destination:test:
+  - POST /notifications/destinations/{destination_id}/test
+  - POST /notifications/destinations/test-config
+notification_destination:purge:
+  - DELETE /notifications/destinations/{destination_id}/permanent
+
+# -----------------------------------------------------------------------------
+# Secrets, variables & backends
+# -----------------------------------------------------------------------------
+secret:view:
+  - GET /secrets
+  - GET /secrets/providers
+  - GET /secrets/step-writes
+  - GET /secrets/{secret_id}
+secret:discover:
+  # Names/paths only, never values - flow authors reference them from templates.
+  - GET /secrets/discovered
+secret:manage:
+  - POST /secrets
+  - PATCH /secrets/{secret_id}
+  - DELETE /secrets/{secret_id}
+  - POST /secrets/{secret_id}/duplicate
+secret:step_writes:
+  - PUT /secrets/step-writes
+tf_state:view:
+  - GET /tf-states
+  - GET /tf-states/{name}
+  - GET /tf-states/{name}/versions
+  - GET /tf-states/{name}/events
+tf_state:read:
+  - GET /tf-states/{name}/state
+  - GET /tf-states/{name}/versions/{version}/content
+tf_state:write:
+  # The tools' HTTP backend (lock_method=POST, unlock_method=DELETE); also
+  # reachable with a run step's token, limited to its one state.
+  - POST /tf-states/{name}/state
+  - POST,DELETE /tf-states/{name}/lock
+  - POST /tf-states/{name}/rollback
+  # A state file brought in from elsewhere, as a new state.
+  - POST /tf-states/{name}/import
+tf_state:manage:
+  - POST /tf-states/{name}/force-unlock
+  - DELETE /tf-states/{name}
+secret_backend:view:
+  - GET /settings/secrets-backends
+  - GET /settings/secrets-backends/{backend_id}
+  - GET /settings/secret-backend-types
+secret_backend:manage:
+  - POST /settings/secrets-backends
+  - PATCH /settings/secrets-backends/{backend_id}
+  - DELETE /settings/secrets-backends/{backend_id}
+secret_backend:test:
+  # The self-test authenticates against the external store.
+  - POST /settings/secrets-backends/{backend_id}/test
+secret_backend:browse:
+  # Browsing lists item/vault names from the external store.
+  - GET /settings/secrets-backends/{backend_id}/items
+variable:view:
+  - GET /variables
+  - GET /variables/{variable_id}
+variable:manage:
+  - POST /variables
+  - PATCH /variables/{variable_id}
+  - DELETE /variables/{variable_id}
+  - POST /variables/{variable_id}/restore
+variable:purge:
+  - DELETE /variables/{variable_id}/permanent
+variable_context:view:
+  - GET /variable-contexts
+  - POST /variable-contexts
+  - POST /variable-contexts/validate
+
+# -----------------------------------------------------------------------------
+# Repositories & files
+# -----------------------------------------------------------------------------
+file_repository:view:
+  - GET /file-repositories
+  - GET /file-repositories/kinds
+  - GET /file-repositories/{file_repository_id}
+  - GET /file-repositories/{file_repository_id}/folders
+file_repository:manage:
+  - POST /file-repositories
+  - PATCH /file-repositories/{file_repository_id}
+  - DELETE /file-repositories/{file_repository_id}
+  - POST /file-repositories/{file_repository_id}/set-default
+  - POST /file-repositories/ensure-default
+file_repository:test:
+  - POST /file-repositories/{file_repository_id}/test-connection
+registry_credential:view:
+  - GET /registry-credentials
+  - GET /registry-credentials/{credential_id}
+registry_credential:manage:
+  - POST /registry-credentials
+  - PATCH /registry-credentials/{credential_id}
+  - DELETE /registry-credentials/{credential_id}
+registry_credential:test:
+  - POST /registry-credentials/{credential_id}/test
+trusted_ca:view:
+  - GET /trusted-cas
+  - GET /trusted-cas/{ca_id}
+trusted_ca:manage:
+  - POST /trusted-cas
+  - PATCH /trusted-cas/{ca_id}
+  - DELETE /trusted-cas/{ca_id}
+ssh_host_key:view:
+  - GET /ssh-host-keys
+  - GET /ssh-host-keys/policy
+  - GET /ssh-host-keys/refused
+  - GET /ssh-host-keys/exemptions
+ssh_host_key:manage:
+  - POST /ssh-host-keys
+  - DELETE /ssh-host-keys/{key_id}
+ssh_host_key:accept:
+  - POST /ssh-host-keys/accept
+ssh_host_key:policy:
+  - PUT /ssh-host-keys/policy
+  - POST /ssh-host-keys/exemptions
+  - DELETE /ssh-host-keys/exemptions/{exemption_id}
+file:view:
+  - GET /files
+  - GET /files/{file_id}
+  - GET /files/{file_id}/download
+  - GET /files/{file_id}/usage
+  - POST /files/{file_id}/download-url
+  - GET /files/{file_id}/{filename}
+file:link_download:
+  - GET /dl/{token}/{filename}
+file:manage:
+  - POST /file-repositories/{file_repository_id}/files/upload
+  - POST /file-repositories/{file_repository_id}/files/import
+  - POST /file-repositories/{file_repository_id}/folders
+  - POST /file-repositories/{file_repository_id}/folders/rename
+  - DELETE /file-repositories/{file_repository_id}/folders
+  - DELETE /files/{file_id}
+  - PATCH /files/{file_id}
+  - POST /files/{file_id}/move
+git_repository:view:
+  - GET /git-repositories
+  - GET /git-repositories/{repo_id}
+  - GET /git-repositories/{repo_id}/tree
+  - GET /git-repositories/{repo_id}/file
+  - GET /git-repositories/{repo_id}/sync-history
+git_repository:manage:
+  - POST /git-repositories
+  - PATCH /git-repositories/{repo_id}
+  - DELETE /git-repositories/{repo_id}
+git_repository:test:
+  - POST /git-repositories/{repo_id}/test-connection
+git_repository:sync:
+  - POST /git-repositories/{repo_id}/sync
+binary_artifact:view:
+  - GET /binary-artifacts
+  - POST /binary-artifacts/bulk-download
+binary_artifact:purge:
+  - DELETE /binary-artifacts/{artifact_id}
+  - POST /binary-artifacts/bulk-delete
+
+# -----------------------------------------------------------------------------
+# Dashboard
+# -----------------------------------------------------------------------------
+dashboard:view:
+  - GET /dashboard/stats
+dashboard:org_health:
+  # The caller's OWN organization only; org-classified path on purpose.
+  - GET /dashboard/org-health
+
+# -----------------------------------------------------------------------------
+# Platform administration
+# -----------------------------------------------------------------------------
+api_token:manage:
+  - POST /api-tokens
+  - GET /api-tokens
+  - DELETE /api-tokens/{token_id}
+  - DELETE /api-tokens/by-user/{username}
+audit_log:view:
+  # Org-scoped: the router narrows every caller but a platform admin to the
+  # active organization's entries.
+  - GET /audit-logs
+  - GET /audit-logs/filter-options
+  - GET /audit-logs/stats
+  - GET /audit-logs/{audit_id}
+  - GET /audit-logs/resource/{resource_type}/{resource_id}
+audit_log:cleanup:
+  # Platform-scoped (org_scope.PLATFORM_PATH_PATTERNS): retention spans every organization.
+  - POST /audit-logs/cleanup
+permission:manage:
+  - GET /settings/permissions
+  - PUT /settings/permissions/override
+  - DELETE /settings/permissions/override
+  - GET /settings/permissions/actions
+  - PUT /settings/permissions/actions/override
+  - DELETE /settings/permissions/actions/override
+  - PUT /settings/permissions/actions/step-up
+  - DELETE /settings/permissions/actions/step-up
+plugin:view:
+  # All entry-point groups; deployment metadata, no secrets.
+  - GET /settings/plugins
+  - GET /inventory/plugins
+  - GET /settings/extensions
+extension:list:
+  - GET /extensions
+extension:manage:
+  # Platform-classified (/settings/…), so an organization admin cannot satisfy it.
+  - PUT /settings/extensions/{extension_id}
+environment_variable:view:
+  - GET /settings/environment-variables
+maintenance_job:view:
+  - GET /settings/maintenance/jobs
+platform_configuration:view:
+  - GET /settings/platform-configuration
+  - GET /settings/platform-configuration/export
+platform_configuration:manage:
+  - PUT,DELETE /settings/platform-configuration/{key}
+platform:health:
+  # Deployment-wide, cross-tenant counts; platform-classified path on purpose
+  # (an org-scoped route would let an organization admin satisfy the policy).
+  - GET /platform/health
+platform:access_review:
+  # Every organization's members and every token, with personal data; a
+  # platform-classified path, so an organization admin cannot satisfy it.
+  - GET /platform/access-review
+platform_sync:view:
+  - GET /platform-sync/profiles
+  - GET /platform-sync/profiles/{profile_id}
+  - GET /platform-sync/profiles/{profile_id}/runs
+  - GET /platform-sync/runs/{run_id}
+platform_sync:manage:
+  - POST /platform-sync/profiles
+  - PATCH /platform-sync/profiles/{profile_id}
+  - DELETE /platform-sync/profiles/{profile_id}
+platform_sync:execute:
+  - POST /platform-sync/profiles/{profile_id}/export
+config_exchange:view:
+  - GET /config-exchange/schema
+  - GET /config-exchange/resource-families
+  - GET /config-exchange/projection
+  - GET /config-exchange/operations/{correlation_id}
+  - GET /config-exchange/transfer/flows
+config_exchange:execute:
+  - POST /config-exchange/operations
+  - POST /config-exchange/transfer/bundle
+  - POST /config-exchange/operations/{correlation_id}/cancel

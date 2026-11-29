@@ -1,0 +1,771 @@
+{
+  "DELETE /internal/runs/{run_id}/file-links/{token_id}": {
+    "answer": {},
+    "body": {},
+    "params": {
+      "path:run_id": true,
+      "path:token_id": true
+    }
+  },
+  "DELETE /internal/runs/{run_id}/step-access/{provider}": {
+    "answer": {},
+    "body": {},
+    "params": {
+      "path:provider": true,
+      "path:run_id": true,
+      "query:handle": true
+    }
+  },
+  "DELETE /internal/runs/{run_id}/tf-state-access/{token_id}": {
+    "answer": {},
+    "body": {},
+    "params": {
+      "path:run_id": true,
+      "path:token_id": true
+    }
+  },
+  "DELETE /internal/runtime/env-keys/{worker_id}": {
+    "answer": {},
+    "body": {},
+    "params": {
+      "path:worker_id": true
+    }
+  },
+  "GET /api/v1/monitors/{monitor_db_id}": {
+    "answer": {
+      "id": true,
+      "status": true
+    },
+    "body": {},
+    "params": {
+      "path:monitor_db_id": true
+    }
+  },
+  "GET /internal/flows/{flow_id}/attachments": {
+    "answer": {
+      "[].content": true,
+      "[].filename": true
+    },
+    "body": {},
+    "params": {
+      "path:flow_id": true
+    }
+  },
+  "GET /internal/flows/{flow_id}/notification-subscriptions": {
+    "answer": {},
+    "body": {},
+    "params": {
+      "path:flow_id": true,
+      "query:event": false
+    }
+  },
+  "GET /internal/platform-configuration/overrides": {
+    "answer": {
+      "fingerprint": true,
+      "overrides": true
+    },
+    "body": {},
+    "params": {}
+  },
+  "GET /internal/runs/{run_id}": {
+    "answer": {
+      "artifacts": true,
+      "artifacts[].content_json": true,
+      "artifacts[].content_text": true,
+      "artifacts[].created_at": false,
+      "artifacts[].id": true,
+      "artifacts[].kind": true,
+      "artifacts[].name": true,
+      "artifacts[].step_id": true,
+      "error_message": false,
+      "finished_at": false,
+      "flow_definition_version": false,
+      "flow_id": false,
+      "flow_name": true,
+      "id": true,
+      "name": true,
+      "parent_run_id": false,
+      "parent_step_run_id": false,
+      "status": true,
+      "workflow_id": true
+    },
+    "body": {},
+    "params": {
+      "path:run_id": true
+    }
+  },
+  "GET /internal/runs/{run_id}/attachments": {
+    "answer": {
+      "[].content": true,
+      "[].filename": true
+    },
+    "body": {},
+    "params": {
+      "path:run_id": true
+    }
+  },
+  "GET /internal/runs/{run_id}/notification-destinations/{destination_id}": {
+    "answer": {},
+    "body": {},
+    "params": {
+      "path:destination_id": true,
+      "path:run_id": true
+    }
+  },
+  "GET /internal/runs/{run_id}/outputs": {
+    "answer": {
+      "outputs": false,
+      "run_id": true,
+      "status": true
+    },
+    "body": {},
+    "params": {
+      "path:run_id": true
+    }
+  },
+  "GET /internal/runs/{run_id}/registry-credentials": {
+    "answer": {
+      "[].host": true,
+      "[].password_ref": true,
+      "[].username": true
+    },
+    "body": {},
+    "params": {
+      "path:run_id": true
+    }
+  },
+  "GET /internal/runs/{run_id}/step-outputs": {
+    "answer": {
+      "step_outputs": true,
+      "step_outputs{}.error": false,
+      "step_outputs{}.evidence_count": false,
+      "step_outputs{}.finished_at": false,
+      "step_outputs{}.metrics": false,
+      "step_outputs{}.metrics_truncated": false,
+      "step_outputs{}.output": false,
+      "step_outputs{}.output_truncated": false,
+      "step_outputs{}.status": true,
+      "step_outputs{}.success": true,
+      "step_outputs{}.summary": false
+    },
+    "body": {},
+    "params": {
+      "path:run_id": true
+    }
+  },
+  "GET /internal/runs/{run_id}/trusted-cas": {
+    "answer": {
+      "count": false,
+      "pem": false
+    },
+    "body": {},
+    "params": {
+      "path:run_id": true
+    }
+  },
+  "GET /internal/schedules/due": {
+    "answer": {
+      "schedules": false,
+      "schedules[].flow_name": true,
+      "schedules[].schedule_id": true,
+      "schedules[].schedule_name": true
+    },
+    "body": {},
+    "params": {
+      "query:limit": false
+    }
+  },
+  "GET /internal/secrets-backends": {
+    "answer": {
+      "backends": true,
+      "backends{}.config": true,
+      "backends{}.scheme": true,
+      "backends{}.tag": true,
+      "backends{}.type": true
+    },
+    "body": {},
+    "params": {}
+  },
+  "GET /internal/variables": {
+    "answer": {
+      "variables": true
+    },
+    "body": {},
+    "params": {
+      "query:org_id": false
+    }
+  },
+  "PATCH /api/v1/monitors/{monitor_db_id}": {
+    "answer": {
+      "id": true,
+      "status": true
+    },
+    "body": {
+      "(body)": true,
+      "control_requested_at": false,
+      "if_status_in": false,
+      "started_at": false,
+      "status": false,
+      "stopped_at": false,
+      "total_samples": false,
+      "total_ticks": false
+    },
+    "params": {
+      "path:monitor_db_id": true
+    }
+  },
+  "PATCH /internal/approvals/{approval_id}": {
+    "answer": {
+      "chosen_option": false,
+      "decided_at": true,
+      "decided_by": true,
+      "decision_comment": true,
+      "id": true,
+      "kind": false,
+      "message": true,
+      "meta_json": true,
+      "options": false,
+      "options[].id": true,
+      "options[].label": true,
+      "requested_at": true,
+      "run_id": true,
+      "status": true,
+      "step_id": true,
+      "step_run_id": true,
+      "timeout_seconds": true,
+      "title": true
+    },
+    "body": {
+      "(body)": true,
+      "decided_at": false,
+      "decided_by": false,
+      "decision_comment": false,
+      "status": false
+    },
+    "params": {
+      "path:approval_id": true
+    }
+  },
+  "PATCH /internal/runs/{run_id}": {
+    "answer": {},
+    "body": {
+      "(body)": true
+    },
+    "params": {
+      "path:run_id": true
+    }
+  },
+  "PATCH /internal/step-runs/{step_run_id}": {
+    "answer": {},
+    "body": {
+      "(body)": true
+    },
+    "params": {
+      "path:step_run_id": true
+    }
+  },
+  "POST /api/v1/monitor-samples/batch": {
+    "answer": {
+      "created": true
+    },
+    "body": {
+      "(body)": true,
+      "samples": true,
+      "samples[].address": true,
+      "samples[].check_id": true,
+      "samples[].device_id": false,
+      "samples[].error_detail": false,
+      "samples[].error_kind": false,
+      "samples[].id": true,
+      "samples[].metrics_json": false,
+      "samples[].monitor_db_id": true,
+      "samples[].monitor_id": true,
+      "samples[].ok": true,
+      "samples[].raw_text": false,
+      "samples[].role": false,
+      "samples[].run_id": true,
+      "samples[].selector_index": true,
+      "samples[].selector_type": true,
+      "samples[].step_id": false,
+      "samples[].target_instance_id": true,
+      "samples[].ts": true
+    },
+    "params": {}
+  },
+  "POST /api/v1/monitors": {
+    "answer": {
+      "id": true,
+      "monitor_id": true
+    },
+    "body": {
+      "(body)": true,
+      "check_id": true,
+      "config_json": true,
+      "labels": false,
+      "monitor_id": true,
+      "resolved_targets_json": true,
+      "resolved_targets_json[].address": true,
+      "resolved_targets_json[].device_id": false,
+      "resolved_targets_json[].instance_id": true,
+      "resolved_targets_json[].role": false,
+      "resolved_targets_json[].selector_index": true,
+      "resolved_targets_json[].selector_type": true,
+      "run_id": true,
+      "status": false,
+      "step_id": false,
+      "step_run_id": false
+    },
+    "params": {}
+  },
+  "POST /api/v1/monitors/finalize-for-run/{run_id}": {
+    "answer": {
+      "stopped": true
+    },
+    "body": {},
+    "params": {
+      "path:run_id": true
+    }
+  },
+  "POST /api/v1/monitors/set-status-for-run/{run_id}": {
+    "answer": {
+      "updated": true
+    },
+    "body": {
+      "(body)": true,
+      "monitor_id": false,
+      "requested_at": false,
+      "status": true,
+      "step_run_id": false,
+      "without_step_run": false
+    },
+    "params": {
+      "path:run_id": true
+    }
+  },
+  "POST /internal/maintenance/tick": {
+    "answer": {
+      "ran": true,
+      "ran[].affected": false,
+      "ran[].duration_ms": false,
+      "ran[].error": false,
+      "ran[].name": true,
+      "ran[].notes": false,
+      "ran[].scanned": false,
+      "ran[].status": true,
+      "skipped": true,
+      "skipped[].name": true,
+      "skipped[].next_run_at": false,
+      "skipped[].reason": true
+    },
+    "body": {},
+    "params": {}
+  },
+  "POST /internal/runs": {
+    "answer": {
+      "run_id": true,
+      "workflow_id": true
+    },
+    "body": {
+      "(body)": true,
+      "flow_id": false,
+      "flow_name": false,
+      "name": false,
+      "params": false,
+      "parent_run_id": true,
+      "parent_step_run_id": true,
+      "related_targets": false,
+      "version": false
+    },
+    "params": {}
+  },
+  "POST /internal/runs/{run_id}/approvals": {
+    "answer": {
+      "chosen_option": false,
+      "decided_at": true,
+      "decided_by": true,
+      "decision_comment": true,
+      "id": true,
+      "kind": false,
+      "message": true,
+      "meta_json": true,
+      "options": false,
+      "options[].id": true,
+      "options[].label": true,
+      "requested_at": true,
+      "run_id": true,
+      "status": true,
+      "step_id": true,
+      "step_run_id": true,
+      "timeout_seconds": true,
+      "title": true
+    },
+    "body": {
+      "(body)": true,
+      "kind": false,
+      "message": false,
+      "meta_json": false,
+      "step_id": true,
+      "step_run_id": true,
+      "timeout_seconds": false,
+      "title": true
+    },
+    "params": {
+      "path:run_id": true
+    }
+  },
+  "POST /internal/runs/{run_id}/artifacts": {
+    "answer": {},
+    "body": {
+      "(body)": true
+    },
+    "params": {
+      "path:run_id": true
+    }
+  },
+  "POST /internal/runs/{run_id}/artifacts/upload": {
+    "answer": {},
+    "body": {
+      "(body)": true,
+      "content_type": false,
+      "device_id": false,
+      "file": true,
+      "idempotency_key": false,
+      "kind": false,
+      "name": true,
+      "phase": false,
+      "step_id": false,
+      "step_run_id": false,
+      "target_role": false
+    },
+    "params": {
+      "path:run_id": true
+    }
+  },
+  "POST /internal/runs/{run_id}/assign-shared-worker": {
+    "answer": {
+      "shared_task_queue": true,
+      "shared_worker_id": true
+    },
+    "body": {
+      "(body)": true,
+      "requested_worker": false,
+      "required_capability": false
+    },
+    "params": {
+      "path:run_id": true
+    }
+  },
+  "POST /internal/runs/{run_id}/cancel": {
+    "answer": {},
+    "body": {},
+    "params": {
+      "path:run_id": true
+    }
+  },
+  "POST /internal/runs/{run_id}/events": {
+    "answer": {},
+    "body": {
+      "(body)": true
+    },
+    "params": {
+      "path:run_id": true
+    }
+  },
+  "POST /internal/runs/{run_id}/file-links": {
+    "answer": {
+      "attributes": false,
+      "content_type": false,
+      "direct": false,
+      "expires_at": true,
+      "file_id": true,
+      "file_path": true,
+      "filename": true,
+      "folder": true,
+      "md5": true,
+      "metadata": false,
+      "path": true,
+      "repository": true,
+      "repository_id": false,
+      "sha256": true,
+      "sha512": false,
+      "size_bytes": true,
+      "tags": false,
+      "token_id": true,
+      "url": true
+    },
+    "body": {
+      "(body)": true,
+      "file_id": false,
+      "path": false,
+      "repository": false,
+      "step_run_id": true,
+      "ttl_seconds": false
+    },
+    "params": {
+      "path:run_id": true
+    }
+  },
+  "POST /internal/runs/{run_id}/inventory/sync": {
+    "answer": {
+      "counts": false,
+      "counts.items_added": false,
+      "counts.items_restored": false,
+      "counts.items_stale": false,
+      "counts.items_unchanged": false,
+      "counts.items_updated": false,
+      "counts.sites_added": false,
+      "counts.sites_restored": false,
+      "counts.sites_stale": false,
+      "counts.sites_updated": false,
+      "duration_ms": false,
+      "error_message": false,
+      "finished_at": false,
+      "history_id": false,
+      "last_sync_at": false,
+      "provider_id": true,
+      "provider_name": true,
+      "provider_type": true,
+      "started_at": false,
+      "status": true
+    },
+    "body": {
+      "(body)": true,
+      "max_age_seconds": false,
+      "provider": true,
+      "step_run_id": true
+    },
+    "params": {
+      "path:run_id": true
+    }
+  },
+  "POST /internal/runs/{run_id}/secrets/delete": {
+    "answer": {
+      "deleted": true
+    },
+    "body": {
+      "(body)": true,
+      "path": true,
+      "step_run_id": true
+    },
+    "params": {
+      "path:run_id": true
+    }
+  },
+  "POST /internal/runs/{run_id}/secrets/read": {
+    "answer": {
+      "values": true
+    },
+    "body": {
+      "(body)": true,
+      "path": true,
+      "step_run_id": true
+    },
+    "params": {
+      "path:run_id": true
+    }
+  },
+  "POST /internal/runs/{run_id}/secrets/write": {
+    "answer": {
+      "created": true,
+      "keys": true,
+      "path": true,
+      "reference": true
+    },
+    "body": {
+      "(body)": true,
+      "merge": false,
+      "path": true,
+      "step_run_id": true,
+      "values": true
+    },
+    "params": {
+      "path:run_id": true
+    }
+  },
+  "POST /internal/runs/{run_id}/ssh-host-keys/learn": {
+    "answer": {
+      "fingerprint": true,
+      "replaced": false,
+      "status": true
+    },
+    "body": {
+      "(body)": true,
+      "host": true,
+      "port": true,
+      "public_key": true,
+      "step_run_id": true
+    },
+    "params": {
+      "path:run_id": true
+    }
+  },
+  "POST /internal/runs/{run_id}/ssh-host-keys/mismatch": {
+    "answer": {
+      "detail": true
+    },
+    "body": {
+      "(body)": true,
+      "host": true,
+      "port": true,
+      "presented_key": false,
+      "step_run_id": true
+    },
+    "params": {
+      "path:run_id": true
+    }
+  },
+  "POST /internal/runs/{run_id}/ssh-host-keys/trust": {
+    "answer": {
+      "exempt": false,
+      "host": true,
+      "keys": true,
+      "keys[].fingerprint": true,
+      "keys[].key_type": true,
+      "keys[].public_key": true,
+      "mode": true,
+      "port": true
+    },
+    "body": {
+      "(body)": true,
+      "host": true,
+      "port": true,
+      "step_run_id": true
+    },
+    "params": {
+      "path:run_id": true
+    }
+  },
+  "POST /internal/runs/{run_id}/step-access": {
+    "answer": {
+      "grants": true,
+      "grants[].handle": true,
+      "grants[].image_build": false,
+      "grants[].image_build.namespace": true,
+      "grants[].image_build.push": true,
+      "grants[].image_build.registry": true,
+      "grants[].image_cache": false,
+      "grants[].image_cache.api_url": true,
+      "grants[].image_cache.namespace": true,
+      "grants[].image_cache.read_namespaces": true,
+      "grants[].image_cache.registry": true,
+      "grants[].logins": true,
+      "grants[].logins[].password": true,
+      "grants[].logins[].registry": true,
+      "grants[].logins[].username": true,
+      "grants[].provider": true,
+      "problems": true,
+      "problems[].message": true,
+      "problems[].provider": true
+    },
+    "body": {
+      "(body)": true,
+      "builds_images": false,
+      "step_id": true,
+      "ttl_seconds": false
+    },
+    "params": {
+      "path:run_id": true
+    }
+  },
+  "POST /internal/runs/{run_id}/step-runs": {
+    "answer": {},
+    "body": {
+      "(body)": true
+    },
+    "params": {
+      "path:run_id": true
+    }
+  },
+  "POST /internal/runs/{run_id}/tf-state-access": {
+    "answer": {
+      "expires_at": true,
+      "lock_path": true,
+      "state_path": true,
+      "token": true,
+      "token_id": true,
+      "username": true
+    },
+    "body": {
+      "(body)": true,
+      "hold_until_apply": false,
+      "state_name": true,
+      "step_id": true,
+      "ttl_seconds": false
+    },
+    "params": {
+      "path:run_id": true
+    }
+  },
+  "POST /internal/runs/{run_id}/tf-state-hold/release": {
+    "answer": {
+      "released": true
+    },
+    "body": {
+      "(body)": true,
+      "state_name": true,
+      "step_id": true,
+      "taken_by": false
+    },
+    "params": {
+      "path:run_id": true
+    }
+  },
+  "POST /internal/runtime/env-keys": {
+    "answer": {},
+    "body": {
+      "(body)": true,
+      "keys": true,
+      "worker_id": true
+    },
+    "params": {}
+  },
+  "POST /internal/schedules/{schedule_id}/trigger": {
+    "answer": {
+      "flow_name": false,
+      "run_id": true,
+      "schedule_id": true,
+      "schedule_name": false,
+      "workflow_id": true
+    },
+    "body": {},
+    "params": {
+      "path:schedule_id": true
+    }
+  },
+  "POST /internal/step-runs/{step_run_id}/window-wait/settle": {
+    "answer": {},
+    "body": {
+      "(body)": true,
+      "window": true
+    },
+    "params": {
+      "path:step_run_id": true
+    }
+  },
+  "POST /internal/workers/heartbeat": {
+    "answer": {
+      "last_seen_at": true,
+      "worker_id": true
+    },
+    "body": {
+      "(body)": true,
+      "build_commit": false,
+      "capabilities": false,
+      "handlers": false,
+      "host_task_queue": true,
+      "version": false,
+      "worker_id": true
+    },
+    "params": {}
+  },
+  "PUT /internal/runs/{run_id}/run-vars": {
+    "answer": {},
+    "body": {
+      "(body)": true,
+      "run_vars": true
+    },
+    "params": {
+      "path:run_id": true
+    }
+  }
+}

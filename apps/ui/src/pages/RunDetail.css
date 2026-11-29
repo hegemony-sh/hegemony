@@ -1,0 +1,752 @@
+/*
+ * SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+ * SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+ *
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+/**
+ * Run Detail Styles
+ *
+ * Uses theme CSS variables for consistency with design system.
+ * Specialized styles for step cards, events, and artifacts.
+ */
+
+/* CSS Variables mapped to theme tokens */
+.run-detail {
+  --accent-color: var(--accent);
+  --text-muted: var(--muted-foreground);
+  --text-primary: var(--foreground);
+  --bg-primary: var(--background);
+  --bg-card: var(--card);
+  --bg-muted: var(--muted);
+  --border-color: var(--border);
+  --success-color: oklch(72.3% 0.219 142.136deg);
+  --danger-color: oklch(63.7% 0.237 25.331deg);
+  --warning-color: oklch(79.5% 0.184 86.047deg);
+  --info-color: oklch(62.3% 0.214 259.815deg);
+  width: 100%;
+}
+
+.back-link {
+  color: var(--text-muted);
+  text-decoration: none;
+  font-size: 0.875rem;
+  display: inline-block;
+  margin-bottom: 1rem;
+  transition: color 0.2s;
+}
+
+.back-link:hover {
+  color: var(--accent-color);
+}
+
+.run-header {
+  margin-bottom: 2rem;
+}
+
+.header-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 0.75rem;
+}
+
+/* Run Name Editing */
+.run-name-row {
+  margin-bottom: 0.75rem;
+}
+
+.run-name-display {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.run-name-text {
+  font-size: 1rem;
+  font-family: var(--font-mono, monospace);
+  color: var(--text-muted);
+  max-width: 400px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.run-name-edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.run-name-edit input {
+  padding: 0.4rem 0.6rem;
+  border: 1px solid var(--border-color, #444);
+  border-radius: 4px;
+  background: var(--input-bg, #2a2a2a);
+  color: var(--text-primary, #fff);
+  font-family: var(--font-mono, monospace);
+  font-size: 0.95rem;
+  width: 300px;
+}
+
+.run-name-edit input:focus {
+  outline: none;
+  border-color: var(--primary-color, #646cff);
+}
+
+.btn-small {
+  padding: 0.3rem 0.5rem;
+  font-size: 0.85rem;
+}
+
+.btn-icon {
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  font-size: 0.9rem;
+  padding: 0.25rem;
+  opacity: 0.6;
+  transition: opacity 0.2s;
+}
+
+.btn-icon:hover {
+  opacity: 1;
+}
+
+.run-title {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin-bottom: 0.5rem;
+}
+
+.run-title h2 {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.deleted-badge {
+  font-size: 0.75rem;
+  font-weight: normal;
+  color: var(--text-muted);
+  background: var(--bg-muted);
+  padding: 0.15rem 0.5rem;
+  border-radius: 4px;
+}
+
+.run-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.5rem;
+  color: var(--text-muted);
+  font-size: 0.875rem;
+}
+
+.run-meta strong {
+  color: var(--text-primary);
+}
+
+.run-error {
+  margin-top: 1rem;
+  padding: 1rem;
+  background: hsl(0deg 100% 70% / 10%);
+  border: 1px solid hsl(0deg 100% 70% / 30%);
+  border-radius: 6px;
+  color: var(--danger-color);
+}
+
+/* Status Badges */
+.status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.25rem 0.75rem;
+  border-radius: 4px;
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+
+.status-icon {
+  font-size: 0.9rem;
+}
+
+.status-success {
+  background: hsl(120deg 100% 70% / 10%);
+  color: var(--success-color);
+}
+
+.status-failed {
+  background: hsl(0deg 100% 70% / 10%);
+  color: var(--danger-color);
+}
+
+.status-running {
+  background: hsl(201deg 100% 70% / 10%);
+  color: var(--info-color);
+}
+
+.status-pending {
+  background: hsl(0deg 0% 78% / 10%);
+  color: var(--text-muted);
+}
+
+.status-skipped {
+  background: hsl(30deg 48% 59% / 10%);
+  color: var(--warning-color);
+}
+
+.status-cancelled {
+  background: hsl(30deg 48% 59% / 10%);
+  color: var(--warning-color);
+}
+
+.status-paused {
+  background: hsl(43deg 96% 56% / 15%);
+  color: var(--warning-color);
+}
+
+/* Tabs */
+.run-tabs {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 1.5rem;
+  border-bottom: 1px solid var(--border-color);
+  padding-bottom: 0.5rem;
+}
+
+.tab {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  padding: 0.5rem 1rem;
+  cursor: pointer;
+  font-size: 0.9rem;
+  border-radius: 4px;
+  transition: all 0.2s;
+}
+
+.tab:hover {
+  color: var(--text-primary);
+  background: hsl(0deg 0% 100% / 5%);
+}
+
+.tab.active {
+  color: var(--text-primary);
+  background: hsl(237deg 100% 70% / 20%);
+}
+
+/* Steps View */
+.steps-view {
+  padding: 0;
+}
+
+.steps-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.step-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  transition: all 0.2s;
+}
+
+.step-card:hover {
+  border-color: var(--border-color);
+}
+
+.step-card.status-success {
+  border-left: 3px solid var(--success-color);
+}
+
+.step-card.status-failed {
+  border-left: 3px solid var(--danger-color);
+}
+
+.step-card.status-running {
+  border-left: 3px solid var(--info-color);
+}
+
+.step-card.status-pending {
+  border-left: 3px solid var(--text-muted);
+}
+
+.step-header {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.875rem 1rem;
+  cursor: pointer;
+}
+
+.step-time {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  font-family: 'Fira Code', monospace;
+  min-width: 80px;
+}
+
+.step-kind {
+  font-size: 1.1rem;
+}
+
+.step-name {
+  flex: 1;
+  color: var(--text-primary);
+  font-weight: 500;
+  font-size: 0.95rem;
+}
+
+.step-status {
+  font-size: 0.85rem;
+  padding: 0.25rem 0.625rem;
+  border-radius: 4px;
+}
+
+.step-duration {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  min-width: 70px;
+  text-align: right;
+  font-family: 'Fira Code', monospace;
+}
+
+.step-details {
+  margin-top: 1rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border-color);
+}
+
+.step-detail-row {
+  display: flex;
+  gap: 1rem;
+  margin-bottom: 0.5rem;
+  font-size: 0.875rem;
+}
+
+.step-detail-row > span:first-child {
+  color: var(--text-muted);
+  min-width: 80px;
+}
+
+.step-detail-row code {
+  background: var(--bg-muted);
+  padding: 0.125rem 0.5rem;
+  border-radius: 4px;
+  font-family: 'Fira Code', monospace;
+  font-size: 0.8rem;
+}
+
+.step-detail-row pre {
+  background: var(--bg-muted);
+  padding: 0.5rem;
+  border-radius: 4px;
+  font-family: 'Fira Code', monospace;
+  font-size: 0.75rem;
+  overflow-x: auto;
+  max-width: 100%;
+  margin: 0;
+}
+
+.step-detail-row.error {
+  color: var(--danger-color);
+}
+
+/* Events View — the frame, scrolling and toolbar are Tailwind on the
+   component, matching the terminal; what stays here is row layout. */
+.events-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.event-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.5rem;
+  border-radius: 4px;
+  font-size: 0.875rem;
+}
+
+.event-item.stage_change {
+  background: hsl(237deg 100% 70% / 10%);
+}
+
+.event-item.log {
+  background: hsl(0deg 0% 0% / 10%);
+}
+
+.event-item.error {
+  background: hsl(0deg 100% 70% / 10%);
+}
+
+.event-icon {
+  font-size: 1rem;
+}
+
+.event-time {
+  color: var(--text-muted);
+  font-family: 'Fira Code', monospace;
+  font-size: 0.75rem;
+  min-width: 80px;
+}
+
+.event-message {
+  color: var(--text-primary);
+  flex: 1;
+}
+
+/* Artifacts View */
+.artifacts-view {
+  padding: 0;
+}
+
+.artifacts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.artifact-item {
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  border-left: 3px solid var(--success-color);
+}
+
+.artifact-item.artifact-error {
+  border-color: hsl(0deg 91% 71% / 50%);
+  border-left-color: var(--danger-color);
+}
+
+.artifact-header {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  cursor: pointer;
+  transition: background 0.2s;
+}
+
+.artifact-header:hover {
+  background: hsl(0deg 0% 100% / 5%);
+}
+
+.artifact-time {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  font-family: 'Fira Code', monospace;
+  min-width: 85px;
+}
+
+.artifact-status {
+  font-size: 1rem;
+  min-width: 1.25rem;
+  text-align: center;
+  color: var(--success-color);
+}
+
+.artifact-error .artifact-status {
+  color: var(--danger-color);
+}
+
+.artifact-name {
+  color: var(--text-primary);
+  font-weight: 500;
+  font-size: 0.9rem;
+}
+
+.artifact-name:not(.artifact-name-code) {
+  flex: 1;
+}
+
+.artifact-name-code {
+  font-family: 'Fira Code', monospace;
+  background: hsl(237deg 100% 70% / 15%);
+  padding: 0.15rem 0.4rem;
+  border-radius: 3px;
+  color: var(--accent-color);
+}
+
+.artifact-step-label {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  padding: 0.25rem 0.5rem;
+  background: hsl(237deg 100% 70% / 20%);
+  border-radius: 4px;
+}
+
+.artifact-kind {
+  color: var(--text-muted);
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  padding: 0.25rem 0.5rem;
+  background: var(--bg-muted);
+  border-radius: 4px;
+}
+
+.artifact-device {
+  font-size: 0.75rem;
+  opacity: 0.7;
+  cursor: help;
+}
+
+.artifact-expand {
+  color: var(--text-muted);
+  min-width: 1rem;
+}
+
+.artifact-error-msg {
+  padding: 0.75rem 1rem;
+  background: hsl(0deg 91% 71% / 10%);
+  color: var(--danger-color);
+  font-size: 0.85rem;
+  font-family: 'Fira Code', monospace;
+  border-top: 1px solid hsl(0deg 91% 71% / 20%);
+}
+
+.artifact-content {
+  padding: 1rem;
+  border-top: 1px solid var(--border-color);
+  background: var(--bg-card);
+}
+
+.artifact-content pre {
+  margin: 0;
+  font-family: 'Fira Code', monospace;
+  font-size: 0.75rem;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 400px;
+  overflow-y: auto;
+  color: var(--text-primary);
+}
+
+.artifact-content .no-content {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+/* Empty State */
+.empty-state {
+  text-align: center;
+  padding: 2rem;
+  color: var(--text-muted);
+}
+
+.loading {
+  text-align: center;
+  padding: 3rem;
+  color: var(--text-muted);
+}
+
+.error-message {
+  background: hsl(0deg 100% 70% / 10%);
+  border: 1px solid hsl(0deg 100% 70% / 30%);
+  color: var(--danger-color);
+  padding: 1rem;
+  border-radius: 8px;
+  margin-bottom: 1rem;
+}
+
+/* Resolved Inputs Section */
+.run-inputs-section,
+.run-targets-section {
+  margin-top: 1rem;
+  padding: 0.75rem 0;
+  border-bottom: 1px solid hsl(237deg 100% 70% / 15%);
+}
+
+.run-inputs-section h4,
+.run-targets-section h4 {
+  margin: 0 0 0.5rem;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.inputs-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 0.5rem;
+}
+
+.input-item {
+  display: flex;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+}
+
+.input-key {
+  color: var(--text-muted);
+}
+
+.input-value {
+  color: var(--accent-color);
+  font-family: monospace;
+}
+
+.targets-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.target-item {
+  display: flex;
+  gap: 0.5rem;
+  font-size: 0.85rem;
+}
+
+.target-item .step-label {
+  color: var(--text-muted);
+  min-width: 120px;
+}
+
+.target-item .device-list {
+  color: var(--success-color);
+}
+
+.run-params-section {
+  margin-top: 1rem;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+.run-params-section .params-label {
+  margin-right: 0.5rem;
+}
+
+.run-params-section code {
+  background: var(--bg-muted);
+  padding: 0.2rem 0.4rem;
+  border-radius: 3px;
+  font-size: 0.8rem;
+}
+
+.step-detail-row.info {
+  color: var(--warning-color);
+}
+
+/* Diff View */
+.diff-view {
+  background: var(--bg-card);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.diff-summary {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.75rem 1rem;
+  background: var(--bg-muted);
+  border-bottom: 1px solid hsl(0deg 0% 100% / 10%);
+}
+
+.diff-verdict {
+  font-weight: 600;
+  padding: 0.25rem 0.75rem;
+  border-radius: 4px;
+}
+
+.diff-verdict.diff-match {
+  background: hsl(120deg 100% 70% / 15%);
+  color: var(--success-color);
+}
+
+.diff-verdict.diff-mismatch {
+  background: hsl(0deg 100% 70% / 15%);
+  color: var(--danger-color);
+}
+
+.diff-stats {
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+.diff-items {
+  margin: 0;
+  padding: 0.5rem 1rem;
+  list-style: none;
+  font-size: 0.85rem;
+  border-bottom: 1px solid hsl(0deg 0% 100% / 10%);
+}
+
+.diff-items li {
+  padding: 0.125rem 0;
+}
+
+.diff-item-pass {
+  color: var(--success-color);
+}
+
+.diff-item-fail {
+  color: var(--danger-color);
+}
+
+.diff-item-outcome {
+  color: var(--text-muted);
+}
+
+.diff-content {
+  margin: 0;
+  padding: 0.5rem 0;
+  font-family: 'SF Mono', Monaco, 'Courier New', monospace;
+  font-size: 0.85rem;
+  line-height: 1.5;
+  overflow-x: auto;
+}
+
+.diff-line {
+  padding: 0 1rem;
+  white-space: pre;
+}
+
+.diff-line.diff-added {
+  background: hsl(145deg 67% 58% / 15%);
+  color: var(--success-color);
+}
+
+.diff-line.diff-removed {
+  background: hsl(0deg 91% 71% / 15%);
+  color: var(--danger-color);
+}
+
+.diff-line.diff-hunk {
+  color: var(--info-color);
+  background: hsl(217deg 91% 68% / 10%);
+  font-style: italic;
+}
+/* Multi-artifact diff sections */
+.diff-artifact-section {
+  margin-bottom: 1rem;
+}
+
+.diff-artifact-section:last-child {
+  margin-bottom: 0;
+}
+
+.diff-artifact-header {
+  padding: 0.5rem 1rem;
+  background: hsl(217deg 91% 76% / 10%);
+  color: var(--info-color);
+  font-family: 'SF Mono', Monaco, 'Courier New', monospace;
+  font-size: 0.85rem;
+  font-weight: 500;
+  border-bottom: 1px solid hsl(0deg 0% 100% / 10%);
+}
+
+.legacy-diff {
+  background: var(--bg-card);
+  border-radius: 6px;
+  overflow: hidden;
+}

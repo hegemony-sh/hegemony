@@ -1,0 +1,320 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# docker-compose.dind.yml
+# Docker-in-Docker sandbox for container.run step execution.
+#
+# Adds a dedicated privileged docker:dind service and points the worker's
+# HEGEMONY_CONTAINER_DOCKER_HOST at it, so every flow container (step
+# containers, lab nodes, demo Gitea, flow-built images) lives inside the
+# sandbox daemon instead of on the host daemon. See
+# docs/architecture/container-sandbox.md for how the sandbox works.
+#
+# Mandatory, not an opt-in overlay: dc.sh, the compose Taskfile and the
+# appliance apply this file to every stack, SERVICES=core included. It is
+# kept as its own file only so there is one definition for both base files.
+# The sandbox is the only daemon flow containers may run on — the worker
+# refuses to start without a daemon to point them at — so any other entry
+# point that assembles a compose file list must add this file too.
+#
+# Non-obvious constraints encoded below:
+# - The dockerd TCP endpoint is deliberately TLS-off, and it is served on
+#   the stack network only. The port is never published to the host (never
+#   publish 2375/2376), and dind's entrypoint drops TCP 2375/2376 arriving
+#   on any interface but its stack-network one — the sandbox's own bridges
+#   and loopback included, IPv4 and IPv6 — before dockerd starts. The
+#   worker, the API's sandbox maintenance job and dind-init reach
+#   tcp://dind:2375 over the stack network, which is inside the trust
+#   boundary. Flow containers, with or without an egress policy, reach the
+#   daemon only through an attach_docker_socket bind of the unix socket (a
+#   step granted it is a sandbox admin by design). Egress enforcement also
+#   drops the port for every policy subnet and bridge, so a policied step
+#   stays closed even on a sandbox started some other way. See
+#   docs/architecture/container-sandbox.md#daemon-api-transport and #enforcement.
+# - dockerd-entrypoint.sh itself serves unix:///var/run/docker.sock plus
+#   tcp://0.0.0.0:2375 when DOCKER_TLS_CERTDIR is empty — do not repeat
+#   --host flags in `command` (duplicate listeners abort dockerd startup).
+#   The unix socket must stay served: a step's attach_docker_socket bind
+#   (-v /var/run/docker.sock:...) resolves against the dind filesystem and
+#   hands out that socket.
+# - This file is the stack's first networks:/ipam: declaration, so the
+#   default network gains an explicit subnet. Pick a
+#   distinct HEGEMONY_COMPOSE_SUBNET per stack sharing one host; changing
+#   the subnet of an existing stack forces `down` + `up` (network
+#   recreation).
+# - The dind engine must be >= 26.1 for volume-subpath /shared mounts (the
+#   floor packages/core/settings.py documents for shared_workspace_volume).
+
+services:
+  dind:
+    # tini as PID 1, with dockerd beneath it. Defense in depth, not an observed
+    # leak: dockerd reaps its own containerd and shims, but without this it
+    # holds PID 1 in the busiest process spawner in the estate, so anything
+    # that detaches inside the sandbox has nowhere else to go.
+    init: true
+    image: docker:28-dind
+    privileged: true
+    restart: unless-stopped
+    environment:
+      # Empty disables dockerd's TLS auto-provisioning so the entrypoint
+      # serves plain TCP on 2375 alongside the unix socket (see header).
+      - DOCKER_TLS_CERTDIR=
+    # Serves the daemon API on the stack network only (see header), then
+    # hands over to the image's own dockerd-entrypoint.sh with `command` as
+    # its arguments. It runs on every start, in the fresh network namespace
+    # each start gets, so a restart or recreation has the rules in place
+    # before dockerd listens and nothing else has to re-apply them.
+    #
+    # The stack interface is the one holding the fixed address compose gives
+    # dind below, found by address rather than by name: Docker calls it eth0
+    # today, but the name follows attachment order. When no interface holds
+    # it, or iptables refuses a rule, dind does not start, rather than serve
+    # the API on every interface. A DROP holds in whichever iptables backend
+    # carries it (netfilter passes each packet through the INPUT hooks of
+    # every loaded backend, and a DROP in any of them is final), so the rules
+    # only need one that works: the image's nftables default, or the legacy
+    # backend that dockerd-entrypoint.sh itself falls back to on hosts
+    # without nf_tables.
+    # The egress enforcer's per-policy INPUT rules (container-sandbox.md#enforcement) are inserted above
+    # these later and are unaffected by them.
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        addr=${HEGEMONY_DIND_IPV4:-172.28.100.10}
+        stack_if=$$(ip -o -4 addr show to "$$addr/32" | awk '{ print $$2; exit }')
+        if [ -z "$$stack_if" ]; then
+          echo "dind: no interface holds $$addr, the stack-network address" >&2
+          exit 1
+        fi
+        iptables -nL >/dev/null 2>&1 || PATH="/usr/local/sbin/.iptables-legacy:$$PATH"
+        for ipt in iptables ip6tables; do
+          for port in 2375 2376; do
+            "$$ipt" -I INPUT -p tcp --dport "$$port" ! -i "$$stack_if" -j DROP
+          done
+        done
+        exec dockerd-entrypoint.sh "$$@"
+      # $0 of the script; `command` below arrives as "$@".
+      - dockerd-entrypoint.sh
+    command:
+      # Inner-network MTU. Keep <= the compose network's effective MTU on
+      # constrained uplinks (VPN/overlay); 1500 matches plain Ethernet.
+      - --mtu=${HEGEMONY_DIND_MTU:-1500}
+      # Dual-stack the sandbox daemon. --ipv6 turns on IPv6 for its default
+      # bridge (--fixed-cidr-v6, a ULA private to this dind netns) and for
+      # user networks created with --ipv6 (the egress enforcer's dual-stack
+      # policy networks); --ip6tables lets Docker manage ip6tables, which is
+      # where the DOCKER-USER v6 chain and the NAT66 masquerade for those ULA
+      # networks live (container-sandbox.md#enforcement-limits). Inner v6 egress is double-NAT66'd: inner
+      # ULA -> dind's compose-network v6 -> the host's v6 uplink. Requires the
+      # compose default network to be dual-stack (below) so dind has a v6
+      # address to masquerade out through.
+      - --ip6tables
+      - --ipv6
+      - --fixed-cidr-v6=${HEGEMONY_DIND_FIXED_CIDR_V6:-fd00:d00d::/64}
+    networks:
+      default:
+        # Fixed addresses so they survive dind recreation. Both must sit
+        # inside HEGEMONY_COMPOSE_SUBNET / _V6. (The demo no longer installs a
+        # host route to the lab subnet — workers reach lab devices through the
+        # bastion the lab flow deploys — so nothing outside the compose
+        # network depends on these values.)
+        ipv4_address: ${HEGEMONY_DIND_IPV4:-172.28.100.10}
+        ipv6_address: ${HEGEMONY_DIND_IPV6:-fd00:28:100::10}
+    volumes:
+      # Named data volume: dockerd state (images, containers, inner volumes
+      # and networks) persists across dind recreation, and removing this one
+      # volume (`down -v`) clears the whole flow-container estate.
+      - dind-data:/var/lib/docker
+      # Same bytes the worker manages at /data/shared: dind-init registers a
+      # bind-backed named volume over this path so the handler's
+      # volume-subpath /shared mounts resolve to the worker's per-run dirs.
+      - shared-workspaces:/data/shared
+    healthcheck:
+      test: ["CMD", "docker", "info"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  # One-shot: register the shared-workspaces volume on the dind daemon as a
+  # bind-backed named volume over /data/shared (the compose volume mounted
+  # into dind above). The name must equal the worker's
+  # HEGEMONY_SHARED_WORKSPACE_VOLUME so the handler's
+  # `--mount type=volume,source=<vol>,...,volume-subpath=<run_id>` argv
+  # resolves on the dind daemon into the same per-run directories the worker
+  # creates and cleans up. `docker volume create` is idempotent and the
+  # record lives in dind-data, so recreating the stack simply re-runs this.
+  #
+  # It also warms the egress helper image. The sandbox daemon starts with an
+  # empty image store — the `docker:28-dind` the dind *service* runs is on the
+  # host daemon, not in here — so the first policied step's `docker run` pulls
+  # a few hundred MB implicitly, stalling it for ~18s before it can emit
+  # anything. Pulling here moves that onto stack startup, where waiting is
+  # expected. Deliberately best-effort: the worker gates on this one-shot
+  # completing, so a registry hiccup must not stop the stack from booting —
+  # a failed pre-pull just restores the old inline-pull behavior. The image
+  # expression matches container_egress_helper_image's default and resolves
+  # from the same --env-file the worker's env_file supplies, so the two
+  # cannot name different images.
+  dind-init:
+    image: docker:28-cli
+    # One-shot. It stays Exited(0) across a host reboot and is not re-run,
+    # which is correct: the volume registrations it makes live on the sandbox
+    # daemon inside the dind-data volume and survive a dind restart.
+    restart: "no"
+    depends_on:
+      dind:
+        condition: service_healthy
+    environment:
+      - DOCKER_HOST=tcp://dind:2375
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        docker volume create --driver local \
+          --opt type=none --opt o=bind --opt device=/data/shared \
+          ${HEGEMONY_SHARED_WORKSPACE_VOLUME:?set HEGEMONY_SHARED_WORKSPACE_VOLUME to this stack's base-file volume name (dev hegemony-dev-shared-workspaces, prod hegemony-prod-shared-workspaces)}
+        docker volume create \
+          --label "hegemony.sandbox.token=${HEGEMONY_SANDBOX_TOKEN:?set HEGEMONY_SANDBOX_TOKEN (any random string, shared attestation between dind-init and worker)}" \
+          hegemony-sandbox-marker
+        docker pull "${HEGEMONY_CONTAINER_EGRESS_HELPER_IMAGE:-docker:28-dind}" \
+          || echo "warning: egress helper image pre-pull failed; the first policied step will pull it inline"
+
+  # Reads the sandbox daemon's NFLOG group and writes each sampled egress
+  # denial as one JSON line on the shared egress-nflog volume, where the
+  # worker reads it back into the step's egress report ("denied destinations
+  # (sampled)"). network_mode: "service:dind" because nfnetlink_log groups
+  # are netns-scoped — the socket must bind inside the netns whose
+  # DOCKER-USER rules carry the NFLOG samplers — and cap_add NET_ADMIN is
+  # what binding an nfnetlink socket requires. Sharing dind's netns grants no
+  # daemon access by itself, and this container runs no listener.
+  #
+  # Losing it degrades, never breaks: NFLOG targets with no listener still
+  # fall through to the counting rules, so enforcement and the counter-based
+  # report are exactly as without the sidecar.
+  egress-nflog:
+    image: ghcr.io/hegemony-sh/hegemony/egress-nflog:${HEGEMONY_IMAGE_TAG:-dev}
+    build:
+      context: ../..
+      dockerfile: deploy/compose/Dockerfile.egress-nflog
+    restart: unless-stopped
+    network_mode: "service:dind"
+    cap_add:
+      - NET_ADMIN
+    depends_on:
+      dind:
+        condition: service_healthy
+    environment:
+      # The same expressions the worker's settings receive below, so the group
+      # ulogd binds and the group the worker programs into the rules cannot
+      # name different numbers, and both ends of the stream agree on the path.
+      - HEGEMONY_CONTAINER_EGRESS_NFLOG_GROUP=${HEGEMONY_CONTAINER_EGRESS_NFLOG_GROUP:-32}
+      - HEGEMONY_CONTAINER_EGRESS_NFLOG_FILE=${HEGEMONY_CONTAINER_EGRESS_NFLOG_FILE:-/var/log/hegemony-egress/nflog.json}
+    volumes:
+      - egress-nflog:/var/log/hegemony-egress
+
+  # The API runs the maintenance registry, which includes the sandbox image
+  # prune (dangling images + build cache; `dind-data` has no GC otherwise —
+  # docs/architecture/container-sandbox.md#cleanup-and-disk-growth). It needs the same endpoint and attestation
+  # token the worker uses: the job refuses to delete anything on a daemon
+  # whose marker volume does not carry this exact token, so a mispointed
+  # endpoint prunes nothing rather than an operator's own images. Reaching
+  # 2375 is not new exposure — every service on this network already can (see
+  # the header) — and the token is a marker value, not a credential.
+  api:
+    environment:
+      # Same `:-` form as the worker's below, for the same reason.
+      - HEGEMONY_CONTAINER_DOCKER_HOST=${HEGEMONY_CONTAINER_DOCKER_HOST:-tcp://dind:2375}
+      - HEGEMONY_CONTAINER_SANDBOX_TOKEN=${HEGEMONY_SANDBOX_TOKEN:?set HEGEMONY_SANDBOX_TOKEN (any random string, shared attestation between dind-init and worker)}
+
+  worker:
+    depends_on:
+      dind:
+        condition: service_healthy
+      # The volume registration must win any race with the first flow step:
+      # if a step's --mount reached the daemon first, dockerd would
+      # auto-create a plain empty volume under the same name and dind-init's
+      # later bind-backed create would silently no-op, leaving /shared
+      # workspaces empty.
+      dind-init:
+        condition: service_completed_successfully
+    environment:
+      # Flow-container daemon selection (container.run handler + startup
+      # janitor). Per-invocation DOCKER_HOST only, never process-wide.
+      # The ${VAR:-default} form is deliberate: an unset OR empty value still
+      # resolves to the sandbox. There is no host-socket rollback any more —
+      # an empty value used to hand flow containers the host daemon (root on
+      # the machine) — and rolling back means redeploying the previous
+      # release. An operator can still point this at another sandbox
+      # endpoint, but the worker refuses one whose marker volume does not
+      # carry HEGEMONY_SANDBOX_TOKEN.
+      - HEGEMONY_CONTAINER_DOCKER_HOST=${HEGEMONY_CONTAINER_DOCKER_HOST:-tcp://dind:2375}
+      # Same expression dind-init registers on the sandbox daemon, overriding
+      # the value hardcoded in the base file's worker environment. Compose
+      # variable substitution cannot read service environment blocks, so
+      # repeating the one expression in both places is what guarantees the
+      # worker's volume name and the dind-side registration always agree —
+      # a mismatch would silently mount empty /shared workspaces.
+      # Required rather than defaulted: this file applies to every base file,
+      # and each env example sets it to its own base file's volume name, so
+      # the sandbox-side registration carries the same name as the compose
+      # volume whose bytes it binds at /data/shared. A default would name
+      # every env's sandbox volume after one env's base file. Only the worker
+      # and dind-init consume it, and this one expression keeps them in step.
+      - HEGEMONY_SHARED_WORKSPACE_VOLUME=${HEGEMONY_SHARED_WORKSPACE_VOLUME:?set HEGEMONY_SHARED_WORKSPACE_VOLUME to this stack's base-file volume name (dev hegemony-dev-shared-workspaces, prod hegemony-prod-shared-workspaces)}
+      # Sandbox attestation (container-sandbox.md#attestation): dind-init
+      # stamps the same token into the sandbox daemon's marker-volume label;
+      # the worker compares before programming any DOCKER-USER rule and
+      # fails policied steps closed on absence or mismatch. Note that
+      # `docker volume create` never relabels an existing volume — after
+      # rotating the token, remove the marker on the dind daemon
+      # (`docker volume rm hegemony-sandbox-marker`) so dind-init can
+      # restamp it.
+      - HEGEMONY_CONTAINER_SANDBOX_TOKEN=${HEGEMONY_SANDBOX_TOKEN:?set HEGEMONY_SANDBOX_TOKEN (any random string, shared attestation between dind-init and worker)}
+      # Per-destination egress denial detail (NFLOG + the egress-nflog
+      # sidecar). The group gates rule emission (0 = off, counters only);
+      # the file is where the worker reads the sidecar's JSON stream back.
+      # Same expressions as the sidecar's environment above — one value,
+      # two consumers, no drift.
+      - HEGEMONY_CONTAINER_EGRESS_NFLOG_GROUP=${HEGEMONY_CONTAINER_EGRESS_NFLOG_GROUP:-32}
+      - HEGEMONY_CONTAINER_EGRESS_NFLOG_FILE=${HEGEMONY_CONTAINER_EGRESS_NFLOG_FILE:-/var/log/hegemony-egress/nflog.json}
+    volumes:
+      # The sidecar's JSON stream, read-only: the worker reads the tail after
+      # each policied step; only the sidecar writes.
+      - egress-nflog:/var/log/hegemony-egress:ro
+
+networks:
+  default:
+    # Dual-stack: every stack container (worker, api, dind, …) gets both an
+    # IPv4 and an IPv6 (ULA) address. Docker masquerades the ULA v6 out through
+    # the host's v6 uplink, so containers have real outbound IPv6. The v6
+    # subnet is a distinct ULA per stack sharing a host (mirror the v4 scheme).
+    #
+    # ip_range fences DYNAMIC allocation away from dind's fixed addresses.
+    # Without it, a host reboot is a lottery: the daemon auto-starts the
+    # surviving containers in arbitrary order, IPAM hands out dynamic
+    # addresses sequentially from the bottom of the subnet, and with a
+    # stack this size the pool reaches past .10 — whichever sibling drew
+    # dind's address first left dind unable to start at all (a permanent
+    # "Address already in use" start failure, not a crash-loop the restart
+    # policy could ride out). Fixed addresses live below the range, dynamic
+    # allocation inside it; they can no longer collide. The gateways are
+    # pinned to the values Docker chose implicitly before, so adding the
+    # range does not move anything else. Override the four env vars together
+    # with the subnets — every fixed address must stay inside the subnet and
+    # OUTSIDE the ip_range (tests/deploy/test_dind_overlay.py enforces it).
+    enable_ipv6: true
+    ipam:
+      config:
+        - subnet: ${HEGEMONY_COMPOSE_SUBNET:-172.28.100.0/24}
+          ip_range: ${HEGEMONY_COMPOSE_IP_RANGE:-172.28.100.128/25}
+          gateway: ${HEGEMONY_COMPOSE_GATEWAY:-172.28.100.1}
+        - subnet: ${HEGEMONY_COMPOSE_SUBNET_V6:-fd00:28:100::/64}
+          ip_range: ${HEGEMONY_COMPOSE_IP_RANGE_V6:-fd00:28:100::1:0/112}
+          gateway: ${HEGEMONY_COMPOSE_GATEWAY_V6:-fd00:28:100::1}
+
+volumes:
+  dind-data:
+  egress-nflog:

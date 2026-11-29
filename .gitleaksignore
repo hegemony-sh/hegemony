@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: 2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Findings gitleaks reports in history that are not secrets. Each entry is the
+# finding's fingerprint (commit:file:rule:line); the file itself has since
+# changed so the finding does not recur.

@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Hadolint configuration for Dockerfile linting
+# Docs: https://github.com/hadolint/hadolint#configure
+
+# Treat these as errors
+failure-threshold: warning
+
+# Trusted registries (no registry = Docker Hub)
+trustedRegistries:
+  - docker.io
+  - ghcr.io
+
+# Ignore specific rules globally
+ignored:
+  # DL3008: Pin versions in apt-get - we use --no-install-recommends which is sufficient
+  - DL3008
+  # DL3013: Pin pip versions - we use uv lockfile for reproducibility
+  - DL3013
+
+# Not listed: DL3057 (missing HEALTHCHECK) is off by default in hadolint and
+# stays off. Health checks are declared per service in
+# deploy/compose/docker-compose.*.yml; only Dockerfile.api carries its own
+# HEALTHCHECK instruction.

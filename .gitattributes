@@ -1,0 +1,43 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Enforce LF line endings for all text files
+* text=auto eol=lf
+
+# Explicitly set text files
+*.ts text eol=lf
+*.tsx text eol=lf
+*.js text eol=lf
+*.mjs text eol=lf
+*.json text eol=lf
+*.css text eol=lf
+*.md text eol=lf
+*.html text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+*.py text eol=lf
+*.toml text eol=lf
+*.sh text eol=lf
+
+# Binary files
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.eot binary
+
+# Generated artifacts (task docs:generate / api:regenerate): collapsed in
+# review diffs so humans and review bots spend their budget on sources.
+docs/reference/*.md linguist-generated=true
+docs/index.md linguist-generated=true
+apps/ui/src/generated/*.ts linguist-generated=true
+apps/ui/src/generated/help/*.md linguist-generated=true
+apps/ui/src/api/generated/*.ts linguist-generated=true
+apps/api/openapi.json linguist-generated=true
+apps/ui/e2e/fixtures/step-handler-types.json linguist-generated=true

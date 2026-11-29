@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+*       @hegemony-sh/maintainers
+
+# The security-sensitive paths.
+/apps/api/auth/                 @hegemony-sh/maintainers
+/apps/api/routers/internal.py   @hegemony-sh/maintainers
+/deploy/                        @hegemony-sh/maintainers
+/.github/workflows/             @hegemony-sh/maintainers
+/.github/rulesets/              @hegemony-sh/maintainers
+/SECURITY.md                    @hegemony-sh/maintainers

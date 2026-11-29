@@ -1,0 +1,35 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# docker-compose.openbao-internal-dev.yml
+# The dev half of docker-compose.openbao-internal.yml. dc.sh and the compose
+# Taskfile apply it right after that overlay when ENV=dev, and in no other case,
+# so it is never a SERVICES name of its own and never reaches production.
+#
+# It is a file of its own because it only makes sense on top of the overlay. It
+# used to be a stanza in docker-compose.dev.yml, and a base file that names
+# `openbao` declares that service in every dev stack: without the overlay nothing
+# gave it an image, so every dev render that left openbao-internal out --
+# SERVICES=core, and with it every root `db:*` task -- failed with 'service
+# "openbao" has neither an image nor a build context'.
+#
+# If you call `docker compose` yourself, add this file after the overlay to get
+# the UI in dev; leaving it out only leaves the UI off.
+
+services:
+  # The bundled OpenBao's web UI, enabled here and NOT in config.hcl, so it stays off
+  # in production. `ui = false` there is deliberate -- the store is driven entirely by
+  # the Hegemony API and the UI is only attack surface -- and BAO_UI is OpenBao's own
+  # documented override for exactly this case.
+  #
+  # Serving it still does not publish it: `openbao` has no `ports`, so the UI is
+  # reachable only through the profiled `openbao-ui` relay, opened on demand with
+  # `task compose:openbao:ui:dev`. Getting past its login screen needs
+  # `task compose:openbao:token:dev`: bootstrap revokes the root token, and
+  # OpenBao 2.6 no longer lets the recovery keys mint another, so that task
+  # logs in with the hegemony-api AppRole instead.
+  openbao:
+    environment:
+      BAO_UI: "true"

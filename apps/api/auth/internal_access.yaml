@@ -1,0 +1,81 @@
+# SPDX-FileCopyrightText: 2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# =============================================================================
+# Internal route access (service identities)
+# =============================================================================
+# Which kind of platform service may call each internal route (the routes of
+# the internal:* actions in routes.yaml). An allow-list, checked per route:
+# a route missing here is refused to every service, so a new internal route
+# is reachable only once someone lists who may call it.
+#
+# Kinds: worker, scheduler (the Keycloak client a service logs in with,
+# apps/api/auth/service_identity.py). Format: "METHOD path": [kind, ...], one
+# method per entry. tests/api/auth/test_service_identity.py asserts that every
+# internal route in routes.yaml is listed here and every entry is one of them.
+# =============================================================================
+
+# internal:run_callbacks
+"POST /internal/runs": [worker]
+"GET /internal/runs/{run_id}": [worker]
+"PATCH /internal/runs/{run_id}": [worker]
+"POST /internal/runs/{run_id}/cancel": [worker]
+"PUT /internal/runs/{run_id}/run-vars": [worker]
+"PATCH /internal/step-runs/{step_run_id}": [worker]
+"POST /internal/step-runs/{step_run_id}/window-wait/settle": [worker]
+"POST /internal/runs/{run_id}/events": [worker]
+"POST /internal/runs/{run_id}/artifacts": [worker]
+"POST /internal/runs/{run_id}/artifacts/upload": [worker]
+"POST /internal/runs/{run_id}/tf-state-access": [worker]
+"DELETE /internal/runs/{run_id}/tf-state-access/{token_id}": [worker]
+"POST /internal/runs/{run_id}/tf-state-hold/release": [worker]
+"POST /internal/runs/{run_id}/step-access": [worker]
+"DELETE /internal/runs/{run_id}/step-access/{provider}": [worker]
+"POST /internal/runs/{run_id}/secrets/read": [worker]
+"POST /internal/runs/{run_id}/secrets/write": [worker]
+"POST /internal/runs/{run_id}/secrets/delete": [worker]
+"POST /internal/runs/{run_id}/inventory/sync": [worker]
+"POST /internal/runs/{run_id}/ssh-host-keys/trust": [worker]
+"POST /internal/runs/{run_id}/ssh-host-keys/learn": [worker]
+"POST /internal/runs/{run_id}/ssh-host-keys/mismatch": [worker]
+"POST /internal/runs/{run_id}/file-links": [worker]
+"DELETE /internal/runs/{run_id}/file-links/{token_id}": [worker]
+"POST /internal/runs/{run_id}/approvals": [worker]
+"PATCH /internal/approvals/{approval_id}": [worker]
+"POST /internal/runs/{run_id}/step-runs": [worker]
+"GET /internal/runs/{run_id}/step-outputs": [worker]
+"GET /internal/runs/{run_id}/outputs": [worker]
+"POST /internal/runs/{run_id}/assign-shared-worker": [worker]
+
+# internal:monitor_callbacks
+"POST /api/v1/monitors": [worker]
+"GET /api/v1/monitors/{monitor_db_id}": [worker]
+"PATCH /api/v1/monitors/{monitor_db_id}": [worker]
+"POST /api/v1/monitor-samples/batch": [worker]
+"POST /api/v1/monitors/finalize-for-run/{run_id}": [worker]
+"POST /api/v1/monitors/set-status-for-run/{run_id}": [worker]
+
+# internal:resolve
+"GET /internal/flows/{flow_id}/attachments": [worker]
+"GET /internal/runs/{run_id}/attachments": [worker]
+"GET /internal/runs/{run_id}/registry-credentials": [worker]
+"GET /internal/runs/{run_id}/trusted-cas": [worker]
+"GET /internal/flows/{flow_id}/notification-subscriptions": [worker]
+"GET /internal/runs/{run_id}/notification-destinations/{destination_id}": [worker]
+"GET /internal/secrets-backends": [worker]
+"GET /internal/variables": [worker]
+
+# internal:scheduler
+"GET /internal/schedules/due": [scheduler]
+"POST /internal/schedules/{schedule_id}/trigger": [scheduler]
+"POST /internal/maintenance/tick": [scheduler]
+
+# internal:platform_configuration
+"GET /internal/platform-configuration/overrides": [worker, scheduler]
+
+# internal:worker_registry
+"POST /internal/runtime/env-keys": [worker]
+"DELETE /internal/runtime/env-keys/{worker_id}": [worker]
+"POST /internal/workers/heartbeat": [worker]

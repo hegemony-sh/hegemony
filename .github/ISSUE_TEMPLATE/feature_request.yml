@@ -1,0 +1,81 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+name: Feature request
+description: Suggest an improvement or new capability for Hegemony
+title: "feat: "
+labels: ["enhancement", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for suggesting an improvement. Please check existing issues and docs first so we can keep discussions focused.
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: What should Hegemony do?
+      placeholder: Describe the feature in one or two paragraphs.
+    validations:
+      required: true
+
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Motivation
+      description: What problem does this solve and who benefits?
+      placeholder: Explain the workflow, user, operator, or integration need.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected component
+      multiple: true
+      options:
+        - API
+        - Worker
+        - Scheduler
+        - UI
+        - Database / migrations
+        - Git sync / repositories
+        - Auth / RBAC
+        - Deployment / compose
+        - Documentation
+        - Not sure
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposed-solution
+    attributes:
+      label: Proposed solution
+      description: If you have an implementation or UX/API shape in mind, describe it here.
+      placeholder: What would a good solution look like?
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: What workarounds or alternate designs have you considered?
+
+  - type: textarea
+    id: acceptance-criteria
+    attributes:
+      label: Acceptance criteria
+      description: How would we know this is done?
+      placeholder: |
+        - [ ] API ...
+        - [ ] Worker ...
+        - [ ] UI ...
+        - [ ] Tests/docs ...
+
+  - type: textarea
+    id: additional-context
+    attributes:
+      label: Additional context
+      description: Related issues, diagrams, screenshots, logs, or external references.

@@ -1,0 +1,355 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# docker-compose.dev.yml
+# Development environment: core services with hot reload and bind mounts.
+# Optional services (auth, s3, otel, https, openbao-internal) are added via overlay compose files.
+# The Docker-in-Docker sandbox (docker-compose.dind.yml) is not optional: every
+# launcher applies it, and this file alone leaves the worker without a daemon
+# for flow containers, so it refuses to start.
+# Usage: task compose:dev:up  (includes all overlays by default)
+#
+# The services built from this repository load .env.dev through env_file: the
+# Python ones, and the UI dev server, whose Vite and npm read settings from
+# their environment. The databases and Temporal name the settings they read in
+# `environment:`, filled in from the same --env-file, as in the prod stack.
+#
+# Reboot survival: as in the prod stack, every long-running service carries
+# `restart: unless-stopped` and every one-shot an explicit `restart: "no"`, so
+# the dev stack comes back with the Docker daemon. `task compose:dev:down`
+# removes the containers, so a stack you took down stays down.
+name: hegemony-dev
+
+services:
+  # Application PostgreSQL database
+  postgres-app:
+    image: postgres:15-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    ports:
+      - "${POSTGRES_APP_PORT:-5432}:5432"
+    volumes:
+      - postgres-app-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # Temporal PostgreSQL database
+  postgres-temporal:
+    image: postgres:15-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${TEMPORAL_DB_USER}
+      POSTGRES_PASSWORD: ${TEMPORAL_DB_PASSWORD}
+      POSTGRES_DB: ${TEMPORAL_DB_NAME}
+    ports:
+      - "127.0.0.1:${POSTGRES_TEMPORAL_PORT:-5433}:5432"
+    volumes:
+      - postgres-temporal-data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${TEMPORAL_DB_USER} -d ${TEMPORAL_DB_NAME}",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # Temporal server
+  temporal:
+    # tini as PID 1, with the server beneath it. Without it the server holds
+    # PID 1 and does not reap, so auto-setup's seeding script strands one
+    # [auto-setup.sh] <defunct> per boot.
+    init: true
+    image: temporalio/auto-setup:1.24.2
+    depends_on:
+      postgres-temporal:
+        condition: service_healthy
+    restart: unless-stopped
+    environment:
+      - DB=postgres12
+      - DB_PORT=5432
+      - POSTGRES_USER=${TEMPORAL_DB_USER}
+      - POSTGRES_PWD=${TEMPORAL_DB_PASSWORD}
+      - POSTGRES_SEEDS=postgres-temporal
+      # Only applies when auto-setup creates the namespace on FIRST boot.
+      # Existing deployments must update retention by hand — see
+      # docs/operations/temporal-history-limits.md.
+      - DEFAULT_NAMESPACE_RETENTION=168h
+      - DYNAMIC_CONFIG_FILE_PATH=config/dynamicconfig/custom.yaml
+    volumes:
+      - ./temporal/dynamicconfig.yaml:/etc/temporal/config/dynamicconfig/custom.yaml:ro
+    ports:
+      - "127.0.0.1:${TEMPORAL_PORT:-7233}:7233"
+    healthcheck:
+      test: ["CMD", "tctl", "--address", "temporal:7233", "cluster", "health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  # Temporal UI - a platform-admin troubleshooting console, off by default.
+  #
+  # It authenticates nobody and scopes nothing: whoever reaches it reads every
+  # organization's workflow payloads and can terminate, signal or reset their
+  # runs. So it is profile-gated (a plain `up` never creates it), bound to
+  # loopback with no widening knob, and `restart: "no"` because Docker restart
+  # policies are per-container and know nothing about profiles - `unless-stopped`
+  # would have the daemon resurrect a console an admin forgot to close.
+  #
+  # Open it on demand with `task compose:temporal:ui:dev`, then close it again; see
+  # docs/operations/temporal-admin-access.md.
+  temporal-ui:
+    image: temporalio/ui:2.26.2
+    profiles: ["temporal-ui"]
+    restart: "no"
+    depends_on:
+      temporal:
+        condition: service_healthy
+    environment:
+      - TEMPORAL_ADDRESS=temporal:7233
+    ports:
+      - "127.0.0.1:${TEMPORAL_UI_PORT:-8080}:8080"
+
+  # Hegemony API (dev mode with reload + bind mount)
+  api:
+    # tini as PID 1, with python beneath it, so orphaned grandchildren get
+    # reaped. Without it python holds PID 1 and never waits on children it did
+    # not spawn: git's `gc --auto` forks, setsids and lets its parent exit, and
+    # the survivor reparents onto python as a permanent <defunct>. The API no
+    # longer trips auto-gc (gc.auto=0, via _base_git_args), so this now covers
+    # whatever else detaches — and containers still running older images.
+    init: true
+    build:
+      context: ../..
+      dockerfile: deploy/compose/Dockerfile.api
+      additional_contexts:
+        inventory_plugins: ../../../hegemony-inventory-plugins
+        notification_plugins: ../../../hegemony-notification-plugins
+        secret_plugins: ../../../hegemony-secret-plugins
+        step_plugins: ../../../hegemony-step-plugins
+    restart: unless-stopped
+    env_file:
+      - .env.dev
+    depends_on:
+      postgres-app:
+        condition: service_healthy
+      temporal:
+        condition: service_healthy
+    environment:
+      # Each service gets only its own Keycloak client secret, though all
+      # load the same env file (an empty value counts as unset).
+      - HEGEMONY_WORKER_CLIENT_SECRET=
+      - HEGEMONY_SCHEDULER_CLIENT_SECRET=
+      - OTEL_SERVICE_NAME=hegemony-api
+      - WATCHFILES_IGNORE_PERMISSION_DENIED=true
+    extra_hosts:
+      # Linux dev convenience: allow API-side integrations to reach services
+      # published on the Docker host via http://host.docker.internal:<port>/.
+      # Requires Docker Engine 20.10+ for the host-gateway special address.
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "${API_PORT:-8000}:8000"
+    volumes:
+      # Bind mount for hot reload
+      - ../..:/app
+      - openbao-creds:/run/secrets:ro
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8000/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  # Hegemony Workers (dev mode with bind mount).
+  # Scaled via deploy.replicas. Each replica derives a STABLE worker id from its
+  # Compose container name (e.g. hegemony-dev-worker-1) through the Docker
+  # socket, so it is left unset here. The worker identity drives the per-host
+  # Temporal task queue (hegemony-host-<id>) used for shared/explicit execution
+  # affinity; a stable id keeps a run's pinned queue valid across recreation.
+  worker:
+    init: true
+    build:
+      context: ../..
+      dockerfile: deploy/compose/Dockerfile.worker
+      additional_contexts:
+        inventory_plugins: ../../../hegemony-inventory-plugins
+        notification_plugins: ../../../hegemony-notification-plugins
+        secret_plugins: ../../../hegemony-secret-plugins
+        step_plugins: ../../../hegemony-step-plugins
+    restart: unless-stopped
+    env_file:
+      - .env.dev
+    depends_on:
+      postgres-app:
+        condition: service_healthy
+      temporal:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    deploy:
+      replicas: 2
+    environment:
+      # Each service gets only its own Keycloak client secret, though all
+      # load the same env file (an empty value counts as unset).
+      - HEGEMONY_SCHEDULER_CLIENT_SECRET=
+      - OTEL_SERVICE_NAME=hegemony-worker
+      # HEGEMONY_WORKER_ID intentionally unset: the worker derives a stable id
+      # from its Compose container name, which the engine's embedded DNS gives
+      # for a reverse lookup of the container's own address. Set it explicitly
+      # to override.
+      # Shared workspaces use a named Docker volume; pinned steps mount only
+      # their run's subdirectory at /shared via volume-subpath (Docker 26.1+).
+      - HEGEMONY_SHARED_WORKSPACE_ROOT=/data/shared
+      - HEGEMONY_SHARED_WORKSPACE_VOLUME=hegemony-dev-shared-workspaces
+      # Stamped on flow containers as the hegemony.stack label so cleanup
+      # (startup janitor, demo reset) never crosses stacks sharing this host.
+      - HEGEMONY_STACK_NAME=${HEGEMONY_STACK_NAME:-hegemony-dev}
+    extra_hosts:
+      # Keep worker runtime parity with API for host-published dev services.
+      # Requires Docker Engine 20.10+ for the host-gateway special address.
+      - "host.docker.internal:host-gateway"
+    volumes:
+      # Bind mount for code changes
+      - ../..:/app
+      - openbao-creds:/run/secrets:ro
+      # Shared workspace volume for container handler file provisioning
+      - container-workspaces:/data/artifacts
+      # No host Docker socket: flow containers run on the Docker-in-Docker
+      # sandbox the always-applied docker-compose.dind.yml points
+      # HEGEMONY_CONTAINER_DOCKER_HOST at over TCP.
+      # Per-run shared workspaces. The worker creates <root>/<run_id> here; the
+      # step container mounts that subpath of the same named volume on the
+      # sandbox daemon, where dind-init registers the same volume name over
+      # these bytes.
+      - shared-workspaces:/data/shared
+
+  # Hegemony Scheduler (dedicated service for schedule polling)
+  scheduler:
+    init: true
+    build:
+      context: ../..
+      dockerfile: deploy/compose/Dockerfile.scheduler
+      additional_contexts:
+        inventory_plugins: ../../../hegemony-inventory-plugins
+        step_plugins: ../../../hegemony-step-plugins
+    restart: unless-stopped
+    env_file:
+      - .env.dev
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      # Each service gets only its own Keycloak client secret, though all
+      # load the same env file (an empty value counts as unset).
+      - HEGEMONY_WORKER_CLIENT_SECRET=
+      - OTEL_SERVICE_NAME=hegemony-scheduler
+    command: ["python", "-m", "apps.scheduler.run"]
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -f 'apps.scheduler.run' > /dev/null"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    volumes:
+      # Bind mount for code changes
+      - ../..:/app
+
+  # Hegemony UI (dev server with hot reload)
+  ui:
+    # tini as PID 1, with npm beneath it. dev-entrypoint.sh correctly execs,
+    # but it execs npm, which would otherwise hold PID 1 — and npm neither
+    # forwards signals reliably nor reaps orphans. The prod UI image needs no
+    # such flag: nginx's master process is a proper PID 1.
+    init: true
+    build:
+      context: ../../apps/ui
+      dockerfile: ../../deploy/compose/Dockerfile.ui
+    restart: unless-stopped
+    env_file:
+      - .env.dev
+    depends_on:
+      - api
+    environment:
+      # Each service gets only its own Keycloak client secret, though all
+      # load the same env file (an empty value counts as unset).
+      - HEGEMONY_WORKER_CLIENT_SECRET=
+      - HEGEMONY_SCHEDULER_CLIENT_SECRET=
+      - PORT=${UI_DEV_PORT:-5173}
+      - API_URL=http://api:8000
+      - UI_ALLOWED_HOSTS=${UI_ALLOWED_HOSTS:-}
+    command: ["sh", "/app/scripts/dev-entrypoint.sh"]
+    ports:
+      - "${UI_DEV_PORT:-5173}:${UI_DEV_PORT:-5173}"
+    volumes:
+      # Bind mount for hot reload
+      - ../../apps/ui:/app
+      # Named volume for node_modules - auto-refreshed from package-lock.json by dev-entrypoint.sh
+      - ui-node-modules:/app/node_modules
+    healthcheck:
+      test: ["CMD-SHELL", 'wget -q --spider "http://127.0.0.1:$${PORT:-5173}"']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  # Database migration service.
+  # One-shot: run to completion via `docker compose run --rm migrate`. The
+  # explicit "no" keeps a blanket restart-policy sweep from turning a command
+  # that exits 0 into an infinite restart loop.
+  migrate:
+    build:
+      context: ../..
+      dockerfile: deploy/compose/Dockerfile.api
+      additional_contexts:
+        inventory_plugins: ../../../hegemony-inventory-plugins
+        notification_plugins: ../../../hegemony-notification-plugins
+        secret_plugins: ../../../hegemony-secret-plugins
+        step_plugins: ../../../hegemony-step-plugins
+    restart: "no"
+    env_file:
+      - .env.dev
+    depends_on:
+      postgres-app:
+        condition: service_healthy
+    environment:
+      # Each service gets only its own Keycloak client secret, though all
+      # load the same env file (an empty value counts as unset).
+      - HEGEMONY_WORKER_CLIENT_SECRET=
+      - HEGEMONY_SCHEDULER_CLIENT_SECRET=
+      - OTEL_SERVICE_NAME=hegemony-api
+    command: ["python", "-m", "apps.api.migrate"]
+    working_dir: /app/apps/api
+    profiles: ["tools"]
+    volumes:
+      - ../..:/app
+
+  # No entry for a service an overlay defines belongs here, not even a lone
+  # override: this file is also rendered with no overlay (SERVICES=core, the root
+  # db:* tasks), and such an entry declares a service with no image in every one
+  # of those stacks, which compose refuses. A dev setting for an overlay's service
+  # goes in a companion file the launchers apply with that overlay, the way
+  # docker-compose.openbao-internal-dev.yml turns on the OpenBao UI.
+
+volumes:
+  postgres-app-data:
+  postgres-temporal-data:
+  ui-node-modules:
+  # Mounted read-only into api/worker. Written by the openbao-internal overlay,
+  # which also declares it; empty and harmless without that overlay.
+  openbao-creds:
+  container-workspaces:
+  # Explicit name so the worker can reference it by a stable, non-project-prefixed
+  # name when mounting per-run subpaths into step containers, as the
+  # identically-named bind-backed volume dind-init registers on the sandbox
+  # daemon.
+  shared-workspaces:
+    name: hegemony-dev-shared-workspaces

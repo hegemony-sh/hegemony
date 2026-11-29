@@ -1,0 +1,94 @@
+# syntax=docker/dockerfile:1.7
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Digest of python:3.12-slim, which is a moving tag. Pinned so the base this
+# image is built on is a fact in the repository rather than whatever the tag
+# resolved to on the day of the build -- which is what the bill of materials
+# has to state, and could not while this floated.
+# Re-resolve with: docker buildx imagetools inspect python:3.12-slim
+FROM python:3.12-slim@sha256:78387bc3881b8273120a12ebe6c1ab22b018ccc2c9adf565ae1ac9b536e184ea
+
+WORKDIR /app
+
+# Apply security patches for base image
+# CI changes this on every run/attempt so cached layers cannot hide new
+# Debian security updates. Bump the default to refresh local builds too.
+ARG SECURITY_PATCH_REFRESH=2026-11-05
+RUN apt-get update && apt-get install -y --no-install-recommends procps && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
+
+# Install uv for fast, reproducible dependency management
+COPY --from=ghcr.io/astral-sh/uv:0.9.28@sha256:59240a65d6b57e6c507429b45f01b8f2c7c0bbeee0fb697c41a39c6a8e3a4cfb /uv /usr/local/bin/uv
+
+# Create non-root user BEFORE copying files (avoids slow chown -R on venv)
+RUN useradd --create-home --shell /bin/bash appuser && \
+    chown appuser:appuser /app
+
+# Copy dependency files first (better layer caching)
+COPY --chown=appuser:appuser pyproject.toml uv.lock README.md /app/
+# The SDK editable path dependency must be present before `uv sync` resolves/builds it.
+# No plugins here: the scheduler never loads plugin entry points.
+# hadolint ignore=DL3022
+COPY --from=inventory_plugins --chown=appuser:appuser packages/inventory_sdk/ /hegemony-inventory-plugins/packages/inventory_sdk/
+# Step SDK is a base dependency (canonical StepKind enum), so its editable path
+# dep must be present before `uv sync`. Handler wheels are not installed here.
+# hadolint ignore=DL3022
+COPY --from=step_plugins --chown=appuser:appuser packages/step_sdk/ /hegemony-step-plugins/packages/step_sdk/
+
+# Install dependencies using lockfile (no dev deps)
+# Increase timeout for large packages like cryptography/protobuf/temporalio.
+ARG UV_HTTP_TIMEOUT=300
+ENV UV_HTTP_TIMEOUT=${UV_HTTP_TIMEOUT}
+ENV UV_PROJECT_ENVIRONMENT=/opt/venv
+RUN uv sync --frozen --no-dev --extra scheduler
+
+# Copy application code
+COPY --chown=appuser:appuser apps/ /app/apps
+COPY --chown=appuser:appuser packages/ /app/packages
+
+# Set Python path
+ENV PYTHONPATH=/app
+ENV VIRTUAL_ENV=/opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+
+# GPL-2.0 s.3(b) and GPL-3.0 s.6 require the written source offer to ACCOMPANY
+# the object code, and this image conveys GPL binaries. The offer lived only in
+# the repository, so `docker pull` delivered the binaries without it. Copying it
+# in is what makes the offer travel with the bytes it is about.
+# Both halves of the attribution: the committed prose notices, and the
+# generated per-package list for THIS image when the build produced one. The
+# publish workflow builds one list per image from exactly what that image
+# installs, because the list states how many packages the image contains and a
+# shared list makes that false everywhere but one.
+#
+# A glob rather than naming the file, because the list is .gitignore'd -- its
+# content depends on which extra is installed -- and a plain COPY of a file
+# that is absent fails the build for anyone running `docker build` without
+# generating it first. The cost is that a stale list left in the working tree
+# is baked into a local image without comment; the publish workflow builds a
+# fresh one per image and verifies it names packages before anything is built.
+COPY THIRD-PARTY-NOTICES*.md /usr/share/doc/hegemony/
+
+# Hegemony's own licence travels with it too. AGPL-3.0 sections 4 and 6 ask for
+# a copy of the licence with every copy of the program, and this project is not
+# installed as a package, so no dist-info carries one. LICENSES/ holds every
+# text the SPDX headers in the source name, MIT among them.
+COPY LICENSE /usr/share/doc/hegemony/LICENSE
+COPY LICENSES/ /usr/share/doc/hegemony/LICENSES/
+
+# Switch to non-root user for runtime
+USER appuser
+
+# Which commit this image was built from, and when. The API reports both at
+# GET /system/version and every process logs them at start-up (see
+# packages/core/version.py); docker-publish.yml passes them. Last in the file,
+# so a new commit rebuilds no layer above.
+ARG HEGEMONY_BUILD_COMMIT=unknown
+ARG HEGEMONY_BUILD_DATE=unknown
+ENV HEGEMONY_BUILD_COMMIT=${HEGEMONY_BUILD_COMMIT} \
+    HEGEMONY_BUILD_DATE=${HEGEMONY_BUILD_DATE}
+
+# Run the scheduler service
+CMD ["python", "-m", "apps.scheduler.run"]

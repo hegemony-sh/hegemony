@@ -1,0 +1,33 @@
+{
+  "comment": "Documentation screenshots: every image under docs/assets/screenshots/ is generated from this manifest by the docs-shots Playwright project (task docs:screenshots) against mocked API data - never hand-captured. tests/docs/test_screenshots.py enforces the pairing both ways.",
+  "shots": [
+    { "name": "flows", "route": "flows", "alt": "The Flows screen listing the flow catalog" },
+    {
+      "name": "flow-editor",
+      "route": "flows/:flowId/edit",
+      "alt": "The flow graph editor with a flow open"
+    },
+    { "name": "runs", "route": "runs", "alt": "The Runs screen with run history" },
+    {
+      "name": "devices",
+      "route": "devices",
+      "alt": "The Devices screen with the device inventory"
+    },
+    { "name": "sites", "route": "sites", "alt": "The Sites screen with the site tree" },
+    {
+      "name": "approvals",
+      "route": "approvals",
+      "alt": "The Approvals screen listing pending approvals"
+    },
+    {
+      "name": "variables",
+      "route": "variables",
+      "alt": "The Variables screen with global variables"
+    },
+    {
+      "name": "git-repositories",
+      "route": "git-repositories",
+      "alt": "The Git Repositories screen"
+    }
+  ]
+}

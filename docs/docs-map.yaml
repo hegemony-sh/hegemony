@@ -1,0 +1,824 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# docs-map: the single binding between code and the documentation that
+# describes it. See docs/development/documentation-system.md (Pillar 2).
+#
+# Consumers:
+#   - tests/docs/test_docs_map.py         completeness meta-test (task test)
+#   - scripts/check-docs-freshness.py     PR freshness gate (CI docs-freshness)
+#
+# Rules:
+#   - Every route in apps/ui/src/App.tsx has exactly one ui_routes entry
+#     (keys literally match the `path:` values).
+#   - An entry either maps docs (docs: [paths], watched sources = watch globs)
+#     or opts out explicitly (docs: none + reason). Opt-outs double as the
+#     visible documentation backlog.
+#   - Glob semantics: fnmatch — `*` matches across `/`.
+#   - Every file under docs/**/*.md must appear in ui_routes, subsystems,
+#     generated, or unmapped_ok (no orphan docs).
+
+version: 1
+
+# YAML anchors shared by route families; ignored by consumers.
+anchors:
+  - &flow-authoring
+    docs:
+      - docs/guides/flows.md
+      - docs/features/manual-run-control.md
+    watch:
+      - apps/ui/src/pages/Flows.tsx
+      - apps/ui/src/pages/FlowDetail.tsx
+      - apps/ui/src/pages/FlowGraphPage.tsx
+      - apps/ui/src/pages/FlowGraphEditor/*
+  - &runs
+    docs:
+      - docs/guides/runs.md
+      - docs/features/manual-run-control.md
+      - docs/features/maintenance-windows.md
+    watch:
+      - apps/ui/src/pages/Runs.tsx
+      - apps/ui/src/pages/RunFlowForm.tsx
+      - apps/ui/src/pages/RunDetail.tsx
+      - apps/ui/src/pages/RunDetailComponents/*
+  - &schedules
+    docs:
+      - docs/features/schedules.md
+    watch:
+      - apps/ui/src/pages/Schedules.tsx
+      - apps/ui/src/pages/ScheduleDetail.tsx
+      - apps/ui/src/pages/ScheduleForm.tsx
+  - &notifications
+    docs:
+      - docs/features/notifications.md
+    watch:
+      - apps/ui/src/pages/Notifications.tsx
+      - apps/ui/src/pages/NotificationDetail.tsx
+      - apps/ui/src/pages/NotificationForm.tsx
+  - &webhooks
+    docs:
+      - docs/features/webhooks.md
+    watch:
+      - apps/ui/src/pages/Webhooks.tsx
+      - apps/ui/src/pages/WebhookDetail.tsx
+      - apps/ui/src/pages/WebhookForm.tsx
+  - &git-repositories
+    docs:
+      - docs/features/git-integration.md
+    watch:
+      - apps/ui/src/pages/GitRepositories.tsx
+      - apps/ui/src/pages/GitRepositoryDetail.tsx
+      - apps/ui/src/pages/GitRepositoryForm.tsx
+      - apps/ui/src/pages/GitRepositoryBrowse.tsx
+      - apps/ui/src/components/git/*
+  - &tf-states
+    docs:
+      - docs/features/terraform-state.md
+    watch:
+      - apps/ui/src/pages/TfStates.tsx
+      - apps/ui/src/pages/TfStateDetail.tsx
+  - &sites
+    docs:
+      - docs/guides/sites.md
+    watch:
+      - apps/ui/src/pages/Sites.tsx
+      - apps/ui/src/pages/SiteDetail.tsx
+      - apps/ui/src/pages/SiteForm.tsx
+  - &devices
+    docs:
+      - docs/guides/devices.md
+    watch:
+      - apps/ui/src/pages/Devices.tsx
+      - apps/ui/src/pages/DeviceDetail.tsx
+      - apps/ui/src/pages/DeviceForm.tsx
+  - &inventory-objects
+    docs:
+      - docs/guides/inventory-objects.md
+    watch:
+      - apps/ui/src/pages/InventoryObjectList.tsx
+      - apps/ui/src/pages/InventoryObjectDetail.tsx
+  - &secrets
+    docs:
+      - docs/features/secrets.md
+    watch:
+      - apps/ui/src/pages/Secrets.tsx
+      - apps/ui/src/pages/SecretDetail.tsx
+      - apps/ui/src/pages/SecretForm.tsx
+  - &file-repositories
+    docs:
+      - docs/guides/file-repositories.md
+      - docs/features/file-repositories.md
+    watch:
+      - apps/ui/src/pages/Repository.tsx
+      - apps/ui/src/pages/FileDetail.tsx
+      - apps/ui/src/pages/SettingsFileRepositories.tsx
+      - apps/ui/src/pages/FileRepositoryDetail.tsx
+      - apps/ui/src/pages/FileRepositoryForm.tsx
+  - &organizations
+    docs:
+      - docs/guides/organizations.md
+    watch:
+      - apps/ui/src/pages/SettingsOrganizations.tsx
+      - apps/ui/src/pages/SettingsOrganizationDetail.tsx
+      - apps/ui/src/pages/SettingsOrganizationForm.tsx
+      - apps/ui/src/pages/SettingsOrgMembers.tsx
+  - &secret-backends
+    docs:
+      - docs/features/secrets.md
+      - docs/features/openbao-internal.md
+    watch:
+      - apps/ui/src/pages/SettingsBackends.tsx
+      - apps/ui/src/pages/SecretBackendDetail.tsx
+      - apps/ui/src/pages/SecretBackendForm.tsx
+  - &config-exchange
+    docs:
+      - docs/guides/configuration-exchange.md
+      - docs/reference/configuration-exchange.md
+    watch:
+      - apps/ui/src/pages/SettingsConfigurationExchange/*
+      - apps/api/services/config_exchange_template.py
+  - &inventory-providers
+    docs:
+      - docs/guides/inventory-providers.md
+    watch:
+      - apps/ui/src/pages/SettingsInventoryProviders.tsx
+      - apps/ui/src/pages/InventoryProviderDetail.tsx
+      - apps/ui/src/pages/InventoryProviderForm.tsx
+  - &api-tokens
+    docs:
+      - docs/guides/api-tokens.md
+    watch:
+      - apps/ui/src/pages/SettingsApiTokens.tsx
+      - apps/ui/src/pages/ApiTokenCreate.tsx
+      - apps/ui/src/pages/ApiTokenDetail.tsx
+  - &registry-credentials
+    docs:
+      - docs/features/container-registries.md
+    watch:
+      - apps/ui/src/pages/RegistryCredentials.tsx
+      - apps/ui/src/pages/RegistryCredentialDetail.tsx
+      - apps/ui/src/pages/RegistryCredentialForm.tsx
+  - &variables
+    docs:
+      - docs/guides/variables.md
+    watch:
+      - apps/ui/src/pages/Variables.tsx
+      - apps/ui/src/pages/VariableDetail.tsx
+      - apps/ui/src/pages/VariableForm.tsx
+      - apps/ui/src/components/flow/VariablePicker.tsx
+
+ui_routes:
+  - route: "home"
+    docs:
+      - docs/guides/home.md
+    watch:
+      - apps/ui/src/pages/Home.tsx
+      - apps/ui/src/components/home/*
+  - route: "flows"
+    <<: *flow-authoring
+  - route: "flows/new"
+    <<: *flow-authoring
+  - route: "flows/:flowId"
+    <<: *flow-authoring
+  - route: "flows/:flowId/edit"
+    docs:
+      - docs/guides/flows.md
+      - docs/features/flow-interface-builder.md
+      - docs/features/run-limits.md
+      - docs/features/manual-run-control.md
+      - docs/features/maintenance-windows.md
+      # Bundling the generated catalog makes the guides' relative links to it
+      # resolve inside the Help drawer instead of pointing at the docs site.
+      - docs/reference/step-handlers.md
+    watch:
+      - apps/ui/src/pages/FlowGraphPage.tsx
+      - apps/ui/src/pages/FlowGraphEditor/*
+      - apps/ui/src/pages/FlowInterfaceBuilder/*
+  - route: "runs"
+    <<: *runs
+  - route: "runs/new"
+    <<: *runs
+  - route: "runs/:runId"
+    <<: *runs
+  - route: "triggers"
+    docs:
+      - docs/features/schedules.md
+      - docs/features/webhooks.md
+    watch:
+      - apps/ui/src/pages/Triggers.tsx
+  - route: "triggers/schedules"
+    <<: *schedules
+  - route: "triggers/webhooks"
+    <<: *webhooks
+  - route: "schedules"
+    <<: *schedules
+  - route: "schedules/new"
+    <<: *schedules
+  - route: "schedules/:scheduleId"
+    <<: *schedules
+  - route: "schedules/:scheduleId/edit"
+    <<: *schedules
+  - route: "schedules/:scheduleId/duplicate"
+    <<: *schedules
+  - route: "approvals"
+    docs:
+      - docs/guides/approvals.md
+    watch:
+      - apps/ui/src/pages/Approvals.tsx
+      - apps/ui/src/components/ApprovalDialog.tsx
+  - route: "notifications"
+    <<: *notifications
+  - route: "notifications/new"
+    <<: *notifications
+  - route: "notifications/:notificationId"
+    <<: *notifications
+  - route: "notifications/:notificationId/edit"
+    <<: *notifications
+  - route: "notifications/:notificationId/duplicate"
+    <<: *notifications
+  - route: "webhooks"
+    <<: *webhooks
+  - route: "webhooks/new"
+    <<: *webhooks
+  - route: "webhooks/:webhookId"
+    <<: *webhooks
+  - route: "webhooks/:webhookId/edit"
+    <<: *webhooks
+  - route: "webhooks/:webhookId/duplicate"
+    <<: *webhooks
+  - route: "git-repositories"
+    <<: *git-repositories
+  - route: "git-repositories/new"
+    <<: *git-repositories
+  - route: "git-repositories/:repoId"
+    <<: *git-repositories
+  - route: "git-repositories/:repoId/edit"
+    <<: *git-repositories
+  - route: "git-repositories/:repoId/browse"
+    <<: *git-repositories
+  - route: "tf-states"
+    <<: *tf-states
+  - route: "tf-states/:name"
+    <<: *tf-states
+  - route: "binary-artifacts"
+    docs:
+      - docs/guides/binary-artifacts.md
+    watch:
+      - apps/ui/src/pages/SettingsBinaryArtifacts.tsx
+  - route: "sites"
+    <<: *sites
+  - route: "sites/new"
+    <<: *sites
+  - route: "sites/:siteId"
+    <<: *sites
+  - route: "sites/:siteId/edit"
+    <<: *sites
+  - route: "sites/:siteId/duplicate"
+    <<: *sites
+  - route: "devices"
+    <<: *devices
+  - route: "devices/new"
+    <<: *devices
+  - route: "devices/:deviceId"
+    <<: *devices
+  - route: "devices/:deviceId/edit"
+    <<: *devices
+  - route: "devices/:deviceId/duplicate"
+    <<: *devices
+  - route: "inventory"
+    <<: *inventory-objects
+  - route: "inventory/:objectType"
+    <<: *inventory-objects
+  - route: "inventory/:objectType/:objectId"
+    <<: *inventory-objects
+  - route: "secrets"
+    <<: *secrets
+  - route: "secrets/new"
+    <<: *secrets
+  - route: "secrets/:secretId"
+    <<: *secrets
+  - route: "secrets/:secretId/edit"
+    <<: *secrets
+  - route: "file-repositories"
+    <<: *file-repositories
+  - route: "file-repositories/files/:fileId"
+    <<: *file-repositories
+  - route: "settings"
+    docs: none
+    reason: Settings hub page; each tile's destination carries the mapping.
+  - route: "settings/organizations"
+    <<: *organizations
+  - route: "settings/organizations/new"
+    <<: *organizations
+  - route: "settings/organizations/:orgRef"
+    <<: *organizations
+  - route: "settings/organizations/:orgRef/edit"
+    <<: *organizations
+  - route: "settings/organizations/:orgRef/members"
+    <<: *organizations
+  - route: "settings/organizations/:orgRef/idp-mappings"
+    docs:
+      - docs/operations/idp-org-mapping.md
+    watch:
+      - apps/ui/src/pages/SettingsIdpMappings.tsx
+  - route: "settings/backends"
+    <<: *secret-backends
+  - route: "settings/backends/new"
+    <<: *secret-backends
+  - route: "settings/backends/:backendId"
+    <<: *secret-backends
+  - route: "settings/backends/:backendId/edit"
+    <<: *secret-backends
+  - route: "settings/file-repositories"
+    <<: *file-repositories
+  - route: "settings/file-repositories/new"
+    <<: *file-repositories
+  - route: "settings/file-repositories/:repoId"
+    <<: *file-repositories
+  - route: "settings/file-repositories/:repoId/edit"
+    <<: *file-repositories
+  - route: "settings/audit-log"
+    docs:
+      - docs/features/audit-log.md
+    watch:
+      - apps/ui/src/pages/AuditLog.tsx
+      - apps/ui/src/components/audit/*.tsx
+      - apps/ui/src/lib/audit*.ts
+  - route: "audit-log"
+    docs: none
+    reason: Redirect to /settings/audit-log.
+  - route: "settings/configuration-exchange"
+    <<: *config-exchange
+  - route: "settings/configuration-exchange/platform-git/new"
+    <<: *config-exchange
+  - route: "settings/configuration-exchange/platform-git/:profileId"
+    <<: *config-exchange
+  - route: "settings/configuration-exchange/platform-git/:profileId/edit"
+    <<: *config-exchange
+  - route: "settings/inventory-providers"
+    <<: *inventory-providers
+  - route: "settings/inventory-providers/new"
+    <<: *inventory-providers
+  - route: "settings/inventory-providers/:providerId"
+    <<: *inventory-providers
+  - route: "settings/inventory-providers/:providerId/edit"
+    <<: *inventory-providers
+  - route: "settings/plugins"
+    docs:
+      - docs/guides/plugins.md
+    watch:
+      - apps/ui/src/pages/SettingsPlugins.tsx
+  - route: "settings/extensions"
+    docs:
+      - docs/features/extensions.md
+    watch:
+      - apps/ui/src/pages/SettingsExtensions.tsx
+  - route: "settings/permissions"
+    docs:
+      - docs/reference/rbac.md
+      - docs/guides/organizations.md
+    watch:
+      - apps/ui/src/pages/Permissions.tsx
+  - route: "settings/api-tokens"
+    <<: *api-tokens
+  - route: "settings/api-tokens/new"
+    <<: *api-tokens
+  - route: "settings/api-tokens/:tokenId"
+    <<: *api-tokens
+  - route: "settings/registry-credentials"
+    <<: *registry-credentials
+  - route: "settings/registry-credentials/new"
+    <<: *registry-credentials
+  - route: "settings/registry-credentials/:credentialId"
+    <<: *registry-credentials
+  - route: "settings/registry-credentials/:credentialId/edit"
+    <<: *registry-credentials
+  - route: "settings/ssh-host-keys"
+    docs:
+      - docs/features/ssh-host-keys.md
+    watch:
+      - apps/ui/src/pages/SettingsSshHostKeys.tsx
+      - apps/ui/src/components/ssh-host-keys/*
+  - route: "settings/trusted-cas"
+    docs:
+      - docs/features/trusted-cas.md
+    watch:
+      - apps/ui/src/pages/SettingsTrustedCas.tsx
+  - route: "settings/binary-artifacts"
+    docs: none
+    reason: Redirect to /binary-artifacts (the page moved to the Artifacts group).
+  - route: "settings/environment-variables"
+    docs:
+      - docs/guides/flow-environment-variables.md
+    watch:
+      - apps/ui/src/pages/SettingsEnvironmentVariables.tsx
+  - route: "settings/platform-configuration"
+    docs:
+      - docs/features/platform-configuration.md
+      - docs/reference/environment-variables.md
+    watch:
+      - apps/ui/src/pages/SettingsPlatformConfiguration.tsx
+      - apps/ui/src/components/platform-configuration/*
+      - packages/core/settings_catalog.py
+      - packages/core/settings_overrides.py
+      - apps/api/services/platform_configuration.py
+      - apps/worker/platform_settings.py
+  - route: "settings/maintenance"
+    docs:
+      - docs/features/maintenance.md
+      - docs/reference/maintenance-jobs.md
+    watch:
+      - apps/ui/src/pages/SettingsMaintenance.tsx
+  - route: "variables"
+    <<: *variables
+  - route: "variables/new"
+    <<: *variables
+  - route: "variables/:variableId"
+    <<: *variables
+  - route: "variables/:variableId/edit"
+    <<: *variables
+  - route: "variables/:variableId/duplicate"
+    <<: *variables
+  - route: "x/:extensionId/:pageId"
+    docs:
+      - docs/features/extensions.md
+    watch:
+      - apps/ui/src/pages/ExtensionPage.tsx
+      - apps/ui/src/lib/extensions.tsx
+  - route: "*"
+    docs: none
+    reason: Not-found page.
+
+subsystems:
+  - id: scheduler
+    docs:
+      - docs/features/schedules.md
+    watch:
+      - apps/scheduler/*
+      - apps/api/routers/schedules.py
+  - id: manual-run-control
+    docs:
+      - docs/features/manual-run-control.md
+    # Deliberately narrow: services/runs.py and the flows router change for
+    # many reasons, and watching them would make every unrelated edit demand a
+    # doc update. The policy module is this feature, so it is the honest hook.
+    watch:
+      - apps/api/services/manual_run_policy.py
+  - id: audit-log-backend
+    docs:
+      - docs/features/audit-log.md
+      - docs/development/audit-logging.md
+    watch:
+      - apps/api/audit.py
+      - apps/api/audit_context.py
+      - apps/api/audit_coverage.py
+      - apps/api/audit_coverage.yaml
+      - apps/api/audit_session.py
+      - apps/api/auth/access_audit.py
+      - apps/api/routers/audit_log.py
+      - apps/api/services/org_provisioning.py
+      - packages/core/audit.py
+  - id: extensions
+    docs:
+      - docs/development/extensions.md
+      - docs/features/extensions.md
+    watch:
+      - packages/core/extensions/*
+      - apps/api/services/extensions.py
+      - apps/api/routers/extensions.py
+      - apps/api/services/step_access.py
+      - apps/api/routers/step_access.py
+  - id: webhooks-backend
+    docs:
+      - docs/features/webhooks.md
+    watch:
+      - apps/api/routers/webhooks.py
+      - apps/api/routers/hooks.py
+      - apps/api/services/webhooks.py
+  - id: notifications-backend
+    docs:
+      - docs/features/notifications.md
+    watch:
+      - apps/api/routers/notifications.py
+      - apps/api/services/notification_registry.py
+      - apps/api/services/notifications.py
+      - apps/worker/notifications/*
+      - apps/worker/notification_workflow.py
+      - packages/core/notification_templates.py
+  - id: connectivity-monitors
+    docs:
+      - docs/features/connectivity-monitor.md
+    watch:
+      - apps/worker/monitor_handlers.py
+      - apps/api/routers/monitors.py
+      - apps/api/routers/monitors_internal.py
+      - packages/core/probes/*
+      - apps/ui/src/components/MonitorPanel.tsx
+  - id: flow-interface
+    docs:
+      - docs/features/flow-interface-builder.md
+    watch:
+      - apps/api/services/flow_interface/*
+  - id: git-sync
+    docs:
+      - docs/features/git-integration.md
+    watch:
+      - apps/api/services/sync/flow_git/*
+  - id: ssh-host-keys
+    docs:
+      - docs/features/ssh-host-keys.md
+    watch:
+      - apps/api/routers/ssh_host_keys.py
+      - apps/api/services/ssh_host_keys.py
+      - apps/worker/host_key_trust.py
+      - apps/worker/shell_transport.py
+      - apps/worker/ssh_algorithms.py
+  - id: trusted-cas
+    docs:
+      - docs/features/trusted-cas.md
+    watch:
+      - apps/api/routers/trusted_cas.py
+      - apps/api/services/trusted_cas.py
+      - apps/worker/step_handlers/trusted_cas.py
+  - id: registry-credentials
+    docs:
+      - docs/features/container-registries.md
+    watch:
+      - apps/api/routers/registry_credentials.py
+      - apps/api/services/registry_credentials.py
+      - apps/api/services/sync/serialization/adapters/registry_credential.py
+      - apps/worker/step_handlers/docker_config.py
+  - id: platform-registry
+    docs:
+      - docs/features/container-registries.md
+      - docs/deployment/production-hardening.md
+    watch:
+      # The registry extension: its routes, services, settings, hooks and
+      # pages (described as data, drawn by the web app).
+      - extensions/registry/src/hegemony_registry/*
+      - extensions/registry/src/hegemony_registry/routers/*
+      - extensions/registry/src/hegemony_registry/services/*
+      - deploy/compose/docker-compose.registry.yml
+  - id: openbao
+    docs:
+      - docs/features/openbao-internal.md
+    watch:
+      - deploy/openbao/*
+      - deploy/compose/docker-compose.openbao-internal.yml
+      - deploy/compose/docker-compose.openbao-internal-dev.yml
+  - id: auth
+    docs:
+      - docs/architecture/auth.md
+    watch:
+      - apps/api/auth/*
+      - apps/api/services/run_tokens/*
+  - id: tenancy
+    docs:
+      - docs/architecture/multi-tenancy.md
+    watch:
+      - apps/api/tenancy.py
+      - apps/api/tenancy_orm.py
+  - id: threat-model
+    docs:
+      - docs/architecture/threat-model.md
+    # The places where an entry point, a trust boundary or a bundled component
+    # changes: the production compose files and overlays (services, ports,
+    # privileges, mounts, credentials), the published images, the ingress
+    # proxies, how requests are authenticated and routes classified, the one
+    # public webhook route, and the code that loads plugins and extensions.
+    # Deliberately not routes.yaml/actions.yaml: they change with every new
+    # route, and the page's revisit rule asks reviewers to catch a new public,
+    # custom or internal route instead.
+    watch:
+      - deploy/compose/docker-compose.prod.yml
+      - deploy/compose/docker-compose.dind.yml
+      - deploy/compose/docker-compose.auth.yml
+      - deploy/compose/docker-compose.s3.yml
+      - deploy/compose/docker-compose.registry.yml
+      - deploy/compose/docker-compose.openbao-internal.yml
+      - deploy/compose/docker-compose.https.yml
+      - deploy/compose/Dockerfile.api
+      - deploy/compose/Dockerfile.worker
+      - deploy/compose/Dockerfile.scheduler
+      - deploy/compose/Dockerfile.ui.prod
+      - deploy/compose/Dockerfile.egress-nflog
+      - deploy/compose/https/Caddyfile
+      - apps/ui/nginx.conf
+      - apps/api/auth/rbac_middleware.py
+      - apps/api/auth/jwt_validator.py
+      - apps/api/auth/org_scope.py
+      - apps/api/auth/permissions.py
+      - apps/api/routers/hooks.py
+      - packages/core/plugin_loader.py
+      - packages/core/extensions/registry.py
+  - id: schema-enforcement
+    docs:
+      - docs/architecture/schema-enforcement.md
+    watch:
+      - apps/api/openapi_docs.py
+      - apps/ui/src/api/contract.ts
+      - apps/ui/scripts/generate-types.mjs
+      - apps/ui/scripts/check-contract-types.mjs
+  - id: maintenance-backend
+    docs:
+      - docs/features/maintenance.md
+    watch:
+      - apps/api/services/maintenance/*
+  - id: secrets-backend
+    docs:
+      - docs/features/secrets.md
+    watch:
+      - packages/core/secret_backends/*
+      - apps/api/routers/secrets.py
+  - id: terraform-state
+    docs:
+      - docs/features/terraform-state.md
+    watch:
+      - apps/api/services/tf_state/*
+      - apps/api/routers/tf_states.py
+      - apps/worker/step_handlers/state_backend.py
+  - id: instance-bootstrap
+    docs:
+      - docs/instance-bootstrap.md
+    watch:
+      - apps/api/services/startup_bootstrap.py
+  - id: demo-stack
+    docs:
+      - docs/demo.md
+    watch:
+      - deploy/compose/Taskfile.yml
+  - id: production-deploy
+    docs:
+      - docs/deployment/production-hardening.md
+    watch:
+      - deploy/compose/docker-compose.prod.yml
+      - deploy/compose/.env.prod.example
+  - id: personal-data
+    docs:
+      - docs/deployment/personal-data.md
+    # Where the page's facts live: the tables and their person-related
+    # columns, what an audit entry records (actor, client address, user
+    # agent, snapshots), the user row written at sign-in, the session-ticket
+    # store, the API access log, and the shipped realm's session settings.
+    # Also the retention defaults it quotes (settings.py and the registry's
+    # cleanup rules), what a YAML export carries, and who may run one.
+    # models.py, settings.py and actions.yaml change often; a change that adds
+    # no personal data and moves no retention default takes the
+    # Docs-Not-Needed override, one that does belongs on the page.
+    watch:
+      - apps/api/models.py
+      - apps/api/audit.py
+      - apps/api/audit_context.py
+      - apps/api/auth/actions.yaml
+      - apps/api/services/org_provisioning.py
+      - apps/api/services/sync/serialization/layouts/single_yaml.py
+      - apps/api/services/ticket_store.py
+      - apps/api/run.py
+      - packages/core/settings.py
+      - extensions/registry/src/hegemony_registry/models.py
+      - extensions/registry/src/hegemony_registry/services/retention.py
+      - extensions/registry/src/hegemony_registry/settings.py
+      - deploy/compose/keycloak/realm-export.json
+  - id: release-process
+    docs:
+      - docs/development/release-process.md
+    # The workflows are here for the page's "CI Runners" table (which jobs
+    # select CI_RUNNER and which never do) and its release pipeline sections.
+    watch:
+      - .releaserc.json
+      - .github/actions/checkout-siblings/action.yml
+      - .github/rulesets/*
+      - .github/workflows/ci.yml
+      - .github/workflows/ci-heavy.yml
+      - .github/workflows/docker-publish.yml
+      - .github/workflows/release.yml
+      - .github/workflows/ruleset-drift.yml
+      - .github/workflows/scorecard.yml
+      - .github/workflows/semgrep.yml
+      - scripts/bump-version.sh
+      - scripts/check_ruleset_drift.py
+      - scripts/release/*
+  - id: ui-design-system
+    docs:
+      - docs/development/ui-design-system.md
+    watch:
+      - apps/ui/src/layout/AppShell.tsx
+  - id: ui-quality
+    docs:
+      - docs/development/ui-quality.md
+    watch:
+      - apps/ui/.oxlintrc.json
+      - apps/ui/.oxfmtrc.json
+      - apps/ui/.prettierignore
+      - apps/ui/stylelint.config.js
+      - apps/ui/eslint.tailwind.config.mjs
+  - id: container-sandbox
+    docs:
+      - docs/architecture/container-sandbox.md
+    watch:
+      - deploy/compose/docker-compose.dind.yml
+      - deploy/compose/Dockerfile.egress-nflog
+      - packages/core/egress.py
+      - apps/worker/egress_*.py
+      - apps/worker/container_cleanup.py
+      - apps/api/services/egress_admission.py
+      - apps/api/services/maintenance/jobs/sandbox_image_pruning.py
+  - id: output-streaming
+    docs:
+      - docs/architecture/output-streaming.md
+    watch:
+      - apps/worker/output_sink.py
+      - apps/worker/secret_registry.py
+      - apps/worker/shell_transport.py
+  - id: software-bill-of-materials
+    docs:
+      - docs/development/sbom.md
+    watch:
+      - scripts/generate-sbom.py
+      - scripts/sbom/*
+      - scripts/image_inventory.py
+      # Imported by scripts/sbom/artifacts.py for the first-party package set, so
+      # a change here moves components between `required` and `excluded` without
+      # touching anything else this entry watches.
+      - scripts/license_policy.py
+      # The generator's inputs, not only its code. sbom.md quotes counts drawn
+      # from these files -- how many dependency edges carry a marker, how many
+      # components have no version -- and watching only the generator let one of
+      # those counts drift when a dependency was added and nothing here changed.
+      # Deliberately not `sbom/**`: that would fire on every regeneration, which
+      # is every Renovate bump, and manufacture exactly the override traffic
+      # documentation-system.md warns about.
+      - uv.lock
+      - apps/ui/package-lock.json
+      - THIRD-PARTY-LICENSES.json
+      - deploy/.images-allowed.txt
+      - deploy/.os-packages-allowed.txt
+      - deploy/.source-builds-allowed.txt
+
+# Generated artifacts: freshness is enforced by task docs:verify-sync
+# (strictly stronger than the diff gate); listed here so they are not orphans
+# and the emitter registry stays mirrored. help-manifest.ts is the in-app help
+# bundle's manifest, compiled from this very map (Pillar 5); the per-page
+# Markdown copies it imports live beside it under apps/ui/src/generated/help/.
+generated:
+  - doc: docs/reference/audit-events.md
+    emitter: audit_events
+  - doc: docs/reference/commands.md
+    emitter: commands
+  - doc: docs/reference/configuration-exchange.md
+    emitter: config_exchange
+  - doc: docs/reference/cryptography.md
+    emitter: cryptography
+  - doc: docs/index.md
+    emitter: docs_index
+  - doc: docs/reference/environment-variables.md
+    emitter: env_vars
+  - doc: apps/ui/src/generated/help-manifest.ts
+    emitter: help_content
+  - doc: docs/reference/legacy-ssh-algorithms.md
+    emitter: legacy_ssh
+  - doc: docs/reference/maintenance-jobs.md
+    emitter: maintenance_jobs
+  - doc: docs/reference/rbac.md
+    emitter: rbac
+  - doc: docs/reference/step-handlers.md
+    emitter: step_handlers
+  - doc: docs/reference/vocabulary.md
+    emitter: vocabulary
+
+# Cross-cutting or historical docs that no single code area owns.
+# Like 'docs: none', every entry needs an auditable reason.
+unmapped_ok:
+  - path: docs/glossary.md
+    reason: Platform-wide vocabulary; owned by every subsystem and none.
+  - path: docs/architecture/overview.md
+    reason: Whole-system architecture tour; no single code area owns it.
+  - path: docs/development/api-tokens.md
+    reason: >-
+      Developer/operator internals of PAT issuance (hashing, pepper,
+      middleware); the user-facing page is docs/guides/api-tokens.md, and
+      developer sections are web-only by audience policy.
+  - path: docs/development/inventory-plugins.md
+    reason: >-
+      Provider SDK development guide; users configuring providers get
+      docs/guides/inventory-providers.md, and developer sections are
+      web-only by audience policy.
+  - path: docs/development/documentation-system.md
+    reason: Describes this system itself; its "code" is the docs tooling.
+  - path: docs/development/ai-assisted-development.md
+    reason: Process document; not bound to code.
+  - path: docs/development/compatibility.md
+    reason: >-
+      Cross-cutting rules for every part that is upgraded separately (plugins,
+      internal API, workflows, database, settings); the internal-API rule is
+      enforced by tests/api/test_internal_api_contract.py, not by a doc map.
+  - path: docs/development/migrations.md
+    reason: >-
+      Documents the migration process, not individual migrations; watching
+      alembic/versions would demand a doc update per migration.
+  - path: docs/operations/temporal-history-limits.md
+    reason: Operational guidance on Temporal limits; not bound to repo code.
+  - path: docs/operations/temporal-admin-access.md
+    reason: Operator runbook for opening the Temporal console on demand; host-side procedure, not bound to a UI route.

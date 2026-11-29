@@ -1,0 +1,31 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Rendered by entrypoint.sh: __NFLOG_GROUP__ and __JSON_FILE__ are substituted
+# from the environment the compose overlay supplies, so the group ulogd binds
+# is by construction the group the worker programs into the NFLOG rules.
+#
+# Minimal stack on purpose. BASE parses the copied headers, IP2STR renders the
+# addresses; there is no HWHDR (see Dockerfile.egress-nflog) and no interface
+# resolution — the per-step correlation key is the rule's own prefix, which
+# NFLOG delivers out of band and JSON emits verbatim as "oob.prefix".
+
+[global]
+logfile="/dev/stdout"
+plugin="/usr/lib/x86_64-linux-gnu/ulogd/ulogd_inppkt_NFLOG.so"
+plugin="/usr/lib/x86_64-linux-gnu/ulogd/ulogd_raw2packet_BASE.so"
+plugin="/usr/lib/x86_64-linux-gnu/ulogd/ulogd_filter_IP2STR.so"
+plugin="/usr/lib/x86_64-linux-gnu/ulogd/ulogd_output_JSON.so"
+stack=log1:NFLOG,base1:BASE,ip2str1:IP2STR,json1:JSON
+
+[log1]
+group=__NFLOG_GROUP__
+
+[json1]
+# sync: the worker tails this file right after each policied step; a line
+# buffered inside ulogd would miss the report it belongs to.
+sync=1
+file="__JSON_FILE__"
+timestamp=1

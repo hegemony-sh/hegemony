@@ -1,0 +1,221 @@
+// SPDX-FileCopyrightText: 2026 Rexonix s.r.o.
+// SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+//
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+/**
+ * Decision node in the flow editor: one output per option plus Expired,
+ * options edited in the node panel, and the edge on an option's handle
+ * following that option when its id changes (or going away with it).
+ */
+import { test, expect } from './fixtures/base';
+import type { Page } from '@playwright/test';
+import { edgeKey } from '../src/pages/FlowGraphEditor/mapping';
+import { setupApiMocks } from './mocks/api';
+import { mockData } from './mocks/factories';
+
+const FLOW_URL = /\/api\/flows\/(?!step-handler-types(\?|$)|step-tag-keys(\?|$))[^/?]+(\?.*)?$/;
+const EDGE_A = edgeKey({ source: 'pick', source_outcome: 'case:a', target: 'end_ok' });
+
+type SavedGraph = {
+  nodes: Array<{ id: string } & Record<string, unknown>>;
+  edges: Array<{ source: string; source_outcome: string; target: string }>;
+};
+
+/** start -> pick (decision a/b); a -> end_ok, b -> end_fail, expired -> end_fail. */
+function decisionFlow() {
+  return {
+    graph: {
+      nodes: [
+        { id: 'start_1', type: 'start', name: 'Start', position_x: 60, position_y: 200 },
+        {
+          id: 'pick',
+          type: 'decision',
+          name: 'Pick path',
+          handler: 'control.decision',
+          params: {},
+          options: [
+            { id: 'a', label: 'Option A' },
+            { id: 'b', label: 'Option B' },
+          ],
+          position_x: 280,
+          position_y: 180,
+        },
+        {
+          id: 'end_ok',
+          type: 'terminal',
+          name: 'Done',
+          terminal_status: 'success',
+          position_x: 660,
+          position_y: 120,
+        },
+        {
+          id: 'end_fail',
+          type: 'terminal',
+          name: 'Failed',
+          terminal_status: 'failure',
+          position_x: 660,
+          position_y: 360,
+        },
+      ],
+      edges: [
+        { source: 'start_1', source_outcome: 'start', target: 'pick' },
+        { source: 'pick', source_outcome: 'case:a', target: 'end_ok' },
+        { source: 'pick', source_outcome: 'case:b', target: 'end_fail' },
+        { source: 'pick', source_outcome: 'expired', target: 'end_fail' },
+      ],
+    },
+  };
+}
+
+type SaveCapture = { get: () => SavedGraph | null; clear: () => void };
+
+async function mockFlowRoutes(page: Page): Promise<SaveCapture> {
+  await page.route('**/api/flows/*/versioning-info', (route) =>
+    route.fulfill({
+      status: 200,
+      json: {
+        committed_version: 1,
+        draft_hash: null,
+        committed_hash: 'abc123',
+        draft_updated_at: null,
+        is_dirty: false,
+      },
+    }),
+  );
+  let saved: SavedGraph | null = null;
+  await page.route(FLOW_URL, (route) => {
+    const method = route.request().method();
+    if (method === 'GET') {
+      route.fulfill({
+        status: 200,
+        json: { ...mockData.flows.preChangeChecks, definition_json: decisionFlow() },
+      });
+      return;
+    }
+    if (method === 'PUT') {
+      const body = route.request().postDataJSON() as { graph?: SavedGraph };
+      saved = body.graph ?? null;
+      route.fulfill({
+        status: 200,
+        json: { ...mockData.flows.preChangeChecks, definition_json: { graph: body.graph } },
+      });
+      return;
+    }
+    route.fallback();
+  });
+  return {
+    get: () => saved,
+    clear: () => {
+      saved = null;
+    },
+  };
+}
+
+async function openFlowEditor(page: Page) {
+  await page.goto('/flows?view=table');
+  await page.waitForSelector('text=Loading flows...', { state: 'detached' });
+  const flowRow = page.locator('table tbody tr').filter({ hasText: 'Pre-Change Checks' });
+  await flowRow.getByRole('button', { name: 'Open menu' }).click();
+  await page.getByRole('menuitem', { name: 'Edit' }).click();
+  await expect(page.getByRole('heading', { name: 'Edit Flow' })).toBeVisible({ timeout: 15000 });
+  await expect(page.getByTestId(`${EDGE_A}-edge-path`)).toBeAttached({ timeout: 15000 });
+}
+
+function graphNode(page: Page, nodeId: string) {
+  return page
+    .getByRole('tabpanel', { name: 'Graph' })
+    .locator(`.react-flow__node[data-id="${nodeId}"]`);
+}
+
+async function save(page: Page, saved: SaveCapture): Promise<SavedGraph> {
+  saved.clear();
+  const saveButton = page.getByRole('button', { name: 'Save Draft' });
+  await expect(saveButton).toBeEnabled();
+  await saveButton.click();
+  await expect.poll(() => saved.get() !== null, { timeout: 5000 }).toBe(true);
+  return saved.get()!;
+}
+
+function pickEdges(graph: SavedGraph) {
+  return graph.edges
+    .filter((e) => e.source === 'pick')
+    .map((e) => `${e.source_outcome}->${e.target}`)
+    .sort();
+}
+
+test.describe('Decision node', () => {
+  test.beforeEach(async ({ page }) => {
+    await setupApiMocks(page);
+  });
+
+  test('renders one handle per option plus expired', async ({ page }) => {
+    await mockFlowRoutes(page);
+    await openFlowEditor(page);
+
+    const node = graphNode(page, 'pick');
+    await expect(node.locator('.react-flow__handle[data-handleid="case:a"]')).toHaveCount(1);
+    await expect(node.locator('.react-flow__handle[data-handleid="case:b"]')).toHaveCount(1);
+    await expect(node.locator('.react-flow__handle[data-handleid="expired"]')).toHaveCount(1);
+    await expect(node.getByText('Option A')).toBeVisible();
+  });
+
+  test('renaming an option id moves its edge; deleting an option drops it', async ({ page }) => {
+    const saved = await mockFlowRoutes(page);
+    await openFlowEditor(page);
+
+    await graphNode(page, 'pick').dblclick({ position: { x: 30, y: 10 } });
+    await expect(page.getByRole('heading', { name: 'Edit decision' })).toBeVisible();
+
+    // A label edit re-derives an id that still follows its label.
+    await page.getByLabel('Option 1 label').fill('Roll back');
+    await expect(page.getByLabel('Option 1 id')).toHaveValue('roll_back');
+
+    // A hand-set id sticks, and the edge on that handle moves with it.
+    const idField = page.getByLabel('Option 2 id');
+    await idField.fill('keep');
+    await idField.press('Enter');
+    // The moved edges are drawn from the renamed handles.
+    for (const [outcome, target] of [
+      ['case:roll_back', 'end_ok'],
+      ['case:keep', 'end_fail'],
+    ]) {
+      const key = edgeKey({ source: 'pick', source_outcome: outcome, target });
+      await expect(page.getByTestId(`${key}-edge-path`)).toBeAttached();
+    }
+
+    await page.getByRole('button', { name: 'Add option' }).click();
+    await expect(page.getByLabel('Option 3 label')).toHaveValue('Option C');
+
+    let graph = await save(page, saved);
+    const pick = graph.nodes.find((n) => n.id === 'pick');
+    expect(pick?.options).toEqual([
+      { id: 'roll_back', label: 'Roll back' },
+      { id: 'keep', label: 'Option B' },
+      { id: 'c', label: 'Option C' },
+    ]);
+    expect(pickEdges(graph)).toEqual([
+      'case:keep->end_fail',
+      'case:roll_back->end_ok',
+      'expired->end_fail',
+    ]);
+
+    // Deleting an option removes the edge wired to it.
+    await page.getByRole('button', { name: 'Delete option 1' }).click();
+    graph = await save(page, saved);
+    expect(pickEdges(graph)).toEqual(['case:keep->end_fail', 'expired->end_fail']);
+  });
+
+  test('a duplicate id is refused and the option keeps its id', async ({ page }) => {
+    await mockFlowRoutes(page);
+    await openFlowEditor(page);
+
+    await graphNode(page, 'pick').dblclick({ position: { x: 30, y: 10 } });
+    const idField = page.getByLabel('Option 2 id');
+    await idField.fill('a');
+    await idField.press('Enter');
+
+    await expect(page.getByText('Another option already uses "a".')).toBeVisible();
+    await expect(idField).toHaveValue('b');
+  });
+});

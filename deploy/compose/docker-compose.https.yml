@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# docker-compose.https.yml
+# Optional HTTPS reverse proxy for development and single-node testing.
+#
+# This overlay terminates TLS at Caddy and proxies to the existing UI and Keycloak
+# services over the internal Docker network. It is useful when the UI is opened
+# from a remote browser where plain http://<server-ip> is not a secure context and
+# OIDC PKCE would fail because crypto.subtle is unavailable.
+#
+# The Temporal console is deliberately NOT proxied. The UI and Keycloak
+# authenticate their own users, so fronting them with TLS is safe; the Temporal
+# console authenticates nobody, so a vhost in front of it is an unauthenticated,
+# cross-tenant admin console on a public port. Reach it over an SSH tunnel
+# instead - see docs/operations/temporal-admin-access.md.
+
+services:
+  https-proxy:
+    image: caddy:2.11-alpine
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          'wget -q --spider --no-check-certificate "https://localhost:$${HTTPS_UI_PORT:-5443}/" || exit 1',
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    environment:
+      HEGEMONY_HTTPS_HOST: ${HEGEMONY_HTTPS_HOST:-localhost}
+      HEGEMONY_HTTPS_UI_HOST: ${HEGEMONY_HTTPS_UI_HOST:-${HEGEMONY_HTTPS_HOST:-localhost}}
+      HEGEMONY_HTTPS_KEYCLOAK_HOST: ${HEGEMONY_HTTPS_KEYCLOAK_HOST:-${HEGEMONY_HTTPS_HOST:-localhost}}
+      HTTPS_UI_PORT: ${HTTPS_UI_PORT:-5443}
+      HTTPS_KEYCLOAK_PORT: ${HTTPS_KEYCLOAK_PORT:-5444}
+      HEGEMONY_HTTPS_UI_UPSTREAM: ${HEGEMONY_HTTPS_UI_UPSTREAM:-ui:5173}
+      HEGEMONY_HTTPS_KEYCLOAK_UPSTREAM: ${HEGEMONY_HTTPS_KEYCLOAK_UPSTREAM:-keycloak:8081}
+      HEGEMONY_HTTPS_KEYCLOAK_FORWARDED_PORT: ${HEGEMONY_HTTPS_KEYCLOAK_FORWARDED_PORT:-${HTTPS_KEYCLOAK_PORT:-5444}}
+    ports:
+      - "${HTTPS_BIND_ADDRESS:-0.0.0.0}:${HTTPS_UI_PORT:-5443}:${HTTPS_UI_PORT:-5443}"
+      - "${HTTPS_BIND_ADDRESS:-0.0.0.0}:${HTTPS_KEYCLOAK_PORT:-5444}:${HTTPS_KEYCLOAK_PORT:-5444}"
+    volumes:
+      - ./https/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  caddy-data:
+  caddy-config:

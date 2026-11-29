@@ -1,0 +1,16 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+blank_issues_enabled: true
+contact_links:
+  - name: Ask a question or discuss an idea
+    url: https://github.com/hegemony-sh/hegemony/discussions
+    about: Questions, ideas and show-and-tell belong in Discussions. Open an issue for a bug or a concrete feature request.
+  - name: Report a security vulnerability
+    url: https://github.com/hegemony-sh/hegemony/security/advisories/new
+    about: Report vulnerabilities privately here (or email security@hegemony.sh) instead of opening a public issue.
+  - name: Licensing questions
+    url: mailto:contact@hegemony.sh
+    about: Ask about AGPL-3.0-or-later obligations or licence compatibility.

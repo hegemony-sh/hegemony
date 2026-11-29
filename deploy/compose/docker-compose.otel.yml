@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# docker-compose.otel.yml
+# Shared overlay: OpenTelemetry Collector
+# Works with both dev and prod base files.
+# Env file is inherited from the base compose invocation.
+
+services:
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.96.0
+    restart: unless-stopped
+    command: ["--config=/etc/otel-collector-config.yaml"]
+    volumes:
+      - ./otel-collector/otel-collector-config.yaml:/etc/otel-collector-config.yaml:ro
+    ports:
+      - "${OTEL_GRPC_PORT:-4317}:4317"
+      - "${OTEL_HTTP_PORT:-4318}:4318"
+      - "${OTEL_HEALTH_PORT:-13133}:13133"
+    # NOTE: The otel-collector-contrib image is distroless (no wget/curl/sh).
+    # Health is verified via the built-in health_check extension (port 13133).
+    # We use service_started instead of service_healthy for dependencies.
+
+  # When otel overlay is active, app services should depend on otel-collector
+  api:
+    depends_on:
+      otel-collector:
+        condition: service_started
+
+  worker:
+    depends_on:
+      otel-collector:
+        condition: service_started
+
+  scheduler:
+    depends_on:
+      otel-collector:
+        condition: service_started

@@ -1,0 +1,317 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+default_install_hook_types: [pre-commit, commit-msg]
+
+repos:
+  # ========== General checks (fast, read-only) ==========
+  - repo: local
+    hooks:
+      - id: file-permissions
+        name: "Checks: source file permissions"
+        entry: task check:file-permissions
+        language: system
+        pass_filenames: false
+        always_run: true
+        types: [file]
+
+      # The deployment surface is the one place the Python and npm licence
+      # gates cannot see, and it is where the heaviest obligations sit. Runs
+      # here as well as in CI because the cost is a few milliseconds of stdlib
+      # Python, and finding out at push time is much later than finding out on
+      # the edit that added the image.
+      - id: image-licenses
+        name: "Checks: container image and OS package licenses"
+        entry: python3 scripts/check-image-licenses.py
+        language: system
+        pass_filenames: false
+        files: ^(deploy/|scripts/(check-image-licenses|image_inventory)\.py$)
+
+      - id: python-licences-cover-the-lockfile
+        name: "Checks: PyPI licence map covers uv.lock"
+        entry: python3 scripts/generate-python-licenses.py --check
+        language: system
+        pass_filenames: false
+        files: ^(uv\.lock|THIRD-PARTY-LICENSES\.json|scripts/generate-python-licenses\.py$)
+
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: check-merge-conflict
+        name: "Checks: merge conflict markers"
+      - id: check-yaml
+        name: "Checks: YAML syntax"
+        args: [--unsafe] # Allow custom tags in docker-compose
+      - id: check-json
+        name: "Checks: JSON syntax"
+      - id: check-toml
+        name: "Checks: TOML syntax"
+      - id: end-of-file-fixer
+        name: "Checks: EOF newline"
+      - id: trailing-whitespace
+        name: "Checks: trailing whitespace"
+        args: [--markdown-linebreak-ext=md]
+
+  # Validate pyproject.toml structure
+  - repo: https://github.com/abravalheri/validate-pyproject
+    rev: v0.24.1
+    hooks:
+      - id: validate-pyproject
+        name: "Python: pyproject validation"
+
+  # Typo checker (fast, Rust-based)
+  - repo: https://github.com/crate-ci/typos
+    rev: v1.42.1
+    hooks:
+      - id: typos
+        name: "Checks: typo scan"
+        # Report only. The hook ships --write-changes by default, which silently
+        # rewrote source: typos splits an all-caps keyword carrying a suffix at
+        # the case boundary, so "RETURNs" became "RETURNNs" and "ACCEPTed"
+        # became "ACCEPTTed" in committed files. A spell checker gets to flag
+        # prose, not edit it -- corrections are a human call. See typos.toml.
+        args: ["--force-exclude"]
+
+  # GitHub Actions security scanner
+  - repo: https://github.com/zizmorcore/zizmor-pre-commit
+    rev: v1.22.0
+    hooks:
+      - id: zizmor
+        name: "Security: GitHub Actions policy scan (Zizmor)"
+        args: ["--config", ".github/zizmor.yml"]
+
+  # GitHub Actions workflow syntax validator
+  - repo: https://github.com/python-jsonschema/check-jsonschema
+    rev: 0.36.0
+    hooks:
+      - id: check-github-workflows
+        name: "CI: GitHub workflow schema validation"
+
+  # Shell script linter
+  - repo: https://github.com/shellcheck-py/shellcheck-py
+    rev: v0.11.0.1
+    hooks:
+      - id: shellcheck
+        name: "Checks: shell script lint"
+
+  # REUSE 3.3 (SPDX) compliance
+  - repo: https://github.com/fsfe/reuse-tool
+    rev: v6.2.0
+    hooks:
+      - id: reuse
+        name: "Licensing: REUSE 3.3 SPDX compliance"
+
+  # Dockerfile linter (hadolint via Docker)
+  - repo: https://github.com/hadolint/hadolint
+    rev: v2.12.0
+    hooks:
+      - id: hadolint-docker
+        name: "Checks: Dockerfile lint"
+        args: ["--config", ".hadolint.yaml"]
+
+  # YAML formatting (Prettier)
+  - repo: https://github.com/rbubley/mirrors-prettier
+    rev: v3.5.3
+    hooks:
+      - id: prettier
+        name: "UI: YAML format (Prettier)"
+        types: [yaml]
+        # apps/ui has its own prettier config.
+        exclude: ^apps/ui/
+
+  # ========== Python ==========
+  # Python: Ruff linting and formatting
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.14.13
+    hooks:
+      - id: ruff
+        name: "Python: Ruff lint (auto-fix)"
+        args: ["--fix"]
+        files: ^(apps|packages|scripts|tests)/
+      - id: ruff-format
+        name: "Python: Ruff format"
+        files: ^(apps|packages|scripts|tests)/
+
+  # Python: ty type checking
+  - repo: local
+    hooks:
+      - id: python-typecheck
+        name: "Checks: Python typecheck (ty)"
+        entry: task py:typecheck:strict
+        language: system
+        pass_filenames: false
+        files: ^(apps|packages|tests)/.*\.py$
+
+      # Python: Dead code detection
+      - id: python-vulture
+        name: "Checks: Python dead code (vulture)"
+        entry: task py:vulture
+        language: system
+        pass_filenames: false
+        files: ^(apps|packages|tests)/.*\.py$
+
+      # Python: Auth boundary check (ensure all routes have auth)
+      - id: python-auth-check
+        name: "Checks: Python auth coverage (pytest)"
+        entry: task test:auth:route-coverage
+        language: system
+        pass_filenames: false
+        files: ^apps/api/(routers|auth)/.*\.py$
+
+      # Python: Audit coverage check (every mutating route carries an audit decision)
+      - id: python-audit-check
+        name: "Checks: Python audit coverage (pytest)"
+        entry: task test:audit:coverage
+        language: system
+        pass_filenames: false
+        files: ^apps/api/(routers|services|auth)/.*\.py$|^apps/api/(audit[a-z_]*\.py|audit_coverage\.yaml|models\.py)$|^packages/core/(enums|audit)\.py$
+
+      # Python: License compliance
+      - id: python-licenses
+        name: "Checks: Python license check (pip-licenses)"
+        entry: task py:licenses:check
+        language: system
+        pass_filenames: false
+        files: ^(pyproject\.toml|uv\.lock)$
+
+  # OpenAPI schema validity and linting (Spectral via npx)
+  - repo: local
+    hooks:
+      - id: openapi-sync
+        name: "Checks: OpenAPI regenerate (auto-fix)"
+        entry: task api:regenerate
+        language: system
+        pass_filenames: false
+        files: ^apps/api/(main|routers|schemas).*\.py$
+
+  # ========== Security ==========
+  # Secrets detection
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.21.2
+    hooks:
+      - id: gitleaks
+        name: "Security: secrets scan (gitleaks)"
+
+  # UI: Oxfmt formatting, Oxlint linting, TypeScript type checking
+  - repo: local
+    hooks:
+      - id: ui-format-check
+        name: "UI: format (oxfmt, auto-fix)"
+        entry: task ui:format
+        language: system
+        pass_filenames: false
+        files: ^apps/ui/
+
+      - id: ui-lint
+        name: "UI: lint (oxlint, auto-fix)"
+        entry: task ui:lint:fix
+        language: system
+        pass_filenames: false
+        files: ^apps/ui/
+
+      - id: ui-lint-css
+        name: "UI: CSS lint (stylelint, auto-fix)"
+        entry: task ui:lint:css:fix
+        language: system
+        pass_filenames: false
+        files: ^apps/ui/src/.*\.css$
+
+      - id: ui-lint-tailwind
+        name: "UI: Tailwind lint (eslint-plugin-tailwindcss)"
+        entry: task ui:lint:tailwind
+        language: system
+        pass_filenames: false
+        files: ^apps/ui/src/.*\.(tsx|jsx)$
+
+      - id: ui-typecheck
+        name: "UI: typecheck (tsc)"
+        entry: task ui:typecheck
+        language: system
+        pass_filenames: false
+        files: ^apps/ui/
+
+      - id: ui-api-headers
+        name: "UI: API auth headers check"
+        entry: task ui:check:api-headers
+        language: system
+        pass_filenames: false
+        files: ^apps/ui/src/api/client\.ts$
+
+      - id: ui-page-docs
+        name: "UI: page doc blocks check"
+        entry: task ui:check:page-docs
+        language: system
+        pass_filenames: false
+        files: ^apps/ui/src/pages/.*\.tsx$
+
+      - id: ui-e2e-route-fallback
+        name: "UI: E2E route.fallback() check"
+        entry: task ui:check:e2e-route-fallback
+        language: system
+        pass_filenames: false
+        files: ^apps/ui/e2e/.*\.ts$
+
+      - id: ui-e2e-smoke
+        name: "UI: E2E smoke tests (manual)"
+        entry: task ui:e2e:smoke
+        language: system
+        pass_filenames: false
+        files: ^apps/ui/
+        stages: [manual]
+
+      # UI: License compliance (npm)
+      - id: ui-licenses
+        name: "UI: license check (license-checker)"
+        entry: task ui:licenses:check
+        language: system
+        pass_filenames: false
+        files: ^apps/ui/package(-lock)?\.json$
+
+      - id: markdown-lint
+        name: "Checks: Markdown lint (markdownlint-cli2, auto-fix)"
+        entry: task md:lint:fix
+        language: system
+        pass_filenames: false
+        files: \.md$
+
+      - id: doc-links
+        name: "Checks: local doc links resolve"
+        entry: task docs:check-links
+        language: system
+        pass_filenames: false
+        files: (\.(md|ts|tsx|mjs|json|jsonc|yaml|yml|toml|ini|sh|example)$|^(apps|packages)/.*\.py$)
+
+      - id: docs-map-check
+        name: "Docs: docs-map covers routes and real files"
+        entry: uv run pytest tests/docs/test_docs_map.py -q
+        language: system
+        pass_filenames: false
+        files: (^docs/|^apps/ui/src/App\.tsx$|^scripts/docs_gen/)
+
+      - id: docs-claims
+        name: "Docs: factual claims match sources of truth"
+        entry: task docs:verify-claims
+        language: system
+        pass_filenames: false
+        files: (\.md$|^docs/\.claims-ignore\.yaml$|^packages/core/settings\.py$|^Taskfile\.yml$|^deploy/compose/Taskfile\.yml$|^apps/api/openapi\.json$|^apps/ui/e2e/fixtures/step-handler-types\.json$|^scripts/check-doc-claims\.py$)
+
+      - id: docs-generate
+        name: "Docs: regenerate reference pages (auto-fix)"
+        entry: task docs:generate
+        language: system
+        pass_filenames: false
+        files: >-
+          ^(docs/.*\.(md|yaml)|packages/core/(settings|enums)\.py|apps/api/auth/(actions|routes|permissions)\.(yaml|py)|apps/api/audit_coverage\.(yaml|py)|apps/api/services/maintenance/__init__\.py|apps/api/schemas_config_exchange\.py|apps/api/services/config_exchange_template\.py|apps/api/services/sync/serialization/layouts/single_yaml\.py|apps/worker/ssh_policy\.py|extensions/registry/src/hegemony_registry/(settings|permissions)\.py|apps/ui/e2e/fixtures/step-handler-types\.json|\.github/plugin-pins\.json|uv\.lock|Taskfile\.yml|deploy/compose/Taskfile\.yml|scripts/(generate-docs\.py|docs_gen/.*|sbom/cryptography\.py))$
+
+  # ========== Commit message ==========
+  # Conventional Commits lint — mirrors CI wagoid/commitlint-github-action
+  - repo: https://github.com/alessandrojcm/commitlint-pre-commit-hook
+    rev: v9.22.0
+    hooks:
+      - id: commitlint
+        name: "Checks: commit message (commitlint)"
+        stages: [commit-msg]
+        additional_dependencies:
+          - "@commitlint/config-conventional@19"

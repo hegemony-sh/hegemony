@@ -1,0 +1,238 @@
+// SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+// SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+//
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import * as React from 'react';
+import { Folder, File as FileIcon, ChevronRight, CornerLeftUp } from 'lucide-react';
+import { DataTable, type Column } from './DataTable';
+import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { EmptyState } from './EmptyState';
+
+export interface ResourceItem<T = any> {
+  id: string;
+  name: string;
+  type: 'folder' | 'file';
+  path: string; // Full path for folders, folder path for files
+  size?: number;
+  updatedAt?: string;
+  raw: T;
+}
+
+export interface ResourceBrowserProps<T = any> {
+  items: ResourceItem<T>[];
+  currentPath: string;
+  onNavigate: (path: string) => void;
+  onFileClick?: (item: ResourceItem<T>) => void;
+  columns: Column<ResourceItem<T>>[];
+  selectionMode?: 'none' | 'single' | 'multiple';
+  selectedIds?: string[];
+  onSelectionChange?: (selectedIds: string[]) => void;
+  actions?: React.ReactNode;
+  emptyMessage?: string;
+  emptyIcon?: React.ReactNode;
+  emptyAction?: React.ReactNode;
+  isLoading?: boolean;
+}
+
+export function ResourceBrowser<T = any>({
+  items,
+  currentPath,
+  onNavigate,
+  onFileClick,
+  columns,
+  selectionMode = 'none',
+  selectedIds = [],
+  onSelectionChange,
+  actions,
+  emptyMessage = 'No items found.',
+  emptyIcon,
+  emptyAction,
+  isLoading = false,
+}: ResourceBrowserProps<T>) {
+  const breadcrumbParts = React.useMemo(() => {
+    return currentPath.split('/').filter(Boolean);
+  }, [currentPath]);
+
+  const displayItems = React.useMemo(() => {
+    if (!currentPath) return items;
+
+    const parentPath = breadcrumbParts.slice(0, -1).join('/');
+    const upItem: ResourceItem<T> = {
+      id: '..',
+      name: '..',
+      type: 'folder',
+      path: parentPath,
+      raw: null as any,
+    };
+
+    return [upItem, ...items];
+  }, [currentPath, items, breadcrumbParts]);
+
+  const handleRowClick = (item: ResourceItem<T>) => {
+    if (item.type === 'folder') {
+      onNavigate(item.path);
+    } else if (selectionMode !== 'none' && onSelectionChange) {
+      if (selectionMode === 'single') {
+        onSelectionChange([item.id]);
+      } else {
+        const newSelection = selectedIds.includes(item.id)
+          ? selectedIds.filter((id) => id !== item.id)
+          : [...selectedIds, item.id];
+        onSelectionChange(newSelection);
+      }
+    } else if (onFileClick) {
+      onFileClick(item);
+    }
+  };
+
+  const browserColumns = React.useMemo(() => {
+    const cols: Column<ResourceItem<T>>[] = [];
+
+    if (selectionMode === 'multiple') {
+      cols.push({
+        id: 'select',
+        header: '',
+        accessor: (item) => {
+          if (item.type === 'folder') return null;
+          return (
+            <div className="flex items-center justify-center" onClick={(e) => e.stopPropagation()}>
+              <Checkbox
+                checked={selectedIds.includes(item.id)}
+                onCheckedChange={(checked) => {
+                  if (!onSelectionChange) return;
+                  const newSelection = checked
+                    ? [...selectedIds, item.id]
+                    : selectedIds.filter((id) => id !== item.id);
+                  onSelectionChange(newSelection);
+                }}
+                aria-label={`Select ${item.name}`}
+              />
+            </div>
+          );
+        },
+        className: 'w-[40px]',
+        sortable: false,
+        filterable: false,
+      });
+    } else if (selectionMode === 'single') {
+      cols.push({
+        id: 'select',
+        header: '',
+        accessor: (item) => {
+          if (item.type === 'folder') return null;
+          return (
+            <div className="flex items-center justify-center" onClick={(e) => e.stopPropagation()}>
+              <Checkbox
+                checked={selectedIds.includes(item.id)}
+                onCheckedChange={(checked) => {
+                  if (!onSelectionChange) return;
+                  onSelectionChange(checked ? [item.id] : []);
+                }}
+                aria-label={`Select ${item.name}`}
+              />
+            </div>
+          );
+        },
+        className: 'w-[40px]',
+        sortable: false,
+        filterable: false,
+      });
+    }
+
+    // Name column with icon
+    cols.push({
+      id: 'name',
+      header: 'Name',
+      accessor: (item) => (
+        <div className="flex items-center gap-2">
+          {item.id === '..' ? (
+            <CornerLeftUp className="h-4 w-4 text-muted-foreground" />
+          ) : item.type === 'folder' ? (
+            <Folder className="h-4 w-4 text-blue-500 fill-blue-500/20" />
+          ) : (
+            <FileIcon className="h-4 w-4 text-muted-foreground" />
+          )}
+          <span className="font-medium text-foreground">{item.name}</span>
+        </div>
+      ),
+      sortValue: (item) =>
+        item.id === '..' ? '-1' : `${item.type === 'folder' ? '0' : '1'}_${item.name}`,
+      filterValue: (item) => item.name,
+    });
+
+    // Add the rest of the custom columns
+    cols.push(...columns);
+
+    return cols;
+  }, [columns, selectionMode, selectedIds, onSelectionChange]);
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-between gap-4 flex-wrap bg-muted/30 p-2 rounded-lg border">
+        <div className="flex items-center gap-1 text-sm overflow-x-auto">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-8 px-2 text-muted-foreground hover:text-foreground"
+            onClick={() => onNavigate('')}
+          >
+            Root
+          </Button>
+          {breadcrumbParts.map((part, idx) => {
+            const crumbPath = breadcrumbParts.slice(0, idx + 1).join('/');
+            const isLast = idx === breadcrumbParts.length - 1;
+            return (
+              <React.Fragment key={crumbPath}>
+                <ChevronRight className="h-4 w-4 text-muted-foreground shrink-0" />
+                <Button
+                  variant={isLast ? 'secondary' : 'ghost'}
+                  size="sm"
+                  className={`h-8 px-2 ${isLast ? 'font-medium' : 'text-muted-foreground hover:text-foreground'}`}
+                  onClick={() => onNavigate(crumbPath)}
+                >
+                  {part}
+                </Button>
+              </React.Fragment>
+            );
+          })}
+        </div>
+        {actions && <div className="flex items-center gap-2">{actions}</div>}
+      </div>
+
+      {isLoading ? (
+        <div
+          className="flex items-center justify-center h-64 border rounded-lg bg-card"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
+          <span className="sr-only">Loading...</span>
+        </div>
+      ) : displayItems.length === 0 && currentPath === '' ? (
+        <div className="border rounded-lg bg-card">
+          <EmptyState
+            title="Empty"
+            description={emptyMessage}
+            icon={emptyIcon}
+            action={emptyAction}
+          />
+        </div>
+      ) : (
+        <div className="border rounded-lg bg-card overflow-hidden">
+          <DataTable
+            columns={browserColumns}
+            data={displayItems}
+            keyAccessor="id"
+            onRowClick={handleRowClick}
+            emptyMessage={currentPath ? 'This folder is empty.' : emptyMessage}
+            getRowClassName={(item) =>
+              item.type === 'folder' ? 'cursor-pointer hover:bg-muted/50' : ''
+            }
+          />
+        </div>
+      )}
+    </div>
+  );
+}

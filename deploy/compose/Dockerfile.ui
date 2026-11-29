@@ -1,0 +1,59 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# node:20 went end-of-life, which is where this image's scan findings came
+# from: `undici` ships inside the Node runtime and `tar` inside npm, so
+# neither is fixable from package-lock.json -- only by moving the base.
+#
+# Deliberately NOT pinned by digest, unlike Dockerfile.worker. That pin exists
+# because the worker builds a Docker CLI that drives the privileged sandbox
+# daemon, so a moving base is a supply-chain path to the host. No such
+# argument applies here, and a floating tag keeps picking up Node security
+# rebuilds by itself -- which is exactly what this image needs.
+FROM node:24-alpine
+
+# node:24-alpine already ships npm 11.x, so this is no longer the major
+# upgrade it was on node:20. It is kept because the pin fixes which npm --
+# and so which vendored `tar` -- the image carries. 11.21.1 vendors tar
+# 7.5.22; note that npm 12.0.2 vendors an *older* 7.5.19, so the 11.x line is
+# the current one for this purpose, not the laggard it looks like.
+# 11.21.1 rather than 11.19.1: it vendors brace-expansion 5.0.12 and undici
+# 6.29.0, past CVE-2026-102276, CVE-2026-102278 and CVE-2026-19534 (HIGH) in
+# the 5.0.9 and 6.28.0 that 11.19.1 through 11.21.0 vendor.
+# 11.21.2 rather than 11.21.1: it vendors undici 6.29.1, past CVE-2026-109383,
+# CVE-2026-109869 and CVE-2026-87018 (HIGH) in the 6.29.0 that 11.21.1
+# vendors. tar and brace-expansion are unchanged.
+ARG NPM_VERSION=11.21.2
+
+# Apply security patches, mirroring Dockerfile.ui.prod's nginx stage. The
+# floating node:24-alpine tag picks up Node security rebuilds, but not Alpine
+# package updates published between them -- CVE-2026-14456 (openssl DoS,
+# libcrypto3/libssl3 3.5.7-r0 -> 3.5.8-r0) was fixed upstream and still
+# present in the base. This is why the prod image scanned clean while this
+# one did not: it already ran apk upgrade and this one never did.
+RUN apk upgrade --no-cache
+
+WORKDIR /app
+
+# Set ownership of /app and the runtime dependency mount point to node user.
+# Docker initializes new named volumes from these paths, preserving write access.
+RUN mkdir -p /app/node_modules && chown -R node:node /app
+
+# Install the pinned npm over the bundled one.
+RUN npm install -g "npm@${NPM_VERSION}" && npm --version
+
+# Switch to node user for all subsequent operations
+USER node
+
+# Copy only the files needed before the bind mount is attached.
+COPY --chown=node:node package.json package-lock.json ./
+COPY --chown=node:node scripts ./scripts
+
+# Expose port
+ENV PORT=5173
+EXPOSE ${PORT}
+
+# Install/update dependencies in the runtime volume, then run the development server.
+CMD ["sh", "/app/scripts/dev-entrypoint.sh"]

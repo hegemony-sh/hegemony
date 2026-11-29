@@ -1,0 +1,30 @@
+/*
+ * SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+ * SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+ *
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+{
+  // Configuration for markdownlint-cli2
+  // See: https://github.com/DavidAnson/markdownlint-cli2
+
+  // Ignore patterns - exclude dependencies, caches, and generated files
+  "ignores": [
+    "**/node_modules/**",
+    "**/.venv/**",
+    "**/.pytest_cache/**",
+    "**/dist/**",
+    "**/build/**",
+    "**/test-results/**",
+    "**/*.temp.md",
+    "CHANGELOG.md",
+    ".review-committee/**"
+  ],
+
+  // Extend base markdownlint config
+  "config": {
+    // Extend from .markdownlint.jsonc in the same directory
+    "extends": ".markdownlint.jsonc"
+  }
+}

@@ -1,0 +1,976 @@
+{
+  "_comment": "Cases the server (pytest) and the run form (Playwright) must both agree on. See tests/api/test_flow_interface_validation.py and apps/ui/e2e/form-rule-parity.spec.ts. A window case with \"ok\": null is a rule that sets no limit: it is not checked.",
+  "text_formats": {
+    "is_ipv4": {
+      "valid": ["192.0.2.10", "0.0.0.0", "255.255.255.255"],
+      "invalid": [
+        "",
+        "192.0.2",
+        "192.0.2.256",
+        "192.0.2.01",
+        "192.0.2.10 ",
+        " 192.0.2.10",
+        "192.0.2.10/24",
+        "1.2.3.4.5",
+        "a.b.c.d",
+        "١.٢.٣.٤",
+        "2001:db8::1"
+      ]
+    },
+    "is_ipv6": {
+      "valid": [
+        "2001:db8::1",
+        "::",
+        "::1",
+        "1::",
+        "2001:DB8:0:0:0:0:0:1",
+        "::ffff:192.0.2.1",
+        "1:2:3:4:5:6:7::",
+        "fe80::1"
+      ],
+      "invalid": [
+        "",
+        "192.0.2.10",
+        "2001:db8::1::2",
+        "1:2:3:4:5:6:7:8:9",
+        "1:2:3:4:5:6:7",
+        ":1::2",
+        "12345::",
+        "g::1",
+        "fe80::1%eth0",
+        "2001:db8::1/64",
+        "::192.0.2.1:1",
+        "1:2:3:4:5:6:7:8::"
+      ]
+    },
+    "is_ip": {
+      "valid": ["192.0.2.10", "2001:db8::1"],
+      "invalid": ["", "core-sw1", "10.0.0.0/24"]
+    },
+    "is_cidr": {
+      "valid": [
+        "10.0.0.0/24",
+        "10.0.0.1/24",
+        "0.0.0.0/0",
+        "192.0.2.10/32",
+        "2001:db8::/32",
+        "::/0",
+        "::1/128",
+        "10.0.0.0/024"
+      ],
+      "invalid": [
+        "",
+        "10.0.0.0",
+        "10.0.0.0/33",
+        "10.0.0.0/",
+        "10.0.0.0/-1",
+        "10.0.0.0/2 4",
+        "2001:db8::/129",
+        "10.0.0.0/24/1",
+        "/24",
+        "10.0.0.0/1234",
+        "host/24"
+      ]
+    },
+    "is_hostname": {
+      "valid": [
+        "core-sw1",
+        "core-sw1.example.net",
+        "A1",
+        "192.0.2.10",
+        "a.b.c",
+        "xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ],
+      "invalid": [
+        "",
+        "-sw1",
+        "sw1-",
+        "core_sw1",
+        "core sw1",
+        "example.net.",
+        ".example.net",
+        "a..b",
+        "xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sw1.example.net/",
+        "žluť.example"
+      ]
+    },
+    "is_mac": {
+      "valid": ["00:1a:2b:3c:4d:5e", "00-1A-2B-3C-4D-5E", "001a.2b3c.4d5e"],
+      "invalid": [
+        "",
+        "00:1a:2b:3c:4d",
+        "00:1a:2b:3c:4d:5e:6f",
+        "00:1a:2b:3c:4d:5g",
+        "00:1a-2b:3c:4d:5e",
+        "001a2b3c4d5e",
+        "001a.2b3c.4d5",
+        "0:1a:2b:3c:4d:5e"
+      ]
+    },
+    "is_email": {
+      "valid": [
+        "noc@example.net",
+        "first.last+tag@mail.example.co.uk",
+        "a@b.c",
+        "o'brien@example.net",
+        "a_b-c@example.net"
+      ],
+      "invalid": [
+        "",
+        "noc",
+        "noc@",
+        "@example.net",
+        "noc@example",
+        "noc @example.net",
+        "noc@exa mple.net",
+        "a@b@example.net",
+        "noc@-example.net",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@example.net",
+        "noc@example.net.",
+        "nóc@example.net",
+        "a..b@example.net",
+        "a,b@example.net",
+        ".a@example.net",
+        "a.@example.net",
+        "\"a b\"@example.net"
+      ]
+    },
+    "is_url": {
+      "valid": [
+        "http://example.net",
+        "https://example.net/",
+        "HTTPS://Example.net:8443/path?x=1#top",
+        "http://192.0.2.10:80",
+        "https://[2001:db8::1]/x",
+        "http://localhost",
+        "https://example.net?x=1"
+      ],
+      "invalid": [
+        "",
+        "example.net",
+        "ftp://example.net",
+        "http://",
+        "http:///path",
+        "https://exa mple.net",
+        "https://example.net/a b",
+        "https://example.net:0",
+        "https://example.net:65536",
+        "https://example.net:port",
+        "https://user@example.net",
+        "https://[2001:db8::zz]/",
+        "https://-bad.example.net",
+        "http://example.net\n"
+      ]
+    }
+  },
+  "window_rules": {
+    "now": "2026-11-20T21:00:00Z",
+    "cases": [
+      {
+        "name": "length at least, met",
+        "rule": {
+          "id": "r",
+          "op": "duration_gte",
+          "operand": {
+            "kind": "value",
+            "value": 240
+          }
+        },
+        "value": {
+          "start": "2026-11-21T21:00:00Z",
+          "end": "2026-11-22T01:00:00Z",
+          "timezone": "Europe/Prague"
+        },
+        "ok": true
+      },
+      {
+        "name": "length at least, not met",
+        "rule": {
+          "id": "r",
+          "op": "duration_gte",
+          "operand": {
+            "kind": "value",
+            "value": 241
+          }
+        },
+        "value": {
+          "start": "2026-11-21T21:00:00Z",
+          "end": "2026-11-22T01:00:00Z",
+          "timezone": "Europe/Prague"
+        },
+        "ok": false,
+        "message": "Must be at least 4 h 1 min long"
+      },
+      {
+        "name": "length at most, met",
+        "rule": {
+          "id": "r",
+          "op": "duration_lte",
+          "operand": {
+            "kind": "value",
+            "value": 240
+          }
+        },
+        "value": {
+          "start": "2026-11-21T21:00:00Z",
+          "end": "2026-11-22T01:00:00Z",
+          "timezone": "Europe/Prague"
+        },
+        "ok": true
+      },
+      {
+        "name": "length at most, not met",
+        "rule": {
+          "id": "r",
+          "op": "duration_lte",
+          "operand": {
+            "kind": "value",
+            "value": 239
+          }
+        },
+        "value": {
+          "start": "2026-11-21T21:00:00Z",
+          "end": "2026-11-22T01:00:00Z",
+          "timezone": "Europe/Prague"
+        },
+        "ok": false,
+        "message": "Must be at most 3 h 59 min long"
+      },
+      {
+        "name": "lead at least, met",
+        "rule": {
+          "id": "r",
+          "op": "lead_gte",
+          "operand": {
+            "kind": "value",
+            "value": 1440
+          }
+        },
+        "value": {
+          "start": "2026-11-21T21:00:00Z",
+          "end": "2026-11-22T01:00:00Z",
+          "timezone": "Europe/Prague"
+        },
+        "ok": true
+      },
+      {
+        "name": "lead at least, not met",
+        "rule": {
+          "id": "r",
+          "op": "lead_gte",
+          "operand": {
+            "kind": "value",
+            "value": 1441
+          }
+        },
+        "value": {
+          "start": "2026-11-21T21:00:00Z",
+          "end": "2026-11-22T01:00:00Z",
+          "timezone": "Europe/Prague"
+        },
+        "ok": false,
+        "message": "Must start at least 24 h 1 min from now"
+      },
+      {
+        "name": "lead at most, met",
+        "rule": {
+          "id": "r",
+          "op": "lead_lte",
+          "operand": {
+            "kind": "value",
+            "value": 1440
+          }
+        },
+        "value": {
+          "start": "2026-11-21T21:00:00Z",
+          "end": "2026-11-22T01:00:00Z",
+          "timezone": "Europe/Prague"
+        },
+        "ok": true
+      },
+      {
+        "name": "lead at most, not met",
+        "rule": {
+          "id": "r",
+          "op": "lead_lte",
+          "operand": {
+            "kind": "value",
+            "value": 45
+          }
+        },
+        "value": {
+          "start": "2026-11-21T21:00:00Z",
+          "end": "2026-11-22T01:00:00Z",
+          "timezone": "Europe/Prague"
+        },
+        "ok": false,
+        "message": "Must start at most 45 min from now"
+      },
+      {
+        "name": "day met",
+        "rule": {
+          "id": "r",
+          "op": "weekday_in",
+          "operand": {
+            "kind": "value",
+            "value": "sat"
+          }
+        },
+        "value": {
+          "start": "2026-11-21T21:00:00Z",
+          "end": "2026-11-22T01:00:00Z",
+          "timezone": "Europe/Prague"
+        },
+        "ok": true
+      },
+      {
+        "name": "day not met",
+        "rule": {
+          "id": "r",
+          "op": "weekday_in",
+          "operand": {
+            "kind": "value",
+            "value": "sun, mon"
+          }
+        },
+        "value": {
+          "start": "2026-11-21T21:00:00Z",
+          "end": "2026-11-22T01:00:00Z",
+          "timezone": "Europe/Prague"
+        },
+        "ok": false,
+        "message": "Must start on Mon or Sun"
+      },
+      {
+        "name": "day is read in the window's zone, not UTC",
+        "rule": {
+          "id": "r",
+          "op": "weekday_in",
+          "operand": {
+            "kind": "value",
+            "value": "Sunday"
+          }
+        },
+        "value": {
+          "start": "2026-11-21T23:30:00Z",
+          "end": "2026-11-22T01:30:00Z",
+          "timezone": "Europe/Prague"
+        },
+        "ok": true
+      },
+      {
+        "name": "day in UTC does not count",
+        "rule": {
+          "id": "r",
+          "op": "weekday_in",
+          "operand": {
+            "kind": "value",
+            "value": "SAT; fri wed"
+          }
+        },
+        "value": {
+          "start": "2026-11-21T23:30:00Z",
+          "end": "2026-11-22T01:30:00Z",
+          "timezone": "Europe/Prague"
+        },
+        "ok": false,
+        "message": "Must start on Wed, Fri or Sat"
+      },
+      {
+        "name": "hours across midnight, met",
+        "rule": {
+          "id": "r",
+          "op": "within_hours",
+          "operand": {
+            "kind": "value",
+            "value": "22:00"
+          },
+          "operand2": {
+            "kind": "value",
+            "value": "06:00"
+          }
+        },
+        "value": {
+          "start": "2026-11-21T21:00:00Z",
+          "end": "2026-11-22T01:00:00Z",
+          "timezone": "Europe/Prague"
+        },
+        "ok": true
+      },
+      {
+        "name": "hours exactly filled",
+        "rule": {
+          "id": "r",
+          "op": "within_hours",
+          "operand": {
+            "kind": "value",
+            "value": "22:00"
+          },
+          "operand2": {
+            "kind": "value",
+            "value": "2:00"
+          }
+        },
+        "value": {
+          "start": "2026-11-21T21:00:00Z",
+          "end": "2026-11-22T01:00:00Z",
+          "timezone": "Europe/Prague"
+        },
+        "ok": true
+      },
+      {
+        "name": "window runs past the hours",
+        "rule": {
+          "id": "r",
+          "op": "within_hours",
+          "operand": {
+            "kind": "value",
+            "value": "22:00"
+          },
+          "operand2": {
+            "kind": "value",
+            "value": "01:00"
+          }
+        },
+        "value": {
+          "start": "2026-11-21T21:00:00Z",
+          "end": "2026-11-22T01:00:00Z",
+          "timezone": "Europe/Prague"
+        },
+        "ok": false,
+        "message": "Must lie between 22:00 and 01:00"
+      },
+      {
+        "name": "window starts before the hours",
+        "rule": {
+          "id": "r",
+          "op": "within_hours",
+          "operand": {
+            "kind": "value",
+            "value": "23:00"
+          },
+          "operand2": {
+            "kind": "value",
+            "value": "06:00"
+          }
+        },
+        "value": {
+          "start": "2026-11-21T21:00:00Z",
+          "end": "2026-11-22T01:00:00Z",
+          "timezone": "Europe/Prague"
+        },
+        "ok": false,
+        "message": "Must lie between 23:00 and 06:00"
+      },
+      {
+        "name": "the same time twice is the whole day",
+        "rule": {
+          "id": "r",
+          "op": "within_hours",
+          "operand": {
+            "kind": "value",
+            "value": "00:00"
+          },
+          "operand2": {
+            "kind": "value",
+            "value": "00:00"
+          }
+        },
+        "value": {
+          "start": "2026-11-21T21:00:00Z",
+          "end": "2026-11-22T01:00:00Z",
+          "timezone": "Europe/Prague"
+        },
+        "ok": true
+      },
+      {
+        "name": "start after midnight inside the hours",
+        "rule": {
+          "id": "r",
+          "op": "within_hours",
+          "operand": {
+            "kind": "value",
+            "value": "22:00"
+          },
+          "operand2": {
+            "kind": "value",
+            "value": "06:00"
+          }
+        },
+        "value": {
+          "start": "2026-11-21T23:30:00Z",
+          "end": "2026-11-22T01:30:00Z",
+          "timezone": "Europe/Prague"
+        },
+        "ok": true
+      },
+      {
+        "name": "daytime hours not met at night",
+        "rule": {
+          "id": "r",
+          "op": "within_hours",
+          "operand": {
+            "kind": "value",
+            "value": "08:00"
+          },
+          "operand2": {
+            "kind": "value",
+            "value": "17:00"
+          }
+        },
+        "value": {
+          "start": "2026-11-21T23:30:00Z",
+          "end": "2026-11-22T01:30:00Z",
+          "timezone": "Europe/Prague"
+        },
+        "ok": false,
+        "message": "Must lie between 08:00 and 17:00"
+      },
+      {
+        "name": "a limit that is not a number sets none",
+        "rule": {
+          "id": "r",
+          "op": "duration_gte",
+          "operand": {
+            "kind": "value",
+            "value": "soon"
+          }
+        },
+        "value": {
+          "start": "2026-11-21T21:00:00Z",
+          "end": "2026-11-22T01:00:00Z",
+          "timezone": "Europe/Prague"
+        },
+        "ok": null
+      },
+      {
+        "name": "no usable day sets no limit",
+        "rule": {
+          "id": "r",
+          "op": "weekday_in",
+          "operand": {
+            "kind": "value",
+            "value": "someday"
+          }
+        },
+        "value": {
+          "start": "2026-11-21T21:00:00Z",
+          "end": "2026-11-22T01:00:00Z",
+          "timezone": "Europe/Prague"
+        },
+        "ok": null
+      },
+      {
+        "name": "a time that is not one sets no limit",
+        "rule": {
+          "id": "r",
+          "op": "within_hours",
+          "operand": {
+            "kind": "value",
+            "value": "25:00"
+          },
+          "operand2": {
+            "kind": "value",
+            "value": "06:00"
+          }
+        },
+        "value": {
+          "start": "2026-11-21T21:00:00Z",
+          "end": "2026-11-22T01:00:00Z",
+          "timezone": "Europe/Prague"
+        },
+        "ok": null
+      },
+      {
+        "name": "seconds of the start count for the hours",
+        "rule": {
+          "id": "r",
+          "op": "within_hours",
+          "operand": {
+            "kind": "value",
+            "value": "22:00"
+          },
+          "operand2": {
+            "kind": "value",
+            "value": "06:00"
+          }
+        },
+        "value": {
+          "start": "2027-01-01T22:00:59Z",
+          "end": "2027-01-02T06:00:59Z",
+          "timezone": "UTC"
+        },
+        "ok": false,
+        "message": "Must lie between 22:00 and 06:00"
+      },
+      {
+        "name": "seconds inside the hours",
+        "rule": {
+          "id": "r",
+          "op": "within_hours",
+          "operand": {
+            "kind": "value",
+            "value": "22:00"
+          },
+          "operand2": {
+            "kind": "value",
+            "value": "06:00"
+          }
+        },
+        "value": {
+          "start": "2027-01-01T22:00:30Z",
+          "end": "2027-01-02T06:00:00Z",
+          "timezone": "UTC"
+        },
+        "ok": true
+      },
+      {
+        "name": "spring forward: 22:00 to 07:00 local is 8 real hours, still too late",
+        "rule": {
+          "id": "r",
+          "op": "within_hours",
+          "operand": {
+            "kind": "value",
+            "value": "22:00"
+          },
+          "operand2": {
+            "kind": "value",
+            "value": "06:00"
+          }
+        },
+        "value": {
+          "start": "2027-03-27T21:00:00Z",
+          "end": "2027-03-28T05:00:00Z",
+          "timezone": "Europe/Prague"
+        },
+        "ok": false,
+        "message": "Must lie between 22:00 and 06:00"
+      },
+      {
+        "name": "spring forward: 22:00 to 06:00 local is 7 real hours",
+        "rule": {
+          "id": "r",
+          "op": "within_hours",
+          "operand": {
+            "kind": "value",
+            "value": "22:00"
+          },
+          "operand2": {
+            "kind": "value",
+            "value": "06:00"
+          }
+        },
+        "value": {
+          "start": "2027-03-27T21:00:00Z",
+          "end": "2027-03-28T04:00:00Z",
+          "timezone": "Europe/Prague"
+        },
+        "ok": true
+      },
+      {
+        "name": "fall back: 22:00 to 06:00 local is 9 real hours",
+        "rule": {
+          "id": "r",
+          "op": "within_hours",
+          "operand": {
+            "kind": "value",
+            "value": "22:00"
+          },
+          "operand2": {
+            "kind": "value",
+            "value": "06:00"
+          }
+        },
+        "value": {
+          "start": "2027-10-30T20:00:00Z",
+          "end": "2027-10-31T05:00:00Z",
+          "timezone": "Europe/Prague"
+        },
+        "ok": true
+      },
+      {
+        "name": "fall back: a minute past 06:00 local",
+        "rule": {
+          "id": "r",
+          "op": "within_hours",
+          "operand": {
+            "kind": "value",
+            "value": "22:00"
+          },
+          "operand2": {
+            "kind": "value",
+            "value": "06:00"
+          }
+        },
+        "value": {
+          "start": "2027-10-30T20:00:00Z",
+          "end": "2027-10-31T05:01:00Z",
+          "timezone": "Europe/Prague"
+        },
+        "ok": false,
+        "message": "Must lie between 22:00 and 06:00"
+      },
+      {
+        "name": "a window longer than a day cannot lie in the hours",
+        "rule": {
+          "id": "r",
+          "op": "within_hours",
+          "operand": {
+            "kind": "value",
+            "value": "22:00"
+          },
+          "operand2": {
+            "kind": "value",
+            "value": "21:00"
+          }
+        },
+        "value": {
+          "start": "2027-01-01T22:00:00Z",
+          "end": "2027-01-02T23:00:00Z",
+          "timezone": "UTC"
+        },
+        "ok": false,
+        "message": "Must lie between 22:00 and 21:00"
+      },
+      {
+        "name": "clocks go back: start outside the hours, end inside",
+        "rule": {
+          "id": "r",
+          "op": "within_hours",
+          "operand": {
+            "kind": "value",
+            "value": "01:00"
+          },
+          "operand2": {
+            "kind": "value",
+            "value": "01:30"
+          }
+        },
+        "value": {
+          "start": "2027-11-07T08:45:00Z",
+          "end": "2027-11-07T09:15:00Z",
+          "timezone": "America/Los_Angeles"
+        },
+        "ok": false,
+        "message": "Must lie between 01:00 and 01:30"
+      },
+      {
+        "name": "clocks go back: end before the opening on the wall clock",
+        "rule": {
+          "id": "r",
+          "op": "within_hours",
+          "operand": {
+            "kind": "value",
+            "value": "01:30"
+          },
+          "operand2": {
+            "kind": "value",
+            "value": "02:00"
+          }
+        },
+        "value": {
+          "start": "2027-11-07T08:45:00Z",
+          "end": "2027-11-07T09:15:00Z",
+          "timezone": "America/Los_Angeles"
+        },
+        "ok": false,
+        "message": "Must lie between 01:30 and 02:00"
+      },
+      {
+        "name": "clocks go back: the whole window in the repeated hour",
+        "rule": {
+          "id": "r",
+          "op": "within_hours",
+          "operand": {
+            "kind": "value",
+            "value": "01:00"
+          },
+          "operand2": {
+            "kind": "value",
+            "value": "02:00"
+          }
+        },
+        "value": {
+          "start": "2027-11-07T08:45:00Z",
+          "end": "2027-11-07T09:15:00Z",
+          "timezone": "America/Los_Angeles"
+        },
+        "ok": true
+      },
+      {
+        "name": "clocks go back in Prague: start outside a short span",
+        "rule": {
+          "id": "r",
+          "op": "within_hours",
+          "operand": {
+            "kind": "value",
+            "value": "02:00"
+          },
+          "operand2": {
+            "kind": "value",
+            "value": "02:30"
+          }
+        },
+        "value": {
+          "start": "2027-10-31T02:50:00+02:00",
+          "end": "2027-10-31T02:10:00+01:00",
+          "timezone": "Europe/Prague"
+        },
+        "ok": false,
+        "message": "Must lie between 02:00 and 02:30"
+      },
+      {
+        "name": "a wall-clock end keeps its seconds",
+        "rule": {
+          "id": "r",
+          "op": "within_hours",
+          "operand": {
+            "kind": "value",
+            "value": "22:00"
+          },
+          "operand2": {
+            "kind": "value",
+            "value": "06:00"
+          }
+        },
+        "value": {
+          "start": "2030-01-01T22:00:00",
+          "end": "2030-01-02T06:00:30",
+          "timezone": "UTC"
+        },
+        "ok": false,
+        "message": "Must lie between 22:00 and 06:00"
+      },
+      {
+        "name": "minutes as plain digits in text",
+        "rule": {
+          "id": "r",
+          "op": "duration_gte",
+          "operand": {
+            "kind": "value",
+            "value": "241"
+          }
+        },
+        "value": {
+          "start": "2026-11-21T21:00:00Z",
+          "end": "2026-11-22T01:00:00Z",
+          "timezone": "Europe/Prague"
+        },
+        "ok": false,
+        "message": "Must be at least 4 h 1 min long"
+      },
+      {
+        "name": "minutes with an underscore are no number",
+        "rule": {
+          "id": "r",
+          "op": "duration_gte",
+          "operand": {
+            "kind": "value",
+            "value": "1_0"
+          }
+        },
+        "value": {
+          "start": "2026-11-21T21:00:00Z",
+          "end": "2026-11-22T01:00:00Z",
+          "timezone": "Europe/Prague"
+        },
+        "ok": null
+      },
+      {
+        "name": "minutes in hexadecimal are no number",
+        "rule": {
+          "id": "r",
+          "op": "duration_gte",
+          "operand": {
+            "kind": "value",
+            "value": "0x10"
+          }
+        },
+        "value": {
+          "start": "2026-11-21T21:00:00Z",
+          "end": "2026-11-22T01:00:00Z",
+          "timezone": "Europe/Prague"
+        },
+        "ok": null
+      }
+    ]
+  },
+  "device_count_rules": [
+    {
+      "rule": {
+        "id": "r",
+        "op": "count_gte",
+        "operand": {
+          "kind": "value",
+          "value": 2
+        }
+      },
+      "value": ["d1"],
+      "ok": false,
+      "message": "Must pick at least 2 devices"
+    },
+    {
+      "rule": {
+        "id": "r",
+        "op": "count_gte",
+        "operand": {
+          "kind": "value",
+          "value": 2
+        }
+      },
+      "value": ["d1", "d2"],
+      "ok": true
+    },
+    {
+      "rule": {
+        "id": "r",
+        "op": "count_lte",
+        "operand": {
+          "kind": "value",
+          "value": 1
+        }
+      },
+      "value": ["d1", "d2"],
+      "ok": false,
+      "message": "Must pick at most 1 device"
+    },
+    {
+      "rule": {
+        "id": "r",
+        "op": "count_eq",
+        "operand": {
+          "kind": "value",
+          "value": 1
+        }
+      },
+      "value": ["d1"],
+      "ok": true
+    },
+    {
+      "rule": {
+        "id": "r",
+        "op": "count_eq",
+        "operand": {
+          "kind": "value",
+          "value": "x"
+        }
+      },
+      "value": ["d1"],
+      "ok": null
+    },
+    {
+      "rule": {
+        "id": "r",
+        "op": "count_gte",
+        "operand": {
+          "kind": "value",
+          "value": 2
+        }
+      },
+      "value": ["d1", "d1"],
+      "ok": false,
+      "message": "Must pick at least 2 devices"
+    }
+  ]
+}

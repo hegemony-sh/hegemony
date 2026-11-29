@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Auditable escapes for scripts/check-doc-claims.py (task docs:verify-claims).
+# Every entry needs a reason; unused entries are reported so the list stays
+# pruned. See docs/development/documentation-system.md (Pillar 3).
+
+ignore:
+  - file: CONTRIBUTING.md
+    token: HEGEMONY_EXAMPLE_SECRET
+    reason: Documented placeholder convention for secrets in examples.

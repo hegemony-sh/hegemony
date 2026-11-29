@@ -1,0 +1,258 @@
+/*
+ * SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+ * SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+ *
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+:root {
+  color-scheme: dark;
+  --hegemony-login-background: #000;
+  --hegemony-login-foreground: #f8fafc;
+  --hegemony-login-muted: #a1a1aa;
+  --hegemony-login-border: rgb(255 255 255 / 12%);
+  --hegemony-login-input: rgb(255 255 255 / 8%);
+  --hegemony-login-input-focus: rgb(255 255 255 / 12%);
+  --hegemony-login-primary: #22d3ee;
+  --hegemony-login-primary-foreground: #061016;
+  --hegemony-login-primary-hover: #67e8f9;
+  --hegemony-login-ring: rgb(34 211 238 / 45%);
+}
+
+html,
+body,
+.login-pf body {
+  min-height: 100%;
+  background: var(--hegemony-login-background) !important;
+  color: var(--hegemony-login-foreground);
+}
+
+body,
+.login-pf {
+  background-image: none !important;
+}
+
+.login-pf-page,
+.pf-c-login,
+.pf-v5-c-login {
+  min-height: 100vh;
+  background: var(--hegemony-login-background) !important;
+}
+
+.login-pf-page {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1.5rem;
+  padding: 2.5rem 1rem;
+}
+
+#kc-container,
+#kc-container-wrapper,
+#kc-content,
+#kc-content-wrapper,
+.login-pf-page .card-pf,
+.pf-c-login__main,
+.pf-v5-c-login__main {
+  width: min(100%, 28rem);
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+}
+
+#kc-header {
+  display: flex;
+  justify-content: center;
+  width: min(100%, 28rem);
+  margin: 0;
+}
+
+#kc-header-wrapper {
+  width: min(24rem, calc(100vw - 2rem));
+  aspect-ratio: 320 / 251;
+  overflow: hidden;
+  color: transparent;
+  text-indent: -9999px;
+  background-image: image-set(
+    url("../img/logo-stacked.png") 1x,
+    url("../img/logo-stacked@2x.png") 2x,
+    url("../img/logo-stacked@3x.png") 3x
+  );
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: contain;
+  filter: drop-shadow(0 1.5rem 3rem rgb(0 0 0 / 55%));
+}
+
+#kc-page-title,
+.pf-c-title,
+.pf-v5-c-title {
+  color: var(--hegemony-login-foreground) !important;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  text-align: center;
+}
+
+#kc-form,
+#kc-form-wrapper,
+#kc-form-login,
+#kc-info-wrapper,
+#kc-social-providers,
+#kc-username {
+  color: var(--hegemony-login-foreground);
+}
+
+#kc-info-wrapper,
+#kc-registration,
+#kc-reset-password-form,
+#kc-form-options,
+.instruction,
+.subtitle,
+.pf-c-form__helper-text,
+.pf-v5-c-form__helper-text,
+.pf-c-form__label,
+.pf-v5-c-form__label,
+.pf-c-check__label,
+.pf-v5-c-check__label {
+  color: var(--hegemony-login-muted) !important;
+}
+
+#kc-form-login label,
+#kc-form-login .pf-c-form__label,
+#kc-form-login .pf-v5-c-form__label {
+  color: var(--hegemony-login-foreground) !important;
+}
+
+#kc-form-login input,
+#kc-form-login input[type="password"],
+#kc-form-login .pf-c-form-control,
+#kc-form-login .pf-v5-c-form-control {
+  color: var(--hegemony-login-foreground) !important;
+  background-color: var(--hegemony-login-input) !important;
+  border-color: var(--hegemony-login-border) !important;
+  border-radius: 0.75rem;
+}
+
+#kc-form-login .input-group,
+#kc-form-login .pf-c-input-group,
+#kc-form-login .pf-v5-c-input-group {
+  overflow: hidden;
+  background-color: var(--hegemony-login-input) !important;
+  border: 1px solid var(--hegemony-login-border) !important;
+  border-radius: 0.75rem;
+}
+
+#kc-form-login .input-group-text,
+#kc-form-login .input-group-addon,
+#kc-form-login .pf-c-input-group__item,
+#kc-form-login .pf-v5-c-input-group__item {
+  color: var(--hegemony-login-foreground) !important;
+  background-color: var(--hegemony-login-input) !important;
+  border-color: var(--hegemony-login-border) !important;
+}
+
+#kc-form-login .input-group input,
+#kc-form-login .pf-c-input-group input,
+#kc-form-login .pf-v5-c-input-group input,
+#kc-form-login .input-group .pf-c-form-control,
+#kc-form-login .pf-c-input-group .pf-c-form-control,
+#kc-form-login .pf-c-input-group__item .pf-c-form-control,
+#kc-form-login .pf-v5-c-input-group__item .pf-v5-c-form-control,
+#kc-form-login .pf-v5-c-input-group .pf-v5-c-form-control {
+  background-color: transparent !important;
+  border: 0 !important;
+  border-radius: 0;
+  box-shadow: none !important;
+}
+
+#kc-form-login .input-group button,
+#kc-form-login .pf-c-input-group button,
+#kc-form-login .pf-v5-c-input-group button,
+#kc-form-login .pf-c-input-group__item button,
+#kc-form-login .pf-v5-c-input-group__item button,
+#kc-form-login .pf-c-button.pf-m-control,
+#kc-form-login .pf-v5-c-button.pf-m-control {
+  color: var(--hegemony-login-foreground) !important;
+  background-color: var(--hegemony-login-input) !important;
+  border-color: var(--hegemony-login-border) !important;
+  border-radius: 0;
+}
+
+#kc-form-login .pf-c-button.pf-m-control::after,
+#kc-form-login .pf-v5-c-button.pf-m-control::after {
+  border-color: var(--hegemony-login-border) !important;
+}
+
+#kc-form-login input:focus,
+#kc-form-login .pf-c-form-control:focus,
+#kc-form-login .pf-v5-c-form-control:focus,
+#kc-form-login .input-group:focus-within,
+#kc-form-login .pf-c-input-group:focus-within,
+#kc-form-login .pf-v5-c-input-group:focus-within,
+#kc-form-login .pf-c-form-control:focus-within,
+#kc-form-login .pf-v5-c-form-control:focus-within {
+  background-color: var(--hegemony-login-input-focus) !important;
+  border-color: var(--hegemony-login-primary) !important;
+  box-shadow: 0 0 0 0.2rem var(--hegemony-login-ring) !important;
+}
+
+#kc-form-login input::placeholder {
+  color: var(--hegemony-login-muted);
+}
+
+#kc-form-login input[type="submit"],
+#kc-login,
+.pf-c-button.pf-m-primary,
+.pf-v5-c-button.pf-m-primary {
+  min-height: 2.75rem;
+  color: var(--hegemony-login-primary-foreground) !important;
+  background-color: var(--hegemony-login-primary) !important;
+  border-color: var(--hegemony-login-primary) !important;
+  border-radius: 0.75rem;
+  font-weight: 650;
+  box-shadow: 0 0.875rem 2rem rgb(34 211 238 / 18%);
+}
+
+#kc-form-login input[type="submit"]:hover,
+#kc-login:hover,
+.pf-c-button.pf-m-primary:hover,
+.pf-v5-c-button.pf-m-primary:hover {
+  background-color: var(--hegemony-login-primary-hover) !important;
+  border-color: var(--hegemony-login-primary-hover) !important;
+}
+
+#kc-form a,
+#kc-info a,
+#kc-registration a,
+#kc-reset-password-form a,
+.pf-c-button.pf-m-link,
+.pf-v5-c-button.pf-m-link {
+  color: var(--hegemony-login-primary) !important;
+}
+
+#kc-form a:hover,
+#kc-info a:hover,
+#kc-registration a:hover,
+#kc-reset-password-form a:hover,
+.pf-c-button.pf-m-link:hover,
+.pf-v5-c-button.pf-m-link:hover {
+  color: var(--hegemony-login-primary-hover) !important;
+}
+
+.alert,
+.pf-c-alert,
+.pf-v5-c-alert {
+  border-radius: 0.75rem;
+  border-color: var(--hegemony-login-border) !important;
+}
+
+@media (max-width: 30rem) {
+  .login-pf-page {
+    padding-block: 2rem;
+  }
+
+  #kc-header-wrapper {
+    width: min(18rem, calc(100vw - 2rem));
+  }
+}

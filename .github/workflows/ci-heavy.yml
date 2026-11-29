@@ -1,0 +1,1044 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+name: CI Heavy Assurance
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    # Weekly heavy assurance run (Sunday 03:00 UTC)
+    - cron: "0 3 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-heavy-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.12"
+  NODE_VERSION: "24"
+
+jobs:
+  security:
+    name: Security Scanning
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Checkout pinned sibling repos
+        uses: ./.github/actions/checkout-siblings
+        with:
+          repos: >-
+            hegemony-inventory-plugins hegemony-notification-plugins
+            hegemony-secret-plugins hegemony-step-plugins
+
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@5a095e7a2014a4212f075830d4f7277575a9d098 # v7
+        with:
+          version: "0.9.28"
+
+      # The extras the images ship, so pip-audit sees what is distributed (as
+      # ci.yml's security-scans job, which gates pull requests; this weekly run
+      # catches advisories published between them).
+      - name: Install dependencies
+        run: uv sync --frozen --all-extras
+
+      - name: Security scan (bandit)
+        run: uv run bandit -r apps packages -x apps/api/alembic -ll
+
+      - name: Audit Python dependencies
+        run: uv run pip-audit
+
+  license-compliance:
+    name: License Compliance
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Checkout pinned sibling repos
+        uses: ./.github/actions/checkout-siblings
+        with:
+          repos: >-
+            hegemony-inventory-plugins hegemony-notification-plugins
+            hegemony-secret-plugins hegemony-step-plugins
+
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@5a095e7a2014a4212f075830d4f7277575a9d098 # v7
+        with:
+          version: "0.9.28"
+
+      # The extras matter: they ARE the licence surface. A bare `uv sync`
+      # installs the base + dev groups only, and pyproject deliberately keeps
+      # the secret backend and the notification transports out of dev -- so the
+      # scan would miss hegemony-secret-vault and its transitive hvac, i.e. the
+      # exact closure that ships in the published images. Scan what is
+      # distributed, not what happens to be installed for tests.
+      #
+      # `--all-extras` rather than naming them: this line used to enumerate api
+      # and worker, which left the scheduler extra unscanned even though
+      # Dockerfile.scheduler installs it.
+      - name: Install dependencies
+        run: uv sync --frozen --all-extras
+
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: "npm"
+          cache-dependency-path: apps/ui/package-lock.json
+
+      - name: Install UI dependencies
+        run: npm ci
+        working-directory: apps/ui
+
+      - name: Check Python licenses
+        # The allowlist governs third-party licenses only. First-party
+        # distributions are AGPL like the platform, so they are excluded --
+        # but the exclusion comes from [tool.uv.sources] in pyproject.toml,
+        # not from a `hegemony*` name match. pip-licenses matches
+        # --ignore-packages by exact name, so a prefix match would exempt any
+        # third-party distribution whose name merely starts with `hegemony`.
+        run: |
+          mapfile -t first_party < <(python3 scripts/first-party-packages.py --with-reviewed)
+          allowed="$(grep -v '^#' .licenses-allowed.txt | grep -v '^$' | tr '\n' ';' | sed 's/;$//')"
+          uv run --frozen pip-licenses --allow-only="$allowed" --ignore-packages "${first_party[@]}"
+
+      - name: Check UI licenses
+        run: npx --yes license-checker-rseidelsohn@4.4.2 --start apps/ui --onlyAllow "MIT;ISC;Apache-2.0;BSD-2-Clause;BSD-3-Clause;0BSD;CC0-1.0;Unlicense;Python-2.0;BlueOak-1.0.0;CC-BY-4.0;MPL-2.0" --excludePrivatePackages
+
+      # Also gated per-PR in ci.yml. Repeated on the weekly cron because a
+      # PR-only gate goes quiet the moment nobody touches deploy/, and a
+      # review-tier entry (there is none today) is meant to stay visible until
+      # it is resolved.
+      - name: Check container image and OS package licenses
+        run: python3 scripts/check-image-licenses.py
+
+      # Regenerating proves the generator still works against a real shipped
+      # environment; the output is uploaded rather than committed because its
+      # correct contents differ per image and per extras set.
+      - name: Generate third-party notices
+        run: python3 scripts/generate-third-party-notices.py
+
+      - name: Upload third-party notices
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7
+        with:
+          name: third-party-notices
+          path: THIRD-PARTY-NOTICES-DEPENDENCIES.md
+          if-no-files-found: error
+
+  objectstore-compat:
+    name: Object Store Round-Trip (Versity S3 Gateway)
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    # The weekly re-run of ci.yml's job of the same name against a fresh pull
+    # of the pinned tag (a re-pushed tag or a registry problem shows up here
+    # first). tests/deploy/test_objectstore_ci_parity.py keeps both jobs and
+    # the compose overlay on the same image, backend and health path.
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Checkout pinned sibling repos
+        uses: ./.github/actions/checkout-siblings
+        with:
+          repos: >-
+            hegemony-inventory-plugins hegemony-notification-plugins
+            hegemony-secret-plugins hegemony-step-plugins
+
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@5a095e7a2014a4212f075830d4f7277575a9d098 # v7
+        with:
+          version: "0.9.28"
+
+      - name: Install dependencies
+        run: uv sync --frozen --all-extras
+
+      # Same image, env and health path as deploy/compose/docker-compose.s3.yml.
+      # Self-hosted runners share one Docker daemon across jobs, so the
+      # container name carries the run id and the host port is ephemeral: a
+      # leftover or concurrent gateway can clash neither on the name nor on
+      # 127.0.0.1:9000. The endpoint is exported for the test step.
+      - name: Start Versity S3 Gateway
+        run: |
+          set -euo pipefail
+          name="objectstore-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          docker rm -f "$name" >/dev/null 2>&1 || true
+          mkdir -p "$RUNNER_TEMP/objectstore" "$RUNNER_TEMP/objectstore-iam"
+          docker run -d --name "$name" -p 127.0.0.1::9000 \
+            -e ROOT_ACCESS_KEY=objectstoreadmin -e ROOT_SECRET_KEY=objectstoreadmin \
+            -e VGW_PORT=:9000 -e VGW_REGION=us-east-1 -e VGW_HEALTH=/health \
+            -e VGW_BACKEND=posix -e VGW_BACKEND_ARGS=/data -e VGW_IAM_DIR=/iam \
+            -v "$RUNNER_TEMP/objectstore:/data" -v "$RUNNER_TEMP/objectstore-iam:/iam" \
+            versity/versitygw:v1.11.0
+          port=$(docker port "$name" 9000/tcp | head -n1 | sed 's/.*://')
+          endpoint="http://127.0.0.1:${port}"
+          for _ in $(seq 1 30); do
+            if curl -fsS "$endpoint/health" >/dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS "$endpoint/health"
+          echo "OBJECTSTORE_CONTAINER=$name" >> "$GITHUB_ENV"
+          echo "HEGEMONY_TEST_S3_ENDPOINT=$endpoint" >> "$GITHUB_ENV"
+
+      # The round-trip module skips itself when HEGEMONY_TEST_S3_ENDPOINT is
+      # unset, so a lost env line would turn this job into a silent no-op.
+      # Assert that the tests really ran: a skip is a failure here.
+      - name: Round-trip tests
+        env:
+          # HEGEMONY_TEST_S3_ENDPOINT comes from the start step (ephemeral port).
+          HEGEMONY_TEST_S3_ACCESS_KEY_ID: objectstoreadmin
+          HEGEMONY_TEST_S3_SECRET_ACCESS_KEY: objectstoreadmin
+          HEGEMONY_TEST_S3_EXTERNAL_URL: http://objectstore.test:9000
+        run: |
+          set -euo pipefail
+          test -n "${HEGEMONY_TEST_S3_ENDPOINT:-}"
+          log="${RUNNER_TEMP:-/tmp}/objectstore-roundtrip.log"
+          # The object store module only: the registry round trip's module beside
+          # it skips itself without a registry, which the check below would count.
+          uv run pytest tests/integration/test_objectstore_roundtrip.py -v --tb=short -p no:randomly | tee "$log"
+          if grep -qiE "[0-9]+ (failed|error)" "$log"; then
+            echo "::error::object store round-trip tests reported failures"
+            exit 1
+          fi
+          if grep -qiE "[0-9]+ skipped" "$log"; then
+            echo "::error::object store round-trip tests were skipped; the live endpoint was not picked up"
+            exit 1
+          fi
+          if ! grep -qE "[0-9]+ passed" "$log"; then
+            echo "::error::object store round-trip tests did not run"
+            exit 1
+          fi
+
+      # What the backup script has to preserve: one file per object, metadata
+      # in user.* xattrs. Printed for the record, and to catch a store that
+      # silently changed its on-disk layout on a tag bump.
+      - name: Show on-disk layout and extended attributes
+        if: always()
+        run: |
+          sudo apt-get update -qq >/dev/null || true
+          sudo apt-get install -y -qq attr >/dev/null || true
+          if [ -n "${OBJECTSTORE_CONTAINER:-}" ]; then
+            docker exec "$OBJECTSTORE_CONTAINER" sh -c 'mkdir -p /data/layout-probe && printf probe > /data/layout-probe/.keep' || true
+          fi
+          find "$RUNNER_TEMP/objectstore" -type f | head -n 20
+          sudo getfattr -d -R "$RUNNER_TEMP/objectstore" 2>/dev/null | head -n 40 || true
+          if [ -n "${OBJECTSTORE_CONTAINER:-}" ]; then
+            docker logs "$OBJECTSTORE_CONTAINER" 2>&1 | tail -n 30
+          fi
+
+      # The gateway ran as root, so its files are not the runner user's to
+      # delete; a root shell in the same image clears them so the runner's own
+      # temp cleanup does not trip over them on the next job.
+      - name: Remove the gateway container and its data
+        if: always()
+        run: |
+          if [ -n "${OBJECTSTORE_CONTAINER:-}" ]; then
+            docker rm -f "$OBJECTSTORE_CONTAINER" >/dev/null 2>&1 || true
+          fi
+          for dir in "$RUNNER_TEMP/objectstore" "$RUNNER_TEMP/objectstore-iam"; do
+            if [ -d "$dir" ]; then
+              docker run --rm --entrypoint sh -v "$dir:/data" \
+                versity/versitygw:v1.11.0 -c 'rm -rf /data/* /data/.[!.]*' || true
+            fi
+          done
+
+  registry-compat:
+    name: Registry Round-Trip (zot with bearer tokens)
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 20
+    # The weekly re-run of ci.yml's job of the same name against a fresh pull
+    # of the pinned tags. tests/deploy/test_registry_ci_parity.py keeps both
+    # jobs and the compose overlay on the same image and bearer configuration.
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Checkout pinned sibling repos
+        uses: ./.github/actions/checkout-siblings
+        with:
+          repos: >-
+            hegemony-inventory-plugins hegemony-notification-plugins
+            hegemony-secret-plugins hegemony-step-plugins
+
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@5a095e7a2014a4212f075830d4f7277575a9d098 # v7
+        with:
+          version: "0.9.28"
+
+      - name: Install dependencies
+        run: uv sync --frozen --all-extras
+
+      # One Docker network for the store and zot (zot reaches the store by its
+      # alias) and loopback-published ports where the job or the proxy must
+      # talk to them. Names carry the run id: self-hosted runners share a
+      # daemon.
+      - name: Start Versity S3 Gateway with the registry bucket
+        run: |
+          set -euo pipefail
+          suffix="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          net="registry-${suffix}"
+          docker network rm "$net" >/dev/null 2>&1 || true
+          docker network create "$net" >/dev/null
+          name="registry-objectstore-${suffix}"
+          docker rm -f "$name" >/dev/null 2>&1 || true
+          mkdir -p "$RUNNER_TEMP/registry-objectstore" "$RUNNER_TEMP/registry-objectstore-iam"
+          docker run -d --name "$name" --network "$net" --network-alias objectstore \
+            -p 127.0.0.1::9000 \
+            -e ROOT_ACCESS_KEY=objectstoreadmin -e ROOT_SECRET_KEY=objectstoreadmin \
+            -e VGW_PORT=:9000 -e VGW_REGION=us-east-1 -e VGW_HEALTH=/health \
+            -e VGW_BACKEND=posix -e VGW_BACKEND_ARGS=/data -e VGW_IAM_DIR=/iam \
+            -v "$RUNNER_TEMP/registry-objectstore:/data" -v "$RUNNER_TEMP/registry-objectstore-iam:/iam" \
+            versity/versitygw:v1.11.0
+          port=$(docker port "$name" 9000/tcp | head -n1 | sed 's/.*://')
+          for _ in $(seq 1 30); do
+            if curl -fsS "http://127.0.0.1:${port}/health" >/dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS "http://127.0.0.1:${port}/health"
+          # In a deployment the registry extension does this when it starts:
+          # the bucket, then zot's own account in the gateway's user store,
+          # owning it. The same code, against this gateway; zot below stores
+          # under that account.
+          HEGEMONY_S3_ENDPOINT_URL="http://127.0.0.1:${port}" HEGEMONY_S3_REGION=us-east-1 \
+          HEGEMONY_S3_ACCESS_KEY_ID=objectstoreadmin HEGEMONY_S3_SECRET_ACCESS_KEY=objectstoreadmin \
+          HEGEMONY_REGISTRY_ZOT_S3_ACCESS_KEY_ID=hegemony-registry \
+          HEGEMONY_REGISTRY_ZOT_S3_SECRET_ACCESS_KEY=ci-registry-store-secret-0123456789abcdef \
+          uv run python -m tests.integration.registry_store_setup
+          {
+            echo "REGISTRY_NETWORK=$net"
+            echo "REGISTRY_OBJECTSTORE_CONTAINER=$name"
+          } >> "$GITHUB_ENV"
+
+      # The API's token endpoint with a fixed token table instead of the
+      # database (tests/integration/registry_token_stub.py): the same grant
+      # policy and signing code the route uses. It writes the public key zot
+      # is given below, then listens on the loopback interface: zot never
+      # calls the token endpoint, only clients do, and this job's client is
+      # the runner itself.
+      - name: Start the token stub
+        run: |
+          set -euo pipefail
+          port=$(uv run python -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+          HOST=127.0.0.1 \
+          HEGEMONY_TEST_REGISTRY_TOKEN_KEY=ci-registry-token-signing-0123456789abcdef0123456789abcdef \
+          HEGEMONY_TEST_REGISTRY_TOKENS="acme-token=registry:step:acme,other-token=registry:step:other,acme-build-token=registry:build:acme" \
+          HEGEMONY_TEST_REGISTRY_PUBLIC_KEY_PATH="$RUNNER_TEMP/registry-token-public.pem" \
+          PORT="$port" PYTHONUNBUFFERED=1 nohup uv run python -m tests.integration.registry_token_stub \
+            > "$RUNNER_TEMP/registry-token-stub.log" 2>&1 &
+          pid=$!
+          echo "$pid" > "$RUNNER_TEMP/registry-token-stub.pid"
+          # It imports the API's routers before it listens, which can take
+          # well over 30 seconds on a busy runner; a stub that exits ends the
+          # wait at once, with its log.
+          for _ in $(seq 1 120); do
+            if curl -fsS "http://127.0.0.1:${port}/healthz" >/dev/null 2>&1; then break; fi
+            if ! kill -0 "$pid" 2>/dev/null; then
+              cat "$RUNNER_TEMP/registry-token-stub.log"
+              exit 1
+            fi
+            sleep 1
+          done
+          curl -fsS "http://127.0.0.1:${port}/healthz"
+          test -s "$RUNNER_TEMP/registry-token-public.pem"
+          {
+            echo "REGISTRY_TOKEN_PORT=$port"
+            echo "HEGEMONY_TEST_REGISTRY_PUBLIC_KEY_PATH=$RUNNER_TEMP/registry-token-public.pem"
+          } >> "$GITHUB_ENV"
+
+      # Same zot image, storage driver settings and bearer configuration as
+      # deploy/compose/docker-compose.registry.yml;
+      # tests/deploy/test_registry_ci_parity.py keeps them in step. The realm
+      # is the stub above, as this job's client reaches it, and the public
+      # key is the file the stub wrote (zot runs as root, so a read-only
+      # bind mount of the runner user's file is enough).
+      - name: Start zot with bearer authentication
+        run: |
+          set -euo pipefail
+          suffix="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          cat > "$RUNNER_TEMP/registry-zot-config.json" <<EOF
+          {
+            "distSpecVersion": "1.1.1",
+            "storage": {
+              "rootDirectory": "/var/lib/zot",
+              "dedupe": false,
+              "gc": true,
+              "storageDriver": {
+                "name": "s3",
+                "rootdirectory": "/zot",
+                "region": "us-east-1",
+                "bucket": "hegemony-registry",
+                "regionendpoint": "http://objectstore:9000",
+                "secure": false,
+                "skipverify": false,
+                "forcepathstyle": true,
+                "accesskey": "hegemony-registry",
+                "secretkey": "ci-registry-store-secret-0123456789abcdef"
+              }
+            },
+            "http": {
+              "address": "0.0.0.0",
+              "port": "5000",
+              "compat": ["docker2s2"],
+              "auth": {
+                "bearer": {
+                  "realm": "http://127.0.0.1:${REGISTRY_TOKEN_PORT}/registry/token",
+                  "service": "hegemony-registry",
+                  "cert": "/etc/zot/token/public.pem"
+                }
+              }
+            },
+            "log": {"level": "info"},
+            "extensions": {"search": {"enable": true}}
+          }
+          EOF
+          free_port() { uv run python -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
+          zot="registry-zot-${suffix}"
+          zot_port=$(free_port)
+          # Recorded first, so the failure step can show the logs of whatever
+          # did start.
+          {
+            echo "REGISTRY_ZOT_CONTAINER=$zot"
+            echo "REGISTRY_ZOT_PORT=$zot_port"
+            echo "HEGEMONY_TEST_REGISTRY_URL=http://127.0.0.1:${zot_port}"
+          } >> "$GITHUB_ENV"
+          docker rm -f "$zot" >/dev/null 2>&1 || true
+          docker run -d --name "$zot" --network "$REGISTRY_NETWORK" --network-alias registry \
+            -p "127.0.0.1:${zot_port}:5000" \
+            -v "$RUNNER_TEMP/registry-zot-config.json:/etc/zot/config.json:ro" \
+            -v "$RUNNER_TEMP/registry-token-public.pem:/etc/zot/token/public.pem:ro" \
+            ghcr.io/project-zot/zot:v2.1.21
+          # Up means: anonymous requests get the bearer challenge. Then one
+          # full round by hand, a token from the stub accepted by zot, so a
+          # key or realm mix-up is told apart from a failing test.
+          for _ in $(seq 1 30); do
+            if [ "$(curl -sS -o /dev/null -w '%{http_code}' "http://127.0.0.1:${zot_port}/v2/")" = "401" ]; then break; fi
+            sleep 2
+          done
+          curl -sS -D - -o /dev/null "http://127.0.0.1:${zot_port}/v2/" | grep -i '^www-authenticate: Bearer realm='
+          token=$(curl -fsS -u hegemony-run:acme-token "http://127.0.0.1:${REGISTRY_TOKEN_PORT}/registry/token?service=hegemony-registry" \
+            | uv run python -c 'import json, sys; print(json.load(sys.stdin)["token"])')
+          curl -fsS -H "Authorization: Bearer ${token}" "http://127.0.0.1:${zot_port}/v2/"
+
+      # The module skips itself when HEGEMONY_TEST_REGISTRY_URL is unset, so a
+      # lost env line would turn this job into a silent no-op: a skip fails.
+      - name: Round-trip tests
+        env:
+          HEGEMONY_TEST_REGISTRY_TOKEN_ACME: acme-token
+          HEGEMONY_TEST_REGISTRY_TOKEN_OTHER: other-token
+          # The stub's signing secret, for the API's own client (the Container
+          # Images pages' path) against the live zot.
+          HEGEMONY_TEST_REGISTRY_TOKEN_KEY: ci-registry-token-signing-0123456789abcdef0123456789abcdef
+          HEGEMONY_TEST_REGISTRY_STATE_FILE: ${{ runner.temp }}/registry-state.json
+        run: |
+          set -euo pipefail
+          test -n "${HEGEMONY_TEST_REGISTRY_URL:-}"
+          log="${RUNNER_TEMP:-/tmp}/registry-roundtrip.log"
+          uv run pytest tests/integration/test_registry_roundtrip.py -v --tb=short -p no:randomly \
+            -k "not after_restart" | tee "$log"
+          if grep -qiE "[0-9]+ (failed|error)" "$log"; then
+            echo "::error::registry round-trip tests reported failures"
+            exit 1
+          fi
+          if grep -qiE "[0-9]+ skipped" "$log"; then
+            echo "::error::registry round-trip tests were skipped; the live registry was not picked up"
+            exit 1
+          fi
+          if ! grep -qE "[0-9]+ passed" "$log"; then
+            echo "::error::registry round-trip tests did not run"
+            exit 1
+          fi
+
+      # zot's local metadata is a rebuildable index of the bucket. A fresh
+      # container with no metadata must serve what the first pass pushed.
+      - name: Restart zot without its local metadata
+        run: |
+          set -euo pipefail
+          docker rm -f "$REGISTRY_ZOT_CONTAINER" >/dev/null
+          docker run -d --name "$REGISTRY_ZOT_CONTAINER" --network "$REGISTRY_NETWORK" --network-alias registry \
+            -p "127.0.0.1:${REGISTRY_ZOT_PORT}:5000" \
+            -v "$RUNNER_TEMP/registry-zot-config.json:/etc/zot/config.json:ro" \
+            -v "$RUNNER_TEMP/registry-token-public.pem:/etc/zot/token/public.pem:ro" \
+            ghcr.io/project-zot/zot:v2.1.21
+          for _ in $(seq 1 30); do
+            if [ "$(curl -sS -o /dev/null -w '%{http_code}' "$HEGEMONY_TEST_REGISTRY_URL/v2/")" = "401" ]; then break; fi
+            sleep 2
+          done
+          token=$(curl -fsS -u hegemony-run:acme-token "http://127.0.0.1:${REGISTRY_TOKEN_PORT}/registry/token?service=hegemony-registry" \
+            | uv run python -c 'import json, sys; print(json.load(sys.stdin)["token"])')
+          curl -fsS -H "Authorization: Bearer ${token}" "$HEGEMONY_TEST_REGISTRY_URL/v2/"
+
+      - name: Round-trip tests after the restart
+        env:
+          HEGEMONY_TEST_REGISTRY_TOKEN_ACME: acme-token
+          HEGEMONY_TEST_REGISTRY_TOKEN_OTHER: other-token
+          HEGEMONY_TEST_REGISTRY_STATE_FILE: ${{ runner.temp }}/registry-state.json
+        run: |
+          set -euo pipefail
+          log="${RUNNER_TEMP:-/tmp}/registry-roundtrip-restart.log"
+          uv run pytest tests/integration/test_registry_roundtrip.py -v --tb=short -p no:randomly \
+            -k "after_restart" | tee "$log"
+          if grep -qiE "[0-9]+ (failed|error)" "$log"; then
+            echo "::error::registry round-trip tests after the restart reported failures"
+            exit 1
+          fi
+          if ! grep -qE "[0-9]+ passed" "$log"; then
+            echo "::error::registry round-trip tests after the restart did not run"
+            exit 1
+          fi
+
+      - name: Show registry logs on failure
+        if: failure()
+        run: |
+          for c in "${REGISTRY_ZOT_CONTAINER:-}" "${REGISTRY_OBJECTSTORE_CONTAINER:-}"; do
+            if [ -n "$c" ]; then echo "== $c"; docker logs "$c" 2>&1 | tail -n 50; fi
+          done
+          if [ -f "$RUNNER_TEMP/registry-token-stub.log" ]; then
+            echo "== token stub"; tail -n 50 "$RUNNER_TEMP/registry-token-stub.log"
+          fi
+
+      # The gateway ran as root, so its files are not the runner user's to
+      # delete; a root shell in the same image clears them.
+      - name: Remove the registry containers and data
+        if: always()
+        run: |
+          for c in "${REGISTRY_ZOT_CONTAINER:-}" "${REGISTRY_OBJECTSTORE_CONTAINER:-}"; do
+            if [ -n "$c" ]; then docker rm -f "$c" >/dev/null 2>&1 || true; fi
+          done
+          if [ -f "$RUNNER_TEMP/registry-token-stub.pid" ]; then
+            kill "$(cat "$RUNNER_TEMP/registry-token-stub.pid")" 2>/dev/null || true
+          fi
+          if [ -n "${REGISTRY_NETWORK:-}" ]; then
+            docker network rm "$REGISTRY_NETWORK" >/dev/null 2>&1 || true
+          fi
+          for dir in "$RUNNER_TEMP/registry-objectstore" "$RUNNER_TEMP/registry-objectstore-iam"; do
+            if [ -d "$dir" ]; then
+              docker run --rm --entrypoint sh -v "$dir:/data" \
+                versity/versitygw:v1.11.0 -c 'rm -rf /data/* /data/.[!.]*' || true
+            fi
+          done
+
+  cron-compat:
+    name: Cron Expression Compatibility
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 20
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Checkout pinned sibling repos
+        uses: ./.github/actions/checkout-siblings
+        with:
+          repos: >-
+            hegemony-inventory-plugins hegemony-notification-plugins
+            hegemony-secret-plugins hegemony-step-plugins
+
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@5a095e7a2014a4212f075830d4f7277575a9d098 # v7
+        with:
+          version: "0.9.28"
+
+      - name: Install dependencies
+        run: uv sync --frozen --all-extras
+
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: "npm"
+          cache-dependency-path: apps/ui/package-lock.json
+
+      - name: Install UI dependencies
+        run: npm ci
+        working-directory: apps/ui
+
+      - name: Test cron compatibility (cronsim vs cronstrue)
+        run: uv run python scripts/cron_compat_compare.py --fail-on-mismatch
+
+  docker-lint:
+    name: Dockerfile Lint & IaC Scan
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      # Lint Dockerfiles (hadolint)
+      - name: Lint Dockerfiles (hadolint)
+        uses: hadolint/hadolint-action@2332a7b74a6de0dda2e2221d575162eba76ba5e5 # v3.3.0
+        with:
+          dockerfile: deploy/compose/Dockerfile.api
+          config: .hadolint.yaml
+
+      - name: Lint Worker Dockerfile (hadolint)
+        uses: hadolint/hadolint-action@2332a7b74a6de0dda2e2221d575162eba76ba5e5 # v3.3.0
+        with:
+          dockerfile: deploy/compose/Dockerfile.worker
+          config: .hadolint.yaml
+
+      - name: Lint Scheduler Dockerfile (hadolint)
+        uses: hadolint/hadolint-action@2332a7b74a6de0dda2e2221d575162eba76ba5e5 # v3.3.0
+        with:
+          dockerfile: deploy/compose/Dockerfile.scheduler
+          config: .hadolint.yaml
+
+      - name: Lint UI Dockerfile (hadolint)
+        uses: hadolint/hadolint-action@2332a7b74a6de0dda2e2221d575162eba76ba5e5 # v3.3.0
+        with:
+          dockerfile: deploy/compose/Dockerfile.ui
+          config: .hadolint.yaml
+
+      - name: Lint UI Prod Dockerfile (hadolint)
+        uses: hadolint/hadolint-action@2332a7b74a6de0dda2e2221d575162eba76ba5e5 # v3.3.0
+        with:
+          dockerfile: deploy/compose/Dockerfile.ui.prod
+          config: .hadolint.yaml
+
+      # Trivy IaC scan (Dockerfiles, compose files)
+      - name: Install Trivy
+        # Pinned release from GitHub, checked against its SHA-256. The trivy-action
+        # installer fetches its script from Trivy's default branch at run time and
+        # now downloads from get.trivy.dev; that broke every scan here and would
+        # let an upstream change alter what runs. The scan steps skip it.
+        env:
+          TRIVY_VERSION: 0.69.3
+          TRIVY_SHA256_LINUX_64BIT: 1816b632dfe529869c740c0913e36bd1629cb7688bd5634f4a858c1d57c88b75
+          TRIVY_SHA256_LINUX_ARM64: 7e3924a974e912e57b4a99f65ece7931f8079584dae12eb7845024f97087bdfd
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) arch=64bit; sha256=$TRIVY_SHA256_LINUX_64BIT ;;
+            aarch64 | arm64) arch=ARM64; sha256=$TRIVY_SHA256_LINUX_ARM64 ;;
+            *) echo "::error::no pinned Trivy build for $(uname -m)"; exit 1 ;;
+          esac
+          dir="$RUNNER_TEMP/trivy-$TRIVY_VERSION"
+          if [[ ! -x "$dir/trivy" ]]; then
+            mkdir -p "$dir"
+            tarball="trivy_${TRIVY_VERSION}_Linux-${arch}.tar.gz"
+            curl -fsSL --retry 3 -o "$dir/$tarball" \
+              "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/${tarball}"
+            echo "$sha256  $dir/$tarball" | sha256sum -c -
+            tar -xzf "$dir/$tarball" -C "$dir" trivy
+            rm -f "$dir/$tarball"
+          fi
+          echo "$dir" >>"$GITHUB_PATH"
+          "$dir/trivy" --version
+      - name: Scan IaC for misconfigurations (trivy)
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        with:
+          skip-setup-trivy: true
+          # The repository exception list. Trivy auto-loads a plain
+          # `.trivyignore` but NOT the `.yaml` form, which is the one that
+          # supports per-path scoping and a `statement`, so it has to be
+          # named explicitly or it is silently ignored.
+          trivyignores: .trivyignore.yaml
+          scan-type: "config"
+          scan-ref: "deploy/compose"
+          exit-code: "1"
+          severity: "HIGH,CRITICAL"
+
+  # Full Docker image build + vulnerability scan — only on weekly schedule
+  # and manual dispatch since docker-publish already covers tag pushes.
+  docker-scan:
+    name: Docker Image Vulnerability Scan
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+
+    steps:
+      # Five images loaded into the local Docker store, the build cache and the
+      # Trivy database can crowd the runner's ~14 GB work volume.
+      # GitHub-hosted only: those preinstalled toolchains exist nowhere else,
+      # and a self-hosted host is not ours to prune.
+      - name: Free runner disk space
+        if: runner.environment == 'github-hosted'
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+          df -h /
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Checkout pinned sibling repos
+        uses: ./.github/actions/checkout-siblings
+        with:
+          repos: >-
+            hegemony-inventory-plugins hegemony-notification-plugins
+            hegemony-secret-plugins hegemony-step-plugins
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Build API image
+        id: build_api
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: deploy/compose/Dockerfile.api
+          # Re-run Debian upgrades for each scan, including workflow retries.
+          build-args: |
+            SECURITY_PATCH_REFRESH=${{ github.run_id }}-${{ github.run_attempt }}
+          push: false
+          load: true
+          # One cache scope per image, or each build overwrites the last one's
+          # cache. The names match docker-publish's, which builds the same
+          # Dockerfiles; the dev UI image is the only one it does not publish.
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,scope=api,mode=max
+          build-contexts: |
+            inventory_plugins=./_hegemony-inventory-plugins
+            notification_plugins=./_hegemony-notification-plugins
+            secret_plugins=./_hegemony-secret-plugins
+            step_plugins=./_hegemony-step-plugins
+          tags: hegemony-api:test
+
+      # Each scan is gated on its own build rather than on the job's running
+      # state, so one image's findings cannot hide another's. Without this the
+      # steps run in sequence and the first failing scan skips every scan after
+      # it -- most consequentially the UI Prod scan below, which covers the
+      # only UI image that is actually published.
+      - name: Install Trivy
+        # !cancelled(): the later images build and scan even when an earlier
+        # build fails, and their scans need this binary.
+        if: ${{ !cancelled() }}
+        # Pinned release from GitHub, checked against its SHA-256. The trivy-action
+        # installer fetches its script from Trivy's default branch at run time and
+        # now downloads from get.trivy.dev; that broke every scan here and would
+        # let an upstream change alter what runs. The scan steps skip it.
+        env:
+          TRIVY_VERSION: 0.69.3
+          TRIVY_SHA256_LINUX_64BIT: 1816b632dfe529869c740c0913e36bd1629cb7688bd5634f4a858c1d57c88b75
+          TRIVY_SHA256_LINUX_ARM64: 7e3924a974e912e57b4a99f65ece7931f8079584dae12eb7845024f97087bdfd
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) arch=64bit; sha256=$TRIVY_SHA256_LINUX_64BIT ;;
+            aarch64 | arm64) arch=ARM64; sha256=$TRIVY_SHA256_LINUX_ARM64 ;;
+            *) echo "::error::no pinned Trivy build for $(uname -m)"; exit 1 ;;
+          esac
+          dir="$RUNNER_TEMP/trivy-$TRIVY_VERSION"
+          if [[ ! -x "$dir/trivy" ]]; then
+            mkdir -p "$dir"
+            tarball="trivy_${TRIVY_VERSION}_Linux-${arch}.tar.gz"
+            curl -fsSL --retry 3 -o "$dir/$tarball" \
+              "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/${tarball}"
+            echo "$sha256  $dir/$tarball" | sha256sum -c -
+            tar -xzf "$dir/$tarball" -C "$dir" trivy
+            rm -f "$dir/$tarball"
+          fi
+          echo "$dir" >>"$GITHUB_PATH"
+          "$dir/trivy" --version
+      - name: Scan API image (trivy)
+        if: ${{ !cancelled() && steps.build_api.outcome == 'success' }}
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        with:
+          skip-setup-trivy: true
+          trivyignores: .trivyignore.yaml
+          image-ref: "hegemony-api:test"
+          exit-code: "1"
+          severity: "CRITICAL,HIGH"
+          ignore-unfixed: true
+
+      # Visibility for what the gate above deliberately ignores. With
+      # `ignore-unfixed: true` an unfixable CRITICAL/HIGH is excluded from
+      # that scan's output entirely, not merely un-gated, so without a
+      # second pass nobody ever learns it exists. exit-code 0: these must
+      # not block on an upstream fix that does not exist yet, but they
+      # belong on the record. One per image, mirroring each gate.
+      - name: Report unfixable in API image (non-blocking)
+        if: ${{ !cancelled() && steps.build_api.outcome == 'success' }}
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        with:
+          skip-setup-trivy: true
+          trivyignores: .trivyignore.yaml
+          image-ref: "hegemony-api:test"
+          exit-code: "0"
+          severity: "CRITICAL,HIGH"
+          ignore-unfixed: false
+
+      - name: Build Worker image
+        id: build_worker
+        # Not gated on earlier steps: a scan failure above must not
+        # skip this build, or its own scan would then be skipped for
+        # having no successful build rather than for any finding.
+        if: ${{ !cancelled() }}
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: deploy/compose/Dockerfile.worker
+          # Re-run Debian upgrades for each scan, including workflow retries.
+          build-args: |
+            SECURITY_PATCH_REFRESH=${{ github.run_id }}-${{ github.run_attempt }}
+          push: false
+          load: true
+          cache-from: type=gha,scope=worker
+          cache-to: type=gha,scope=worker,mode=max
+          build-contexts: |
+            inventory_plugins=./_hegemony-inventory-plugins
+            notification_plugins=./_hegemony-notification-plugins
+            secret_plugins=./_hegemony-secret-plugins
+            step_plugins=./_hegemony-step-plugins
+          tags: hegemony-worker:test
+
+      - name: Scan Worker image (trivy)
+        if: ${{ !cancelled() && steps.build_worker.outcome == 'success' }}
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        with:
+          skip-setup-trivy: true
+          trivyignores: .trivyignore.yaml
+          image-ref: "hegemony-worker:test"
+          exit-code: "1"
+          severity: "CRITICAL,HIGH"
+          ignore-unfixed: true
+
+      - name: Report unfixable in Worker image (non-blocking)
+        if: ${{ !cancelled() && steps.build_worker.outcome == 'success' }}
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        with:
+          skip-setup-trivy: true
+          trivyignores: .trivyignore.yaml
+          image-ref: "hegemony-worker:test"
+          exit-code: "0"
+          severity: "CRITICAL,HIGH"
+          ignore-unfixed: false
+
+      - name: Build Scheduler image
+        id: build_scheduler
+        if: ${{ !cancelled() }}
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: deploy/compose/Dockerfile.scheduler
+          # Re-run Debian upgrades for each scan, including workflow retries.
+          build-args: |
+            SECURITY_PATCH_REFRESH=${{ github.run_id }}-${{ github.run_attempt }}
+          push: false
+          load: true
+          cache-from: type=gha,scope=scheduler
+          cache-to: type=gha,scope=scheduler,mode=max
+          build-contexts: |
+            inventory_plugins=./_hegemony-inventory-plugins
+            step_plugins=./_hegemony-step-plugins
+          tags: hegemony-scheduler:test
+
+      - name: Scan Scheduler image (trivy)
+        if: ${{ !cancelled() && steps.build_scheduler.outcome == 'success' }}
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        with:
+          skip-setup-trivy: true
+          trivyignores: .trivyignore.yaml
+          image-ref: "hegemony-scheduler:test"
+          exit-code: "1"
+          severity: "CRITICAL,HIGH"
+          ignore-unfixed: true
+
+      - name: Report unfixable in Scheduler image (non-blocking)
+        if: ${{ !cancelled() && steps.build_scheduler.outcome == 'success' }}
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        with:
+          skip-setup-trivy: true
+          trivyignores: .trivyignore.yaml
+          image-ref: "hegemony-scheduler:test"
+          exit-code: "0"
+          severity: "CRITICAL,HIGH"
+          ignore-unfixed: false
+
+      # The Python services' TLS clients must offer X25519MLKEM768, the
+      # hybrid post-quantum key exchange, which their base image's OpenSSL
+      # decides. The HTTPS overlay's Caddy is checked in ci.yml.
+      - name: Check post-quantum TLS in the Python images
+        if: ${{ !cancelled() && steps.build_api.outcome == 'success' && steps.build_worker.outcome == 'success' && steps.build_scheduler.outcome == 'success' }}
+        run: >-
+          python3 scripts/check-pq-tls.py
+          --client-image hegemony-api:test
+          --client-image hegemony-worker:test
+          --client-image hegemony-scheduler:test
+
+      - name: Build UI image
+        id: build_ui
+        if: ${{ !cancelled() }}
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: apps/ui
+          file: deploy/compose/Dockerfile.ui
+          push: false
+          load: true
+          cache-from: type=gha,scope=ui-dev
+          cache-to: type=gha,scope=ui-dev,mode=max
+          tags: hegemony-ui:test
+
+      - name: Build UI Prod image
+        id: build_ui_prod
+        if: ${{ !cancelled() }}
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: apps/ui
+          file: deploy/compose/Dockerfile.ui.prod
+          push: false
+          load: true
+          cache-from: type=gha,scope=ui
+          cache-to: type=gha,scope=ui,mode=max
+          # This build's context is apps/ui, but the written GPL source offer
+          # lives at the repository root, so Dockerfile.ui.prod reaches it with
+          # `COPY --from=notices`. docker-publish.yml passes the same context;
+          # without it here the build fails resolving `notices` as an image.
+          build-contexts: |
+            notices=.
+          tags: hegemony/ui:prod
+
+      - name: Scan UI image (trivy)
+        if: ${{ !cancelled() && steps.build_ui.outcome == 'success' }}
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        with:
+          skip-setup-trivy: true
+          trivyignores: .trivyignore.yaml
+          image-ref: "hegemony-ui:test"
+          exit-code: "1"
+          severity: "CRITICAL,HIGH"
+          ignore-unfixed: true
+
+      - name: Report unfixable in UI image (non-blocking)
+        if: ${{ !cancelled() && steps.build_ui.outcome == 'success' }}
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        with:
+          skip-setup-trivy: true
+          trivyignores: .trivyignore.yaml
+          image-ref: "hegemony-ui:test"
+          exit-code: "0"
+          severity: "CRITICAL,HIGH"
+          ignore-unfixed: false
+
+      # Dockerfile.ui.prod is what docker-publish ships as `ui`; Dockerfile.ui
+      # is the dev server image and is never published. This scan is the one
+      # that speaks to the released artifact.
+      - name: Scan UI Prod image (trivy)
+        if: ${{ !cancelled() && steps.build_ui_prod.outcome == 'success' }}
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        with:
+          skip-setup-trivy: true
+          trivyignores: .trivyignore.yaml
+          image-ref: "hegemony/ui:prod"
+          exit-code: "1"
+          severity: "CRITICAL,HIGH"
+          ignore-unfixed: true
+
+      - name: Report unfixable in UI Prod image (non-blocking)
+        if: ${{ !cancelled() && steps.build_ui_prod.outcome == 'success' }}
+        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        with:
+          skip-setup-trivy: true
+          trivyignores: .trivyignore.yaml
+          image-ref: "hegemony/ui:prod"
+          exit-code: "0"
+          severity: "CRITICAL,HIGH"
+          ignore-unfixed: false
+
+  docs-screenshots:
+    name: Docs Screenshots Refresh
+    # Needs the gh CLI for `gh pr create` below, so a self-hosted host must
+    # carry it (see docs/development/release-process.md, "CI Runners").
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    # Regenerates docs/assets/screenshots/ from the docs-shots manifest and
+    # opens a refresh PR when pixels drifted (UI changes, font stacks). Kept
+    # out of the PR hot path deliberately: rasterization is not deterministic
+    # enough to gate per-commit; tests/docs/test_screenshots.py gates the
+    # manifest pairing instead.
+    # Runs on main only, for the schedule and a manual run, not for every push.
+    # Scheduled runs use the default branch, which is main. The last step
+    # force-pushes ci/docs-screenshots-refresh from the commit this run checked
+    # out and opens its PR against main, so a run on any other ref (a feature
+    # branch, or an N.x line) would put that ref's commits into the refresh PR.
+    if: github.ref == 'refs/heads/main' && github.event_name != 'push'
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: apps/ui/package-lock.json
+
+      - name: Install UI dependencies
+        run: npm --prefix apps/ui ci
+
+      - name: Install Playwright Chromium
+        working-directory: apps/ui
+        run: npx playwright install --with-deps chromium
+
+      - name: Regenerate screenshots
+        run: npm --prefix apps/ui run shots
+
+      - name: Open a refresh PR if screenshots changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- docs/assets/screenshots; then
+            echo "screenshots unchanged"
+            exit 0
+          fi
+          branch="ci/docs-screenshots-refresh"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$branch"
+          git add docs/assets/screenshots
+          git commit -m "docs: refresh generated screenshots"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${REPO}" "$branch"
+          gh pr create --head "$branch" --title "docs: refresh generated screenshots" \
+            --body "Weekly regeneration of docs/assets/screenshots/ from the docs-shots manifest (ci-heavy). Review the rendered images and merge." \
+            || echo "a refresh PR for $branch is already open"

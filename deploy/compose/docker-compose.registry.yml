@@ -1,0 +1,210 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# docker-compose.registry.yml
+# Optional overlay: the platform's own container registry — zot storing images
+# in the S3 object store and taking bearer tokens the API signs. Works with
+# both dev and prod base files. Needs an S3 endpoint in HEGEMONY_S3_* (the s3
+# overlay, or an external store) and HEGEMONY_REGISTRY_TOKEN_KEY. Env file is
+# inherited from the base invocation.
+#
+# The API side is the registry extension (extensions/registry), which the API
+# image ships with. This overlay switches it on at the API's first start
+# (HEGEMONY_EXTENSIONS_ENABLE=registry), as Settings -> Extensions would:
+# turning it on makes the registry's bucket and refuses without the token
+# key; from then on every API start writes the token public key zot reads.
+# zot starts once the API is healthy, so it finds both. An admin's later
+# switch wins. With HEGEMONY_EXTENSIONS_ENABLE set empty, the switch is left
+# to an admin, and until it is first turned on zot finds no bucket and no
+# key: it exits, and Docker restarts it about once a minute until then.
+#
+# What runs:
+#   registry  zot with the S3 storage driver, on the compose network under the
+#             alias image references use (HEGEMONY_REGISTRY_HOST, by default
+#             registry.hegemony.internal), port 80, published on no host port.
+#             It authenticates with bearer tokens from the Docker token
+#             specification: a client without one gets a 401 naming the API's
+#             GET /registry/token as the place to fetch one, goes there with
+#             its run token (HTTP Basic), and comes back with a signed token
+#             that says which repositories it may pull and push. zot checks
+#             the signature with the public key the API writes into the
+#             shared registry-token-key volume when the extension starts, and
+#             the token's access claim against every request. Nothing sits between the
+#             sandbox daemon and zot, and no secret is shared with another
+#             process: the API alone holds the signing key. zot's web page is
+#             off (it cannot log in with bearer tokens); the Container Images
+#             pages read and delete through the API, which signs itself tokens.
+#   dind      gets the registry host in its insecure-registries: the traffic
+#             stays on the host-private compose network. TLS for multi-host
+#             deployments is described in the feature page.
+#
+# Container steps receive a short-lived run token per step (the worker asks
+# the API for it, the API revokes it when the step ends) and keep copies of
+# the images they pull under orgs/<org slug>/<upstream host>/...; nobody logs
+# in to this registry. See docs/features/container-registries.md.
+#
+# The zot and daemon configurations are inline `configs` with variable
+# substitution, which needs Docker Compose 2.23.1 or later.
+
+services:
+  registry:
+    image: ghcr.io/project-zot/zot:${HEGEMONY_REGISTRY_IMAGE_TAG:-v2.1.21}
+    restart: unless-stopped
+    # The image's own command is `serve /etc/zot/config.json`; the file is
+    # supplied below.
+    configs:
+      - source: registry_zot_config
+        target: /etc/zot/config.json
+    volumes:
+      # zot's local metadata (its BoltDB): a rebuildable index of what the
+      # bucket holds, not the images themselves.
+      - registry-meta:/var/lib/zot
+      # The public half of the API's token signing key (public.pem), read
+      # once at startup: after rotating HEGEMONY_REGISTRY_TOKEN_KEY, restart
+      # api, then registry. Written by the registry extension, so it appears
+      # once the extension is on.
+      - registry-token-key:/etc/zot/token:ro
+    networks:
+      default:
+        aliases:
+          - ${HEGEMONY_REGISTRY_HOST:-registry.hegemony.internal}
+    depends_on:
+      # The registry extension creates the registry's bucket, zot's own S3
+      # account and the token public key; zot does none of it, reads the key
+      # when it starts, and does not start while its S3 key does not work.
+      api:
+        condition: service_healthy
+
+  dind:
+    # The registry speaks plain HTTP on the compose network, so the sandbox
+    # daemon must be told not to expect TLS from it. daemon.json merges with
+    # the daemon's command-line flags as long as no option is set in both,
+    # and insecure-registries is set only here.
+    configs:
+      - source: registry_daemon_json
+        target: /etc/docker/daemon.json
+
+  api:
+    environment:
+      - HEGEMONY_REGISTRY_HOST=${HEGEMONY_REGISTRY_HOST:-registry.hegemony.internal}
+      - HEGEMONY_REGISTRY_URL=${HEGEMONY_REGISTRY_URL:-http://registry.hegemony.internal}
+      - HEGEMONY_REGISTRY_TOKEN_KEY=${HEGEMONY_REGISTRY_TOKEN_KEY:?set HEGEMONY_REGISTRY_TOKEN_KEY (openssl rand -hex 32); the API signs the registry's bearer tokens with it}
+      # Where zot reads the public key: the volume below, shared with zot.
+      - HEGEMONY_REGISTRY_TOKEN_PUBLIC_KEY_PATH=/var/lib/hegemony/registry-token/public.pem
+      - HEGEMONY_REGISTRY_BUCKET=${HEGEMONY_REGISTRY_BUCKET:-hegemony-registry}
+      # The Retention page's starting value for cached copies, until a platform
+      # admin saves the page.
+      - HEGEMONY_REGISTRY_CACHE_RETENTION=${HEGEMONY_REGISTRY_CACHE_RETENTION:-720h}
+      # Switch the registry extension on at the first start; only one never
+      # switched, so an admin's later switch wins. A value of your own (empty,
+      # or a list of extension ids) replaces this one: list registry in it to
+      # keep the registry on.
+      - HEGEMONY_EXTENSIONS_ENABLE=${HEGEMONY_EXTENSIONS_ENABLE-registry}
+    volumes:
+      # The API image owns this directory (Dockerfile.api), so the volume is
+      # the API user's to write on first use.
+      - registry-token-key:/var/lib/hegemony/registry-token
+
+  worker:
+    environment:
+      # The worker learns the registry from the API with each container step's
+      # access; it needs the host name only to name a build kept in the sandbox.
+      - HEGEMONY_REGISTRY_HOST=${HEGEMONY_REGISTRY_HOST:-registry.hegemony.internal}
+      # The signing key is the API's alone. The services built from this
+      # repository load the env file where operators put the key with the
+      # other secrets, so the overlay overrides it with an empty value for each
+      # of them but the api: whoever holds it signs tokens for any repository,
+      # and the worker runs step-handler plugin code.
+      - HEGEMONY_REGISTRY_TOKEN_KEY=
+    depends_on:
+      # zot's image has no shell for a health probe; a step that finds the
+      # registry still starting pulls from upstream and notes it.
+      registry:
+        condition: service_started
+
+  # The other services that load the env file: the key is blanked for them
+  # too (see the worker above). The ui entry is for the dev UI server; the
+  # databases load no env file in either base file.
+  scheduler:
+    environment:
+      - HEGEMONY_REGISTRY_TOKEN_KEY=
+  migrate:
+    environment:
+      - HEGEMONY_REGISTRY_TOKEN_KEY=
+  ui:
+    environment:
+      - HEGEMONY_REGISTRY_TOKEN_KEY=
+
+configs:
+  # zot: S3 storage under its own key when HEGEMONY_REGISTRY_ZOT_S3_ACCESS_KEY_ID
+  # and HEGEMONY_REGISTRY_ZOT_S3_SECRET_ACCESS_KEY are set (on the bundled gateway
+  # the API makes it an account that reaches only the registry's bucket),
+  # else under the platform's key, and dedupe off so the local BoltDB stays a
+  # rebuildable cache. zot deletes no
+  # tag on its own: the registry extension's daily cleanup does, by the rules
+  # of Artifacts → Container Images → Retention. zot's garbage collection then
+  # frees what nothing references: manifests no tag points at, a day after
+  # they lost their last tag (retention delay), and blobs no manifest uses (gc
+  # delay). HEGEMONY_REGISTRY_S3_SECURE=true when the S3 endpoint is https. The compat entry makes zot accept Docker-format
+  # (schema 2) manifests next to OCI ones: the sandbox daemon pushes those for
+  # the copies steps store (Docker 28's default image store converts on push),
+  # and zot answers 415 MANIFEST_INVALID to them otherwise.
+  #
+  # Bearer authentication: the realm is where clients fetch tokens, as they
+  # reach the API (the sandbox daemon and the worker on the compose network
+  # by default; a multi-host deployment names a URL its remote daemons
+  # reach), the service is the token audience the API signs, and the cert
+  # is the public key the API writes.
+  registry_zot_config:
+    content: |
+      {
+        "distSpecVersion": "1.1.1",
+        "storage": {
+          "rootDirectory": "/var/lib/zot",
+          "dedupe": false,
+          "gc": true,
+          "gcDelay": "1h",
+          "gcInterval": "24h",
+          "storageDriver": {
+            "name": "s3",
+            "rootdirectory": "/zot",
+            "region": "${HEGEMONY_S3_REGION:-us-east-1}",
+            "bucket": "${HEGEMONY_REGISTRY_BUCKET:-hegemony-registry}",
+            "regionendpoint": "${HEGEMONY_S3_ENDPOINT_URL:-http://objectstore:9000}",
+            "secure": ${HEGEMONY_REGISTRY_S3_SECURE:-false},
+            "skipverify": false,
+            "forcepathstyle": true,
+            "accesskey": "${HEGEMONY_REGISTRY_ZOT_S3_ACCESS_KEY_ID:-${HEGEMONY_S3_ACCESS_KEY_ID:?HEGEMONY_S3_ACCESS_KEY_ID is required}}",
+            "secretkey": "${HEGEMONY_REGISTRY_ZOT_S3_SECRET_ACCESS_KEY:-${HEGEMONY_S3_SECRET_ACCESS_KEY:?HEGEMONY_S3_SECRET_ACCESS_KEY is required}}"
+          },
+          "retention": {
+            "dryRun": false,
+            "delay": "24h"
+          }
+        },
+        "http": {
+          "address": "0.0.0.0",
+          "port": "80",
+          "compat": ["docker2s2"],
+          "auth": {
+            "bearer": {
+              "realm": "${HEGEMONY_REGISTRY_TOKEN_REALM:-http://api:8000/registry/token}",
+              "service": "hegemony-registry",
+              "cert": "/etc/zot/token/public.pem"
+            }
+          }
+        },
+        "log": {"level": "${HEGEMONY_REGISTRY_LOG_LEVEL:-info}"},
+        "extensions": {
+          "search": {"enable": true}
+        }
+      }
+  registry_daemon_json:
+    content: |
+      {"insecure-registries": ["${HEGEMONY_REGISTRY_HOST:-registry.hegemony.internal}"]}
+
+volumes:
+  registry-meta:
+  registry-token-key:

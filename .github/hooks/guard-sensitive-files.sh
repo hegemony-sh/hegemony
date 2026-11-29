@@ -1,0 +1,140 @@
+#!/usr/bin/env bash
+
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# PreToolUse hook: require user confirmation before modifying sensitive files.
+# Reads the hook payload from stdin and checks file paths.
+set -euo pipefail
+
+INPUT=$(cat)
+
+# Extract tool name from the hook payload (jq preferred, sed fallback)
+TOOL_NAME=$(echo "$INPUT" | jq -r '.tool_name // empty' 2>/dev/null) \
+  || TOOL_NAME=$(echo "$INPUT" | sed -n 's/.*"tool_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)
+
+# Track whether this is a read-only file access tool. Secret checks still run
+# for reads, but write-only guardrails should not prompt for ordinary source
+# and documentation inspection.
+IS_READ_ONLY_TOOL=false
+
+# Guard file-related tools and terminal tools that can modify sensitive files
+case "$TOOL_NAME" in
+  read_file)
+    IS_READ_ONLY_TOOL=true
+    ;; # read-only path checks are handled below
+  editFiles|createFile|create_file|replace_string_in_file|multi_replace_string_in_file|edit_notebook_file)
+    ;; # proceed with path checks below
+  run_in_terminal|runCommand|execute_command)
+    # For terminal tools, only guard likely write operations targeting sensitive files.
+    CMD=$(echo "$INPUT" | jq -r '.tool_input.command // empty' 2>/dev/null) \
+      || CMD=$(echo "$INPUT" | sed -n 's/.*"command"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)
+    SENSITIVE_CMD_REASON=""
+    if echo "$CMD" | grep -qiE '((>|>>)[[:space:]]*|tee[[:space:]]+|sed[[:space:]]+-i[^[:space:]]*[[:space:]]+|cp[[:space:]]+[^[:space:]]+[[:space:]]+|mv[[:space:]]+[^[:space:]]+[[:space:]]+|rm[[:space:]]+)([^;|&]*(\.(env|pem|key|p12|pfx)|/(secrets|credentials)/|\.vault-token|\.npmrc|\.pypirc|\.netrc|\.htpasswd|packages/core/settings\.py|alembic/versions/))'; then
+      SENSITIVE_CMD_REASON="Terminal command may modify a sensitive file"
+    fi
+    if [[ -n "$SENSITIVE_CMD_REASON" ]]; then
+      ESCAPED=$(printf '%s' "$SENSITIVE_CMD_REASON" | sed 's/\\/\\\\/g; s/"/\\"/g')
+      echo "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"$ESCAPED\"}}"
+      exit 0
+    fi
+    echo '{"continue": true}'
+    exit 0
+    ;;
+  *)
+    echo '{"continue": true}'
+    exit 0
+    ;;
+esac
+
+# Extract file path from tool_input (jq preferred, sed fallback)
+FILE_PATH=$(echo "$INPUT" | jq -r '.tool_input.filePath // empty' 2>/dev/null) \
+  || FILE_PATH=$(echo "$INPUT" | sed -n 's/.*"filePath"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)
+
+if [[ -z "$FILE_PATH" ]]; then
+  echo '{"continue": true}'
+  exit 0
+fi
+
+REASON=""
+
+# .env files (but not .env.*.example files)
+if echo "$FILE_PATH" | grep -qE '(^|/)\.env' \
+   && ! echo "$FILE_PATH" | grep -qE '\.env\.[^/]*\.example$'; then
+  REASON="Editing .env file — may contain secrets or affect runtime configuration"
+fi
+
+# Core settings file (centralized HEGEMONY_* runtime configuration)
+if [[ "$IS_READ_ONLY_TOOL" != "true" ]] \
+   && echo "$FILE_PATH" | grep -qE '(^|/)packages/core/settings\.py$'; then
+  REASON="Editing core settings file — changes affect runtime configuration"
+fi
+
+# secrets / credentials directories (skip source code paths)
+if echo "$FILE_PATH" | grep -qiE '(^|/)(secrets|credentials)/' \
+   && ! echo "$FILE_PATH" | grep -qE '/(src|lib|apps|components|pages|hooks|tests|__tests__|e2e)/'; then
+  REASON="Editing file in secrets/credentials directory"
+fi
+
+# Well-known secret / credential files (exact basenames or patterns)
+BASENAME=$(basename "$FILE_PATH")
+case "$BASENAME" in
+  # SSH / TLS keys and certificates
+  id_rsa|id_ed25519|id_ecdsa|*.pem|*.key|*.p12|*.pfx|*.jks|*.keystore)
+    REASON="Known secret file type ($BASENAME)" ;;
+  # Docker / container credentials
+  .dockercfg|config.json)
+    # config.json only under ~/.docker or similar docker config paths
+    if echo "$FILE_PATH" | grep -qiE '(^|/)\.docker/'; then
+      REASON="Docker credential config ($BASENAME)"
+    fi ;;
+  # Cloud / provider credentials (path-scoped to avoid false positives)
+  credentials)
+    if echo "$FILE_PATH" | grep -qiE '(^|/)(\.(aws|azure|config|gcp)|config)/' ; then
+      REASON="Cloud credentials file ($BASENAME)"
+    fi ;;
+  credentials.json|service-account*.json|gcloud-*.json)
+    REASON="Cloud credentials file ($BASENAME)" ;;
+  # Kubernetes secrets
+  kubeconfig|*.kubeconfig)
+    REASON="Kubernetes config ($BASENAME)" ;;
+  # GPG / age / SOPS
+  *.gpg|*.asc|*.age|.sops.yaml)
+    REASON="Encryption / SOPS config ($BASENAME)" ;;
+  # Vault / token files
+  .vault-token|vault-token|.npmrc|.pypirc|.netrc|.htpasswd)
+    REASON="Token or auth file ($BASENAME)" ;;
+  # Terraform state (may contain secrets in outputs)
+  terraform.tfstate|terraform.tfstate.backup)
+    REASON="Terraform state file — may contain secrets ($BASENAME)" ;;
+esac
+
+# Hook scripts themselves (meta-protection)
+if [[ "$IS_READ_ONLY_TOOL" != "true" ]] \
+   && echo "$FILE_PATH" | grep -qE '\.github/hooks/'; then
+  REASON="Editing hook scripts — changes affect agent safety guardrails"
+fi
+
+# Alembic migration files (destructive potential)
+if [[ "$IS_READ_ONLY_TOOL" != "true" ]] \
+   && echo "$FILE_PATH" | grep -qE 'alembic/versions/'; then
+  REASON="Editing migration file — changes can be destructive to the database"
+fi
+
+if [[ -n "$REASON" ]]; then
+  ESCAPED_REASON=$(printf '%s' "$REASON" | sed 's/\\/\\\\/g; s/"/\\"/g')
+  cat <<EOF
+{
+  "hookSpecificOutput": {
+    "hookEventName": "PreToolUse",
+    "permissionDecision": "ask",
+    "permissionDecisionReason": "$ESCAPED_REASON"
+  }
+}
+EOF
+  exit 0
+fi
+
+echo '{"continue": true}'

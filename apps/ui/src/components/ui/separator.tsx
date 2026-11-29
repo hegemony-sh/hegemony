@@ -1,0 +1,30 @@
+// SPDX-FileCopyrightText: 2023 shadcn <https://ui.shadcn.com>
+// SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+// SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+//
+// SPDX-License-Identifier: MIT AND AGPL-3.0-or-later
+
+import * as SeparatorPrimitive from '@radix-ui/react-separator';
+import * as React from 'react';
+
+import { cn } from '@/lib/utils';
+
+const Separator = React.forwardRef<
+  React.ComponentRef<typeof SeparatorPrimitive.Root>,
+  React.ComponentPropsWithoutRef<typeof SeparatorPrimitive.Root>
+>(({ className, orientation = 'horizontal', decorative = true, ...props }, ref) => (
+  <SeparatorPrimitive.Root
+    ref={ref}
+    decorative={decorative}
+    orientation={orientation}
+    className={cn(
+      'shrink-0 bg-border',
+      orientation === 'horizontal' ? 'h-[1px] w-full' : 'h-full w-[1px]',
+      className,
+    )}
+    {...props}
+  />
+));
+Separator.displayName = SeparatorPrimitive.Root.displayName;
+
+export { Separator };

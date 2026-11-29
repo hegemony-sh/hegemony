@@ -1,0 +1,41 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# VCS
+.git
+.github
+.gitattributes
+
+# Local editor / task state
+.vscode
+.task
+
+# Python cache and virtual env
+.venv
+.pytest_cache
+.ruff_cache
+**/__pycache__
+**/*.py[cod]
+
+# Coverage / reports
+.coverage
+htmlcov
+
+# Local scratch files
+NOTES.md.temp
+
+# Generated compliance artifacts. No Dockerfile copies them, and shipping the
+# bill of materials inside the image it describes would make the image's own
+# contents an input to its own inventory.
+sbom
+
+# UI local artifacts (not needed for Python service image builds)
+apps/ui/node_modules
+apps/ui/dist
+apps/ui/.v8-coverage
+apps/ui/coverage
+apps/ui/playwright-report
+apps/ui/test-results
+apps/ui/tsconfig.tsbuildinfo

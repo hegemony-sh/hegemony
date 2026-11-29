@@ -1,0 +1,78 @@
+/*
+ * SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+ * SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+ *
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+/**
+ * Theme for the note editor (@uiw/react-md-editor).
+ *
+ * The library picks GitHub's light or dark palette from the operating
+ * system's colour scheme. Pointing its colour variables at the app's theme
+ * tokens makes it follow the app's own light/dark switch instead, and match
+ * the inputs around it. Two classes keep these rules ahead of the library's.
+ */
+
+.note-md-editor.w-md-editor {
+  --md-editor-background-color: var(--background);
+  --md-editor-box-shadow-color: var(--input);
+  --md-editor-font-family:
+    ui-monospace, sfmono-regular, menlo, monaco, consolas, 'Liberation Mono', monospace;
+  --color-fg-default: var(--foreground);
+  --color-canvas-default: var(--popover);
+  --color-border-default: var(--border);
+  --color-neutral-muted: var(--accent);
+  --color-accent-fg: var(--foreground);
+  --color-danger-fg: var(--destructive);
+
+  border-radius: var(--radius-md);
+  box-shadow: 0 0 0 1px var(--input);
+  color: var(--foreground);
+  font-family: inherit;
+}
+
+.note-md-editor.w-md-editor:focus-within {
+  box-shadow: 0 0 0 1px var(--ring);
+}
+
+.note-md-editor .w-md-editor-toolbar {
+  border-radius: var(--radius-md) var(--radius-md) 0 0;
+  background-color: var(--muted);
+}
+
+.note-md-editor .w-md-editor-toolbar li.active > button {
+  background-color: var(--background);
+  color: var(--foreground);
+}
+
+.note-md-editor .w-md-editor-toolbar li > button {
+  color: var(--muted-foreground);
+}
+
+.note-md-editor .w-md-editor-toolbar li > button:hover {
+  color: var(--foreground);
+}
+
+/* Open the cheat sheet leftwards from its button, inside the panel. */
+.note-md-editor .w-md-editor-toolbar li {
+  position: relative;
+}
+
+.note-md-editor .w-md-editor-toolbar-child {
+  top: 100%;
+  right: 0;
+  margin-top: 4px;
+  border-radius: var(--radius-md);
+  background-color: var(--popover);
+  box-shadow: 0 0 0 1px var(--border);
+}
+
+.note-md-editor .w-md-editor-text-input::placeholder {
+  color: var(--muted-foreground);
+}
+
+.note-md-editor .w-md-editor-preview {
+  padding: 8px 12px;
+  box-shadow: none;
+}

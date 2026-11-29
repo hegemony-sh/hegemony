@@ -1,0 +1,39 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# ============================================================================
+# Source-build licence policy
+# ============================================================================
+#
+# Every program a deploy/compose/Dockerfile.* compiles from upstream source --
+# a `go install`, a `go get` + `go build` of a command, or a `git clone`
+# followed by a build -- must be listed here.
+# Enforced by scripts/check-image-licenses.py (task licenses:images).
+#
+# WHY THIS FILE EXISTS. These are whole programs that ship inside a published
+# image, and no other inventory in this repository can see them. They are not
+# in uv.lock, not in package-lock.json, not installed by apt or apk, and not
+# part of the base image. Without this file the bills of materials listed them
+# with no licence at all -- and the generated licence summary then told the
+# reader that an absent licence "means nobody in this repository knows", which
+# was untrue of both: THIRD-PARTY-NOTICES.md has recorded them all along. Two
+# committed compliance artefacts disagreeing about a conveyed binary is the
+# failure this file removes.
+#
+# FORMAT -- four pipe-separated fields, as in .images-allowed.txt:
+#
+#   module path | SPDX licence | tier | why it is acceptable
+#
+# The key is the Go module path where one is knowable, and the built command's
+# package path otherwise -- the same value the bill of materials names, so a
+# row and a component cannot drift apart.
+#
+# TIERS carry the same meaning as in .os-packages-allowed.txt: `exec` is run as
+# a separate program, `linked` is compiled or linked into a Hegemony process.
+# Nothing here may be `linked` under a copyleft licence; the gate refuses it.
+
+github.com/nicholas-fedor/shoutrrr | MIT | exec | Notification dispatch. Compiled into the worker image and exec'd as a separate program by the notification step. Permissive, no obligations beyond the notice already carried in THIRD-PARTY-NOTICES.md. Built from source rather than taken as a release asset so it links a patched Go stdlib.
+github.com/docker/cli | Apache-2.0 | exec | The Docker CLI, used by the container step against a mounted socket. Exec'd, never linked. Apache-2.0 requires the notice and a statement of changes; nothing here modifies it. This is the most privileged binary in the deployment, which is the reason it is inventoried at all.
+github.com/docker/buildx | Apache-2.0 | exec | The Docker CLI's buildx plugin, which the container.build step runs (docker buildx build --push) against the sandbox daemon's BuildKit. Exec'd by the Docker CLI as a separate program, never linked into Hegemony. Apache-2.0 requires the notice and a statement of changes; its own code is unmodified, two vendored modules are raised past advisories (stated in THIRD-PARTY-NOTICES.md), and upstream ships no NOTICE file. Built from source with its vendored modules so it links a patched Go stdlib.

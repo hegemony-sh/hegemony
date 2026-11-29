@@ -1,0 +1,122 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# docker-compose.s3.yml
+# Shared overlay: bundled S3-compatible object storage (Versity S3 Gateway).
+# Works with both dev and prod base files.
+# Env file is inherited from the base compose invocation.
+#
+# The gateway serves the S3 API over a plain POSIX directory: one file per
+# object under /data/<bucket>/<key>, with object metadata (ETag, Content-Type)
+# in user.* extended attributes. Two consequences for operators:
+#   - the data directory must live on a local filesystem with user xattrs
+#     (ext4, xfs, btrfs, zfs) — not NFS, CIFS or tmpfs;
+#   - backups must preserve xattrs (scripts/objectstore-backup.sh does).
+#
+# Bucket creation and demo seeding happen inside the API at startup
+# (HEGEMONY_S3_INTERNAL_ENABLED, HEGEMONY_S3_EXTRA_BUCKETS, HEGEMONY_S3_SEED_DIR),
+# so there is no init container; the API is simply ordered after a healthy
+# store below. So does the account the registry's zot stores under, when
+# HEGEMONY_REGISTRY_ZOT_S3_ACCESS_KEY_ID is set: the API creates it in the
+# gateway's user store (/iam) and makes it the owner of the registry's bucket.
+
+services:
+  objectstore:
+    image: versity/versitygw:v1.11.0
+    restart: unless-stopped
+    environment:
+      # The gateway's root account is also the platform identity the API uses.
+      # Other accounts (zot's) live in the user store below.
+      ROOT_ACCESS_KEY: ${HEGEMONY_S3_ACCESS_KEY_ID:?HEGEMONY_S3_ACCESS_KEY_ID is required}
+      ROOT_SECRET_KEY: ${HEGEMONY_S3_SECRET_ACCESS_KEY:?HEGEMONY_S3_SECRET_ACCESS_KEY is required}
+      VGW_PORT: ":9000"
+      VGW_REGION: ${HEGEMONY_S3_REGION:-us-east-1}
+      # Unauthenticated liveness path for the healthcheck below (off unless set).
+      VGW_HEALTH: /health
+      VGW_BACKEND: posix
+      VGW_BACKEND_ARGS: /data
+      # The gateway's own user store: the accounts besides root, created by
+      # the API through the gateway's admin API. Kept out of /data, so the
+      # backup leaves it out; the API creates the accounts again at every
+      # start.
+      VGW_IAM_DIR: /iam
+      # No per-request access log on stdout: every presigned download would
+      # otherwise land in `docker compose logs` with its query string. Set it
+      # to "false" temporarily when debugging a client against the store.
+      VGW_QUIET: "true"
+      # Bucket/object browser; log in with the S3 access key and secret. The
+      # process listens here always, but nothing on the host can reach it until
+      # someone runs the profiled objectstore-ui relay below -- see the note
+      # there for why the two are separate questions.
+      #
+      # It calls the gateway from the browser, hence the client-reachable base
+      # URL: the external URL when one is set, else the S3 API's loopback host
+      # port. If you publish the S3 API beyond loopback, put a TLS-terminating
+      # proxy in front (or set VGW_CERT/VGW_KEY) and use an https:// external
+      # URL — the S3 API carries object bytes, and the WebUI login carries the
+      # root credentials.
+      VGW_WEBUI_PORT: ":9001"
+      VGW_WEBUI_GATEWAYS: ${HEGEMONY_S3_EXTERNAL_URL:-http://localhost:${HEGEMONY_S3_HOST_PORT:-9000}}
+    ports:
+      # The S3 API only, for presigned browser downloads. Devices and servers
+      # that stage a file fetch it through the API (HEGEMONY_API_EXTERNAL_URL),
+      # so this need not be published to them. The WebUI is not published
+      # here at all.
+      - "${HEGEMONY_S3_BIND_ADDRESS:-127.0.0.1}:${HEGEMONY_S3_HOST_PORT:-9000}:9000"
+    volumes:
+      # Named volume by default. An absolute path in HEGEMONY_S3_DATA_HOST_DIR
+      # (a dedicated disk, say) turns this into a bind mount: compose expands
+      # the variable before deciding which of the two the short syntax means.
+      - ${HEGEMONY_S3_DATA_HOST_DIR:-objectstore-data}:/data
+      # The gateway exits when its user store's directory is missing; a named
+      # volume always provides it.
+      - objectstore-iam:/iam
+    healthcheck:
+      # The image ships busybox, not curl.
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # The bucket/object browser, opened on demand and never by `up` -- the same
+  # arrangement temporal-ui and openbao-ui use, for the same reason. Its login
+  # page takes the gateway's ROOT credentials, which are also the platform
+  # identity the API stores every artifact under, so a console left published is
+  # a standing invitation on every interface it is bound to.
+  #
+  # A relay rather than a profile on the gateway itself, because the WebUI is
+  # served by the objectstore container on a second port: profiling that service
+  # would take the S3 API down with it. Relaying is what makes "the process
+  # listens" and "the host can reach it" two different questions.
+  #
+  # HEGEMONY_S3_WEBUI_BIND_ADDRESS and HEGEMONY_S3_WEBUI_HOST_PORT keep working
+  # and keep their meaning; they now apply for as long as this command runs
+  # rather than for as long as the stack is up.
+  objectstore-ui:
+    image: alpine/socat:1.8.1.3
+    profiles: ["objectstore-ui"]
+    restart: "no"
+    depends_on:
+      objectstore:
+        condition: service_healthy
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    ports:
+      - "${HEGEMONY_S3_WEBUI_BIND_ADDRESS:-127.0.0.1}:${HEGEMONY_S3_WEBUI_HOST_PORT:-9001}:9001"
+    command: ["TCP-LISTEN:9001,fork,reuseaddr", "TCP:objectstore:9001"]
+
+  # The API creates the platform bucket(s) at startup, so give it a healthy
+  # store to talk to. Compose ordering only applies to `up`; at host boot the
+  # API's startup provisioner retries on its own.
+  api:
+    depends_on:
+      objectstore:
+        condition: service_healthy
+
+volumes:
+  objectstore-data:
+  objectstore-iam:

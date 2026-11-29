@@ -1,0 +1,118 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# docker-compose.auth.yml
+# Shared overlay: Keycloak OIDC authentication stack
+# Works with both dev and prod base files.
+# Env file is inherited from the base compose invocation.
+
+services:
+  # Keycloak PostgreSQL database
+  postgres-keycloak:
+    image: postgres:15-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${KEYCLOAK_DB_USER:?KEYCLOAK_DB_USER is required}
+      POSTGRES_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?KEYCLOAK_DB_PASSWORD is required}
+      POSTGRES_DB: ${KEYCLOAK_DB_NAME:?KEYCLOAK_DB_NAME is required}
+    volumes:
+      - postgres-keycloak-data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${KEYCLOAK_DB_USER:-keycloak} -d ${KEYCLOAK_DB_NAME:-keycloak}",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # Keycloak Identity Provider (OIDC)
+  keycloak:
+    image: keycloak/keycloak:26.1.4
+    restart: unless-stopped
+    depends_on:
+      postgres-keycloak:
+        condition: service_healthy
+    environment:
+      # Admin credentials
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:?KEYCLOAK_ADMIN is required}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?KEYCLOAK_ADMIN_PASSWORD is required}
+      # Database configuration
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres-keycloak:5432/${KEYCLOAK_DB_NAME:-keycloak}
+      KC_DB_USERNAME: ${KEYCLOAK_DB_USER:?KEYCLOAK_DB_USER is required}
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?KEYCLOAK_DB_PASSWORD is required}
+      # HTTP settings
+      KC_HTTP_ENABLED: true
+      KC_HTTP_PORT: 8081
+      KC_HOSTNAME_STRICT: ${KC_HOSTNAME_STRICT:-false}
+      KC_PROXY_HEADERS: ${KC_PROXY_HEADERS:-xforwarded}
+      # Health endpoint (served on management port 9000)
+      KC_HEALTH_ENABLED: "true"
+    # KEYCLOAK_START_MODE must be explicit per environment:
+    # - dev: start-dev
+    # - prod: start
+    command:
+      [
+        "${KEYCLOAK_START_MODE:?KEYCLOAK_START_MODE is required (start-dev for dev, start for prod)}",
+        "--import-realm",
+      ]
+    volumes:
+      - ./keycloak/realm-export.json:/opt/keycloak/data/import/realm-export.json:ro
+      - ./keycloak/themes/hegemony:/opt/keycloak/themes/hegemony:ro
+    ports:
+      - "${KEYCLOAK_BIND_ADDRESS:-127.0.0.1}:${KEYCLOAK_PORT:-8081}:8081"
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "exec 3<>/dev/tcp/localhost/9000 && echo -e 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && cat <&3 | grep -q '200 OK'",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 60s
+
+  # Keycloak OIDC client configuration (post-import)
+  keycloak-init:
+    image: curlimages/curl:8.12.1
+    depends_on:
+      keycloak:
+        condition: service_healthy
+    environment:
+      KEYCLOAK_URL: http://keycloak:8081
+      KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:?KEYCLOAK_ADMIN is required}
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?KEYCLOAK_ADMIN_PASSWORD is required}
+      KC_REALM_NAME: ${KC_REALM_NAME:-hegemony}
+      KEYCLOAK_IMPORTED_USERS: ${KEYCLOAK_IMPORTED_USERS:-}
+      HEGEMONY_ADMIN_MFA_REQUIRED: ${HEGEMONY_ADMIN_MFA_REQUIRED:-true}
+      HEGEMONY_KEYCLOAK_AUDIENCE: ${HEGEMONY_KEYCLOAK_AUDIENCE:-hegemony-api}
+      HEGEMONY_UI_PUBLIC_URL: ${HEGEMONY_UI_PUBLIC_URL:-http://localhost:5173}
+      # The workers' and the scheduler's own Keycloak clients: keycloak-init
+      # sets these secrets on them every run. The workers and the scheduler
+      # read the same values from the env file to log in to the API.
+      HEGEMONY_WORKER_CLIENT_ID: ${HEGEMONY_WORKER_CLIENT_ID:-hegemony-worker}
+      HEGEMONY_WORKER_CLIENT_SECRET: ${HEGEMONY_WORKER_CLIENT_SECRET:?HEGEMONY_WORKER_CLIENT_SECRET is required (openssl rand -base64 32)}
+      HEGEMONY_SCHEDULER_CLIENT_ID: ${HEGEMONY_SCHEDULER_CLIENT_ID:-hegemony-scheduler}
+      HEGEMONY_SCHEDULER_CLIENT_SECRET: ${HEGEMONY_SCHEDULER_CLIENT_SECRET:?HEGEMONY_SCHEDULER_CLIENT_SECRET is required (openssl rand -base64 32)}
+    volumes:
+      - ./keycloak/keycloak-init.sh:/scripts/keycloak-init.sh:ro
+    entrypoint: ["/bin/sh", "/scripts/keycloak-init.sh"]
+    # One-shot. It stays Exited(0) across a host reboot and is not re-run,
+    # which is correct: everything it configures (realm, clients, roles) lives
+    # in the postgres-keycloak-data volume and survives. Only Vault loses state
+    # on restart (it comes back sealed), which is why vault-init — and only
+    # vault-init — is a long-lived, self-healing service.
+    restart: "no"
+
+  # When auth overlay is active, API should depend on keycloak-init
+  api:
+    depends_on:
+      keycloak-init:
+        condition: service_completed_successfully
+
+volumes:
+  postgres-keycloak-data:

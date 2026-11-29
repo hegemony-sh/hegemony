@@ -1,0 +1,705 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+version: "3"
+
+# ============================================================================
+# Unified Docker Compose Taskfile
+# ============================================================================
+# Controls both dev and prod stacks with optional service overlays.
+#
+# ENVIRONMENT (required): dev | prod
+#   Selects the base compose file and env file.
+#
+# SERVICES (optional, comma-separated): auth,s3,otel,https,openbao-internal,prod-local
+#   Adds overlay compose files.
+#   Defaults: dev="auth,s3,otel,openbao-internal", prod="auth,s3,otel".
+#   Use "core" to run only the base stack with no optional overlays.
+#
+# The Docker-in-Docker sandbox (docker-compose.dind.yml) is applied to every
+# stack, "core" included: it is the only daemon flow containers run on, and a
+# worker without it refuses to start. See docs/architecture/container-sandbox.md.
+#
+# Examples:
+#   task compose:dev:up                          # Dev + auth + s3 + otel + openbao-internal
+#   task compose:prod:up                         # Prod GHCR + auth + s3 + otel (openbao-internal opt-in)
+#   task compose:dev:up SERVICES=core            # Dev core + sandbox (no auth/s3/otel/openbao-internal)
+#   task compose:prod:up SERVICES=auth,s3        # Prod GHCR + auth + s3
+#   task compose:dev:up SERVICES=auth,https      # Dev + Keycloak + HTTPS proxy
+#   task compose:prod:up SERVICES=auth,s3,otel,openbao-internal,prod-local  # Prod from source + bundled OpenBao
+#
+# PROFILES
+#   `migrate` sits behind profile "tools" and is run by the up tasks.
+#
+#   Everything else behind a profile is an ADMIN CONSOLE, and they all work the
+#   same way: never created by `up`, opened by a task that runs in the
+#   foreground, and gone when you press Ctrl-C. Each one hands out access that
+#   should last exactly as long as someone is using it.
+#
+#     task compose:temporal:ui:dev       # workflow console -- no auth, no org scoping
+#     task compose:objectstore:ui:dev    # bucket browser -- takes the S3 root credentials
+#     task compose:openbao:ui:dev        # secret store UI -- needs a token, see below
+#     task compose:openbao:token:dev     # prints one (the hegemony-api AppRole's)
+#
+#   Each has :dev and :prod forms, except the two OpenBao ones: the bundled
+#   store serves no UI in production (`ui = false`, overridden only by
+#   docker-compose.openbao-internal-dev.yml, which the launchers add to the
+#   openbao-internal overlay in dev), so a :prod form would relay to nothing.
+#   The demo (the hegemony-demo repository) is a separate Compose project and
+#   has its own relays. None of them publishes anything before or after the
+#   command runs, in any environment.
+#
+#   See docs/operations/temporal-admin-access.md and
+#   docs/features/openbao-internal.md.
+# ============================================================================
+
+vars:
+  COMPOSE_DIR: "{{.TASKFILE_DIR}}"
+  # Every profile that holds an on-demand console. `down` passes these so a
+  # relay whose terminal died is removed with the stack; listing them once is
+  # what keeps a newly added console from being missed by four teardown tasks.
+  ON_DEMAND_PROFILES: "--profile temporal-ui --profile objectstore-ui --profile openbao-ui --profile openbao-token"
+  DEV_DEFAULT_SERVICES: "auth,s3,otel,openbao-internal"
+  PROD_DEFAULT_SERVICES: "auth,s3,otel"
+  PROD_LOCAL_SERVICES: "auth,s3,otel,prod-local"
+  NO_AUTH_SERVICES: "s3,otel"
+
+tasks:
+  _compose:
+    internal: true
+    vars:
+      ENV: '{{.ENV | default "dev"}}'
+      SERVICES:
+        sh: |
+          SVCS='{{.SERVICES | default ""}}'
+          if [ -n "$SVCS" ]; then
+            echo "$SVCS"
+          elif [ "{{.ENV}}" = "dev" ]; then
+            echo "{{.DEV_DEFAULT_SERVICES}}"
+          else
+            echo "{{.PROD_DEFAULT_SERVICES}}"
+          fi
+      ENV_FILE: '{{.ENV_FILE_OVERRIDE | default (printf "%s/.env.%s" .COMPOSE_DIR .ENV)}}'
+      BASE_FILE: "{{.COMPOSE_DIR}}/docker-compose.{{.ENV}}.yml"
+      PROJECT_NAME_FLAG:
+        sh: |
+          PROJECT_NAME='{{.PROJECT_NAME | default ""}}'
+          if [ -n "$PROJECT_NAME" ]; then
+            echo "--project-name $PROJECT_NAME"
+          fi
+      # `--profile` is a Compose GLOBAL flag and has to precede the subcommand,
+      # so it cannot be folded into CMD. Teardown tasks pass it so a `down` also
+      # removes a profiled service someone started by hand; no `up` path does,
+      # because a routine `up -d` must not kill an admin's console session.
+      PROFILE_FLAGS: '{{.PROFILE_FLAGS | default ""}}'
+      # Build overlay -f flags from SERVICES list, then the mandatory sandbox
+      OVERLAY_FLAGS:
+        sh: |
+          SVCS="{{.SERVICES}}"
+          FLAGS=""
+          if [ "$SVCS" != "core" ]; then
+            VALID_OVERLAYS="auth s3 otel https registry openbao-internal prod-local"
+            for svc in $(echo "$SVCS" | tr ',' ' '); do
+              case " $VALID_OVERLAYS " in
+                *" $svc "*) ;;
+                *)
+                  echo "Unknown overlay in SERVICES: $svc" >&2
+                  exit 1
+                  ;;
+              esac
+              FILE="{{.COMPOSE_DIR}}/docker-compose.${svc}.yml"
+              if [ ! -f "$FILE" ]; then
+                echo "Overlay file not found: $FILE" >&2
+                exit 1
+              fi
+              FLAGS="$FLAGS -f $FILE"
+              # The bundled OpenBao's dev-only settings (its web UI) ride with the
+              # overlay rather than in the dev base file, as in dc.sh: the base file
+              # is also rendered without the overlay, and an `openbao` entry there
+              # declares a service that nothing gives an image.
+              if [ "$svc" = "openbao-internal" ] && [ "{{.ENV}}" = "dev" ]; then
+                FLAGS="$FLAGS -f {{.COMPOSE_DIR}}/docker-compose.openbao-internal-dev.yml"
+              fi
+            done
+          fi
+          # Outside the `core` gate and after every overlay, as in dc.sh: the
+          # sandbox is what gives the worker its flow-container daemon, so no
+          # SERVICES value may leave it out.
+          echo "$FLAGS -f {{.COMPOSE_DIR}}/docker-compose.dind.yml"
+    cmds:
+      # Through with-env-file.sh, as in dc.sh: a setting the env file holds comes
+      # from the file even when the calling shell exports a variable of the same name.
+      - >-
+        bash {{.COMPOSE_DIR}}/with-env-file.sh {{.ENV_FILE}}
+        docker compose -f {{.BASE_FILE}} {{.OVERLAY_FLAGS}} --env-file {{.ENV_FILE}}
+        {{.PROJECT_NAME_FLAG}} {{.PROFILE_FLAGS}} {{.CMD}}
+
+  # ---- Internal: fail fast when the instance bootstrap mount would be empty.
+  # Docker auto-creates missing bind-mount sources as empty root-owned
+  # directories, which would otherwise yield a "healthy" stack with no data.
+
+  dev:up:
+    desc: "Run migrations and start dev stack. Use SERVICES=core|auth,s3,otel,https,openbao-internal"
+    cmds:
+      - task: _compose
+        vars:
+          ENV: dev
+          CMD: "run --rm migrate"
+      - task: _compose
+        vars:
+          ENV: dev
+          CMD: "up -d {{.CLI_ARGS}}"
+
+  dev:down:
+    desc: Stop dev stack
+    cmds:
+      - task: _compose
+        vars:
+          ENV: dev
+          PROFILE_FLAGS: "{{.ON_DEMAND_PROFILES}}"
+          CMD: "down {{.CLI_ARGS}}"
+
+  dev:ps:
+    desc: Show dev stack status
+    cmds:
+      - task: _compose
+        vars:
+          ENV: dev
+          CMD: ps
+
+  dev:logs:
+    desc: Follow dev logs (all or specific service)
+    cmds:
+      - task: _compose
+        vars:
+          ENV: dev
+          CMD: "logs -f --tail=200 {{.CLI_ARGS}}"
+
+  dev:build:
+    desc: Build dev images
+    cmds:
+      - task: _compose
+        vars:
+          ENV: dev
+          CMD: "build {{.CLI_ARGS}}"
+
+  dev:rebuild:
+    desc: Rebuild dev images and restart
+    cmds:
+      - task: _compose
+        vars:
+          ENV: dev
+          CMD: "build {{.CLI_ARGS}}"
+      - task: _compose
+        vars:
+          ENV: dev
+          CMD: "run --rm migrate"
+      - task: _compose
+        vars:
+          ENV: dev
+          CMD: "up -d {{.CLI_ARGS}}"
+
+  dev:rebuild:nocache:
+    desc: Rebuild dev images (no cache) and restart
+    cmds:
+      - task: _compose
+        vars:
+          ENV: dev
+          CMD: "build --no-cache {{.CLI_ARGS}}"
+      - task: _compose
+        vars:
+          ENV: dev
+          CMD: "run --rm migrate"
+      - task: _compose
+        vars:
+          ENV: dev
+          CMD: "up -d {{.CLI_ARGS}}"
+
+  dev:restart:
+    desc: Restart dev services
+    cmds:
+      - task: _compose
+        vars:
+          ENV: dev
+          CMD: "restart {{.CLI_ARGS}}"
+
+  dev:exec:
+    desc: Execute command in a dev container
+    cmds:
+      - task: _compose
+        vars:
+          ENV: dev
+          CMD: "exec {{.CLI_ARGS}}"
+
+  dev:reset:
+    desc: "DANGER: Stop dev stack and remove volumes (wipes DBs; a bind-mounted HEGEMONY_S3_DATA_HOST_DIR is left in place)"
+    prompt: "This will wipe all dev volumes (DBs, object store volume, Keycloak, and the sandbox's dind-data: every flow container, image, volume and network on it). A bind-mounted HEGEMONY_S3_DATA_HOST_DIR is left in place. Continue?"
+    cmds:
+      - task: _compose
+        vars:
+          ENV: dev
+          PROFILE_FLAGS: "{{.ON_DEMAND_PROFILES}}"
+          CMD: "down -v"
+
+  dev:config:
+    desc: Show resolved dev compose config (useful for debugging overlays)
+    cmds:
+      - task: _compose
+        vars:
+          ENV: dev
+          CMD: "config {{.CLI_ARGS}}"
+
+  # ============================================================================
+  # Prod tasks (compose:prod:*)
+  # ============================================================================
+
+  prod:up:
+    desc: "Run migrations and start prod stack. Use SERVICES=core|auth,s3,otel,https,openbao-internal|...,prod-local"
+    cmds:
+      - task: _compose
+        vars:
+          ENV: prod
+          CMD: "run --rm migrate"
+      - task: _compose
+        vars:
+          ENV: prod
+          CMD: "up -d {{.CLI_ARGS}}"
+
+  prod:down:
+    desc: Stop prod stack
+    cmds:
+      - task: _compose
+        vars:
+          ENV: prod
+          PROFILE_FLAGS: "{{.ON_DEMAND_PROFILES}}"
+          CMD: "down {{.CLI_ARGS}}"
+
+  prod:ps:
+    desc: Show prod stack status
+    cmds:
+      - task: _compose
+        vars:
+          ENV: prod
+          CMD: ps
+
+  prod:logs:
+    desc: Follow prod logs (all or specific service)
+    cmds:
+      - task: _compose
+        vars:
+          ENV: prod
+          CMD: "logs -f --tail=200 {{.CLI_ARGS}}"
+
+  prod:build:
+    desc: Build prod images (requires prod-local overlay)
+    cmds:
+      - task: _compose
+        vars:
+          ENV: prod
+          SERVICES: "{{.SERVICES | default .PROD_LOCAL_SERVICES}}"
+          CMD: "build {{.CLI_ARGS}}"
+
+  prod:rebuild:
+    desc: Rebuild prod images from source and restart
+    cmds:
+      - task: _compose
+        vars:
+          ENV: prod
+          SERVICES: "{{.SERVICES | default .PROD_LOCAL_SERVICES}}"
+          CMD: "build {{.CLI_ARGS}}"
+      - task: _compose
+        vars:
+          ENV: prod
+          SERVICES: "{{.SERVICES | default .PROD_LOCAL_SERVICES}}"
+          CMD: "run --rm migrate"
+      - task: _compose
+        vars:
+          ENV: prod
+          SERVICES: "{{.SERVICES | default .PROD_LOCAL_SERVICES}}"
+          CMD: "up -d {{.CLI_ARGS}}"
+
+  prod:exec:
+    desc: Execute a command in a prod container (e.g. -- temporal tctl ... )
+    cmds:
+      - task: _compose
+        vars:
+          ENV: prod
+          CMD: "exec {{.CLI_ARGS}}"
+
+  prod:restart:
+    desc: Restart prod services
+    cmds:
+      - task: _compose
+        vars:
+          ENV: prod
+          CMD: "restart {{.CLI_ARGS}}"
+
+  prod:config:
+    desc: Show resolved prod compose config (useful for debugging overlays)
+    cmds:
+      - task: _compose
+        vars:
+          ENV: prod
+          CMD: "config {{.CLI_ARGS}}"
+
+  prod:reset:
+    desc: "DANGER: Stop prod stack and remove volumes (wipes DBs; a bind-mounted HEGEMONY_S3_DATA_HOST_DIR is left in place)"
+    prompt: "This will wipe all prod volumes (DBs, object store volume, Keycloak, and the sandbox's dind-data: every flow container, image, volume and network on it). A bind-mounted HEGEMONY_S3_DATA_HOST_DIR is left in place. Continue?"
+    cmds:
+      - task: _compose
+        vars:
+          ENV: prod
+          PROFILE_FLAGS: "{{.ON_DEMAND_PROFILES}}"
+          CMD: "down -v"
+
+  # ============================================================================
+  # Bundled object store backup/restore
+  # ============================================================================
+
+  objectstore:
+    desc: "Backup/restore the bundled object store + related DB metadata (xattr-preserving). Usage: ACTION=backup|restore ENV=dev|prod DB_SCOPE=storage|full BACKUP=/path/file.tar.gz CONFIRM=restore, plus the SERVICES, BUILD and EXTRA_FILES the stack runs with"
+    vars:
+      REPO_ROOT:
+        sh: cd "{{.COMPOSE_DIR}}/../.." && pwd
+      ENV: '{{.ENV | default "dev"}}'
+      # The script stops and restarts api, worker and scheduler through dc.sh,
+      # and compose recreates them from the files that run applies, so it has
+      # to be handed the stack the other tasks here run. SERVICES resolves
+      # exactly as in _compose (tests/deploy/test_objectstore_backup.py holds
+      # the two definitions equal), so leaving it unset means this Taskfile's
+      # default for ENV, as it does for compose:<env>:up. BUILD and
+      # EXTRA_FILES are dc.sh's own and pass through as given.
+      SERVICES:
+        sh: |
+          SVCS='{{.SERVICES | default ""}}'
+          if [ -n "$SVCS" ]; then
+            echo "$SVCS"
+          elif [ "{{.ENV}}" = "dev" ]; then
+            echo "{{.DEV_DEFAULT_SERVICES}}"
+          else
+            echo "{{.PROD_DEFAULT_SERVICES}}"
+          fi
+      BUILD: '{{.BUILD | default ""}}'
+      EXTRA_FILES: '{{.EXTRA_FILES | default ""}}'
+      ACTION: '{{.ACTION | default "backup"}}'
+      DB_SCOPE: '{{.DB_SCOPE | default "storage"}}'
+      BACKUP: '{{.BACKUP | default ""}}'
+      BACKUP_DIR: '{{.BACKUP_DIR | default ""}}'
+      CONFIRM: '{{.CONFIRM | default ""}}'
+      QUIESCE: '{{.QUIESCE | default "true"}}'
+      USE_PRE_RESTORE_SNAPSHOT: '{{.USE_PRE_RESTORE_SNAPSHOT | default "true"}}'
+    cmds:
+      - |
+        REPO_ROOT="{{.REPO_ROOT}}" \
+        COMPOSE_DIR="{{.COMPOSE_DIR}}" \
+        ENV="{{.ENV}}" \
+        SERVICES="{{.SERVICES}}" \
+        BUILD="{{.BUILD}}" \
+        EXTRA_FILES="{{.EXTRA_FILES}}" \
+        ACTION="{{.ACTION}}" \
+        DB_SCOPE="{{.DB_SCOPE}}" \
+        BACKUP="{{.BACKUP}}" \
+        BACKUP_DIR="{{.BACKUP_DIR}}" \
+        CONFIRM="{{.CONFIRM}}" \
+        QUIESCE="{{.QUIESCE}}" \
+        USE_PRE_RESTORE_SNAPSHOT="{{.USE_PRE_RESTORE_SNAPSHOT}}" \
+          bash "{{.REPO_ROOT}}/scripts/objectstore-backup.sh"
+
+  # ============================================================================
+  # Shorthand rebuild tasks (dev only — most common operations)
+  # ============================================================================
+
+  dev:rebuild:api:
+    desc: Rebuild API image and restart it
+    cmds:
+      - task: _compose
+        vars:
+          ENV: dev
+          CMD: "build api"
+      - task: _compose
+        vars:
+          ENV: dev
+          CMD: "up -d api"
+
+  dev:rebuild:ui:
+    desc: Rebuild UI image and restart it
+    cmds:
+      - task: _compose
+        vars:
+          ENV: dev
+          CMD: "build ui"
+      - task: _compose
+        vars:
+          ENV: dev
+          CMD: "up -d ui"
+
+  dev:rebuild:worker:
+    desc: Rebuild worker image and restart it
+    cmds:
+      - task: _compose
+        vars:
+          ENV: dev
+          CMD: "build worker"
+      - task: _compose
+        vars:
+          ENV: dev
+          CMD: "up -d worker"
+
+  dev:rebuild:scheduler:
+    desc: Rebuild scheduler image and restart it
+    cmds:
+      - task: _compose
+        vars:
+          ENV: dev
+          CMD: "build scheduler"
+      - task: _compose
+        vars:
+          ENV: dev
+          CMD: "up -d scheduler"
+
+  dev:ui:clean:
+    desc: Clean UI node_modules volume and rebuild
+    cmds:
+      - task: _compose
+        vars:
+          ENV: dev
+          CMD: "stop ui"
+      - task: _compose
+        vars:
+          ENV: dev
+          CMD: "rm -f ui"
+      - |
+        vols=$(docker volume ls --filter name="_ui-node-modules" -q)
+        if [ -n "$vols" ]; then echo "$vols" | xargs docker volume rm 2>/dev/null || true; fi
+      - task: _compose
+        vars:
+          ENV: dev
+          CMD: "build --no-cache ui"
+      - task: _compose
+        vars:
+          ENV: dev
+          CMD: "up -d ui"
+
+  # ============================================================================
+  # Auth toggle (dev only)
+  # ============================================================================
+
+  dev:auth:disable:
+    desc: Disable authentication (modify .env.dev and restart API)
+    cmds:
+      - |
+        if grep -q '^HEGEMONY_AUTH_DISABLED=' {{.COMPOSE_DIR}}/.env.dev 2>/dev/null; then
+          sed -i.bak 's/^HEGEMONY_AUTH_DISABLED=.*/HEGEMONY_AUTH_DISABLED=true/' {{.COMPOSE_DIR}}/.env.dev && rm -f {{.COMPOSE_DIR}}/.env.dev.bak
+        else
+          echo 'HEGEMONY_AUTH_DISABLED=true' >> {{.COMPOSE_DIR}}/.env.dev
+        fi
+      - task: _compose
+        vars:
+          ENV: dev
+          SERVICES: "{{.SERVICES | default .NO_AUTH_SERVICES}}"
+          CMD: "up -d --force-recreate api"
+      - echo "API restarted with auth DISABLED"
+
+  dev:auth:enable:
+    desc: Enable authentication (modify .env.dev and restart API)
+    cmds:
+      - |
+        if grep -q '^HEGEMONY_AUTH_DISABLED=' {{.COMPOSE_DIR}}/.env.dev 2>/dev/null; then
+          sed -i.bak 's/^HEGEMONY_AUTH_DISABLED=.*/HEGEMONY_AUTH_DISABLED=false/' {{.COMPOSE_DIR}}/.env.dev && rm -f {{.COMPOSE_DIR}}/.env.dev.bak
+        else
+          echo 'HEGEMONY_AUTH_DISABLED=false' >> {{.COMPOSE_DIR}}/.env.dev
+        fi
+      - task: _compose
+        vars:
+          ENV: dev
+          CMD: "up -d --force-recreate api"
+      - echo "API restarted with auth ENABLED"
+
+  dev:auth:status:
+    desc: Show current authentication status from running API container
+    cmds:
+      - task: _compose
+        vars:
+          ENV: dev
+          SERVICES: "{{.SERVICES | default .NO_AUTH_SERVICES}}"
+          CMD: "exec api sh -c 'echo HEGEMONY_AUTH_DISABLED=$${HEGEMONY_AUTH_DISABLED:-false}'"
+
+  # ============================================================================
+  # Admin consoles (see the header). The demo lives in the hegemony-demo
+  # repository: https://github.com/hegemony-sh/hegemony-demo
+  # ============================================================================
+
+  _temporal_ui:
+    internal: true
+    vars:
+      PORT:
+        sh: |
+          PORT="$(sed -n 's/^TEMPORAL_UI_PORT=//p' "{{.PORT_ENV_FILE}}" 2>/dev/null | tail -n 1)"
+          echo "${PORT:-8080}"
+    cmds:
+      - 'echo "Opening the Temporal console on http://127.0.0.1:{{.PORT}}"'
+      - 'echo "  It has NO authentication and NO per-organization scoping: whoever"'
+      - 'echo "  reaches it reads every organization workflow payload and can"'
+      - 'echo "  terminate, signal or reset their runs. It is bound to loopback only."'
+      - 'echo "  From a workstation: ssh -N -L {{.PORT}}:127.0.0.1:{{.PORT}} <user>@<host>"'
+      - 'echo "  Ctrl-C closes the console and removes the container."'
+      # `run` auto-enables the target service's own profile, so no --profile is
+      # needed here; --rm ties the console's lifetime to this terminal.
+      - task: _compose
+        vars:
+          ENV: "{{.ENV}}"
+          ENV_FILE_OVERRIDE: "{{.ENV_FILE_OVERRIDE}}"
+          SERVICES: "{{.SERVICES}}"
+          CMD: "run --rm --service-ports temporal-ui"
+
+  _objectstore_ui:
+    internal: true
+    vars:
+      PORT:
+        sh: |
+          PORT="$(sed -n 's/^HEGEMONY_S3_WEBUI_HOST_PORT=//p' "{{.PORT_ENV_FILE}}" 2>/dev/null | tail -n 1)"
+          echo "${PORT:-9001}"
+    cmds:
+      - 'echo "Opening the object store browser on http://127.0.0.1:{{.PORT}}"'
+      - 'echo "  Log in with the S3 access key and secret. Those are the gateway ROOT"'
+      - 'echo "  credentials, and the same identity the API stores every artifact under,"'
+      - 'echo "  so whoever reaches this page can read and delete all of them."'
+      - 'echo "  From a workstation: ssh -N -L {{.PORT}}:127.0.0.1:{{.PORT}} <user>@<host>"'
+      - 'echo "  Ctrl-C closes the browser and removes the container."'
+      # `run` auto-enables the target service's own profile, so no --profile is needed;
+      # --rm ties the relay's lifetime to this terminal.
+      - task: _compose
+        vars:
+          ENV: "{{.ENV}}"
+          ENV_FILE_OVERRIDE: "{{.ENV_FILE_OVERRIDE}}"
+          SERVICES: "{{.SERVICES}}"
+          CMD: "run --rm --service-ports objectstore-ui"
+
+  objectstore:ui:dev:
+    desc: "Open the dev object store browser on 127.0.0.1 (Ctrl-C closes it)"
+    cmds:
+      - task: _objectstore_ui
+        vars:
+          ENV: dev
+          PORT_ENV_FILE: "{{.COMPOSE_DIR}}/.env.dev"
+
+  objectstore:ui:prod:
+    desc: "Open the prod object store browser on 127.0.0.1 (Ctrl-C closes it)"
+    cmds:
+      - task: _objectstore_ui
+        vars:
+          ENV: prod
+          PORT_ENV_FILE: "{{.COMPOSE_DIR}}/.env.prod"
+
+  _openbao_ui:
+    internal: true
+    vars:
+      PORT:
+        sh: |
+          PORT="$(sed -n 's/^OPENBAO_UI_PORT=//p' "{{.PORT_ENV_FILE}}" 2>/dev/null | tail -n 1)"
+          echo "${PORT:-8200}"
+    cmds:
+      - 'echo "Opening the OpenBao UI on https://127.0.0.1:{{.PORT}}/ui"'
+      - 'echo "  HTTPS with the self-signed CA openbao-prep generated, so the browser"'
+      - 'echo "  will warn about the certificate. That is expected here."'
+      - 'echo "  You need a token: run task compose:openbao:token:{{.ENV}} in another shell."'
+      - 'echo "  From a workstation: ssh -N -L {{.PORT}}:127.0.0.1:{{.PORT}} <user>@<host>"'
+      - 'echo "  Ctrl-C closes the relay and removes the container."'
+      # `run` auto-enables the target service's own profile, so no --profile is needed;
+      # --rm ties the relay's lifetime to this terminal.
+      - task: _compose
+        vars:
+          ENV: "{{.ENV}}"
+          ENV_FILE_OVERRIDE: "{{.ENV_FILE_OVERRIDE}}"
+          SERVICES: "{{.SERVICES}}"
+          CMD: "run --rm --service-ports openbao-ui"
+
+  _openbao_token:
+    internal: true
+    cmds:
+      - 'echo "Logging in to OpenBao with the hegemony-api AppRole."'
+      - 'echo "  This is not a root token. Bootstrap revokes the only one there ever was,"'
+      - 'echo "  and OpenBao 2.6 no longer lets the recovery keys mint another, so the"'
+      - 'echo "  API role is what is available -- and its KV tree is what you came to see."'
+      - 'echo "  The token is short-lived, and the admin sections of the UI refuse it."'
+      - task: _compose
+        vars:
+          ENV: "{{.ENV}}"
+          ENV_FILE_OVERRIDE: "{{.ENV_FILE_OVERRIDE}}"
+          SERVICES: "{{.SERVICES}}"
+          CMD: "run --rm openbao-token"
+
+  openbao:ui:dev:
+    desc: "Open the dev OpenBao UI on 127.0.0.1 (needs a token; Ctrl-C closes it)"
+    cmds:
+      - task: _openbao_ui
+        vars:
+          ENV: dev
+          PORT_ENV_FILE: "{{.COMPOSE_DIR}}/.env.dev"
+
+  openbao:token:dev:
+    desc: "Print a short-lived OpenBao UI token for the dev stack (hegemony-api policy)"
+    cmds:
+      - task: _openbao_token
+        vars:
+          ENV: dev
+
+  # The bundled OpenBao's server certificate lasts a year. openbao-prep renews it
+  # only when it runs, which a reboot does not do, and the server reads it only at
+  # start. This runs prep, then restarts the server; the CA is kept, so the API and
+  # worker keep trusting it. See docs/features/openbao-internal.md.
+  _openbao_renew_tls:
+    internal: true
+    cmds:
+      - 'echo "Running openbao-prep: it renews the server certificate if it expires within"'
+      - 'echo "  30 days, and keeps the CA the API and worker trust."'
+      - task: _compose
+        vars:
+          ENV: "{{.ENV}}"
+          ENV_FILE_OVERRIDE: "{{.ENV_FILE_OVERRIDE}}"
+          SERVICES: "{{.SERVICES}}"
+          CMD: "run --rm openbao-prep"
+      - 'echo "Restarting openbao so it loads the certificate. It unseals itself."'
+      - task: _compose
+        vars:
+          ENV: "{{.ENV}}"
+          ENV_FILE_OVERRIDE: "{{.ENV_FILE_OVERRIDE}}"
+          SERVICES: "{{.SERVICES}}"
+          CMD: "restart openbao"
+
+  openbao:renew-tls:dev:
+    desc: "Renew the bundled OpenBao certificate if it expires within 30 days, then restart OpenBao"
+    cmds:
+      - task: _openbao_renew_tls
+        vars:
+          ENV: dev
+
+  openbao:renew-tls:prod:
+    desc: "Renew the bundled OpenBao certificate if it expires within 30 days, then restart OpenBao"
+    vars:
+      # The bundled store is opt-in in production, so add its overlay when the
+      # caller names no services.
+      SERVICES: '{{.SERVICES | default (printf "%s,openbao-internal" .PROD_DEFAULT_SERVICES)}}'
+    cmds:
+      - task: _openbao_renew_tls
+        vars:
+          ENV: prod
+          SERVICES: "{{.SERVICES}}"
+
+  temporal:ui:dev:
+    desc: "Open the dev Temporal console on 127.0.0.1 (unauthenticated, every org; Ctrl-C closes it)"
+    cmds:
+      - task: _temporal_ui
+        vars:
+          ENV: dev
+          PORT_ENV_FILE: "{{.COMPOSE_DIR}}/.env.dev"
+
+  temporal:ui:prod:
+    desc: "Open the prod Temporal console on 127.0.0.1 (unauthenticated, every org; Ctrl-C closes it)"
+    cmds:
+      - task: _temporal_ui
+        vars:
+          ENV: prod
+          PORT_ENV_FILE: "{{.COMPOSE_DIR}}/.env.prod"

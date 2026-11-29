@@ -1,0 +1,5 @@
+# UI-only view models go here
+# Types in this directory are for local state, form drafts, and component props
+# that do NOT cross the network boundary.
+#
+# API DTOs should be imported from @api/contract, not defined here.

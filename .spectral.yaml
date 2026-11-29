@@ -1,0 +1,58 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Spectral configuration for OpenAPI schema linting
+# Docs: https://docs.stoplight.io/docs/spectral
+#
+# Philosophy: Keep ALL rules enabled except where FastAPI's code-generation
+# approach creates unavoidable false positives. We want real API issues caught.
+
+extends:
+  - spectral:oas
+
+rules:
+  # ========== Severity Overrides ==========
+
+  # Require operationId on all operations (critical for client codegen)
+  operation-operationId: error
+
+  # Require unique operationIds (critical for client codegen)
+  operation-operationId-unique: error
+
+  # All operations must have at least one success response
+  operation-success-response: error
+
+  # Responses should have valid examples
+  oas3-valid-schema-example: warn
+
+  # ========== FastAPI-Specific Exceptions ==========
+
+  # Every tag an operation uses is declared in the top-level `tags:` list, with
+  # the display name and description from apps/api/openapi_docs.py. An
+  # undeclared tag has no description and ReDoc leaves it out of the groups.
+  operation-tag-defined: error
+
+  # OFF: info-contact only checks that `info.contact` exists. The schema is
+  # generated from the FastAPI app (apps/api/main.py), which sets no
+  # `contact=`. Every self-hosted instance serves the schema publicly at
+  # /openapi.json, so this is not an internal API; a contact baked into it
+  # would be the project's rather than the instance operator's. The project's
+  # reporting contact is in SECURITY.md.
+  info-contact: off
+
+  # Disable: Info license - handled at repo level
+  info-license: off
+
+  # ========== Custom Rules ==========
+
+  # Enforce snake_case for path parameters (Python convention)
+  path-params-snake-case:
+    description: "Path parameters should use snake_case"
+    given: "$.paths.*.*.parameters[?(@.in == 'path')].name"
+    severity: warn
+    then:
+      function: pattern
+      functionOptions:
+        match: "^[a-z][a-z0-9_]*$"

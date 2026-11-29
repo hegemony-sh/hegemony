@@ -1,0 +1,32 @@
+# SPDX-FileCopyrightText: 2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Trivy exception list. Every entry must carry a `statement` saying why the
+# finding is accepted and what would let it be removed — an entry without one
+# is indistinguishable from a finding nobody looked at.
+#
+# Scope each entry with `paths` so it suppresses the finding in the one file it
+# was assessed in, never repository-wide. Paths are as Trivy reports them,
+# relative to the scan root (`deploy/compose` for the IaC scan in ci-heavy).
+#
+# Inline `#trivy:ignore:` comments are not an option for these: they only apply
+# to checks attached to a resource that exists, and a check that fires on the
+# *absence* of an instruction (DS-0002 below) has nothing to attach to.
+
+misconfigurations:
+  - id: AVD-DS-0002
+    paths:
+      # Both forms Trivy can report this file as: the ci-heavy IaC scan runs
+      # with `scan-ref: deploy/compose` and reports the path relative to that
+      # root, while a scan rooted at the repository reports the full path.
+      - "Dockerfile.egress-nflog"
+      - "deploy/compose/Dockerfile.egress-nflog"
+    statement: >-
+      ulogd2 reads the sandbox daemon's NFLOG group over nfnetlink, which
+      needs root in the container's netns for now. The container runs with
+      network_mode "service:dind" and carries no application code or
+      credentials -- it formats packet metadata into JSON lines. Revisit by
+      dropping to a non-root user with CAP_NET_ADMIN retained, which needs
+      the ulogd2 socket and pidfile paths to be writable by that user.

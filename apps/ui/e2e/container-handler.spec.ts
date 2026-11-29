@@ -1,0 +1,813 @@
+// SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+// SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+//
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import { test, expect } from './fixtures/base';
+import type { Page } from '@playwright/test';
+import {
+  expandHandlerAdvanced,
+  getGraphEditorRegion,
+  openStepHandlerTab,
+} from './helpers/graph-editor';
+import { setupApiMocks } from './mocks/api';
+import { mockData } from './mocks/factories';
+import stepHandlerTypesFixture from './fixtures/step-handler-types.json' with { type: 'json' };
+
+declare const Buffer: {
+  from(input: string): Uint8Array;
+};
+
+interface FlowAttachmentFixture {
+  id: string;
+  flow_id: string;
+  filename: string;
+  size_bytes: number;
+  content_hash: string;
+  created_at: string;
+  created_by: string;
+}
+
+/**
+ * Helper: open the flow editor for a flow that has a container step node.
+ * Mocks the flow detail API to return a graph with an actions.run_container step.
+ */
+async function openContainerFlowEditor(
+  page: Page,
+  containerParams: Record<string, unknown> = {},
+  attachments: FlowAttachmentFixture[] = [],
+  flowExecutionAffinity: 'distributed' | 'shared' | 'explicit' = 'distributed',
+  prepStepOverrides: Record<string, unknown> = {},
+  containerStepOverrides: Record<string, unknown> = {},
+) {
+  await setupApiMocks(page);
+  const prepStepParams = {
+    commands: ['echo prep'],
+    ...(prepStepOverrides.params as Record<string, unknown> | undefined),
+  };
+
+  // Mock flow detail with a container step (explicit endpoint only)
+  await page.route(
+    /\/api\/flows\/(?!step-handler-types(\?|$)|step-tag-keys(\?|$))[^/?]+(\?.*)?$/,
+    async (route) => {
+      if (route.request().method() !== 'GET') {
+        await route.fallback();
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ...mockData.flows.preChangeChecks,
+          definition_json: {
+            execution_affinity: flowExecutionAffinity,
+            graph: {
+              nodes: [
+                {
+                  id: 'start_1',
+                  type: 'start',
+                  name: 'Start',
+                  position_x: 100,
+                  position_y: 100,
+                },
+                {
+                  id: 'prep-step',
+                  type: 'step',
+                  name: 'Prepare Inputs',
+                  tags: { phase: 'PREPARE', kind: 'ACTION' },
+                  handler: 'netcli.collect_evidence',
+                  position_x: 100,
+                  position_y: 220,
+                  ...prepStepOverrides,
+                  params: prepStepParams,
+                },
+                {
+                  id: 'container-step',
+                  type: 'step',
+                  name: 'Run Container',
+                  tags: { phase: 'IMPLEMENTATION', kind: 'ACTION' },
+                  handler: 'container.run',
+                  params: {
+                    image: 'python:3.12-slim',
+                    command: ['echo hello'],
+                    timeout_seconds: 300,
+                    env: { MY_VAR: 'value' },
+                    ...containerParams,
+                  },
+                  position_x: 100,
+                  position_y: 360,
+                  ...containerStepOverrides,
+                },
+                {
+                  id: 'terminal_success',
+                  type: 'terminal',
+                  name: 'End',
+                  position_x: 100,
+                  position_y: 520,
+                },
+              ],
+              edges: [
+                {
+                  id: 'e1',
+                  source: 'start_1',
+                  target: 'prep-step',
+                  source_outcome: 'start',
+                },
+                {
+                  id: 'e2',
+                  source: 'prep-step',
+                  target: 'container-step',
+                  source_outcome: 'success',
+                },
+                {
+                  id: 'e3',
+                  source: 'container-step',
+                  target: 'terminal_success',
+                  source_outcome: 'success',
+                },
+              ],
+            },
+          },
+        }),
+      });
+    },
+  );
+
+  // Mock flow versioning endpoint explicitly
+  await page.route('**/api/flows/*/versioning-info', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        committed_version: 1,
+        draft_hash: 'mock-flow-hash',
+        committed_hash: 'mock-flow-hash',
+        draft_updated_at: new Date().toISOString(),
+        is_dirty: false,
+      }),
+    });
+  });
+
+  // Mock flow attachments endpoint
+  await page.route('**/api/flows/*/attachments', async (route) => {
+    const method = route.request().method();
+    if (method === 'GET') {
+      await route.fulfill({ status: 200, json: attachments });
+    } else if (method === 'POST') {
+      const body = route.request().postDataJSON();
+      await route.fulfill({
+        status: 201,
+        json: {
+          id: 'att-new-1',
+          flow_id: 'flow-1',
+          filename: body.filename,
+          size_bytes: body.content.length,
+          content_hash: 'abc123',
+          created_at: new Date().toISOString(),
+          created_by: 'dev',
+        },
+      });
+    } else {
+      await route.fallback();
+    }
+  });
+
+  // Navigate directly to the flow editor.
+  await page.goto(`/flows/${mockData.flows.preChangeChecks.id}/edit`);
+  await page.waitForURL('**/flows/*/edit');
+
+  // Wait for editor to load
+  await expect(page.getByRole('tab', { name: 'Graph' })).toBeVisible({ timeout: 30000 });
+  await expect(page.getByRole('application')).toBeVisible({ timeout: 30000 });
+  await expect(page.getByText('Run Container').first()).toBeVisible({ timeout: 30000 });
+}
+
+async function openContainerStepEditor(page: Page) {
+  // Select the step node so node actions become available, then open editor panel.
+  const containerNode = page.getByRole('application').getByText('Run Container').first();
+  await expect(containerNode).toBeVisible({ timeout: 15000 });
+  await containerNode.click({ force: true });
+  await page.getByRole('button', { name: 'Edit node' }).click();
+  await expect(page.getByRole('heading', { name: /Edit step/i })).toBeVisible({ timeout: 5000 });
+}
+
+async function openFlowSettingsPanel(page: Page) {
+  await page.getByRole('tab', { name: 'Settings' }).click();
+  // The settings tab always renders the "General" section toggle.
+  await expect(page.getByRole('button', { name: 'General' })).toBeVisible({ timeout: 5000 });
+}
+
+test.describe('Legacy SSH opt-in', () => {
+  test('the setting is off and links to exactly what it allows', async ({ page }) => {
+    await openContainerFlowEditor(page);
+    const prepNode = page.getByRole('application').getByText('Prepare Inputs').first();
+    await prepNode.click({ force: true });
+    await page.getByRole('button', { name: 'Edit node' }).click();
+    await openStepHandlerTab(page);
+
+    const handler = page.getByRole('tabpanel', { name: 'Handler' });
+    const setting = handler.getByRole('radiogroup', { name: 'Allow legacy SSH algorithms' });
+    await expect(setting.getByRole('radio', { name: 'No' })).toBeChecked();
+
+    await handler.getByRole('button', { name: 'What does this allow?' }).click();
+    const help = page.getByRole('dialog');
+    await expect(help.getByRole('heading', { name: 'Legacy SSH Algorithms' })).toBeVisible({
+      timeout: 15000,
+    });
+    await expect(help.getByText('Host keys are still checked.')).toBeVisible();
+    await expect(help.getByRole('heading', { name: 'Netmiko transport' })).toBeVisible();
+  });
+});
+
+test.describe('Answers to the questions a CLI command asks', () => {
+  /** netcli.execute's schema with the `prompts` field the step plugins add. */
+  async function withPromptsField(page: Page) {
+    const catalog = structuredClone(stepHandlerTypesFixture) as {
+      items: Array<{ handler_id: string; config_schema: { properties: Record<string, unknown> } }>;
+    };
+    const execute = catalog.items.find((item) => item.handler_id === 'netcli.execute');
+    if (!execute) throw new Error('netcli.execute is missing from the handler fixture');
+    execute.config_schema.properties.prompts = {
+      type: 'array',
+      title: 'Answers to questions',
+      description: 'Questions a command may ask, and what to answer.',
+      items: { type: 'object' },
+      x_widget: 'cli-prompts',
+    };
+    await page.route('**/api/flows/step-handler-types', (route) =>
+      route.fulfill({ status: 200, json: catalog }),
+    );
+  }
+
+  test('the editor shows each answer as a row and edits the list', async ({ page }) => {
+    await openContainerFlowEditor(page, {}, [], 'distributed', {
+      handler: 'netcli.execute',
+      params: {
+        commands: ['delete flash:old.bin'],
+        prompts: [
+          { command: '^delete ', expect: 'Delete filename \\[.*\\]\\?', answer: '' },
+          { command: '^delete ', expect: '\\[confirm\\]', answer: 'y', repeat: true },
+        ],
+      },
+    });
+    await withPromptsField(page);
+    await page.reload();
+    const prepNode = page.getByRole('application').getByText('Prepare Inputs').first();
+    await prepNode.click({ force: true });
+    await page.getByRole('button', { name: 'Edit node' }).click();
+    await openStepHandlerTab(page);
+    const handler = page.getByRole('tabpanel', { name: 'Handler' });
+
+    // The saved entries, one row each, never as "[object Object]" text.
+    await expect(handler.getByText('[object Object]')).toHaveCount(0);
+    const second = handler.getByRole('group', { name: 'Answer 2' });
+    // Each box is captioned, so a filled row still says what each box holds.
+    for (const caption of ['Command pattern', 'Question', 'Answer']) {
+      await expect(second.getByText(caption, { exact: true })).toBeVisible();
+    }
+    await expect(second.getByLabel('Question of answer 2')).toHaveValue('\\[confirm\\]');
+    await expect(second.getByLabel('Answer 2 text')).toHaveValue('y');
+    await expect(second.getByRole('checkbox', { name: 'Answer 2 every time' })).toBeChecked();
+    await expect(
+      handler.getByRole('group', { name: 'Answer 1' }).getByLabel('Command pattern of answer 1'),
+    ).toHaveValue('^delete ');
+
+    // Add a row, fill it, then remove the first.
+    await handler.getByRole('button', { name: 'Add Answer' }).click();
+    const third = handler.getByRole('group', { name: 'Answer 3' });
+    await third.getByLabel('Question of answer 3').fill('Proceed\\?');
+    await expect(third.getByLabel('Question of answer 3')).toHaveValue('Proceed\\?');
+    await handler.getByRole('button', { name: 'Remove answer 1' }).click();
+    await expect(handler.getByRole('group', { name: /^Answer \d$/ })).toHaveCount(2);
+    await expect(
+      handler.getByRole('group', { name: 'Answer 1' }).getByLabel('Question of answer 1'),
+    ).toHaveValue('\\[confirm\\]');
+  });
+});
+
+test.describe('Container Handler @smoke', () => {
+  test('container step node renders in flow editor', async ({ page }) => {
+    await openContainerFlowEditor(page);
+
+    // The container step node should be visible on the canvas
+    await expect(page.getByRole('application').getByText('Run Container').first()).toBeVisible({
+      timeout: 15000,
+    });
+  });
+
+  test('selecting container step shows handler fields', async ({ page }) => {
+    await openContainerFlowEditor(page);
+
+    // Open node editor panel for the container step
+    await openContainerStepEditor(page);
+    await expect(
+      getGraphEditorRegion(page)
+        .getByRole('tabpanel', { name: 'General' })
+        .getByRole('button', { name: /^Handler \*/ }),
+    ).toBeVisible({ timeout: 5000 });
+    await openStepHandlerTab(page);
+
+    // The node editor panel should show handler-specific fields
+    await expect(page.getByLabel(/Docker Image/i)).toBeVisible({ timeout: 5000 });
+    await expect(page.getByLabel(/Entrypoint override/i)).toBeVisible({ timeout: 5000 });
+    await expect(
+      page.getByText(/Optional Docker --entrypoint\. Leave empty to use the image entrypoint/i),
+    ).toBeVisible();
+  });
+
+  test('handler tab keeps empty state when no handler is selected', async ({ page }) => {
+    await openContainerFlowEditor(
+      page,
+      {},
+      [],
+      'distributed',
+      {},
+      { handler: undefined, params: undefined },
+    );
+
+    // A step without a handler opens straight into the handler browser, which
+    // hides the editor behind it until it closes.
+    await page.getByRole('application').getByText('Run Container').first().click({ force: true });
+    await page.getByRole('button', { name: 'Edit node' }).click();
+    const handlerBrowser = page.getByRole('dialog', { name: 'Choose a handler' });
+    await expect(handlerBrowser).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(handlerBrowser).toBeHidden();
+    await expect(page.getByRole('heading', { name: /Edit step/i })).toBeVisible();
+
+    await expect(
+      getGraphEditorRegion(page)
+        .getByRole('tabpanel', { name: 'General' })
+        .getByRole('button', { name: /^Handler \*/ }),
+    ).toBeVisible({ timeout: 5000 });
+
+    await openStepHandlerTab(page);
+
+    await expect(
+      page.getByText('Select a handler in General to configure step behavior.'),
+    ).toBeVisible();
+  });
+
+  test('container step defaults network access to enabled when unset', async ({ page }) => {
+    await openContainerFlowEditor(page);
+    await openContainerStepEditor(page);
+    await expandHandlerAdvanced(page);
+
+    const networkControl = page.getByRole('radiogroup', { name: 'Disable network access' });
+    await expect(networkControl.getByRole('radio', { name: 'No' })).toBeChecked();
+  });
+
+  test('container step files tab shows runtime filesystem preview', async ({ page }) => {
+    await openContainerFlowEditor(
+      page,
+      {
+        working_dir: '/workspace/app',
+      },
+      [
+        {
+          id: 'att-1',
+          flow_id: mockData.flows.preChangeChecks.id,
+          filename: 'scripts/render.sh',
+          size_bytes: 18,
+          content_hash: 'hash-render',
+          created_at: new Date().toISOString(),
+          created_by: 'dev',
+        },
+        {
+          id: 'att-2',
+          flow_id: mockData.flows.preChangeChecks.id,
+          filename: 'templates/main.j2',
+          size_bytes: 24,
+          content_hash: 'hash-template',
+          created_at: new Date().toISOString(),
+          created_by: 'dev',
+        },
+      ],
+      'shared',
+    );
+
+    // Open node editor panel for the container step
+    await openContainerStepEditor(page);
+    const graphEditor = getGraphEditorRegion(page);
+    await graphEditor.getByRole('tab', { name: 'Files' }).click();
+
+    await expect(graphEditor.getByText('Container filesystem view')).toBeVisible({
+      timeout: 5000,
+    });
+    await expect(graphEditor.getByText('/attachments').first()).toBeVisible();
+    await expect(graphEditor.getByText('/artifacts').first()).toBeVisible();
+    await expect(
+      graphEditor.getByRole('button', { name: 'new', exact: true }).first(),
+    ).toBeVisible();
+    await expect(graphEditor.getByText('/step_outputs').first()).toBeVisible();
+    await expect(graphEditor.getByText('/workspace').first()).toBeVisible();
+    await expect(graphEditor.getByText('app').first()).toBeVisible();
+    await expect(graphEditor.getByText('/shared').first()).toBeVisible();
+    await expect(graphEditor.getByText('scripts')).toBeVisible();
+    await expect(graphEditor.getByText('render.sh')).toBeVisible();
+    await expect(
+      graphEditor.getByRole('button', { name: 'prep-step', exact: true }).first(),
+    ).toBeVisible();
+    await expect(graphEditor.getByText('device_name_echo_prep')).toBeVisible();
+    await expect(
+      graphEditor.getByRole('button', { name: 'details.json', exact: true }).first(),
+    ).toBeVisible();
+    await expect(
+      graphEditor.getByRole('button', { name: 'status.txt', exact: true }).first(),
+    ).toBeVisible();
+    await expect(
+      graphEditor.getByText(/Files shown with .*device_name.* are per-target previews/i),
+    ).toBeVisible();
+    await expect(graphEditor.getByText('Files & Mounts')).toBeVisible();
+    await expect(graphEditor.getByText(/Step Outputs/i).first()).toBeVisible();
+    const fileMountsHelpToggle = graphEditor.getByRole('button', {
+      name: /How file mounts work/i,
+    });
+    await expect(fileMountsHelpToggle).toBeVisible();
+    await expect(
+      graphEditor.getByText(/full upstream step output object, including status/i),
+    ).toHaveCount(0);
+
+    await fileMountsHelpToggle.click();
+    await expect(
+      graphEditor.getByText(/full upstream step output object, including status/i),
+    ).toBeVisible();
+    await expect(
+      graphEditor.getByText(/Those edits stay local to this container step/i),
+    ).toBeVisible();
+    await expect(
+      graphEditor.getByText(/Write newly generated UTF-8 text files into .*\/artifacts\/new/i),
+    ).toBeVisible();
+    await expect(
+      graphEditor.getByText(/Any new UTF-8 text file written under .*\/artifacts\/new/i),
+    ).toBeVisible();
+    await expect(graphEditor.getByText(/includes stdout and stderr keys/i)).toBeVisible();
+
+    const stepOutputsField = graphEditor
+      .getByText(/Upstream step output snapshots are copied into the container under/i)
+      .locator('..');
+    await expect(stepOutputsField.getByRole('button', { name: 'All' })).toBeVisible();
+    await expect(stepOutputsField.getByRole('button', { name: 'None' })).toBeVisible();
+
+    await stepOutputsField.getByRole('button', { name: 'None' }).click();
+    await expect(
+      graphEditor.getByRole('button', { name: 'details.json', exact: true }),
+    ).toHaveCount(0);
+
+    await stepOutputsField.getByRole('checkbox').first().click();
+    await expect(
+      graphEditor.getByRole('button', { name: 'details.json', exact: true }),
+    ).toBeVisible();
+
+    // Legacy inline file editing should not be shown here.
+    await expect(page.getByText('Inline Files', { exact: true })).toHaveCount(0);
+  });
+
+  test('container step files tab honors shared workspace mount path override', async ({ page }) => {
+    await openContainerFlowEditor(
+      page,
+      {
+        shared_path: '/mnt/shared-run',
+      },
+      [],
+      'shared',
+    );
+
+    await openContainerStepEditor(page);
+    const graphEditor = getGraphEditorRegion(page);
+    await graphEditor.getByRole('tab', { name: 'Files' }).click();
+
+    await expect(graphEditor.getByText('/mnt').first()).toBeVisible();
+    await expect(
+      graphEditor.getByRole('button', { name: 'shared-run', exact: true }).first(),
+    ).toBeVisible();
+    await expect(graphEditor.getByText('/mnt/shared-run mounted')).toBeVisible();
+    await graphEditor.getByRole('button', { name: /How file mounts work/i }).click();
+    await expect(
+      graphEditor.getByText(/Shared run data is mounted at .*\/mnt\/shared-run/i),
+    ).toBeVisible();
+  });
+
+  test('container step files tab honors new artifacts upload path override', async ({ page }) => {
+    await openContainerFlowEditor(page, {
+      artifacts_path: '/not_artifacts',
+      new_artifacts_path: '/not_artifacts/not_new',
+    });
+
+    await openContainerStepEditor(page);
+    const graphEditor = getGraphEditorRegion(page);
+    await graphEditor.getByRole('tab', { name: 'Files' }).click();
+
+    await expect(graphEditor.getByText('/not_artifacts').first()).toBeVisible();
+    await expect(
+      graphEditor.getByRole('button', { name: 'not_new', exact: true }).first(),
+    ).toBeVisible();
+
+    await graphEditor.getByRole('button', { name: /How file mounts work/i }).click();
+    await expect(
+      graphEditor.getByText(/harvested only from .*\/not_artifacts\/not_new/i),
+    ).toBeVisible();
+    await expect(graphEditor.getByText(/written under .*\/not_artifacts\/not_new/i)).toBeVisible();
+  });
+
+  test('container step files tab previews deterministic upstream artifact filenames', async ({
+    page,
+  }) => {
+    await openContainerFlowEditor(page, {}, [], 'distributed', {
+      name: 'Prepare Container Output',
+      handler: 'container.run',
+      params: {
+        image: 'alpine:3.20',
+        command: ['echo prep'],
+      },
+    });
+
+    await openContainerStepEditor(page);
+    const graphEditor = getGraphEditorRegion(page);
+    await graphEditor.getByRole('tab', { name: 'Files' }).click();
+
+    await expect(graphEditor.getByText('/artifacts').first()).toBeVisible();
+    await expect(graphEditor.getByText('container_output_prep-step')).toBeVisible();
+  });
+
+  test('container step files tab lets users copy full paths from tree items', async ({ page }) => {
+    await page.addInitScript(() => {
+      let copiedText = '';
+
+      Object.defineProperty(window, 'isSecureContext', {
+        configurable: true,
+        value: true,
+      });
+
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText: async (text: string) => {
+            copiedText = text;
+            (window as typeof window & { __copiedPath?: string }).__copiedPath = text;
+          },
+          readText: async () => copiedText,
+        },
+      });
+
+      document.execCommand = ((command: string) => {
+        if (command !== 'copy') {
+          return false;
+        }
+
+        const activeElement = document.activeElement;
+        const selectedValue =
+          activeElement instanceof HTMLTextAreaElement ? activeElement.value : copiedText;
+        copiedText = selectedValue;
+        (window as typeof window & { __copiedPath?: string }).__copiedPath = selectedValue;
+        return true;
+      }) as typeof document.execCommand;
+    });
+
+    await openContainerFlowEditor(page, {}, [
+      {
+        id: 'att-1',
+        flow_id: mockData.flows.preChangeChecks.id,
+        filename: 'scripts/render.sh',
+        size_bytes: 18,
+        content_hash: 'hash-render',
+        created_at: new Date().toISOString(),
+        created_by: 'dev',
+      },
+    ]);
+
+    await openContainerStepEditor(page);
+    const graphEditor = getGraphEditorRegion(page);
+    await graphEditor.getByRole('tab', { name: 'Files' }).click();
+
+    const renderFileRow = graphEditor.getByRole('button', { name: 'render.sh', exact: true });
+    await renderFileRow.hover();
+
+    const copyButton = graphEditor.getByRole('button', {
+      name: 'Copy path /attachments/scripts/render.sh',
+    });
+
+    await expect(copyButton).toBeVisible();
+    await copyButton.click();
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => (window as typeof window & { __copiedPath?: string }).__copiedPath ?? null,
+        ),
+      )
+      .toBe('/attachments/scripts/render.sh');
+  });
+
+  test('toggle disable network access does not jump editor scroll', async ({ page }) => {
+    await openContainerFlowEditor(page, { network_disabled: true });
+    await openContainerStepEditor(page);
+    await expandHandlerAdvanced(page);
+
+    const panelScroller = page.locator('div.flex-1.overflow-y-auto').first();
+    const networkControl = page.getByRole('radiogroup', { name: 'Disable network access' });
+
+    // Bring the control into view first so click-induced auto-scrolling to target does not
+    // affect the regression signal.
+    await networkControl.scrollIntoViewIfNeeded();
+    const before = await panelScroller.evaluate((el) => el.scrollTop);
+
+    await networkControl.getByRole('radio', { name: 'No' }).click();
+    const after = await panelScroller.evaluate((el) => el.scrollTop);
+
+    expect(after).toBeLessThanOrEqual(before + 5);
+  });
+});
+
+// container.run takes no targets, but roles a step carries are saved and fill
+// {{ device }} and {{ devices }} in its settings. The panel shows them so they
+// can be removed, and offers no way to add one.
+test.describe('Container step role targets', () => {
+  const role = (name: string) => ({ type: 'role', role: name });
+  const ROLE_TARGETS = { target_selectors: [role('core'), role('edge')] };
+  const NOTE =
+    'This step type does not use targets, but they still fill {{ device }} and {{ devices }} in its settings.';
+
+  test('the editor lists the roles the step carries and removes them', async ({ page }) => {
+    await openContainerFlowEditor(page, {}, [], 'distributed', {}, ROLE_TARGETS);
+    await openContainerStepEditor(page);
+    await openStepHandlerTab(page);
+    const handlerPanel = getGraphEditorRegion(page).getByRole('tabpanel', { name: 'Handler' });
+    const removeButtons = handlerPanel.getByRole('button', { name: /^Remove target / });
+
+    await expect(handlerPanel.getByText(NOTE)).toBeVisible();
+    await expect(removeButtons).toHaveCount(2);
+    // Not the target picker, which would offer the form's roles to add.
+    await expect(handlerPanel.getByText(/No targets defined/)).toHaveCount(0);
+
+    await handlerPanel.getByRole('button', { name: 'Remove target core' }).click();
+    await expect(removeButtons).toHaveCount(1);
+    await expect(handlerPanel.getByRole('button', { name: 'Remove target edge' })).toBeVisible();
+
+    // The last one gone, the step has no targets and the field goes too.
+    await handlerPanel.getByRole('button', { name: 'Remove target edge' }).click();
+    await expect(handlerPanel.getByText(NOTE)).toHaveCount(0);
+  });
+
+  test('the read-only panel shows the roles the step carries', async ({ page }) => {
+    // The editor's API mocks serve the flow detail page as well.
+    await openContainerFlowEditor(page, {}, [], 'distributed', {}, ROLE_TARGETS);
+    await page.goto(`/flows/${mockData.flows.preChangeChecks.id}`);
+
+    const containerNode = page.getByRole('application').getByText('Run Container').first();
+    await expect(containerNode).toBeVisible({ timeout: 15000 });
+    await containerNode.click({ force: true });
+    await expect(page.getByRole('heading', { name: /Step details/i })).toBeVisible({
+      timeout: 5000,
+    });
+    await openStepHandlerTab(page);
+    const handlerPanel = getGraphEditorRegion(page).getByRole('tabpanel', { name: 'Handler' });
+
+    await expect(handlerPanel.getByText(NOTE)).toBeVisible();
+    await expect(handlerPanel.getByText('core', { exact: true })).toBeVisible();
+    await expect(handlerPanel.getByText('edge', { exact: true })).toBeVisible();
+    await expect(handlerPanel.getByRole('button', { name: /^Remove target / })).toHaveCount(0);
+  });
+});
+
+test.describe('Flow Settings @smoke', () => {
+  test('settings panel does not show attachments section', async ({ page }) => {
+    await openContainerFlowEditor(page);
+
+    // Open settings panel
+    await openFlowSettingsPanel(page);
+
+    // Attachments moved to Files tab, should not be present in Settings
+    await expect(page.getByRole('button', { name: /Attachments/ })).toHaveCount(0);
+    await expect(page.getByText(/No files attached\.?/i)).toHaveCount(0);
+  });
+});
+
+test.describe('Bulk Upload @smoke', () => {
+  test('files tab shows upload buttons', async ({ page }) => {
+    await openContainerFlowEditor(page);
+
+    // Switch to Files tab
+    await page.getByRole('tab', { name: 'Files' }).click();
+
+    // Upload buttons should be visible
+    await expect(page.getByRole('button', { name: /Upload(?! Folder)/ })).toBeVisible({
+      timeout: 5000,
+    });
+    await expect(page.getByRole('button', { name: 'Upload Folder' })).toBeVisible({
+      timeout: 5000,
+    });
+  });
+
+  test('bulk upload calls API with overwrite mode', async ({ page }) => {
+    // Track bulk API calls
+    const bulkCalls: unknown[] = [];
+
+    await openContainerFlowEditor(page);
+
+    // Mock bulk upload endpoint
+    await page.route('**/api/flows/*/attachments/bulk', async (route) => {
+      const body = route.request().postDataJSON();
+      bulkCalls.push(body);
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          results: body.items.map((item: { filename: string }) => ({
+            filename: item.filename,
+            status: 'created',
+            attachment_id: 'att-' + item.filename.replace(/[^a-z0-9]/gi, '-'),
+          })),
+          created: body.items.length,
+          overwritten: 0,
+          skipped: 0,
+          errors: 0,
+        }),
+      });
+    });
+
+    // Mock the attachments list to return uploaded files after upload
+    await page.route('**/api/flows/*/attachments', async (route) => {
+      const method = route.request().method();
+      if (method === 'GET') {
+        await route.fulfill({ status: 200, json: [] });
+      } else if (method === 'POST') {
+        const body = route.request().postDataJSON();
+        await route.fulfill({
+          status: 201,
+          json: {
+            id: 'att-new',
+            flow_id: 'flow-1',
+            filename: body.filename,
+            size_bytes: body.content.length,
+            content_hash: 'abc',
+            created_at: new Date().toISOString(),
+            created_by: 'dev',
+          },
+        });
+      } else {
+        await route.fallback();
+      }
+    });
+
+    // Switch to Files tab
+    await page.getByRole('tab', { name: 'Files' }).click();
+
+    // Use file chooser to upload a file
+    const fileChooserPromise = page.waitForEvent('filechooser');
+    await page.getByRole('button', { name: /Upload(?! Folder)/ }).click();
+    const fileChooser = await fileChooserPromise;
+    await fileChooser.setFiles({
+      name: 'test-file.txt',
+      mimeType: 'text/plain',
+      buffer: Buffer.from('hello world\n'),
+    });
+
+    // Wait for upload to complete and verify bulk endpoint was called
+    await expect(async () => {
+      expect(bulkCalls.length).toBeGreaterThan(0);
+    }).toPass({ timeout: 5000 });
+
+    // Verify the bulk request had correct structure
+    const lastCall = bulkCalls[0] as { items: { filename: string }[]; on_conflict: string };
+    expect(lastCall.items).toHaveLength(1);
+    expect(lastCall.items[0].filename).toBe('test-file.txt');
+    expect(lastCall.on_conflict).toBe('overwrite');
+  });
+});
+
+test.describe('Tool Step Files Tab', () => {
+  // tf.plan, tf.apply and ansible.playbook run in a container too: their
+  // attachment picker belongs in Files, not under Handler > Advanced.
+  test('a tf.plan step shows its attachments and layout in Files', async ({ page }) => {
+    await openContainerFlowEditor(
+      page,
+      {},
+      [],
+      'shared',
+      {},
+      {
+        handler: 'tf.plan',
+        params: { state_name: 'network-core' },
+      },
+    );
+
+    await openContainerStepEditor(page);
+    const graphEditor = getGraphEditorRegion(page);
+    await graphEditor.getByRole('tab', { name: 'Files' }).click();
+
+    const layout = graphEditor.getByTestId('tool-step-file-layout');
+    await expect(layout).toBeVisible({ timeout: 5000 });
+    await expect(layout.getByText('/attachments')).toBeVisible();
+    await expect(layout.getByText('/shared/tf/container-step')).toBeVisible();
+    await expect(graphEditor.getByText('Files & Mounts')).toBeVisible();
+    await expect(
+      graphEditor.getByText('This handler does not expose a container filesystem view.'),
+    ).toHaveCount(0);
+
+    await expandHandlerAdvanced(page);
+    await expect(graphEditor.getByText('Container Egress Policy')).toBeVisible();
+    // tf.plan has no host-access options to conflict with.
+    await expect(graphEditor.getByText(/Cannot be combined with host-access/)).toHaveCount(0);
+    await expect(graphEditor.getByText('Files & Mounts')).toHaveCount(0);
+  });
+});

@@ -1,0 +1,626 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# =============================================================================
+# Action Registry (RBAC)
+# =============================================================================
+# Every API route maps to exactly one ACTION (see routes.yaml), and every
+# action maps to exactly one default POLICY. Administrators allocate actions
+# to roles at runtime (Settings -> Permissions -> Actions); per-route
+# overrides remain available as an escape hatch.
+#
+# Action key format: "<resource>:<verb>". The resource is the noun an operator
+# reasons about (flow, run, device, secret, ...); the verb is the capability.
+# Common verbs, from least to most privileged:
+#   view      read-only access (lists, details, downloads, previews)
+#   manage    create, edit, duplicate, soft-delete and restore
+#   purge     permanent deletion (irreversible)
+#   test      connectivity / delivery self-tests against external systems
+# Resource-specific verbs (commit, trigger, control, sync, push, decide, ...)
+# name a capability an administrator may plausibly grant on its own.
+#
+# Descriptions state what the routes can really do - including anything more
+# sensitive than the verb suggests - so the administrator allocating an action
+# understands its blast radius.
+#
+# Policies (identical vocabulary to the previous permissions.yaml):
+#   public        No authentication required
+#   authenticated Any valid JWT required
+#   org_member    Caller must be a member of the org named by {org_ref}
+#   org_admin     Caller must be an admin of the org named by {org_ref}
+#   service       A platform service's Keycloak token (worker/scheduler callbacks)
+#   custom        Special handling in the endpoint (SSE ticket auth)
+#   viewer/auditor/operator/editor/approver/admin  Role-based
+#
+# Role hierarchy (each includes all below):
+#   admin > editor > operator > auditor > viewer
+#   admin > approver (separate branch)
+#
+# Step-up authentication (optional "step_up" field):
+#   step_up: true            every route of the action needs a fresh sign-in
+#   step_up: [route, ...]    only these routes of the action (entries as in
+#                            routes.yaml) need one
+# A caller who passes the policy must also have signed in within
+# HEGEMONY_STEP_UP_MAX_AGE_SECONDS; see docs/architecture/auth.md.
+# Administrators switch it per action at runtime (Settings -> Permissions ->
+# Actions); what is declared here is the default.
+#
+# editor builds flows (edit and commit them, git sync, schedules, webhooks,
+# secret discovery, Terraform state); operator uses them (start and control
+# runs). Neither approves: approval stays a separate branch.
+#
+# public / service / custom actions are structural and cannot be overridden.
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# System & authentication
+# -----------------------------------------------------------------------------
+system:health:
+  policy: public
+  description: Liveness and readiness probes.
+system:docs:
+  policy: public
+  description: Interactive API documentation and the OpenAPI schema.
+auth:config:
+  policy: public
+  description: OIDC discovery for the UI and BFF ticket validation.
+system:version:
+  policy: authenticated
+  description: >-
+    The Hegemony release this instance runs, with the commit and date of its
+    build. Signed-in callers only: the version tells an outsider which known
+    vulnerabilities apply.
+auth:me:
+  policy: authenticated
+  description: The caller's own identity, effective roles, capabilities and BFF tickets.
+
+# -----------------------------------------------------------------------------
+# Organizations (multi-tenancy)
+# -----------------------------------------------------------------------------
+org:list:
+  policy: authenticated
+  description: List organizations (filtered per caller in the router).
+org:view:
+  policy: org_member
+  description: Read an organization and its member list.
+org:manage:
+  policy: admin
+  description: >-
+    Create, rename, deactivate and delete organizations (platform admin), and
+    designate the shared organization whose resources become readable by every tenant.
+org_member:manage:
+  policy: org_admin
+  description: Add, change the role of, and remove organization members.
+  step_up:
+    - POST /orgs/{org_ref}/members
+    - PATCH,DELETE /orgs/{org_ref}/members/{user_id}
+org_idp_mapping:manage:
+  policy: org_admin
+  description: >-
+    Maintain IdP group-claim to organization-role mappings; these grant org
+    roles, including org admin, automatically at login.
+
+# -----------------------------------------------------------------------------
+# Worker / scheduler callbacks (service tokens; who may call which route:
+# apps/api/auth/internal_access.yaml)
+# -----------------------------------------------------------------------------
+internal:run_callbacks:
+  policy: service
+  description: >-
+    Worker run-execution callbacks: create child runs, read run state and outputs,
+    replace run vars, report step, event, artifact and approval progress, cancel
+    runs and assign shared workers.
+internal:monitor_callbacks:
+  policy: service
+  description: >-
+    Worker monitor callbacks: create and update monitors, poll for an external
+    stop, batch-insert samples and finalize a run's monitors.
+internal:resolve:
+  policy: service
+  description: >-
+    Worker lookups of attachments, subscriptions, destinations, backends and
+    variables.
+internal:scheduler:
+  policy: service
+  description: Scheduler callbacks for due schedules and maintenance ticks.
+internal:platform_configuration:
+  policy: service
+  description: >-
+    Workers and the scheduler read the platform settings stored in the UI, to
+    apply them. Never includes a secret.
+internal:worker_registry:
+  policy: service
+  description: >-
+    Worker heartbeats (the Workers registry) and each worker's report of the
+    environment-variable names it exposes.
+
+# -----------------------------------------------------------------------------
+# Live streams (SSE, ticket-authenticated inside the endpoint)
+# -----------------------------------------------------------------------------
+run:stream:
+  policy: custom
+  description: Live run event and monitor streams over SSE.
+
+# -----------------------------------------------------------------------------
+# Approvals
+# -----------------------------------------------------------------------------
+approval:view:
+  policy: viewer
+  description: Browse pending and historical approval requests.
+approval:decide:
+  policy: approver
+  description: Approve or reject an approval request.
+
+# -----------------------------------------------------------------------------
+# Inventory: sites, devices, providers, generic objects
+# -----------------------------------------------------------------------------
+site:view:
+  policy: viewer
+  description: Browse sites and the site tree.
+site:manage:
+  policy: admin
+  description: Create, edit, duplicate, soft-delete and restore sites.
+site:purge:
+  policy: admin
+  description: Permanently delete sites.
+device:view:
+  policy: viewer
+  description: Browse and search devices.
+device:manage:
+  policy: admin
+  description: Create, edit, duplicate, soft-delete and restore devices.
+device:annotate:
+  policy: operator
+  description: Set the local overlay beside a provider-sourced device's own data - the local tags and the maintenance-state override - without touching what the provider reports.
+device:purge:
+  policy: admin
+  description: Permanently delete devices.
+inventory_object:view:
+  policy: operator
+  description: Browse generic inventory objects, their object types and the registered provider types.
+inventory_provider:view:
+  policy: admin
+  description: >-
+    Read inventory provider configurations (credentials redacted), their sync
+    history and per-provider imported-inventory counts.
+inventory_provider:manage:
+  policy: admin
+  description: Create, edit, soft-delete and restore inventory provider configurations.
+inventory_provider:test:
+  policy: admin
+  description: Test connectivity to an inventory provider using its stored credentials.
+inventory_provider:sync:
+  policy: admin
+  description: >-
+    Run a full sync from a provider now; creates, updates, restores and marks
+    stale the devices, sites and objects imported from it.
+inventory_provider:purge:
+  policy: admin
+  description: >-
+    Permanently delete a soft-deleted provider, or hard-delete every device,
+    site, object and sync-history row it imported (irreversible).
+
+# -----------------------------------------------------------------------------
+# Workers
+# -----------------------------------------------------------------------------
+worker:view:
+  policy: viewer
+  description: Read the worker registry.
+
+# -----------------------------------------------------------------------------
+# Flows
+# -----------------------------------------------------------------------------
+flow:view:
+  policy: viewer
+  description: >-
+    Browse flows and their committed versions, preview YAML, validate
+    definitions, render the launch form and resolve its option sources, and
+    read step-handler documentation.
+flow:manage:
+  policy: editor
+  description: >-
+    Create, edit and duplicate flows; save, revert and load an earlier version
+    into their drafts; soft-delete and restore flows.
+flow:commit:
+  policy: editor
+  description: Commit the current draft as a new published version.
+flow:purge:
+  policy: admin
+  description: Permanently delete flows.
+flow_attachment:view:
+  policy: viewer
+  description: Browse and download flow attachments.
+flow_attachment:manage:
+  policy: editor
+  description: Upload, edit, rename, move and delete flow attachments and attachment folders.
+flow_subscription:view:
+  policy: viewer
+  description: Read a flow's notification subscriptions.
+flow_subscription:manage:
+  policy: editor
+  description: Create, edit and delete a flow's notification subscriptions.
+flow_git:view:
+  policy: viewer
+  description: Read a flow's git sync history.
+flow_git:manage:
+  policy: editor
+  description: >-
+    Link a flow to a git repository path, detach it, and pull from the
+    repository; a pull overwrites the definition and can discard an uncommitted draft.
+flow_git:push:
+  policy: editor
+  description: Commit and push a flow's committed version to its git remote (force may overwrite the remote branch).
+
+# -----------------------------------------------------------------------------
+# Runs
+# -----------------------------------------------------------------------------
+run:view:
+  policy: viewer
+  description: Browse runs, their events, monitors and monitor samples, and download run artifacts.
+run:trigger:
+  policy: operator
+  description: Start a run.
+run:control:
+  policy: operator
+  description: Cancel, pause, resume and rename runs; soft-delete and restore them.
+run:purge:
+  policy: admin
+  description: Permanently delete runs.
+
+# -----------------------------------------------------------------------------
+# Schedules & webhooks
+# -----------------------------------------------------------------------------
+schedule:view:
+  policy: viewer
+  description: Browse schedules and validate cron expressions.
+schedule:manage:
+  policy: editor
+  description: Create, edit, soft-delete and restore schedules.
+schedule:trigger:
+  policy: operator
+  description: Run a schedule immediately.
+schedule:purge:
+  policy: admin
+  description: Permanently delete schedules.
+webhook:view:
+  policy: viewer
+  description: >-
+    Browse webhook endpoints, including each endpoint's public trigger path
+    token and allowed-source-IP list.
+webhook:manage:
+  policy: editor
+  description: >-
+    Create, edit, soft-delete and restore webhook endpoints, and dry-run
+    validate an endpoint's configuration (nothing is sent, no run is created).
+webhook_delivery:view:
+  policy: operator
+  description: >-
+    Inspect a webhook's delivery log: source IP, signature result, response
+    status, run ids and a payload hash (never payload bodies).
+webhook:rotate_secret:
+  policy: admin
+  description: Re-point a webhook endpoint at a different existing secret for HMAC/bearer verification.
+webhook:purge:
+  policy: admin
+  description: Permanently delete webhook endpoints.
+webhook:receive:
+  policy: public
+  description: Public trigger URL called by external systems.
+
+# -----------------------------------------------------------------------------
+# Notifications
+# -----------------------------------------------------------------------------
+notification_destination:view:
+  policy: viewer
+  description: >-
+    Browse notification destinations and destination types, including each
+    destination's full configuration (credentials appear only as secret references).
+notification_destination:manage:
+  policy: admin
+  description: Create, edit, duplicate, soft-delete and restore notification destinations.
+notification_destination:test:
+  policy: admin
+  description: >-
+    Dispatch a real test message to a saved destination or an ad-hoc
+    configuration; the worker resolves embedded secret() references before sending.
+notification_destination:purge:
+  policy: admin
+  description: Permanently delete notification destinations.
+
+# -----------------------------------------------------------------------------
+# Secrets, variables & backends
+# -----------------------------------------------------------------------------
+secret:view:
+  policy: viewer
+  description: >-
+    Browse secret references and providers. Values are never returned, but
+    reading a secret performs a live read against its backend to list key names.
+secret:discover:
+  policy: editor
+  description: List secrets that exist in a backend but were not created via Hegemony (names only).
+secret:manage:
+  policy: admin
+  description: >-
+    Create and edit secrets, writing their values into the external backend;
+    delete secrets, which also removes them from the backend (no restore).
+secret:step_writes:
+  policy: admin
+  description: >-
+    Let steps of the organization's flows write secrets (secret.write) and name
+    the path prefixes they may read, write and delete; such a step can replace
+    or destroy any secret under those prefixes.
+tf_state:view:
+  policy: viewer
+  description: >-
+    Browse managed Terraform/OpenTofu states: names, versions, sizes and who
+    holds a lock. Never the state documents themselves.
+tf_state:read:
+  policy: editor
+  description: >-
+    Read and download managed state documents, which can hold resource
+    secrets (the HTTP backend's read). A tf.plan or tf.apply step's token acts
+    with the editor role: allocating this above editor, or disabling it,
+    also refuses those steps.
+tf_state:write:
+  policy: editor
+  description: >-
+    Write, lock and unlock managed states (the HTTP backend), import a state
+    file as a new state, and roll a state back to an earlier version. Forcing another holder's lock (tofu
+    force-unlock) also needs tf_state:manage. A tf.plan or tf.apply step's
+    token acts with the editor role: allocating this above editor, or
+    disabling it, also refuses those steps.
+tf_state:manage:
+  policy: admin
+  description: >-
+    Force-unlock a state held by someone else (here or with tofu
+    force-unlock), and delete a state with all its versions (no restore).
+secret_backend:view:
+  policy: viewer
+  description: >-
+    Browse secret backend configurations and backend types; the detail view
+    includes the store address and credential env/file names (never values).
+secret_backend:manage:
+  policy: admin
+  description: >-
+    Create, edit and delete secret backends; editing a backend can repoint
+    where every secret() reference resolves.
+  step_up: true
+secret_backend:test:
+  policy: admin
+  description: Run a backend's connectivity and authentication self-test against the external store.
+secret_backend:browse:
+  policy: admin
+  description: List item and vault names inside a backend's external store (names only, never values).
+variable:view:
+  policy: viewer
+  description: Browse variables.
+variable:manage:
+  policy: admin
+  description: Create, edit, soft-delete and restore variables.
+variable:purge:
+  policy: admin
+  description: Permanently delete variables.
+variable_context:view:
+  policy: viewer
+  description: >-
+    Editor support for the variable picker: list variables, secret key names,
+    environment-variable names and step outputs, and dry-run validate templates (never values).
+
+# -----------------------------------------------------------------------------
+# Repositories & files
+# -----------------------------------------------------------------------------
+file_repository:view:
+  policy: viewer
+  description: Browse file repositories, their kinds and folders.
+file_repository:manage:
+  policy: admin
+  description: >-
+    Create, edit, delete and set the default file repository; editing endpoint,
+    bucket or credentials repoints where the org's files are stored.
+file_repository:test:
+  policy: admin
+  description: Test connectivity to a file repository.
+registry_credential:view:
+  policy: viewer
+  description: >-
+    List the organization's logins for external container registries (host,
+    username and the password's secret reference, never its value).
+registry_credential:manage:
+  policy: admin
+  description: >-
+    Add, edit and delete registry logins; container steps in the organization
+    use them automatically when pulling images from that registry host.
+registry_credential:test:
+  policy: admin
+  description: Try a registry login against the registry.
+trusted_ca:view:
+  policy: viewer
+  description: >-
+    List the CA certificates the organization trusts for TLS beyond the system
+    store (certificates are public; no secret is shown).
+trusted_ca:manage:
+  policy: admin
+  description: >-
+    Add, rename and remove the organization's trusted CAs. Steps of the
+    organization's runs that verify TLS trust them, so adding one lets a
+    private CA's servers pass as trusted.
+ssh_host_key:view:
+  policy: viewer
+  description: >-
+    List the SSH host keys the organization trusts for its devices and jump
+    hosts, and how steps check them (the mode).
+ssh_host_key:manage:
+  policy: admin
+  description: >-
+    Pin and forget trusted SSH host keys. Forgetting a host's key lets the next
+    step that connects trust whatever key the host then presents.
+ssh_host_key:accept:
+  policy: operator
+  description: >-
+    Accept the key a host presented when a step refused it, after its key
+    changed on purpose (reinstalled, keys rotated). The key replaces the
+    host's trusted keys; only the key the host presented can be accepted. In
+    strict mode, only a member who may also pin keys accepts one.
+ssh_host_key:policy:
+  policy: admin
+  description: >-
+    Choose how steps check SSH host keys: learn on first contact, accept only
+    pinned keys, or check nothing at all (switching verification off). Also
+    exempt hosts whose key may change, such as a lab's: steps then store
+    whatever key such a host presents.
+file:view:
+  policy: viewer
+  description: >-
+    Browse, download and inspect usage of stored files, including minting
+    time-limited presigned download URLs that work without authentication.
+file:link_download:
+  policy: public
+  description: >-
+    Download one file through a link a running step issued for a target (a
+    device or server staging the file). The short-lived token in the link's
+    path is the only credential and opens that one file.
+file:manage:
+  policy: admin
+  description: >-
+    Upload files, import files from a URL fetched by the server, manage folders,
+    move files, and permanently delete files (no soft-delete).
+git_repository:view:
+  policy: viewer
+  description: >-
+    Browse git repositories and their sync history, and read the tree and file
+    contents of the remote (any path or branch) using the stored credentials.
+git_repository:manage:
+  policy: editor
+  description: >-
+    Create, edit and soft-delete git repositories; editing the URL, branch or
+    credentials redirects every linked flow's pulls and pushes.
+git_repository:test:
+  policy: editor
+  description: Test connectivity and credentials of a git repository (shallow clone).
+git_repository:sync:
+  policy: editor
+  description: Pull-sync every flow linked to a repository in one operation (force can overwrite dirty drafts).
+binary_artifact:view:
+  policy: admin
+  description: Browse storage usage of binary run artifacts across all runs and download them in bulk.
+binary_artifact:purge:
+  policy: admin
+  description: Permanently delete binary artifact content from object storage (no restore).
+
+# -----------------------------------------------------------------------------
+# Dashboard
+# -----------------------------------------------------------------------------
+dashboard:view:
+  policy: viewer
+  description: >-
+    Home-page aggregate of the active organization's runs, flows and devices;
+    every figure is viewer-visible through the list endpoints it summarizes.
+dashboard:org_health:
+  policy: admin
+  description: Health roll-up of the caller's own organization (members, activity, approvals, schedules, inventory sync).
+
+# -----------------------------------------------------------------------------
+# Platform administration
+# -----------------------------------------------------------------------------
+api_token:manage:
+  policy: admin
+  description: >-
+    Issue personal access tokens (plaintext shown once) and list and revoke
+    tokens, including every token owned by a user.
+  step_up:
+    - POST /api-tokens
+audit_log:view:
+  policy: auditor
+  description: >-
+    Read-only access to the audit log, its statistics and each object's history.
+    Organization members see their active organization's entries only; a
+    platform admin sees every organization's entries and the platform's own.
+audit_log:cleanup:
+  policy: admin
+  description: >-
+    Delete audit-log entries older than the retention window across every
+    organization; platform-scoped so an organization admin cannot satisfy it.
+permission:manage:
+  policy: admin
+  description: >-
+    Read the effective route and action permission matrix and set or clear
+    overrides, including which actions ask for a fresh sign-in; holders can
+    grant any role any overridable capability.
+  step_up:
+    - PUT /settings/permissions/override
+    - DELETE /settings/permissions/override
+    - PUT /settings/permissions/actions/override
+    - DELETE /settings/permissions/actions/override
+    - PUT /settings/permissions/actions/step-up
+    - DELETE /settings/permissions/actions/step-up
+plugin:view:
+  policy: operator
+  description: >-
+    Read the installed out-of-tree plugins overview, including inventory
+    plugins, and the installed extensions with their switches.
+extension:list:
+  policy: authenticated
+  description: >-
+    See which extensions are enabled on the platform, with the pages and
+    menu entries they describe; the web app builds its navigation from it.
+extension:manage:
+  policy: admin
+  description: >-
+    Enable or disable an installed extension platform-wide. Enabling runs the
+    extension's own setup code in the API and opens its routes and pages to
+    every organization; disabling closes them at once.
+environment_variable:view:
+  policy: admin
+  description: Browse environment variable names visible to the API and worker.
+maintenance_job:view:
+  policy: admin
+  description: Monitor scheduler-owned maintenance jobs.
+platform_configuration:view:
+  policy: admin
+  description: >-
+    Read every platform setting and where its value comes from. Secrets are
+    masked and cannot be revealed; other values, such as host names, paths and
+    limits, are shown in full.
+platform_configuration:manage:
+  policy: admin
+  step_up: true
+  description: >-
+    Change editable platform settings from the UI, and reset them to the
+    environment. A stored value wins over the environment variable in every
+    process, including settings that move a security boundary (CORS origins,
+    proxy trust, organization auto-join, inventory provider allow-lists).
+    Secrets and settings the platform needs before it can read its database
+    cannot be changed this way.
+platform:health:
+  policy: admin
+  description: >-
+    Deployment-wide health with cross-tenant counts; platform-scoped so an
+    organization admin cannot satisfy it.
+platform:access_review:
+  policy: admin
+  description: >-
+    Export every user, organization role and personal access token for an
+    access review; platform-scoped so an organization admin cannot satisfy it.
+platform_sync:view:
+  policy: admin
+  description: Read platform-sync profiles and their runs.
+platform_sync:manage:
+  policy: admin
+  description: Create, edit and delete platform-sync profiles.
+platform_sync:execute:
+  policy: admin
+  description: Export platform configuration to the profile's git remote.
+config_exchange:view:
+  policy: admin
+  description: >-
+    Read the configuration-exchange schema, families, projection and operation
+    status, and list the flows of an organization that can be copied to another.
+config_exchange:execute:
+  policy: admin
+  description: >-
+    Export the whole platform configuration as YAML (never secret values), and
+    plan or apply a bundle that creates, updates and deletes resources across
+    every family, including secrets and permission overrides. Build the bundle
+    that copies flows from one organization to another.

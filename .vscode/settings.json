@@ -1,0 +1,8 @@
+{
+    "css.lint.unknownAtRules": "ignore",
+    "html.validate.styles": false,
+    "css.lint.compatibleVendorPrefixes": "ignore",
+    "css.lint.vendorPrefix": "ignore",
+    "pylint.enabled": false,
+    "python.defaultInterpreterPath": "${workspaceFolder}/.venv/bin/python"
+}

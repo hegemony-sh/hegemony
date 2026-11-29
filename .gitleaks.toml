@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Gitleaks configuration — extends the default ruleset.
+# Docs: https://github.com/gitleaks/gitleaks#configuration
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Public git commit SHAs, not credentials"
+paths = [
+  # Sibling repo pins: 40-hex commit SHAs keyed by repo names (one of which
+  # contains the word "secret"), which trips the generic-api-key rule.
+  '''\.github/plugin-pins\.json''',
+]

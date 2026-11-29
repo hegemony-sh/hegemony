@@ -1,0 +1,886 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# =============================================================================
+# Audit coverage registry
+# =============================================================================
+#
+# Every mutating route (POST/PUT/PATCH/DELETE) must appear in exactly one
+# section. tests/api/audit/test_audit_coverage.py enforces this both ways:
+# a route missing here fails the suite, and an entry for a route that no
+# longer exists fails it too. docs/reference/audit-events.md is generated
+# from this file.
+#
+# Sections:
+#   audited:    the route emits audit entries. resource_type names the primary
+#               object; also_records lists secondary objects. actions lists
+#               their actions (vocabulary in packages/core/enums.py).
+#               snapshot says which states the route's entries
+#               record (before | after | both | none | mixed). Mixed means
+#               the emitted entries have different snapshot shapes. An optional
+#               emitter: names the function the static reachability test
+#               should treat as the terminal when the handler reaches the
+#               audit helper through something it cannot follow (a class
+#               method, a callback).
+#   exempt:     the route changes nothing durable, or another record (run
+#               events, telemetry) is authoritative. A reason is mandatory.
+#   known_gaps: the route changes state and is NOT audited yet. Each entry
+#               names the PR that closes it; the list may only shrink
+#               (KNOWN_GAPS_BASELINE in the test is the ratchet).
+#
+# See docs/development/audit-logging.md for how to audit a route.
+# =============================================================================
+
+audited:
+  - route: POST /binary-artifacts/bulk-delete
+    resource_type: binary_artifact
+    actions: [purge]
+    snapshot: both
+  - route: DELETE /binary-artifacts/{artifact_id}
+    resource_type: binary_artifact
+    actions: [purge]
+    snapshot: both
+  - route: POST /file-repositories/ensure-default
+    resource_type: file_repository
+    actions: [create]
+    snapshot: after
+  - route: POST /file-repositories/{file_repository_id}/folders
+    resource_type: file_repository_folder
+    actions: [create]
+    snapshot: after
+  - route: POST /file-repositories/{file_repository_id}/folders/rename
+    resource_type: file_repository_folder
+    actions: [rename]
+    snapshot: both
+  - route: DELETE /file-repositories/{file_repository_id}/folders
+    resource_type: file_repository_folder
+    actions: [delete]
+    snapshot: before
+  - route: POST /files/{file_id}/move
+    resource_type: stored_file
+    actions: [move]
+    snapshot: both
+  - route: PATCH /files/{file_id}
+    resource_type: stored_file
+    actions: [update]
+    snapshot: both
+  - route: POST /audit-logs/cleanup
+    resource_type: audit_log
+    actions: [prune]
+    snapshot: none
+  - route: POST /api-tokens
+    resource_type: personal_access_token
+    actions: [create]
+    snapshot: after
+  - route: DELETE /api-tokens/by-user/{username}
+    resource_type: personal_access_token
+    actions: [revoke]
+    snapshot: none
+  - route: DELETE /api-tokens/{token_id}
+    resource_type: personal_access_token
+    actions: [revoke]
+    snapshot: none
+  - route: POST /approvals/{approval_id}/decision
+    resource_type: approval
+    # The decision entry carries both states. A failed workflow signal also
+    # records approval.signal_failed (outcome failure, no state) on the same
+    # approval; the decision stays saved.
+    actions: [approve, reject]
+    snapshot: mixed
+  - route: POST /config-exchange/operations
+    resource_type: config_exchange
+    # Import/apply also records each changed object in the bundle.
+    also_records:
+      - secret
+      - site
+      - device
+      - flow
+      - notification_destination
+      - flow_notification_subscription
+      - variable
+      - schedule
+      - webhook_endpoint
+      - flow_attachment
+      - git_repository
+      - inventory_provider_config
+      - permission_override
+      - permission_action_override
+      - permission_step_up_override
+      - platform_setting
+    # Export and plan write no audit entry: only the operations history
+    # (config_exchange_runs) records them.
+    actions: [import, apply, create, update, delete]
+    snapshot: mixed
+  - route: POST /devices
+    resource_type: device
+    actions: [create]
+    snapshot: after
+  - route: POST /devices/bulk/delete
+    resource_type: device
+    actions: [soft_delete]
+    snapshot: before
+  - route: POST /devices/bulk/permanent
+    resource_type: device
+    actions: [permanent_delete]
+    snapshot: before
+  - route: POST /devices/bulk/restore
+    resource_type: device
+    actions: [restore]
+    snapshot: after
+  - route: DELETE /devices/{device_id}
+    resource_type: device
+    actions: [soft_delete]
+    snapshot: before
+  - route: PUT /devices/{device_id}
+    resource_type: device
+    actions: [update]
+    snapshot: both
+  - route: PATCH /devices/{device_id}/overlay
+    resource_type: device
+    actions: [annotate]
+    snapshot: both
+  - route: POST /devices/{device_id}/duplicate
+    resource_type: device
+    actions: [duplicate]
+    snapshot: after
+  - route: DELETE /devices/{device_id}/permanent
+    resource_type: device
+    actions: [permanent_delete]
+    snapshot: before
+  - route: POST /devices/{device_id}/restore
+    resource_type: device
+    actions: [restore]
+    snapshot: after
+  - route: POST /file-repositories
+    resource_type: file_repository
+    actions: [create]
+    snapshot: after
+  - route: DELETE /file-repositories/{file_repository_id}
+    resource_type: file_repository
+    actions: [delete]
+    snapshot: before
+  - route: PATCH /file-repositories/{file_repository_id}
+    resource_type: file_repository
+    actions: [update]
+    snapshot: both
+  - route: POST /registry-credentials
+    resource_type: registry_credential
+    actions: [create]
+    snapshot: after
+  - route: PATCH /registry-credentials/{credential_id}
+    resource_type: registry_credential
+    actions: [update]
+    snapshot: both
+  - route: DELETE /registry-credentials/{credential_id}
+    resource_type: registry_credential
+    actions: [delete]
+    snapshot: before
+  - route: POST /ssh-host-keys
+    resource_type: ssh_host_key
+    actions: [create]
+    snapshot: after
+  - route: DELETE /ssh-host-keys/{key_id}
+    resource_type: ssh_host_key
+    actions: [delete]
+    snapshot: before
+  - route: PUT /ssh-host-keys/policy
+    resource_type: organization
+    actions: [update]
+    snapshot: both
+  - route: POST /ssh-host-keys/accept
+    resource_type: ssh_host_key
+    actions: [update]
+    snapshot: both
+  - route: POST /ssh-host-keys/exemptions
+    resource_type: ssh_host_key_exemption
+    actions: [create]
+    snapshot: after
+  - route: DELETE /ssh-host-keys/exemptions/{exemption_id}
+    resource_type: ssh_host_key_exemption
+    actions: [delete]
+    snapshot: before
+  - route: POST /trusted-cas
+    resource_type: trusted_ca
+    actions: [create]
+    snapshot: after
+  - route: PATCH /trusted-cas/{ca_id}
+    resource_type: trusted_ca
+    actions: [update]
+    snapshot: both
+  - route: DELETE /trusted-cas/{ca_id}
+    resource_type: trusted_ca
+    actions: [delete]
+    snapshot: before
+  - route: POST /internal/runs/{run_id}/ssh-host-keys/learn
+    resource_type: ssh_host_key
+    actions: [create, update, access]
+    snapshot: after
+  - route: POST /internal/runs/{run_id}/ssh-host-keys/mismatch
+    resource_type: ssh_host_key
+    actions: [access]
+    snapshot: none
+  - route: POST /file-repositories/{file_repository_id}/files/import
+    resource_type: stored_file
+    actions: [import]
+    snapshot: after
+  - route: POST /file-repositories/{file_repository_id}/files/upload
+    resource_type: stored_file
+    actions: [upload, restore]
+    snapshot: after
+  - route: POST /file-repositories/{file_repository_id}/set-default
+    resource_type: file_repository
+    actions: [set_default]
+    snapshot: both
+  - route: DELETE /files/{file_id}
+    resource_type: stored_file
+    actions: [permanent_delete]
+    snapshot: before
+  - route: POST /flows
+    resource_type: flow
+    actions: [create]
+    snapshot: after
+  - route: DELETE /flows/{flow_id}
+    resource_type: flow
+    actions: [soft_delete]
+    snapshot: before
+  - route: PUT /flows/{flow_id}
+    resource_type: flow
+    actions: [update]
+    snapshot: both
+  - route: PUT /flows/{flow_id}/yaml
+    resource_type: flow
+    actions: [update]
+    snapshot: both
+  - route: POST /flows/{flow_id}/attachments
+    resource_type: flow_attachment
+    actions: [create]
+    snapshot: after
+  - route: POST /flows/{flow_id}/attachments/bulk
+    resource_type: flow_attachment
+    actions: [bulk_create, create, update]
+    snapshot: after
+  - route: POST /flows/{flow_id}/attachments/bulk-rename
+    resource_type: flow_attachment
+    actions: [bulk_rename, rename]
+    snapshot: both
+  - route: DELETE /flows/{flow_id}/attachments/folder
+    resource_type: flow_attachment
+    actions: [delete]
+    snapshot: before
+  - route: DELETE /flows/{flow_id}/attachments/{attachment_id}
+    resource_type: flow_attachment
+    actions: [delete]
+    snapshot: before
+  - route: PATCH /flows/{flow_id}/attachments/{attachment_id}
+    resource_type: flow_attachment
+    actions: [update]
+    snapshot: both
+  - route: POST /flows/{flow_id}/commit
+    resource_type: flow
+    actions: [commit]
+    snapshot: none
+  - route: PATCH /flows/{flow_id}/git
+    resource_type: flow
+    actions: [link_git, clear_git, update_git, detach_git]
+    snapshot: both
+  - route: POST /flows/{flow_id}/git/detach
+    resource_type: flow
+    actions: [detach_git]
+    snapshot: both
+  - route: PATCH /flows/{flow_id}/pin
+    resource_type: flow
+    actions: [update]
+    snapshot: both
+  - route: PATCH /flows/{flow_id}/manual-runs
+    resource_type: flow
+    actions: [update]
+    snapshot: both
+  - route: DELETE /flows/{flow_id}/permanent
+    resource_type: flow
+    actions: [permanent_delete]
+    snapshot: before
+  - route: POST /flows/{flow_id}/draft
+    resource_type: flow
+    actions: [update]
+    snapshot: both
+  - route: POST /flows/{flow_id}/duplicate
+    resource_type: flow
+    actions: [duplicate]
+    snapshot: after
+  - route: POST /flows/{flow_id}/notifications/subscriptions
+    resource_type: flow_notification_subscription
+    actions: [create]
+    snapshot: after
+  - route: PATCH /flows/{flow_id}/notifications/subscriptions/{subscription_id}
+    resource_type: flow_notification_subscription
+    actions: [update]
+    snapshot: both
+  - route: DELETE /flows/{flow_id}/notifications/subscriptions/{subscription_id}
+    resource_type: flow_notification_subscription
+    actions: [delete]
+    snapshot: before
+  - route: POST /flows/{flow_id}/push-to-git
+    resource_type: flow
+    actions: [export]
+    snapshot: none
+  - route: POST /flows/{flow_id}/restore
+    resource_type: flow
+    actions: [restore]
+    snapshot: after
+  - route: POST /flows/{flow_id}/restore/{version}
+    resource_type: flow
+    actions: [restore]
+    snapshot: both
+  - route: POST /flows/{flow_id}/revert-draft
+    resource_type: flow
+    actions: [restore]
+    snapshot: both
+  - route: POST /flows/{flow_id}/sync-from-git
+    resource_type: flow
+    actions: [sync]
+    snapshot: none
+  - route: POST /git-repositories/{repo_id}/sync
+    resource_type: git_repository
+    actions: [sync]
+    snapshot: none
+  - route: POST /platform-sync/profiles
+    resource_type: platform_sync_profile
+    actions: [create]
+    snapshot: after
+  - route: PATCH /platform-sync/profiles/{profile_id}
+    resource_type: platform_sync_profile
+    actions: [update]
+    snapshot: both
+  - route: DELETE /platform-sync/profiles/{profile_id}
+    resource_type: platform_sync_profile
+    actions: [soft_delete]
+    snapshot: both
+  - route: POST /git-repositories
+    resource_type: git_repository
+    actions: [create]
+    snapshot: after
+  - route: DELETE /git-repositories/{repo_id}
+    resource_type: git_repository
+    actions: [soft_delete]
+    snapshot: before
+  - route: PATCH /git-repositories/{repo_id}
+    resource_type: git_repository
+    actions: [update]
+    snapshot: both
+  - route: POST /hooks/{path_token}
+    resource_type: webhook_endpoint
+    # The endpoint entry (triggered, rejected, duplicate) carries no state;
+    # the run it starts is recorded with an after-state.
+    also_records: [run]
+    actions: [trigger, start]
+    snapshot: mixed
+  - route: POST /internal/schedules/{schedule_id}/trigger
+    resource_type: run
+    # A due occurrence that produced no run (the flow is gone, or capacity is
+    # exhausted) is recorded on the schedule: there is no run to point at.
+    # The run entry has an after-state; the skip entry has none.
+    also_records: [schedule]
+    actions: [start]
+    snapshot: mixed
+  - route: PATCH /internal/approvals/{approval_id}
+    resource_type: approval
+    actions: [approve, reject, expire, cancel, update]
+    snapshot: both
+  - route: POST /internal/runs/{run_id}/approvals
+    resource_type: approval
+    actions: [request]
+    snapshot: after
+  - route: POST /inventory/providers
+    resource_type: inventory_provider_config
+    actions: [create]
+    snapshot: after
+  - route: DELETE /inventory/providers/{provider_id}
+    resource_type: inventory_provider_config
+    actions: [soft_delete]
+    snapshot: both
+  - route: PATCH /inventory/providers/{provider_id}
+    resource_type: inventory_provider_config
+    actions: [update]
+    snapshot: both
+  - route: DELETE /inventory/providers/{provider_id}/permanent
+    resource_type: inventory_provider_config
+    actions: [permanent_delete]
+    snapshot: before
+  - route: POST /inventory/providers/{provider_id}/purge-inventory
+    resource_type: inventory_provider_inventory
+    actions: [purge]
+    snapshot: both
+  - route: POST /inventory/providers/{provider_id}/restore
+    resource_type: inventory_provider_config
+    actions: [restore]
+    snapshot: both
+  - route: POST /inventory/providers/{provider_id}/sync
+    resource_type: inventory_provider_config
+    actions: [sync]
+    snapshot: after
+  - route: POST /inventory/providers/{provider_id}/discover
+    resource_type: inventory_provider_config
+    actions: [discover]
+    snapshot: both
+  # A read with a side effect: listing a NetBox provider's object types adopts a
+  # refreshed shared schema (config version, object-type selection, stale rows of a
+  # removed family, forgotten watermarks). Recorded under a system actor; a read that
+  # adopts nothing changes nothing and records nothing.
+  - route: GET /inventory/object-types
+    resource_type: inventory_provider_config
+    actions: [discover]
+    snapshot: both
+  - route: POST /notifications/destinations
+    resource_type: notification_destination
+    actions: [create]
+    snapshot: after
+  - route: DELETE /notifications/destinations/{destination_id}
+    resource_type: notification_destination
+    actions: [soft_delete]
+    snapshot: before
+  - route: PATCH /notifications/destinations/{destination_id}
+    resource_type: notification_destination
+    actions: [update]
+    snapshot: both
+  - route: POST /notifications/destinations/{destination_id}/duplicate
+    resource_type: notification_destination
+    actions: [duplicate]
+    snapshot: after
+  - route: DELETE /notifications/destinations/{destination_id}/permanent
+    resource_type: notification_destination
+    actions: [permanent_delete]
+    snapshot: before
+  - route: POST /notifications/destinations/{destination_id}/restore
+    resource_type: notification_destination
+    actions: [restore]
+    snapshot: both
+  - route: POST /notifications/destinations/{destination_id}/test
+    resource_type: notification_destination
+    actions: [test]
+    snapshot: after
+  - route: POST /orgs
+    resource_type: organization
+    actions: [create]
+    snapshot: after
+  - route: DELETE /orgs/{org_ref}
+    resource_type: organization
+    actions: [delete]
+    snapshot: before
+  - route: PATCH /orgs/{org_ref}
+    resource_type: organization
+    actions: [update]
+    snapshot: both
+  - route: POST /orgs/{org_ref}/idp-mappings
+    resource_type: org_idp_mapping
+    actions: [create]
+    snapshot: after
+  - route: DELETE /orgs/{org_ref}/idp-mappings/{mapping_id}
+    resource_type: org_idp_mapping
+    actions: [delete]
+    snapshot: before
+  - route: PATCH /orgs/{org_ref}/idp-mappings/{mapping_id}
+    resource_type: org_idp_mapping
+    actions: [update]
+    snapshot: after
+  - route: POST /orgs/{org_ref}/members
+    resource_type: org_membership
+    actions: [create]
+    snapshot: after
+  - route: DELETE /orgs/{org_ref}/members/{user_id}
+    resource_type: org_membership
+    actions: [delete]
+    snapshot: before
+  - route: PATCH /orgs/{org_ref}/members/{user_id}
+    resource_type: org_membership
+    actions: [update]
+    snapshot: both
+  - route: POST /platform-sync/profiles/{profile_id}/export
+    resource_type: platform_sync_profile
+    actions: [export]
+    snapshot: none
+  - route: POST /runs
+    resource_type: run
+    actions: [start]
+    snapshot: after
+  - route: DELETE /runs/{run_id}
+    resource_type: run
+    actions: [soft_delete]
+    snapshot: before
+  - route: PATCH /runs/{run_id}
+    resource_type: run
+    actions: [update]
+    snapshot: both
+  - route: POST /runs/{run_id}/approvals/{approval_id}/decision
+    resource_type: approval
+    # The decision entry carries both states. A failed workflow signal also
+    # records approval.signal_failed (outcome failure, no state) on the same
+    # approval; the decision stays saved.
+    actions: [approve, reject]
+    snapshot: mixed
+  - route: POST /runs/{run_id}/cancel
+    resource_type: run
+    actions: [cancel]
+    snapshot: both
+  - route: POST /runs/{run_id}/pause
+    resource_type: run
+    actions: [pause]
+    snapshot: both
+  - route: DELETE /runs/{run_id}/permanent
+    resource_type: run
+    actions: [permanent_delete]
+    snapshot: before
+  - route: POST /runs/{run_id}/restore
+    resource_type: run
+    actions: [restore]
+    snapshot: after
+  - route: POST /runs/{run_id}/resume
+    resource_type: run
+    actions: [resume]
+    snapshot: both
+  - route: POST /runs/{run_id}/window
+    resource_type: run
+    # The run's own fields do not change; the new window is in the details.
+    actions: [update]
+    snapshot: both
+  - route: POST /runs/{run_id}/window/start-now
+    resource_type: run
+    actions: [start]
+    snapshot: both
+  - route: POST /schedules
+    resource_type: schedule
+    actions: [create]
+    snapshot: after
+  - route: DELETE /schedules/{schedule_id}
+    resource_type: schedule
+    actions: [soft_delete]
+    snapshot: before
+  - route: PATCH /schedules/{schedule_id}
+    resource_type: schedule
+    actions: [update]
+    snapshot: both
+  - route: DELETE /schedules/{schedule_id}/permanent
+    resource_type: schedule
+    actions: [permanent_delete]
+    snapshot: before
+  - route: POST /schedules/{schedule_id}/restore
+    resource_type: schedule
+    actions: [restore]
+    snapshot: after
+  - route: POST /schedules/{schedule_id}/run
+    resource_type: run
+    actions: [start]
+    snapshot: after
+  - route: POST /secrets
+    resource_type: secret
+    actions: [create]
+    snapshot: after
+  - route: DELETE /secrets/{secret_id}
+    resource_type: secret
+    actions: [delete]
+    snapshot: before
+  - route: PATCH /secrets/{secret_id}
+    resource_type: secret
+    actions: [update]
+    snapshot: both
+  - route: PUT /secrets/step-writes
+    resource_type: organization
+    actions: [update]
+    snapshot: both
+  - route: POST /internal/runs/{run_id}/secrets/write
+    resource_type: secret
+    actions: [create, update]
+    snapshot: after
+  - route: POST /internal/runs/{run_id}/secrets/delete
+    resource_type: secret
+    actions: [delete]
+    snapshot: before
+  - route: POST /internal/runs/{run_id}/file-links
+    resource_type: stored_file
+    actions: [access]
+    snapshot: none
+  - route: POST /internal/runs/{run_id}/inventory/sync
+    resource_type: inventory_provider_config
+    actions: [sync]
+    snapshot: after
+  - route: POST /internal/runs/{run_id}/secrets/read
+    resource_type: secret
+    actions: [access]
+    snapshot: none
+  - route: PUT /settings/platform-configuration/{key}
+    resource_type: platform_setting
+    actions: [create, update]
+    snapshot: both
+  - route: DELETE /settings/platform-configuration/{key}
+    resource_type: platform_setting
+    actions: [delete]
+    snapshot: before
+  - route: PUT /settings/extensions/{extension_id}
+    resource_type: platform_extension
+    actions: [update]
+    snapshot: both
+  - route: DELETE /settings/permissions/actions/override
+    resource_type: permission_action_override
+    actions: [delete]
+    snapshot: before
+  - route: DELETE /settings/permissions/actions/step-up
+    resource_type: permission_step_up_override
+    actions: [delete]
+    snapshot: before
+  - route: DELETE /settings/permissions/override
+    resource_type: permission_override
+    actions: [delete]
+    snapshot: before
+  - route: PUT /settings/permissions/actions/step-up
+    resource_type: permission_step_up_override
+    actions: [create, update]
+    snapshot: both
+  - route: PUT /settings/permissions/actions/override
+    resource_type: permission_action_override
+    actions: [create, update]
+    snapshot: both
+  - route: PUT /settings/permissions/override
+    resource_type: permission_override
+    actions: [create, update]
+    snapshot: both
+  - route: POST /settings/secrets-backends
+    resource_type: secret_backend
+    actions: [create]
+    snapshot: after
+  - route: DELETE /settings/secrets-backends/{backend_id}
+    resource_type: secret_backend
+    actions: [delete]
+    snapshot: before
+  - route: PATCH /settings/secrets-backends/{backend_id}
+    resource_type: secret_backend
+    actions: [update]
+    snapshot: both
+  - route: POST /sites
+    resource_type: site
+    actions: [create]
+    snapshot: after
+  - route: POST /sites/bulk/delete
+    resource_type: site
+    actions: [soft_delete]
+    snapshot: before
+  - route: POST /sites/bulk/permanent
+    resource_type: site
+    actions: [permanent_delete]
+    snapshot: before
+  - route: POST /sites/bulk/restore
+    resource_type: site
+    actions: [restore]
+    snapshot: after
+  - route: DELETE /sites/{site_id}
+    resource_type: site
+    actions: [soft_delete]
+    snapshot: before
+  - route: PATCH /sites/{site_id}
+    resource_type: site
+    actions: [update]
+    snapshot: both
+  - route: POST /sites/{site_id}/duplicate
+    resource_type: site
+    actions: [duplicate]
+    snapshot: after
+  - route: DELETE /sites/{site_id}/permanent
+    resource_type: site
+    actions: [permanent_delete]
+    snapshot: before
+  - route: POST /sites/{site_id}/restore
+    resource_type: site
+    actions: [restore]
+    snapshot: after
+  - route: DELETE /tf-states/{name}
+    resource_type: tf_state
+    actions: [delete]
+    snapshot: before
+  - route: POST /tf-states/{name}/force-unlock
+    resource_type: tf_state
+    actions: [unlock]
+    snapshot: after
+  # Every release is recorded, with whether it was forced (an empty or ID-only
+  # body, or another holder's lock); a refused unlock is recorded too, through
+  # emit_audit_log_now, since the request's transaction is rolled back.
+  - route: DELETE /tf-states/{name}/lock
+    resource_type: tf_state
+    actions: [unlock]
+    snapshot: after
+  # A lock taken (a holder's retry with the same ID is not one); a refused
+  # lock is recorded as a conflict or denial, throttled per caller.
+  - route: POST /tf-states/{name}/lock
+    resource_type: tf_state
+    actions: [lock]
+    snapshot: after
+  - route: POST /tf-states/{name}/rollback
+    resource_type: tf_state
+    actions: [rollback]
+    snapshot: both
+  - route: POST /tf-states/{name}/import
+    resource_type: tf_state
+    actions: [import]
+    snapshot: after
+  # One entry per new version: writes under one lock (an apply persists the
+  # state every few seconds) update that version and are not recorded again.
+  - route: POST /tf-states/{name}/state
+    resource_type: tf_state
+    actions: [update]
+    snapshot: after
+  # A download hands a person the whole state document, resource secrets
+  # included. The tools' own read (GET /tf-states/{name}/state), made by every
+  # plan and apply, is not recorded.
+  - route: GET /tf-states/{name}/versions/{version}/content
+    resource_type: tf_state
+    actions: [export]
+    snapshot: after
+  # The access review hands a platform admin every user's email, roles and
+  # tokens across organizations, so each download is recorded.
+  - route: GET /platform/access-review
+    resource_type: user
+    actions: [export]
+    snapshot: none
+  - route: POST /variables
+    resource_type: variable
+    actions: [create]
+    snapshot: after
+  - route: DELETE /variables/{variable_id}
+    resource_type: variable
+    actions: [soft_delete]
+    snapshot: before
+  - route: PATCH /variables/{variable_id}
+    resource_type: variable
+    actions: [update]
+    snapshot: both
+  - route: DELETE /variables/{variable_id}/permanent
+    resource_type: variable
+    actions: [permanent_delete]
+    snapshot: before
+  - route: POST /variables/{variable_id}/restore
+    resource_type: variable
+    actions: [restore]
+    snapshot: after
+  - route: POST /webhooks
+    resource_type: webhook_endpoint
+    actions: [create]
+    snapshot: after
+  - route: DELETE /webhooks/{webhook_id}
+    resource_type: webhook_endpoint
+    actions: [soft_delete]
+    snapshot: before
+  - route: PATCH /webhooks/{webhook_id}
+    resource_type: webhook_endpoint
+    actions: [update]
+    snapshot: both
+  - route: DELETE /webhooks/{webhook_id}/permanent
+    resource_type: webhook_endpoint
+    actions: [permanent_delete]
+    snapshot: before
+  - route: POST /webhooks/{webhook_id}/restore
+    resource_type: webhook_endpoint
+    actions: [restore]
+    snapshot: after
+  - route: POST /webhooks/{webhook_id}/rotate-secret
+    resource_type: webhook_endpoint
+    actions: [rotate]
+    snapshot: both
+
+exempt:
+  - route: POST /api/v1/monitor-samples/batch
+    reason: high-volume worker telemetry; the monitor samples themselves are the record
+  - route: POST /api/v1/monitors
+    reason: worker monitor lifecycle; run_events and the monitor rows are the record
+  - route: PATCH /api/v1/monitors/{monitor_db_id}
+    reason: worker monitor lifecycle; run_events and the monitor rows are the record
+  - route: POST /api/v1/monitors/finalize-for-run/{run_id}
+    reason: worker monitor lifecycle; run_events and the monitor rows are the record
+  - route: POST /api/v1/monitors/set-status-for-run/{run_id}
+    reason: worker monitor lifecycle; run_events and the monitor rows are the record
+  - route: POST /auth/bff/ticket
+    reason: short-lived stream ticket; the stream's target resource is audited on its own routes
+  - route: POST /binary-artifacts/bulk-download
+    reason: read-only download (POST carries the id list)
+  - route: POST /config-exchange/operations/{correlation_id}/cancel
+    reason: always answers 409; nothing changes
+  - route: POST /config-exchange/transfer/bundle
+    reason: read-only; builds a bundle whose import through /config-exchange/operations is audited
+  - route: POST /file-repositories/{file_repository_id}/test-connection
+    reason: connectivity probe; only last_connected_at bookkeeping changes
+  - route: POST /registry-credentials/{credential_id}/test
+    reason: login probe; only last_connected_at bookkeeping changes
+  - route: POST /internal/runs/{run_id}/ssh-host-keys/trust
+    reason: read-only query carried in a POST body (the keys a step checks a host against)
+  - route: POST /files/{file_id}/download-url
+    reason: read-only presigned URL issuance
+  - route: POST /flows/{flow_id}/interface/options
+    reason: read-only query carried in a POST body
+  - route: POST /flows/{flow_id}/interface/preview-resolve
+    reason: read-only dry run
+  - route: POST /flows/{flow_id}/interface/validate
+    reason: read-only validation
+  - route: POST /flows/{flow_id}/validate
+    reason: read-only validation
+  - route: POST /flows/{flow_id}/yaml/check
+    reason: read-only dry run
+  - route: POST /git-repositories/{repo_id}/test-connection
+    reason: connectivity probe; only last_connected_at bookkeeping changes
+  - route: POST /internal/maintenance/tick
+    reason: runs the maintenance jobs; each job audits its own effects
+  - route: PATCH /internal/runs/{run_id}
+    reason: worker run lifecycle; run_events is the record
+  - route: POST /internal/runs
+    reason: engine-spawned subflow run; the parent run's start entry and run_events are the record
+  - route: POST /internal/runs/{run_id}/artifacts
+    reason: worker run lifecycle; run_events is the record
+  - route: POST /internal/runs/{run_id}/artifacts/upload
+    reason: worker run lifecycle; run_events is the record
+  - route: POST /internal/runs/{run_id}/assign-shared-worker
+    reason: worker placement bookkeeping; run_events is the record
+  - route: POST /internal/runs/{run_id}/cancel
+    reason: engine-initiated cancellation cascade; run_events is the record (user cancellations are audited on POST /runs/{run_id}/cancel)
+  - route: POST /internal/runs/{run_id}/events
+    reason: worker run lifecycle; run_events is the record
+  - route: PUT /internal/runs/{run_id}/run-vars
+    reason: worker run lifecycle; run_events is the record
+  - route: POST /internal/runs/{run_id}/step-runs
+    reason: worker run lifecycle; run_events is the record
+  - route: DELETE /internal/runs/{run_id}/file-links/{token_id}
+    reason: revokes a step's download link early; it expires on its own and the run's end ends it anyway
+  - route: POST /internal/runs/{run_id}/tf-state-access
+    reason: issues a step's short-lived token for one state; what the step does with it is audited on the state routes, naming the run
+  - route: DELETE /internal/runs/{run_id}/tf-state-access/{token_id}
+    reason: revokes a step's short-lived token early; the run's end revokes it anyway
+  - route: POST /internal/runs/{run_id}/tf-state-hold/release
+    reason: ends a run's own hold early when its apply has nothing to apply; the run's end ends it anyway, and the state's lock activity records it
+  - route: POST /internal/runs/{run_id}/step-access
+    reason: issues a container step's short-lived access (the platform registry's token, an extension's grants); what the step pulls, caches or builds and pushes is in its run events and evidence
+  - route: DELETE /internal/runs/{run_id}/step-access/{provider}
+    reason: revokes a container step's short-lived access early; the run's end revokes the registry's token anyway
+  - route: PATCH /internal/step-runs/{step_run_id}
+    reason: worker run lifecycle; run_events is the record
+  - route: POST /internal/step-runs/{step_run_id}/window-wait/settle
+    reason: worker run lifecycle; run_events is the record
+  - route: POST /internal/runtime/env-keys
+    reason: in-process registry; nothing durable changes
+  - route: DELETE /internal/runtime/env-keys/{worker_id}
+    reason: in-process registry; nothing durable changes
+  - route: POST /internal/workers/heartbeat
+    reason: liveness only; nothing durable changes
+  - route: POST /inventory/providers/{provider_id}/test-connection
+    reason: connectivity probe; only last_tested_* bookkeeping changes
+  - route: POST /notifications/destinations/test-config
+    reason: read-only probe of a submitted config
+  - route: POST /schedules/validate-cron
+    reason: read-only validation
+  - route: POST /secrets/{secret_id}/duplicate
+    reason: not implemented; answers 501
+  - route: POST /settings/secrets-backends/{backend_id}/test
+    reason: connectivity probe; nothing changes
+  - route: POST /variable-contexts
+    reason: read-only query carried in a POST body
+  - route: POST /variable-contexts/validate
+    reason: read-only validation
+  - route: POST /webhooks/{webhook_id}/test
+    reason: read-only validation
+
+known_gaps:

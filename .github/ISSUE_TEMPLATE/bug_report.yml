@@ -1,0 +1,104 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+name: Bug report
+description: Report a reproducible bug in Hegemony
+title: "fix: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug. Please do not report security vulnerabilities here; use the private process in SECURITY.md.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: What happened?
+      placeholder: Describe the bug and affected behavior.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Provide the smallest reliable reproduction you can.
+      placeholder: |
+        1. Start the dev stack with ...
+        2. Open ...
+        3. Click ...
+        4. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What did you expect to happen?
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: What happened instead?
+    validations:
+      required: true
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected component
+      multiple: true
+      options:
+        - API
+        - Worker
+        - Scheduler
+        - UI
+        - Database / migrations
+        - Git sync / repositories
+        - Auth / RBAC
+        - Deployment / compose
+        - Documentation
+        - Unknown
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      description: Release version, branch, or commit SHA.
+      placeholder: "1.0.x, main, or commit SHA"
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Tell us where this happened.
+      value: |
+        - OS:
+        - Python:
+        - Node:
+        - Docker / Compose:
+        - Browser (if UI):
+        - Deployment mode (dev/prod/other):
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Paste relevant logs after removing secrets, tokens, hostnames, customer data, and private device output.
+      render: shell
+
+  - type: textarea
+    id: additional-context
+    attributes:
+      label: Additional context
+      description: Links, suspected cause, workaround, or related issues.

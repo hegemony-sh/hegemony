@@ -1,0 +1,463 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+[project]
+name = "hegemony"
+version = "0.0.0"
+description = "Temporal-based workflow orchestration platform for network infrastructure automation"
+readme = "README.md"
+license = { text = "AGPL-3.0-or-later" }
+requires-python = ">=3.11.5"
+dependencies = [
+    # Core shared dependencies
+    "pydantic>=2.7",
+    "pydantic-settings>=2.14.2",
+    "python-json-logger>=2.0.7",
+    # Inventory plugin SDK. packages.core owns core enums; the SDK carries
+    # value-identical copies so out-of-tree providers do not import Hegemony.
+    # The editable source lives in the sibling hegemony-inventory-plugins checkout.
+    "hegemony-inventory-sdk>=0.6.1,<0.7.0",
+    # Step-handler SDK. Owns the canonical StepKind enum (packages.core re-exports
+    # it), so it is a base dependency of every component. The editable source lives
+    # in the sibling hegemony-step-plugins checkout.
+    "hegemony-step-sdk>=1.1.1,<1.2.0",
+    # OpenTelemetry
+    "opentelemetry-api>=1.26.0",
+    "opentelemetry-sdk>=1.26.0",
+    "opentelemetry-exporter-otlp>=1.26.0",
+    "opentelemetry-instrumentation-logging>=0.47b0",
+]
+
+[project.optional-dependencies]
+api = [
+    "fastapi>=0.121.0",
+    "uvicorn[standard]>=0.27.0",
+    "sqlalchemy[asyncio]>=2.0.25",
+    "asyncpg>=0.29.0",
+    "temporalio>=1.27.2",
+    "alembic>=1.13.0",
+    "opentelemetry-instrumentation-fastapi>=0.47b0",
+    "pyyaml>=6.0.0",
+    "cronsim>=2.7,<3.0.0",
+    # Keycloak OIDC authentication
+    "pyjwt[crypto]>=2.15.1",
+    "httpx>=0.27.0",
+    # S3-compatible object storage
+    "boto3>=1.42.34",
+    "python-multipart>=0.0.31",
+    # Notification SDK + core transports. The API needs them for destination-type
+    # metadata/validation; actual dispatch is worker-side. Auto-installed (the host ships
+    # no in-tree transport code); optional/preset notification plugins remain opt-in.
+    "hegemony-notification-sdk>=0.3.4,<0.4.0",
+    "hegemony-notification-core-transports>=0.3.4,<0.4.0",
+    # Jinja2 template resolution (secrets backend config)
+    "jinja2>=3.1.6",
+    # Template regex filters and interface regex rules: linear-time matching (RE2)
+    "google-re2>=1.1",
+    # Secret-backend SDK + core Vault backend. The API needs them for backend-type
+    # metadata/validation and secrets CRUD/test; the worker resolves at dispatch time.
+    # Auto-installed (the host ships no in-tree backend code); other backends are opt-in.
+    # hvac is pulled transitively by the vault wheel.
+    "hegemony-secret-sdk>=0.3.7,<0.4.0",
+    "hegemony-secret-vault>=0.3.7,<0.4.0",
+    # Extensions shipped with the platform (extensions/), each off until a
+    # platform admin turns it on in Settings -> Extensions. The registry
+    # extension runs inside the API only.
+    "hegemony-registry>=0.1.0,<0.2.0",
+    # Step-handler wheels (one per namespace; see hegemony-step-plugins/CONVENTIONS.md).
+    # The API needs them for handler-type metadata/validation; execution is worker-side.
+    # Auto-installed (the host ships no in-tree movable handlers). Third-party handler
+    # wheels are opt-in — install released wheels explicitly.
+    "hegemony-steps-general>=0.59.1,<0.60.0",
+    "hegemony-steps-probe>=0.59.1,<0.60.0",
+    "hegemony-steps-netcli>=0.59.1,<0.60.0",
+    "hegemony-steps-evidence>=0.59.1,<0.60.0",
+    "hegemony-steps-container>=0.59.1,<0.60.0",
+    # Tool handlers built on container.run's runner (they depend on it).
+    "hegemony-steps-ansible>=0.59.1,<0.60.0",
+    "hegemony-steps-tf>=0.59.1,<0.60.0",
+    "hegemony-steps-flow>=0.59.1,<0.60.0",
+    # Background connectivity-monitor handlers (MonitorManager stays host-side).
+    "hegemony-steps-monitor>=0.59.1,<0.60.0",
+    # Integration handlers: outbound HTTP (http.request), writes to the run
+    # organization's secret store (secret.write), a mid-run inventory sync
+    # (inventory.sync) and NetBox (netbox.*, built on http.request).
+    "hegemony-steps-http>=0.59.1,<0.60.0",
+    "hegemony-steps-secret>=0.59.1,<0.60.0",
+    "hegemony-steps-inventory>=0.59.1,<0.60.0",
+    "hegemony-steps-netbox>=0.59.1,<0.60.0",
+    # Remote shell commands on Linux/Unix hosts over SSH (shell.execute).
+    "hegemony-steps-shell>=0.59.1,<0.60.0",
+    "hegemony-steps-netconf>=0.59.1,<0.60.0",
+    # Commits an earlier step's text evidence to a Git repository (git.commit),
+    # built on container.run's runner.
+    "hegemony-steps-git>=0.59.1,<0.60.0",
+    # Probe wheels (hegemony.probes): shared reachability probes used by the
+    # background monitor and the one-shot probe.* handlers.
+    "hegemony-probe-net>=0.59.1,<0.60.0",
+    # Device-transport wheel (hegemony.device_transports): netmiko is the
+    # built-in default transport. The API needs it registered for transport-type
+    # metadata (the installed-plugins page); connections only ever open
+    # worker-side. asyncssh/scrapli remain opt-in wheels.
+    "hegemony-transport-netmiko>=0.59.1,<0.60.0",
+    # Shared BFF session-ticket store for multi-replica deployments
+    "redis>=5.0",
+]
+worker = [
+    "temporalio>=1.27.2",
+    # Reverse lookup of the worker's own address: how it learns its Compose
+    # container name (its worker id) without the host Docker socket.
+    "dnspython>=2.9.2",
+    "sqlalchemy[asyncio]>=2.0.25",
+    "asyncpg>=0.29.0",
+    "asyncssh>=2.23.0",
+    "httpx>=0.27.0",
+    "jinja2>=3.1.6",
+    "google-re2>=1.1",
+    "cronsim>=2.7,<3.0.0",
+    # Notification SDK + core transports (email/shoutrrr/outgoing_webhook dispatch).
+    # aiosmtplib/httpx are pulled transitively by the core transports wheel.
+    "hegemony-notification-sdk>=0.3.4,<0.4.0",
+    "hegemony-notification-core-transports>=0.3.4,<0.4.0",
+    # Secret-backend SDK + core Vault backend (just-in-time template resolution).
+    # hvac is pulled transitively by the vault wheel.
+    "hegemony-secret-sdk>=0.3.7,<0.4.0",
+    "hegemony-secret-vault>=0.3.7,<0.4.0",
+    # Step-handler wheels (step execution; one per namespace; vendor wheels opt-in).
+    "hegemony-steps-general>=0.59.1,<0.60.0",
+    "hegemony-steps-probe>=0.59.1,<0.60.0",
+    "hegemony-steps-netcli>=0.59.1,<0.60.0",
+    "hegemony-steps-evidence>=0.59.1,<0.60.0",
+    "hegemony-steps-container>=0.59.1,<0.60.0",
+    # Tool handlers built on container.run's runner (they depend on it).
+    "hegemony-steps-ansible>=0.59.1,<0.60.0",
+    "hegemony-steps-tf>=0.59.1,<0.60.0",
+    "hegemony-steps-flow>=0.59.1,<0.60.0",
+    # Background connectivity-monitor handlers (MonitorManager stays host-side).
+    "hegemony-steps-monitor>=0.59.1,<0.60.0",
+    # Integration handlers: outbound HTTP (http.request), writes to the run
+    # organization's secret store (secret.write), a mid-run inventory sync
+    # (inventory.sync) and NetBox (netbox.*, built on http.request).
+    "hegemony-steps-http>=0.59.1,<0.60.0",
+    "hegemony-steps-secret>=0.59.1,<0.60.0",
+    "hegemony-steps-inventory>=0.59.1,<0.60.0",
+    "hegemony-steps-netbox>=0.59.1,<0.60.0",
+    # Remote shell commands on Linux/Unix hosts over SSH (shell.execute).
+    "hegemony-steps-shell>=0.59.1,<0.60.0",
+    "hegemony-steps-netconf>=0.59.1,<0.60.0",
+    # Commits an earlier step's text evidence to a Git repository (git.commit),
+    # built on container.run's runner.
+    "hegemony-steps-git>=0.59.1,<0.60.0",
+    # Probe wheels (hegemony.probes): shared reachability probes used by the
+    # background monitor and the one-shot probe.* handlers.
+    "hegemony-probe-net>=0.59.1,<0.60.0",
+    # Device-transport wheels (hegemony.device_transports): the concrete
+    # connection library behind services.connect (brings netmiko transitively).
+    "hegemony-transport-netmiko>=0.59.1,<0.60.0",
+]
+scheduler = [
+    "temporalio>=1.27.2",
+    "httpx>=0.27.0",
+    "cronsim>=2.7,<3.0.0",
+]
+[dependency-groups]
+dev = [
+    "ruff>=0.7.0",
+    "ty>=0.0.14",
+    "pre-commit>=3.8.0",
+    "pytest>=9.0.3",
+    "pytest-asyncio>=0.23.0",
+    "pytest-cov>=4.1.0",
+    "pytest-timeout>=2.4.0",
+    "pytest-xdist>=3.6.1",
+    "httpx>=0.27.0",
+    "cronsim>=2.7,<3.0.0",
+    # Exercise NetBox discovery and projection across the host/plugin boundary.
+    "hegemony-inventory-netbox>=0.6.1,<0.7.0",
+    # Include API deps for type checking and tests
+    "sqlalchemy[asyncio]>=2.0.25",
+    "asyncpg>=0.29.0",
+    "pydantic>=2.0.0",
+    "fastapi>=0.121.0",
+    "boto3>=1.42.34",
+    "uvicorn[standard]>=0.27.0",
+    "alembic>=1.13.0",
+    "opentelemetry-instrumentation-fastapi>=0.47b0",
+    "pyyaml>=6.0.0",
+    "aiosmtplib>=3.0.0",
+    "python-multipart>=0.0.31",
+    # Keycloak OIDC authentication
+    "pyjwt[crypto]>=2.15.1",
+    # Include worker deps for type checking and tests
+    "jinja2>=3.1.6",
+    "google-re2>=1.1",
+    "temporalio>=1.27.2",
+    "dnspython>=2.9.2",
+    "asyncssh>=2.23.0",
+    # netmiko arrives transitively via the netmiko transport wheel below.
+    # Secret-backend SDK + core Vault backend are api/worker extras (not base/dev), mirroring
+    # the notification plugins. Type checking and tests reach them via `uv sync --all-extras`.
+    # The opt-in scrapli/asyncssh device transports are not in the api/worker extras
+    # (netmiko ships in the images as the default; these two install like any other
+    # plugin wheel), but host tests exercise them, so they stay dev dependencies here.
+    "hegemony-transport-scrapli>=0.59.1,<0.60.0",
+    "hegemony-transport-asyncssh>=0.59.1,<0.60.0",
+    # Internal to the device transports; the platform must not import it. Only
+    # tests/worker/test_ssh_policy.py does, to compare it with the worker's own
+    # copy of the asyncssh mapping (apps/worker/ssh_policy.py).
+    "hegemony-transport-support>=0.59.1,<0.60.0",
+    # Shared BFF session-ticket store (same constraint as the api group)
+    "redis>=5.0",
+    # Security scanning
+    "bandit>=1.7.0",
+    "pip-audit>=2.7.0",
+    # Dead code detection
+    "vulture>=2.11",
+    # License compliance
+    "pip-licenses>=5.0.0",
+    # Bill-of-materials schema validation. The test that validates all six
+    # documents reaches jsonschema through `pytest.importorskip`, so without it
+    # declared here the test SKIPS silently and the claim that the documents
+    # validate against CycloneDX 1.6 is ungated -- which is what it was doing.
+    # The schema itself ships inside cyclonedx-python-lib, which this repository
+    # already resolves transitively under pip-audit.
+    "jsonschema>=4.23.0",
+    "aiosqlite>=0.22.1",
+]
+
+# Semgrep advisory: uv has no dependency-cooldown setting; security floors are pinned via constraint-dependencies below.
+[tool.uv]  # nosemgrep
+# Security floors, applied to the whole resolution: transitively-pulled
+# packages (resolved via fastapi / pyjwt[crypto] et al.) and direct deps whose
+# minimum here is advisory-driven rather than API-driven. Bumped to the fix
+# versions flagged by pip-audit or the release image Trivy gate; raise as new
+# advisories land. python-multipart is pinned directly in the project deps.
+constraint-dependencies = [
+    "aiosmtplib>=5.1.1",     # PYSEC-2026-2338
+    "certifi>=2026.10.19",   # PYSEC-2026-4320
+    "click>=8.3.3",          # PYSEC-2026-2132
+    "cryptography>=50.0.0",  # CVE-2026-69247 (was GHSA-537c-gmf6-5ccf at >=48.0.1)
+    "dnspython>=2.9.2",      # CVE-2026-128089
+    "mako>=1.4.2",           # CVE-2026-102991
+    "msgpack>=1.2.1",        # GHSA-6v7p-g79w-8964
+    "opentelemetry-api>=1.45.2",  # CVE-2026-126360 (was CVE-2026-114603 at >=1.45.1)
+    "starlette>=1.3.1",      # CVE-2026-48818, -48817, -54283, -54282
+    # The temporalio wheel vendors a Rust bridge; 1.31.0 bundles pyo3 0.29.0
+    # (GHSA-36hh-v3qg-5jq4) and quinn-proto 0.11.16 (GHSA-4w2j-m93h-cj5j);
+    # 1.35.0 bundles zip 9.1.2 (CVE-2026-115905, -115907, -115908, -115909).
+    "temporalio>=1.35.0",
+]
+
+[tool.uv.sources]
+# Extensions shipped with the platform live in this repository (extensions/).
+hegemony-registry = { path = "extensions/registry", editable = true }
+# The inventory SDK source lives in the sibling plugin checkout. Provider packages
+# are runtime opt-ins; NetBox is a dev dependency for integration tests. Demo stacks bake
+# pinned plugin wheels into their images (deploy/compose/Dockerfile.plugins and
+# HEGEMONY_PLUGIN_WHEELS in platform.env in the hegemony-demo repository), and deployments install
+# released provider wheels explicitly.
+hegemony-inventory-sdk = { path = "../hegemony-inventory-plugins/packages/inventory_sdk", editable = true }
+hegemony-inventory-netbox = { path = "../hegemony-inventory-plugins/plugins/inventory_netbox", editable = true }
+# Notification SDK + core transports live in the sibling hegemony-notification-plugins
+# checkout. The core transports are auto-installed; optional/preset plugins are not modeled
+# here (install released wheels explicitly).
+hegemony-notification-sdk = { path = "../hegemony-notification-plugins/packages/notification_sdk", editable = true }
+hegemony-notification-core-transports = { path = "../hegemony-notification-plugins/plugins/notification_core_transports", editable = true }
+# Secret-backend SDK + core Vault backend live in the sibling hegemony-secret-plugins
+# checkout. The vault backend is auto-installed; other backends are not modeled here
+# (install released wheels explicitly).
+hegemony-secret-sdk = { path = "../hegemony-secret-plugins/packages/secret_sdk", editable = true }
+hegemony-secret-vault = { path = "../hegemony-secret-plugins/plugins/secret_vault", editable = true }
+# Step-handler SDK + core handlers live in the sibling hegemony-step-plugins checkout.
+# The core handlers are auto-installed; third-party handler wheels are not modeled here
+# (install released wheels explicitly).
+hegemony-step-sdk = { path = "../hegemony-step-plugins/packages/step_sdk", editable = true }
+hegemony-steps-general = { path = "../hegemony-step-plugins/plugins/steps_general", editable = true }
+hegemony-steps-probe = { path = "../hegemony-step-plugins/plugins/steps_probe", editable = true }
+hegemony-steps-netcli = { path = "../hegemony-step-plugins/plugins/steps_netcli", editable = true }
+hegemony-steps-evidence = { path = "../hegemony-step-plugins/plugins/steps_evidence", editable = true }
+hegemony-steps-container = { path = "../hegemony-step-plugins/plugins/steps_container", editable = true }
+hegemony-steps-ansible = { path = "../hegemony-step-plugins/plugins/steps_ansible", editable = true }
+hegemony-steps-tf = { path = "../hegemony-step-plugins/plugins/steps_tf", editable = true }
+hegemony-steps-flow = { path = "../hegemony-step-plugins/plugins/steps_flow", editable = true }
+hegemony-steps-shell = { path = "../hegemony-step-plugins/plugins/steps_shell", editable = true }
+hegemony-steps-netconf = { path = "../hegemony-step-plugins/plugins/steps_netconf", editable = true }
+hegemony-steps-git = { path = "../hegemony-step-plugins/plugins/steps_git", editable = true }
+hegemony-steps-monitor = { path = "../hegemony-step-plugins/plugins/steps_monitor", editable = true }
+hegemony-steps-http = { path = "../hegemony-step-plugins/plugins/steps_http", editable = true }
+hegemony-steps-secret = { path = "../hegemony-step-plugins/plugins/steps_secret", editable = true }
+hegemony-steps-inventory = { path = "../hegemony-step-plugins/plugins/steps_inventory", editable = true }
+hegemony-steps-netbox = { path = "../hegemony-step-plugins/plugins/steps_netbox", editable = true }
+hegemony-probe-net = { path = "../hegemony-step-plugins/probes/probe_net", editable = true }
+hegemony-transport-netmiko = { path = "../hegemony-step-plugins/transports/transport_netmiko", editable = true }
+hegemony-transport-scrapli = { path = "../hegemony-step-plugins/transports/transport_scrapli", editable = true }
+hegemony-transport-asyncssh = { path = "../hegemony-step-plugins/transports/transport_asyncssh", editable = true }
+hegemony-transport-support = { path = "../hegemony-step-plugins/packages/transport_support", editable = true }
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+# Start strict-ish but not painful; expand later
+lint.select = [
+    "E",
+    "F",
+    "I",
+    "UP",
+    "B",
+    "SIM",
+    # Docstring *presence* only. Modules, public classes, methods, functions and
+    # packages must say what they are (D100-D104). Style rules (D2xx/D4xx) stay off deliberately - the
+    # house style is Google sections plus reST cross-reference roles, which is
+    # valid but not what any single convention preset encodes, so enabling them
+    # would mean churn without a reader benefit. See CONTRIBUTING.md.
+    "D100",
+    "D101",
+    "D102",
+    "D103",
+    "D104",
+    # Banned APIs (the list is under [tool.ruff.lint.flake8-tidy-imports]).
+    "TID251",
+]
+lint.ignore = [
+    "E501",  # ignore line length in lint; formatting still applies
+    "B008",  # FastAPI Depends() in function args is the correct pattern
+]
+
+exclude = [
+    ".venv",
+    "node_modules",
+    "dist",
+    "build",
+    "__pycache__",
+    "apps/api/alembic/versions",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Vulture reads the whitelist as source and never runs it: each bare name is a
+# use, so the names are expressions on their own and need not be defined.
+"scripts/vulture_whitelist.py" = ["B018", "F821"]
+"tests/*" = [
+    "SIM117",  # allow nested with statements for test mocking patterns
+    "D",       # a test's name is its documentation; docstrings are optional
+    "TID251",  # tests set up and read the environment directly
+]
+# Build, release and docs tooling is not the platform: it reads its own variables.
+"scripts/*" = ["TID251"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+# Every setting is a field of packages.core.settings.Settings, so that the
+# catalog classifies it and Settings -> Platform Configuration lists it
+# (tests/core/test_settings_catalog.py). A direct read would be a setting the
+# page never shows. The few reads that are not settings carry a
+# `# noqa: TID251` that says why.
+"os.environ".msg = "Read settings through packages.core.settings.Settings so the Platform Configuration page lists them."
+"os.getenv".msg = "Read settings through packages.core.settings.Settings so the Platform Configuration page lists them."
+
+[tool.vulture]
+# One place for what the dead-code check scans; `task py:vulture`, pre-commit
+# and CI all run plain `vulture`. The whitelist names code used in ways
+# vulture cannot see (ORM attributes, Pydantic hooks, FastAPI dependencies).
+paths = ["apps", "packages", "extensions", "tests", "scripts/vulture_whitelist.py"]
+exclude = ["*/node_modules/*"]
+min_confidence = 80
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+[tool.ruff.lint.pydocstyle]
+# Only presence rules are selected, so this sets no checks by itself - it
+# records the convention docstrings follow (Google sections + reST roles).
+convention = "google"
+
+[tool.ruff.lint.isort]
+combine-as-imports = true
+known-first-party = [
+    "packages",
+    "apps",
+    "hegemony_inventory_sdk",
+    "hegemony_notification_sdk",
+    "hegemony_notification_core_transports",
+    "hegemony_step_sdk",
+    "hegemony_steps_general",
+    "hegemony_steps_probe",
+    "hegemony_steps_netcli",
+    "hegemony_steps_evidence",
+    "hegemony_steps_container",
+    "hegemony_steps_flow",
+    "hegemony_steps_shell",
+    "hegemony_steps_netconf",
+    "hegemony_steps_git",
+    "hegemony_steps_monitor",
+    "hegemony_steps_http",
+    "hegemony_steps_secret",
+    "hegemony_steps_inventory",
+    "hegemony_steps_netbox",
+    "hegemony_probe_net",
+    "hegemony_transport_netmiko",
+    "hegemony_transport_scrapli",
+    "hegemony_transport_asyncssh",
+    "hegemony_transport_support",
+    "hegemony_registry",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+pythonpath = ["."]
+# Five minutes per test, setup and teardown included. Without a limit, a hung
+# test holds its xdist worker until the CI job's own timeout cancels the whole
+# run, which then reports nothing and names no test. With it, the test fails
+# with the stack it was stuck in and the run carries on. A debugger session
+# turns the limit off by itself; a test that has to wait longer says so with
+# `@pytest.mark.timeout`, and `--timeout=0` lifts it for one run.
+timeout = 300
+
+[tool.coverage.run]
+# sys.monitoring (Python 3.12 and later) measures line coverage with less
+# overhead than the classic tracer. Its total can differ slightly from the
+# classic tracer's. On 3.11 coverage warns and falls back to the classic one.
+core = "sysmon"
+
+# ----------------------------------------
+# ty - Astral type checker (strict mode)
+# ----------------------------------------
+[tool.ty.environment]
+python-version = "3.11"
+
+[tool.ty.src]
+include = ["apps", "packages", "extensions", "tests"]
+exclude = [
+    "**/alembic/versions",
+    "**/node_modules",
+    "**/__pycache__",
+    ".venv",
+    # Alembic env uses alembic.context which has no stubs
+    "**/alembic/env.py",
+]
+
+[tool.ty.rules]
+# Promote ignore/warn defaults to error for strict checking
+possibly-unresolved-reference = "error"
+possibly-missing-import = "error"
+possibly-missing-attribute = "error"
+# Keep as warn - ty has false positives for guarded divisions like `if elapsed > 0: rate = x / elapsed`
+division-by-zero = "warn"
+deprecated = "error"
+# Keep these as warnings (informational)
+redundant-cast = "warn"
+unused-ignore-comment = "error"
+
+[tool.ty.terminal]
+output-format = "full"
+error-on-warning = true
+
+# Relax rules in tests where dynamic patterns are common
+[[tool.ty.overrides]]
+include = ["**/tests/**", "**/test_*.py", "**/conftest.py"]
+[tool.ty.overrides.rules]
+possibly-unresolved-reference = "warn"
+possibly-missing-attribute = "warn"

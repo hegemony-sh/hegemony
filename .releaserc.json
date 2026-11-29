@@ -1,0 +1,53 @@
+{
+  "branches": [{ "name": "+([0-9]).x", "channel": false }, "main"],
+  "plugins": [
+    "@semantic-release/commit-analyzer",
+    [
+      "@semantic-release/release-notes-generator",
+      {
+        "config": "./scripts/release/changelog-preset.mjs"
+      }
+    ],
+    [
+      "@semantic-release/changelog",
+      {
+        "changelogFile": "CHANGELOG.md"
+      }
+    ],
+    [
+      "@semantic-release/exec",
+      {
+        "prepareCmd": "bash scripts/bump-version.sh ${nextRelease.version}",
+        "successCmd": "echo NEW_RELEASE=true >> \"$GITHUB_ENV\" && echo NEW_RELEASE_VERSION=${nextRelease.version} >> \"$GITHUB_ENV\""
+      }
+    ],
+    [
+      "@semantic-release/git",
+      {
+        "assets": [
+          "CHANGELOG.md",
+          "pyproject.toml",
+          "uv.lock",
+          "packages/core/version.py",
+          "apps/api/openapi.json",
+          "apps/ui/package.json",
+          "apps/ui/package-lock.json",
+          "apps/ui/src/api/generated/api-types.ts"
+        ],
+        "message": "chore(release): ${nextRelease.version} [skip ci]\n\n${nextRelease.notes}"
+      }
+    ],
+    [
+      "@semantic-release/github",
+      {
+        "assets": [
+          "hegemony-release.json",
+          { "path": "sbom/*.cdx.json" },
+          { "path": "sbom/*.cbom.json" },
+          { "path": "sbom/README.md", "name": "sbom-README.md", "label": "SBOM licence summary" }
+        ],
+        "releasedLabels": false
+      }
+    ]
+  ]
+}

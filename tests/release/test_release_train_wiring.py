@@ -1,0 +1,266 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""The release train is wired through the files that run it.
+
+Each of these is a place where the train could be unplugged by an unrelated
+edit: the gate leaving ``bump-version.sh``, the manifest leaving the release
+assets, the dispatch losing its event type, CI dropping the check, or the
+Taskfile and CI drifting apart.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+
+from scripts.release.manifest import IMAGES, OUTPUT_NAME
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+WORKFLOWS = REPO_ROOT / ".github" / "workflows"
+
+
+def _semantic_release_plugin(name: str) -> dict:
+    releaserc = json.loads((REPO_ROOT / ".releaserc.json").read_text(encoding="utf-8"))
+    for plugin in releaserc["plugins"]:
+        if isinstance(plugin, list) and plugin[0] == name:
+            return plugin[1]
+        if plugin == name:
+            return {}
+    raise AssertionError(f"{name} is not configured in .releaserc.json")
+
+
+def test_the_gate_runs_first_in_the_prepare_step() -> None:
+    bump = (REPO_ROOT / "scripts" / "bump-version.sh").read_text(encoding="utf-8")
+    gate = bump.index("scripts/release/build-release-manifest.py build")
+    assert gate < bump.index("uv lock"), "the gate must run before any file is modified"
+    assert gate < bump.index("scripts/generate-sbom.py")
+    assert '--version "$VERSION"' in bump[gate : gate + 200]
+
+
+def test_the_manifest_is_a_release_asset_and_never_committed() -> None:
+    github = _semantic_release_plugin("@semantic-release/github")
+    assert OUTPUT_NAME in github.get("assets", []), (
+        f"{OUTPUT_NAME} must be uploaded by @semantic-release/github; the demo downloads it by name"
+    )
+    git = _semantic_release_plugin("@semantic-release/git")
+    assert OUTPUT_NAME not in git.get("assets", []), (
+        f"{OUTPUT_NAME} is a release asset, not a committed file"
+    )
+    gitignore = (REPO_ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
+    assert OUTPUT_NAME in gitignore
+
+
+def test_release_workflow_feeds_the_gate_and_dispatches_the_demo() -> None:
+    text = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+    workflow = yaml.safe_load(text)
+
+    notify = workflow["jobs"]["notify-demo"]
+    assert notify["needs"] == "release"
+    # Releases from main only; tests/release/test_maintenance_releases.py says why.
+    assert notify["if"] == (
+        "needs.release.outputs.new_release == 'true' && github.ref == 'refs/heads/main'"
+    )
+    assert notify["env"]["DEMO_DISPATCH_TOKEN"] == "${{ secrets.DEMO_DISPATCH_TOKEN }}"
+    assert notify["permissions"] == {}
+    dispatch = next(s for s in notify["steps"] if "dispatches" in s.get("run", ""))
+    assert dispatch["if"] == "env.DEMO_DISPATCH_TOKEN != ''", "a missing secret must skip, not fail"
+    assert '"platform-release"' in dispatch["run"]
+    assert "client_payload: {version: $version}" in dispatch["run"]
+    assert notify["env"]["DEMO_REPOSITORY"] == "hegemony-sh/hegemony-demo"
+    # Secrets cannot be used in `if:` directly; every gate goes through env.
+    assert "if: secrets." not in text and "if: ${{ secrets." not in text
+
+
+def test_the_release_commit_is_made_by_the_github_actions_bot() -> None:
+    """The release commit carries the github-actions[bot] identity.
+
+    The commit has no sign-off. It is pushed, not merged through a pull
+    request; should a pull request ever carry it (one that merges one release
+    branch into another), the DCO app skips it only if a GitHub bot account
+    made it. The numeric noreply address is
+    what ties the commit to that bot account; without these four values
+    @semantic-release/git commits as semantic-release-bot, an ordinary account,
+    and such a pull request fails DCO.
+    """
+    workflow = yaml.safe_load((WORKFLOWS / "release.yml").read_text(encoding="utf-8"))
+    steps = workflow["jobs"]["release"]["steps"]
+    env = next(s for s in steps if s.get("name") == "Run semantic-release")["env"]
+    name = "github-actions[bot]"
+    email = "41898282+github-actions[bot]@users.noreply.github.com"
+    assert env["GIT_AUTHOR_NAME"] == name
+    assert env["GIT_AUTHOR_EMAIL"] == email
+    assert env["GIT_COMMITTER_NAME"] == name
+    assert env["GIT_COMMITTER_EMAIL"] == email
+
+
+def test_ci_runs_the_same_check_as_the_taskfile_task() -> None:
+    taskfile = yaml.safe_load((REPO_ROOT / "Taskfile.yml").read_text(encoding="utf-8"))
+    task = taskfile["tasks"]["release:manifest:check"]
+    commands = [c for c in task["cmds"] if isinstance(c, str)]
+    assert commands == [
+        "python3 scripts/release/build-release-manifest.py --check",
+        "python3 scripts/release/sync-plugin-floors.py --check",
+    ]
+    ci = yaml.safe_load((WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))
+    steps = ci["jobs"]["python-checks"]["steps"]
+    step = next(s for s in steps if "release train" in s.get("name", ""))
+    assert "if" not in step, "the release-train check is cheap and must run on every PR"
+    assert step["run"].split() == " ".join(commands).split()
+    # The siblings the check reads are checked out earlier in the same job.
+    names = [s.get("name", s.get("uses", "")) for s in steps]
+    assert names.index("Checkout pinned sibling repos") < names.index(step["name"])
+
+    sync = taskfile["tasks"]["release:floors:sync"]
+    assert sync["cmds"] == ["python3 scripts/release/sync-plugin-floors.py", "uv lock"]
+    assert (
+        "python3 scripts/release/build-release-manifest.py build"
+        in taskfile["tasks"]["release:manifest:build"]["cmds"]
+    )
+
+
+def test_the_manifest_images_are_the_published_ones() -> None:
+    """The five images in the manifest are the five docker-publish builds."""
+    publish = yaml.safe_load((WORKFLOWS / "docker-publish.yml").read_text(encoding="utf-8"))
+    matrices: list[list[str]] = [
+        [str(entry["image"]) for entry in job["strategy"]["matrix"]["include"]]
+        for job in publish["jobs"].values()
+        if "strategy" in job and "include" in job["strategy"].get("matrix", {})
+    ]
+    published: list[str] = []
+    for matrix in matrices:
+        if len(matrix) > len(published):
+            published = matrix
+    assert set(published) == set(IMAGES)
+    docs = (REPO_ROOT / "docs" / "development" / "release-process.md").read_text(encoding="utf-8")
+    for image in IMAGES:
+        assert f"ghcr.io/hegemony-sh/hegemony/{image}" in docs
+
+
+def test_renovate_proposes_pins_from_the_plugin_tags() -> None:
+    renovate = json.loads((REPO_ROOT / ".github" / "renovate.json").read_text(encoding="utf-8"))
+    assert "custom.regex" in renovate["enabledManagers"]
+    [manager] = [m for m in renovate["customManagers"] if m["customType"] == "regex"]
+    assert manager["datasourceTemplate"] == "github-tags"
+    assert manager["versioningTemplate"] == "semver-coerced"
+    assert manager["packageNameTemplate"] == "hegemony-sh/{{depName}}"
+    assert any(re.search(r"plugin-pins", p) for p in manager["managerFilePatterns"])
+    # JS regex syntax; check the named groups Renovate needs are all there.
+    [pattern] = manager["matchStrings"]
+    for group in ("depName", "currentValue", "currentDigest"):
+        assert f"(?<{group}>" in pattern
+    group_rule = next(r for r in renovate["packageRules"] if r.get("groupName") == "plugin pins")
+    assert group_rule["matchDatasources"] == ["github-tags"]
+    # Only exact release tags may be proposed: github-tags never lists branches,
+    # and this filter keeps prereleases and stray tags out as well.
+    allowed = group_rule["allowedVersions"]
+    assert allowed.startswith("/") and allowed.endswith("/")
+    tag_filter = re.compile(allowed[1:-1])
+    assert tag_filter.search("v0.4.0")
+    for candidate in ("0.4.0", "v0.4.0-rc.1", "v0.4", "main", "dependabot/uv/anyio-4.14.2"):
+        assert not tag_filter.search(candidate), candidate
+
+
+def test_the_docs_describe_the_train() -> None:
+    docs = (REPO_ROOT / "docs" / "development" / "release-process.md").read_text(encoding="utf-8")
+    for needle in (
+        OUTPUT_NAME,
+        '"ref"',
+        '"commit"',
+        "platform-release",
+        "DEMO_DISPATCH_TOKEN",
+        "task release:manifest:check",
+        "task release:floors:sync",
+        "github-tags",
+    ):
+        assert needle in docs, f"docs/development/release-process.md does not mention {needle}"
+
+
+def test_release_notes_come_from_the_repository_preset() -> None:
+    """The generator loads scripts/release/changelog-preset.mjs, relative to the cwd."""
+    notes = _semantic_release_plugin("@semantic-release/release-notes-generator")
+    config = notes.get("config", "")
+    assert config.startswith("./scripts/release/"), config
+    preset = REPO_ROOT / config
+    assert preset.is_file(), f"{config} is named in .releaserc.json but missing"
+    text = preset.read_text(encoding="utf-8")
+    # The two corrections the preset exists for: `#` alone as an issue prefix
+    # (the generator's own GitHub default adds `gh-`, which linked `gh-aw` as
+    # issue `aw`), and trailers cut from breaking-change notes.
+    assert 'issuePrefixes: ["#"]' in text
+    assert "return out ? cleanCommit(out) : out" in text, "the writer must apply cleanCommit"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the preset")
+def test_the_preset_cleans_a_commit_the_way_the_writer_will() -> None:
+    """cleanCommit, the step the writer transform applies after the angular one.
+
+    Driven directly, with a commit shaped as the angular transform leaves it:
+    the release tooling is not installed here, and the wrapper around it is
+    one line the wiring test above pins. A wide gap after a trailer's colon is
+    still a trailer; a one-word ``Note:`` line is prose.
+    """
+    preset = (REPO_ROOT / "scripts" / "release" / "changelog-preset.mjs").as_uri()
+    script = f"""
+import {{ cleanCommit }} from {json.dumps(preset)};
+const note = [
+  "the note ends here.",
+  "Note: one-word tokens are prose and stay.",
+  "",
+  "Co-Authored-By:   Someone <someone@example.com>",
+  "Claude-Session: https://example.com/session",
+  "Docs-Not-Needed: covered elsewhere",
+].join("\\n");
+const commit = cleanCommit({{
+  notes: [{{ title: "BREAKING CHANGES", text: note }}],
+  references: [
+    {{ prefix: "#", issue: "123" }},
+    {{ prefix: "#", issue: "aw" }},
+    {{ prefix: "gh-", issue: "45" }},
+  ],
+}});
+process.stdout.write(JSON.stringify(commit));
+"""
+    result = subprocess.run(
+        ["node", "--input-type=module", "-e", script],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )
+    assert json.loads(result.stdout) == {
+        "notes": [
+            {
+                "title": "BREAKING CHANGES",
+                "text": "the note ends here.\nNote: one-word tokens are prose and stay.",
+            }
+        ],
+        "references": [{"prefix": "#", "issue": "123"}, {"prefix": "gh-", "issue": "45"}],
+    }
+
+
+def test_merged_pull_requests_are_not_labelled_released() -> None:
+    """The `released` label is a `labeled` event, and ci.yml listens for those."""
+    github = _semantic_release_plugin("@semantic-release/github")
+    assert github.get("releasedLabels") is False
+
+
+def test_ci_ignores_pull_request_events_on_closed_pull_requests() -> None:
+    ci = yaml.safe_load((WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))
+    assert "github.event.pull_request.state == 'open'" in ci["jobs"]["changes"]["if"]
+    for job in ("static-checks", "python-checks"):
+        # These two run without the gate on a push; on a pull request they
+        # must follow it, or a closed PR's label event would still run them.
+        # "Not skipped" rather than "succeeded": the gate fails safe by
+        # reporting every area changed, and these must still run then.
+        assert "needs.changes.result != 'skipped'" in ci["jobs"][job]["if"], job
+    semgrep = yaml.safe_load((WORKFLOWS / "semgrep.yml").read_text(encoding="utf-8"))
+    assert "github.event.pull_request.state == 'open'" in semgrep["jobs"]["semgrep"]["if"]

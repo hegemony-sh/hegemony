@@ -1,0 +1,202 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+name: Release
+
+# Started by hand (Actions → Release → Run workflow), on main or on an LTS
+# line (N.x, docs/development/release-process.md). semantic-release decides
+# the version from the commits since the last tag on that branch.
+on:
+  workflow_dispatch:
+
+# Nothing at the workflow level: each job states what it needs (zizmor's
+# excessive-permissions audit, which CI runs on every pull request).
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PYTHON_VERSION: "3.12"
+  # @semantic-release/github 12 requires Node ^22.14.0 or >= 24.10.0; 24 is
+  # what ci.yml uses.
+  NODE_VERSION: "24"
+
+jobs:
+  release:
+    name: Semantic Release
+    # Deliberately NOT on the self-hosted runner: the credential step below
+    # writes RELEASE_TOKEN into the workspace's .git/config, which on a
+    # non-ephemeral runner outlives the job and is readable by every later job
+    # sharing that runner user. It runs a handful of times a month, so the
+    # minutes it would save are not worth leaving a long-lived PAT on disk.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # The fallback GITHUB_TOKEN needs these when RELEASE_TOKEN is unset:
+    # semantic-release pushes the release commit and tag (contents), comments
+    # on the released issues and pull requests, and a later step starts
+    # docker-publish.yml (actions).
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+      actions: write
+    outputs:
+      new_release: ${{ steps.outcome.outputs.new_release }}
+      version: ${{ steps.outcome.outputs.version }}
+    steps:
+      # .releaserc.json releases from these branches only; anything else
+      # (a tag, a feature branch) stops here, before a credential is used.
+      - name: Check the release branch
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          if [[ "$REF" == refs/heads/main || "$REF" =~ ^refs/heads/[0-9]+\.x$ ]]; then
+            echo "Releasing from ${REF#refs/heads/}"
+          else
+            echo "::error::Releases run from main or an N.x branch, not from ${REF}. Dispatch the workflow on one of those."
+            exit 1
+          fi
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          token: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+
+      # bump-version.sh runs `uv lock` / `uv run`, which must resolve the
+      # editable sibling path deps (../hegemony-*-plugins). Check them out at
+      # their pinned SHAs, exactly as CI does, or the prepare step fails with
+      # "Distribution not found at file://.../packages/inventory_sdk".
+      - name: Checkout pinned sibling repos
+        uses: ./.github/actions/checkout-siblings
+        with:
+          repos: >-
+            hegemony-inventory-plugins hegemony-notification-plugins
+            hegemony-secret-plugins hegemony-step-plugins
+
+      - name: Configure Git credentials
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "github-actions[bot]@users.noreply.github.com"
+          git remote set-url origin "https://x-access-token:${RELEASE_TOKEN}@github.com/${{ github.repository }}.git"
+        env:
+          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@5a095e7a2014a4212f075830d4f7277575a9d098 # v7
+        with:
+          version: "0.9.28"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      # @semantic-release/github from 12.0.6 sends `make_latest` when it
+      # publishes the release, also when it publishes the draft that carries
+      # the assets: "true" from main, "false" from an LTS maintenance branch
+      # (N.x). GitHub otherwise marks every newly published release "Latest",
+      # so a security release of an old major would take the mark from the
+      # newest one. Deciding it at publication leaves nothing to repair later:
+      # a repair step raced a release from main (concurrency is per branch),
+      # and was skipped when a step before it failed, for good, because a
+      # re-run finds the release made and reports no new release.
+      - name: Install semantic-release
+        run: |
+          npm install --no-save \
+            semantic-release@24 \
+            @semantic-release/commit-analyzer@13 \
+            @semantic-release/release-notes-generator@14 \
+            @semantic-release/changelog@6 \
+            @semantic-release/exec@6 \
+            @semantic-release/git@10 \
+            "@semantic-release/github@^12.0.6"
+
+      # The prepare step (scripts/bump-version.sh) runs the release gate,
+      # scripts/release/build-release-manifest.py, which lists each plugin
+      # repository's release tag with `git ls-remote` and reads the release's
+      # SHA256SUMS through the API; the plugin repositories are public, so
+      # neither needs a credential. The gate fails the release before anything
+      # is committed or tagged when a pin is not a released tag, and otherwise
+      # writes hegemony-release.json, which .releaserc.json uploads as a
+      # release asset.
+      # GIT_AUTHOR_* / GIT_COMMITTER_*: the release commit carries no
+      # sign-off. It is pushed, not merged through a pull request, so the DCO
+      # app does not normally see it; should a pull request ever carry it (one
+      # that merges one release branch into another), the DCO app skips it only
+      # if a GitHub bot account made it. @semantic-release/git otherwise
+      # commits as semantic-release-bot, an ordinary user account; the numeric
+      # noreply address is what ties the commit to the github-actions[bot] bot
+      # account instead.
+      - name: Run semantic-release
+        run: npx semantic-release
+        env:
+          GITHUB_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+
+      - name: Trigger Docker Publish
+        if: env.NEW_RELEASE == 'true'
+        run: gh workflow run docker-publish.yml --ref "v${NEW_RELEASE_VERSION}"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+      # The successCmd in .releaserc.json exports these into $GITHUB_ENV, which
+      # does not cross a job boundary; the notify-demo job below reads them as
+      # job outputs.
+      - name: Record the release outcome
+        id: outcome
+        run: |
+          echo "new_release=${NEW_RELEASE:-false}" >> "$GITHUB_OUTPUT"
+          echo "version=${NEW_RELEASE_VERSION:-}" >> "$GITHUB_OUTPUT"
+
+  # The last car of the release train: tell hegemony-demo that a platform
+  # version exists, so its platform-release workflow pins the new release
+  # and opens its adoption pull request. Its own job, so
+  # the cross-repository token is in scope for exactly one step and never sits
+  # in the environment of npm or semantic-release. Dependencies point one way:
+  # the demo adopts the platform; the platform never reads the demo.
+  # Releases from main only: the demo adopts the newest release, and a release
+  # from an LTS maintenance branch (N.x) is never that.
+  notify-demo:
+    name: Notify the demo of the release
+    needs: release
+    if: needs.release.outputs.new_release == 'true' && github.ref == 'refs/heads/main'
+    # Self-hosted like CI: unlike the release job above, nothing here writes a
+    # credential to disk (no checkout; the token lives in this job's
+    # environment only and reaches gh through GH_TOKEN).
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    permissions: {}
+    env:
+      # Secrets cannot be tested in `if:` directly. Mapped here so the step
+      # below can skip cleanly on a fork, or in a repository that has not
+      # created the secret, instead of failing the release run.
+      DEMO_DISPATCH_TOKEN: ${{ secrets.DEMO_DISPATCH_TOKEN }}
+      DEMO_REPOSITORY: hegemony-sh/hegemony-demo
+      VERSION: ${{ needs.release.outputs.version }}
+    steps:
+      - name: Dispatch platform-release to the demo repository
+        if: env.DEMO_DISPATCH_TOKEN != ''
+        env:
+          GH_TOKEN: ${{ env.DEMO_DISPATCH_TOKEN }}
+        run: |
+          jq -cn --arg version "$VERSION" \
+            '{event_type: "platform-release", client_payload: {version: $version}}' \
+            | gh api --method POST "/repos/${DEMO_REPOSITORY}/dispatches" --input -
+          echo "Dispatched platform-release ${VERSION} to ${DEMO_REPOSITORY}"
+
+      - name: Skip the dispatch (no DEMO_DISPATCH_TOKEN)
+        if: env.DEMO_DISPATCH_TOKEN == ''
+        run: echo "::notice::DEMO_DISPATCH_TOKEN is not set; not notifying ${DEMO_REPOSITORY} of ${VERSION}"
