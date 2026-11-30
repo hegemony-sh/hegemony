@@ -18,10 +18,12 @@ SPDX-License-Identifier: AGPL-3.0-or-later
            └── 3.x ──●──●───────── (LTS line: security fixes only)
 ```
 
-- **`main`** — the default branch and the only long-lived one. Every feature
-  and fix pull request targets `main`, and releases are cut from it.
-- **`next`** — the release-candidate branch. A release dispatched on it makes
-  a pre-release, `X.Y.Z-rc.N`. See [Release Candidates](#release-candidates).
+- **`main`** — the default branch. Feature and fix pull requests target
+  `main`, and stable releases are cut from it; during a candidate round, the
+  pull requests for that release target `next` instead.
+- **`next`** — the release-candidate branch, used for a candidate round and
+  idle in between. A release dispatched on it makes a pre-release,
+  `X.Y.Z-rc.N`. See [The `next` lifecycle](#the-next-lifecycle).
 - **`N.x`** — a long-term-support (LTS) line for major version `N`, cut from
   its last release tag. Receives cherry-picked security fixes only. See
   [Long-Term Support Lines](#long-term-support-lines).
@@ -418,19 +420,48 @@ marked Latest, with images tagged `:X.Y.Z-rc.N` and `:<sha>` (never `:X.Y` or
 `:latest`).
 The demo is not notified; only a release from `main` notifies it.
 
-1. Create `next` from `main` when a release candidate is wanted, and open the
-   pull requests for that release into `next`. The `repo-next` ruleset
-   ([`next.json`](../../.github/rulesets/next.json)) protects it like `main`:
-   pull requests only, merged as merge commits. CI and the Semgrep scan run on
-   them, and on every push to `next`, as on `main`.
-2. Start a candidate with `task release:run -- next`. Fixes merged into `next`
-   and another run give `rc.2`, `rc.3` and so on.
-3. When a candidate is good, merge `next` into `main` (a merge commit, not a
-   squash, so `main` holds the same commits) and start the release on `main`.
-   It publishes `X.Y.Z` from the same commits.
+The `repo-next` ruleset ([`next.json`](../../.github/rulesets/next.json))
+protects `next` like `main`: pull requests only, merged as merge commits, with
+`CI` and `DCO` required. CI and the Semgrep scan run on pull requests into
+`next` and on every push to it, as on `main`.
+
+### The `next` lifecycle
+
+`next` is long-lived but used only for a candidate round: most of the time it
+sits idle, and everyday work goes into `main`. Its ruleset forbids deleting
+it, so it is not recreated for each round; it is brought up to date instead.
+Every move between the two branches is a pull request merged as a **merge
+commit** (the only method both rulesets allow), so each branch holds the
+other's commits and tags.
+
+1. **Start a round: bring `next` up to `main`.** Open a pull request from
+   `main` into `next` and merge it. Do this before every round, even when you
+   think nothing changed on `main`.
+2. **Work in the round:** the pull requests meant for that release (features
+   and the fixes the candidates turn up) target `next`. Changes that should not
+   wait for the round, urgent fixes above all, still go to `main` and can be
+   released from it at any time; step 1 of the next round brings them over.
+3. **Cut candidates:** `task release:run -- next` publishes `X.Y.Z-rc.N`, and
+   each fix merged into `next` plus another run gives the next `N`.
+4. **Promote:** when a candidate is good, open a pull request from `next`
+   into `main`, merge it, and run `task release:run` on `main`. It publishes
+   `X.Y.Z` from the same commits.
+5. **End the round: bring `next` up to `main` again.** Merge `main` into
+   `next`, so `next` holds the `vX.Y.Z` tag and the release commit. Then leave
+   it until the next round.
+
+Why steps 1 and 5 matter: semantic-release takes the next version from the
+release tags it can reach from the branch it releases. A `next` that has not
+seen a release made on `main` (a `1.0.1` hotfix, say) either repeats a
+number already used or makes semantic-release refuse to release, so always
+bring `next` up to `main` before releasing from it.
+
+Renovate and Dependabot open their pull requests against `main`, the default
+branch; updates merged during a round reach `next` at its next sync.
 
 The first public release, 1.0.0, follows this path: `1.0.0-rc.N` from `next`,
-then `1.0.0` from `main`.
+then `1.0.0` from `main`. Until then `main` holds only the first commit, so
+every change for 1.0.0 targets `next`.
 
 ### Reserved tag names and the `v1.0.0-rc.23` marker
 
