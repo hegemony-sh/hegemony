@@ -31,6 +31,7 @@ from scripts.release.manifest import (
     inspect,
     main,
     parse_sha256sums,
+    platform_version,
     wheel_for,
 )
 from scripts.release.pins import ReleaseTrainError, load_pins, pinned_versions, read_sibling
@@ -144,6 +145,32 @@ def test_platform_version_defaults_to_pyproject(workspace: Workspace) -> None:
     assert report.ok, report.errors
     assert report.manifest is not None
     assert report.manifest["platform"]["version"] == "3.2.0"  # conftest's pyproject
+
+
+def _set_platform_version(workspace: Workspace, version: str) -> None:
+    text = workspace.pyproject.read_text(encoding="utf-8")
+    workspace.pyproject.write_text(
+        text.replace('version = "3.2.0"', f'version = "{version}"', 1), encoding="utf-8"
+    )
+
+
+@pytest.mark.parametrize("version", ["1.0.0-rc.24", "2.1.0-beta", "1.0.0-rc.1.x-y"])
+def test_platform_version_accepts_a_prerelease(workspace: Workspace, version: str) -> None:
+    _set_platform_version(workspace, version)
+    assert platform_version(workspace.root) == version
+
+
+@pytest.mark.parametrize("version", ["1.0", "1.0.0-", "1.0.0-rc..1", "1.0.0+build", "v1.0.0"])
+def test_platform_version_rejects_a_malformed_version(workspace: Workspace, version: str) -> None:
+    _set_platform_version(workspace, version)
+    with pytest.raises(ReleaseTrainError, match="X.Y.Z or X.Y.Z-PRERELEASE"):
+        platform_version(workspace.root)
+
+
+def test_check_passes_on_a_release_candidate(workspace: Workspace) -> None:
+    _set_platform_version(workspace, "1.0.0-rc.24")
+    report = inspect(workspace.root, build=False)
+    assert report.ok, report.errors
 
 
 # --- build: every way the gate closes -------------------------------------------

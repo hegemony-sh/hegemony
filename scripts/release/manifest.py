@@ -45,6 +45,7 @@ import argparse
 import base64
 import json
 import os
+import re
 import subprocess
 import sys
 import tomllib
@@ -335,6 +336,10 @@ class Report:
         return not self.errors
 
 
+# Dot-separated SemVer pre-release identifiers, such as `rc.24`.
+_PRERELEASE_RE = re.compile(r"[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*")
+
+
 def platform_version(root: Path) -> str:
     """The version ``pyproject.toml`` declares for the platform."""
     pyproject = root / "pyproject.toml"
@@ -342,8 +347,21 @@ def platform_version(root: Path) -> str:
         version = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]["version"]
     except (FileNotFoundError, KeyError, tomllib.TOMLDecodeError) as exc:
         raise ReleaseTrainError(f"{pyproject}: cannot read [project] version ({exc})") from exc
-    parse_version(str(version))
-    return str(version)
+    text = str(version).strip()
+    # The platform releases candidates from `next` (`1.0.0-rc.24`), so unlike
+    # plugin versions its version may carry a SemVer pre-release part. The
+    # X.Y.Z core is still checked strictly; build metadata (`+...`) is not
+    # accepted.
+    core, separator, prerelease = text.partition("-")
+    try:
+        parse_version(core)
+    except ReleaseTrainError:
+        raise ReleaseTrainError(
+            f"{text!r} is not a version of the form X.Y.Z or X.Y.Z-PRERELEASE"
+        ) from None
+    if separator and _PRERELEASE_RE.fullmatch(prerelease) is None:
+        raise ReleaseTrainError(f"{text!r} is not a version of the form X.Y.Z or X.Y.Z-PRERELEASE")
+    return text
 
 
 def _sibling_root(root: Path, repo: str) -> Path:
