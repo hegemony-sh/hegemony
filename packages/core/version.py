@@ -21,7 +21,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
-__version__ = "0.0.0"
+__version__ = "1.0.0-rc.1"
 HEGEMONY_VERSION = __version__
 
 UNKNOWN = "unknown"
