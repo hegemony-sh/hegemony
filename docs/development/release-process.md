@@ -432,6 +432,26 @@ The demo is not notified; only a release from `main` notifies it.
 The first public release, 1.0.0, follows this path: `1.0.0-rc.N` from `next`,
 then `1.0.0` from `main`.
 
+### Reserved tag names and the `v1.0.0-rc.23` marker
+
+The organisation requires release immutability. GitHub then reserves the tag
+of every immutable release for good, even after the release or its repository
+is gone, and the reservation goes with the repository's name: the private
+predecessor of this repository published `v1.0.0-rc.1` to `v1.0.0-rc.22` as
+`hegemony-sh/hegemony`, so those tags cannot be created here. A push of one is
+refused with "Cannot create ref due to creations being restricted", whatever
+the rulesets say.
+
+So the candidates of this repository start at `1.0.0-rc.24`. semantic-release
+continues from the highest candidate it finds on `next`, and counts a
+candidate tag only when a git note says which channel it was released on. The
+tag `v1.0.0-rc.23` on the first commit, with the note
+`refs/notes/semantic-release-v1.0.0-rc.23` reading `{"channels":["next"]}`,
+is that starting point. It has no GitHub release and no images. Do not delete
+the tag or the note: without them the next candidate would be `1.0.0-rc.1`
+again, and its push would fail. The final `v1.0.0` was never used, and nor was
+any version after it.
+
 ## Urgent Fixes
 
 An urgent fix takes the same path as any other change, followed by a release:
@@ -689,7 +709,7 @@ table below is a reference, checked against the live rulesets on 2026-11-06.
 | Ruleset | Targets | Enforces |
 | --- | --- | --- |
 | `protect-main` (ID 21484617) | `main` | Pull requests only; one approving review, given after the last push; code-owner review; every review thread resolved; stale approvals dismissed on push; merge commits only; no deletion; no force pushes |
-| `protect-release-tags` (ID 21485846) | `refs/tags/v*` | No updates, deletion or force pushes to a release tag once it exists |
+| `protect-release-tags` (ID 21485846) | `refs/tags/v*` | No updates, deletion or force pushes to a release tag once it exists (creating one is not restricted; see [Reserved tag names](#reserved-tag-names-and-the-v100-rc23-marker) for the tags GitHub refuses) |
 
 Each of them lets only organisation administrators bypass it ("always").
 None of them requires a status check, and none covers the `N.x` LTS
