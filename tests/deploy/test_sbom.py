@@ -2805,7 +2805,10 @@ def test_supplier_defaults_to_the_project(monkeypatch: pytest.MonkeyPatch) -> No
 def test_supplier_can_be_set_by_a_distributor(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HEGEMONY_SBOM_SUPPLIER_NAME", "Example Distributor Ltd")
     monkeypatch.setenv("HEGEMONY_SBOM_SUPPLIER_URL", "https://example.com")
-    assert cyclonedx.supplier() == {"name": "Example Distributor Ltd", "url": ["https://example.com"]}
+    assert cyclonedx.supplier() == {
+        "name": "Example Distributor Ltd",
+        "url": ["https://example.com"],
+    }
 
 
 def test_blank_supplier_variables_fall_back_to_the_default(monkeypatch: pytest.MonkeyPatch) -> None:
