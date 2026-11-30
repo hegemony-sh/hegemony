@@ -5,7 +5,7 @@
 
 [project]
 name = "hegemony"
-version = "0.0.0"
+version = "1.0.0-rc.24"
 description = "Temporal-based workflow orchestration platform for network infrastructure automation"
 readme = "README.md"
 license = { text = "AGPL-3.0-or-later" }
