@@ -146,6 +146,35 @@ def test_platform_version_defaults_to_pyproject(workspace: Workspace) -> None:
     assert report.manifest["platform"]["version"] == "3.2.0"  # conftest's pyproject
 
 
+@pytest.mark.parametrize("version", ["1.0.0-rc.24", "1.1.0"])
+def test_the_platform_version_may_be_a_release_candidate(
+    workspace: Workspace, version: str
+) -> None:
+    # semantic-release writes X.Y.Z-rc.N into pyproject.toml on next, and the
+    # release-train check runs on every pull request into next.
+    pyproject = workspace.root / "pyproject.toml"
+    pyproject.write_text(
+        pyproject.read_text(encoding="utf-8").replace(
+            'version = "3.2.0"', f'version = "{version}"'
+        ),
+        encoding="utf-8",
+    )
+    assert manifest_module.platform_version(workspace.root) == version
+
+
+@pytest.mark.parametrize("version", ["1.0", "1.0.0rc24", "1.0.0-beta.1", "v1.0.0"])
+def test_other_platform_versions_are_refused(workspace: Workspace, version: str) -> None:
+    pyproject = workspace.root / "pyproject.toml"
+    pyproject.write_text(
+        pyproject.read_text(encoding="utf-8").replace(
+            'version = "3.2.0"', f'version = "{version}"'
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ReleaseTrainError, match="is not a platform version"):
+        manifest_module.platform_version(workspace.root)
+
+
 # --- build: every way the gate closes -------------------------------------------
 
 
