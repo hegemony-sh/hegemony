@@ -20,6 +20,8 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 - **`main`** — the default branch and the only long-lived one. Every feature
   and fix pull request targets `main`, and releases are cut from it.
+- **`next`** — the release-candidate branch. A release dispatched on it makes
+  a pre-release, `X.Y.Z-rc.N`. See [Release Candidates](#release-candidates).
 - **`N.x`** — a long-term-support (LTS) line for major version `N`, cut from
   its last release tag. Receives cherry-picked security fixes only. See
   [Long-Term Support Lines](#long-term-support-lines).
@@ -33,11 +35,12 @@ Release → Run workflow), or from a checkout:
 
 ```bash
 task release:run          # main
+task release:run -- next  # a release candidate
 task release:run -- 3.x   # an LTS line
 ```
 
 The workflow releases the branch it is dispatched on, and stops with an error
-on any branch other than `main` or an `N.x` line. On `main`, start it once the
+on any branch other than `main`, `next` or an `N.x` line. On `main`, start it once the
 CI push run on the latest commit is green: it covers more than the pull
 request checks do (the UI dependency audit, for one).
 
@@ -195,10 +198,13 @@ handler catalog is generated from the pinned wheels), the two release-train
 scripts below, and Renovate. `tests/deploy/test_ci_plugin_pins.py` fails a
 workflow that hardcodes a sibling SHA.
 
-Locally, keep the sibling checkouts (`../hegemony-*-plugins`, the layout
-`CONTRIBUTING.md` prescribes) at the pinned commits; both scripts below refuse
-to reason about a checkout that is somewhere else, since the versions it reports
-would not be the pinned ones.
+The platform installs the plugin packages from PyPI: `uv.lock` records each
+version and its hashes, and the images install exactly those files. The sibling
+checkouts are for the release-train checks and for working on a plugin
+(`task plugins:link`, see `CONTRIBUTING.md`). Locally, keep them
+(`../hegemony-*-plugins`) at the pinned commits (`task siblings:checkout`);
+both scripts below refuse to reason about a checkout that is somewhere else,
+since the versions it reports would not be the pinned ones.
 
 ### The release gate and `hegemony-release.json`
 
@@ -313,10 +319,11 @@ Vulnerability-alert fixes skip the wait, and so do the plugin pins: the
 organisation's own releases and the gate, not their age, vouches for them.
 
 The `hegemony-*` requirements in `pyproject.toml` are one-minor windows,
-`hegemony-<pkg>>=X.Y.Z,<X.(Y+1).0`. `[tool.uv.sources]` overrides every one of
-them with the editable sibling checkout, so uv never enforces the range — it is
-the declared compatible range for an install without the override, so a
-separate check has to notice a pin moving past it. A `hegemony-*`
+`hegemony-<pkg>>=X.Y.Z,<X.(Y+1).0`. uv resolves them from PyPI, and
+`uv.lock` records the version it chose; a separate check has to notice a pin
+moving past the range, and that the lock took each package at exactly the
+pinned version (a re-lock could otherwise pick a newer patch than the pinned
+release names). A `hegemony-*`
 package whose source is a path inside this repository (the registry extension,
 `extensions/registry`) has no pin: its range is checked against the version in
 its own `pyproject.toml` instead, and a name that neither a pinned sibling nor
@@ -402,6 +409,28 @@ change, for example `build(deps): pin step plugins 0.56.0`. On a Renovate
 The tag lookup uses `SIBLING_REPOS_TOKEN` or `GITHUB_TOKEN` when one is set,
 like `release:manifest:build`. The plugin repositories are public, so no token
 is needed.
+
+## Release Candidates
+
+`.releaserc.json` lists `next` as a pre-release branch (`prerelease: "rc"`). A
+release dispatched on it publishes `X.Y.Z-rc.N`: a GitHub pre-release, never
+marked Latest, with images tagged `:X.Y.Z-rc.N` and `:<sha>` (never `:X.Y` or
+`:latest`).
+The demo is not notified; only a release from `main` notifies it.
+
+1. Create `next` from `main` when a release candidate is wanted, and open the
+   pull requests for that release into `next`. The `repo-next` ruleset
+   ([`next.json`](../../.github/rulesets/next.json)) protects it like `main`:
+   pull requests only, merged as merge commits. CI and the Semgrep scan run on
+   them, and on every push to `next`, as on `main`.
+2. Start a candidate with `task release:run -- next`. Fixes merged into `next`
+   and another run give `rc.2`, `rc.3` and so on.
+3. When a candidate is good, merge `next` into `main` (a merge commit, not a
+   squash, so `main` holds the same commits) and start the release on `main`.
+   It publishes `X.Y.Z` from the same commits.
+
+The first public release, 1.0.0, follows this path: `1.0.0-rc.N` from `next`,
+then `1.0.0` from `main`.
 
 ## Urgent Fixes
 
@@ -516,8 +545,11 @@ alone is what belongs to the newest release:
 
 ### Before naming the first LTS line
 
-No LTS line is named yet. What has to hold first is tracked in
-[`TODO.md`](../../TODO.md#releases).
+No LTS line is named yet. `1.x` is the intended first one: it is confirmed,
+and its dates are added to [`SECURITY.md`](../../SECURITY.md#long-term-support-lines),
+once the conditions tracked in [`TODO.md`](../../TODO.md#releases) hold, at the
+latest before 2.0.0. Its `1.x` branch is cut from the last 1.y tag when 2.0.0
+is released (see [Create the maintenance branch](#create-the-maintenance-branch)).
 
 Whether the support period meets the Cyber Resilience Act is a separate
 question from these mechanics.
@@ -531,6 +563,10 @@ semantic-release uses [Conventional Commits](https://www.conventionalcommits.org
 | `fix(...)` | PATCH (1.0.1 → 1.0.2) | `fix(api): handle null device` |
 | `feat(...)` | MINOR (1.0.1 → 1.1.0) | `feat(ui): add device filter` |
 | `feat(...)!` or `BREAKING CHANGE:` | MAJOR (1.0.1 → 2.0.0) | `feat(api)!: rename endpoint` |
+
+A change that breaks an interface the [Compatibility and Deprecation
+Policy](../operations/compatibility-policy.md) covers needs a major version,
+and must have been deprecated first, as that page describes.
 
 ## Docker Images (GHCR)
 
@@ -552,6 +588,8 @@ ghcr.io/hegemony-sh/hegemony/egress-nflog
   after a newer one was tagged moves it. If the newer release's images fail
   to publish, `:latest` stays on the older one until they do.
 - `:X.Y.Z` — specific release version (e.g., `:1.0.1`)
+- `:X.Y.Z-rc.N` — a release candidate from `next` (e.g., `:1.0.0-rc.1`); it
+  never gets `:X.Y` or `:latest`
 - `:X.Y` — latest patch within minor (e.g., `:1.0`)
 - `:<sha>` — specific commit SHA
 
@@ -667,8 +705,9 @@ cannot be mistaken for the inherited ones.
 
 | File | Ruleset | Adds |
 | --- | --- | --- |
-| [`main.json`](../../.github/rulesets/main.json) | `repo-main-checks` (ID 25547476) | Required checks `CI` and `DCO`, on a branch up to date with `main`; one approving review, given after the last push; bypass for organisation administrators (the release push) |
-| [`lts.json`](../../.github/rulesets/lts.json) | `repo-lts` (ID 25547507) | The full policy for the `N.x` lines, bypass included, mirroring the combined policy of `main` below, because no organisation ruleset covers them |
+| [`main.json`](../../.github/rulesets/main.json) | `repo-main-checks` (ID 28357453) | Required checks `CI` and `DCO`, on a branch up to date with `main`; one approving review, given after the last push; bypass for organisation administrators (the release push) |
+| [`lts.json`](../../.github/rulesets/lts.json) | `repo-lts` (ID 28357468) | The full policy for the `N.x` lines, bypass included, mirroring the combined policy of `main` below, because no organisation ruleset covers them |
+| [`next.json`](../../.github/rulesets/next.json) | `repo-next` (ID 28357812) | The same full policy for `next`, the release-candidate branch, which no organisation ruleset covers either: pull requests with one approving review and code-owner review, merge commits only, `CI` and `DCO` required, no deletion or force pushes, and bypass for organisation administrators, which the release push to `next` needs |
 
 The files record the live rulesets in full: the id GitHub assigned at
 import and the settings it filled in where the import left them out
@@ -888,8 +927,8 @@ for the same reason.
 |---|---|
 | `task release:run [-- N.x]` | Start the Release workflow on `main`, or on the named LTS line |
 | `task release:verify-version-sync` | Verify package, runtime, OpenAPI, and UI version metadata are in sync |
-| `task release:manifest:check` | Verify the plugin pins, sibling checkouts and `pyproject.toml` version floors are consistent (offline; what CI runs on every PR) |
-| `task release:lock:check` | Verify `uv.lock` matches `pyproject.toml` and the sibling checkouts: with the siblings at the pinned commits, a lock written against other sibling versions fails (what CI runs on every PR) |
+| `task release:manifest:check` | Verify the plugin pins, sibling checkouts and `pyproject.toml` version floors are consistent, and that `uv.lock` takes every plugin package from PyPI at its pinned version (what CI runs on every PR) |
+| `task release:lock:check` | Verify `uv.lock` matches `pyproject.toml` (what CI runs on every PR) |
 | `task release:manifest:build` | Build `hegemony-release.json` against the plugin release tags (strict; what the release runs) |
 | `task release:floors:sync` | Move the `hegemony-*` version floors to the pinned plugin versions and refresh `uv.lock` |
 | `task release:pins:bump -- <repo> [vX.Y.Z] [--dry-run]` | Move one plugin pin to a release tag and refresh everything derived from it: sibling checkout, floors, `uv.lock`, step-handler fixture, generated docs, then the CI checks (see [Bumping a plugin pin in one command](#bumping-a-plugin-pin-in-one-command)) |

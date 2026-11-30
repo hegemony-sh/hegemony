@@ -344,10 +344,11 @@ def component(
             external.append(("distribution", registry))
 
     if normalized in first_party:
-        # First-party distributions are Hegemony's own code from the sibling
-        # plugin checkouts. Flagged rather than licensed: the flag is derivable
-        # from pyproject.toml, whereas each sibling's licence is a fact about
-        # another repository that this one cannot read.
+        # First-party distributions are Hegemony's own code: the extensions in
+        # this repository and the pinned plugin packages it installs from PyPI.
+        # Flagged rather than licensed: the flag is derivable from pyproject.toml,
+        # whereas each plugin's licence is a fact about another repository that
+        # this one does not restate.
         properties.append(("hegemony:first-party", "true"))
 
     # Named rather than left as a bare entry in `hashes`: a digest whose artefact
@@ -363,10 +364,14 @@ def component(
     for marker in markers:
         properties.append(("hegemony:pypi:marker", marker))
 
-    # Only registry distributions get a licence. A local or first-party package
-    # is Hegemony's own or a sibling repository's, PyPI holds nothing for it, and
-    # the flag above already says which it is.
-    declared = "" if local else (licence_map or {}).get(f"{name}=={version}", "")
+    # Only third-party registry distributions get a licence. A local or
+    # first-party package is Hegemony's own or a plugin repository's, and the
+    # flag above already says which it is.
+    declared = (
+        ""
+        if local or normalized in first_party
+        else (licence_map or {}).get(f"{name}=={version}", "")
+    )
 
     return Component(
         key=component_key(package),

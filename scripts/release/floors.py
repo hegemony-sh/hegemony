@@ -32,6 +32,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+import tomllib
 from pathlib import Path
 
 from scripts.release.pins import (
@@ -122,6 +123,45 @@ def check_floors(pyproject: Path, pinned: dict[str, tuple[str, str]]) -> list[st
     return problems
 
 
+#: The one package index the pinned plugin packages may come from. uv records a
+#: package from PyPI as ``source = { registry = "https://pypi.org/simple" }``.
+PYPI_INDEX = "https://pypi.org/simple"
+
+
+def lock_mismatches(lock: Path, pinned: dict[str, tuple[str, str]]) -> list[str]:
+    """Every pinned package ``uv.lock`` does not take from PyPI at the pinned version.
+
+    The images install what ``uv.lock`` records, so the lock is what a release
+    ships: a re-lock that picked a newer patch from PyPI than the pinned plugin
+    release, or a package left on a local path, would ship something other than
+    what ``hegemony-release.json`` names. So would a package from another index,
+    which the threat model (TB8) does not cover. Packages the lock does not
+    contain are not checked here (an optional plugin is not a platform dependency).
+    """
+    if not lock.is_file():
+        return []
+    packages = tomllib.loads(lock.read_text(encoding="utf-8")).get("package", [])
+    problems: list[str] = []
+    for package in packages:
+        key = normalize_name(str(package.get("name", "")))
+        if key not in pinned:
+            continue
+        version, source = pinned[key]
+        registry = package.get("source", {}).get("registry")
+        if registry is None:
+            problems.append(f"{lock.name}: {key} is not taken from a package index ({source})")
+        elif str(registry).rstrip("/") != PYPI_INDEX:
+            problems.append(
+                f"{lock.name}: {key} comes from {registry}, not from PyPI ({PYPI_INDEX}) ({source})"
+            )
+        elif package.get("version") != version:
+            problems.append(
+                f"{lock.name}: {key} {package.get('version')} differs from the pinned {version} "
+                f"({source})"
+            )
+    return problems
+
+
 def main(argv: list[str] | None = None) -> int:
     """Rewrite the floors, or with ``--check`` report the pins that cross one."""
     parser = argparse.ArgumentParser(
@@ -138,6 +178,7 @@ def main(argv: list[str] | None = None) -> int:
         pinned = pinned_versions(siblings)
         if args.check:
             problems.extend(check_floors(pyproject, pinned))
+            problems.extend(lock_mismatches(root / "uv.lock", pinned))
     except ReleaseTrainError as exc:
         problems = [str(exc)]
     if problems:
@@ -154,8 +195,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if args.check:
         print(
-            "✓ pyproject.toml version floors admit every pinned plugin version "
-            f"({len(pinned)} packages)"
+            "✓ pyproject.toml version floors admit every pinned plugin version, and "
+            f"uv.lock takes each from PyPI at that version ({len(pinned)} packages)"
         )
         return 0
 

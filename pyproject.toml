@@ -253,48 +253,12 @@ constraint-dependencies = [
 [tool.uv.sources]
 # Extensions shipped with the platform live in this repository (extensions/).
 hegemony-registry = { path = "extensions/registry", editable = true }
-# The inventory SDK source lives in the sibling plugin checkout. Provider packages
-# are runtime opt-ins; NetBox is a dev dependency for integration tests. Demo stacks bake
-# pinned plugin wheels into their images (deploy/compose/Dockerfile.plugins and
-# HEGEMONY_PLUGIN_WHEELS in platform.env in the hegemony-demo repository), and deployments install
-# released provider wheels explicitly.
-hegemony-inventory-sdk = { path = "../hegemony-inventory-plugins/packages/inventory_sdk", editable = true }
-hegemony-inventory-netbox = { path = "../hegemony-inventory-plugins/plugins/inventory_netbox", editable = true }
-# Notification SDK + core transports live in the sibling hegemony-notification-plugins
-# checkout. The core transports are auto-installed; optional/preset plugins are not modeled
-# here (install released wheels explicitly).
-hegemony-notification-sdk = { path = "../hegemony-notification-plugins/packages/notification_sdk", editable = true }
-hegemony-notification-core-transports = { path = "../hegemony-notification-plugins/plugins/notification_core_transports", editable = true }
-# Secret-backend SDK + core Vault backend live in the sibling hegemony-secret-plugins
-# checkout. The vault backend is auto-installed; other backends are not modeled here
-# (install released wheels explicitly).
-hegemony-secret-sdk = { path = "../hegemony-secret-plugins/packages/secret_sdk", editable = true }
-hegemony-secret-vault = { path = "../hegemony-secret-plugins/plugins/secret_vault", editable = true }
-# Step-handler SDK + core handlers live in the sibling hegemony-step-plugins checkout.
-# The core handlers are auto-installed; third-party handler wheels are not modeled here
-# (install released wheels explicitly).
-hegemony-step-sdk = { path = "../hegemony-step-plugins/packages/step_sdk", editable = true }
-hegemony-steps-general = { path = "../hegemony-step-plugins/plugins/steps_general", editable = true }
-hegemony-steps-probe = { path = "../hegemony-step-plugins/plugins/steps_probe", editable = true }
-hegemony-steps-netcli = { path = "../hegemony-step-plugins/plugins/steps_netcli", editable = true }
-hegemony-steps-evidence = { path = "../hegemony-step-plugins/plugins/steps_evidence", editable = true }
-hegemony-steps-container = { path = "../hegemony-step-plugins/plugins/steps_container", editable = true }
-hegemony-steps-ansible = { path = "../hegemony-step-plugins/plugins/steps_ansible", editable = true }
-hegemony-steps-tf = { path = "../hegemony-step-plugins/plugins/steps_tf", editable = true }
-hegemony-steps-flow = { path = "../hegemony-step-plugins/plugins/steps_flow", editable = true }
-hegemony-steps-shell = { path = "../hegemony-step-plugins/plugins/steps_shell", editable = true }
-hegemony-steps-netconf = { path = "../hegemony-step-plugins/plugins/steps_netconf", editable = true }
-hegemony-steps-git = { path = "../hegemony-step-plugins/plugins/steps_git", editable = true }
-hegemony-steps-monitor = { path = "../hegemony-step-plugins/plugins/steps_monitor", editable = true }
-hegemony-steps-http = { path = "../hegemony-step-plugins/plugins/steps_http", editable = true }
-hegemony-steps-secret = { path = "../hegemony-step-plugins/plugins/steps_secret", editable = true }
-hegemony-steps-inventory = { path = "../hegemony-step-plugins/plugins/steps_inventory", editable = true }
-hegemony-steps-netbox = { path = "../hegemony-step-plugins/plugins/steps_netbox", editable = true }
-hegemony-probe-net = { path = "../hegemony-step-plugins/probes/probe_net", editable = true }
-hegemony-transport-netmiko = { path = "../hegemony-step-plugins/transports/transport_netmiko", editable = true }
-hegemony-transport-scrapli = { path = "../hegemony-step-plugins/transports/transport_scrapli", editable = true }
-hegemony-transport-asyncssh = { path = "../hegemony-step-plugins/transports/transport_asyncssh", editable = true }
-hegemony-transport-support = { path = "../hegemony-step-plugins/packages/transport_support", editable = true }
+# Every hegemony-* plugin package (SDKs, core steps, probes, transports, the core
+# notification transports and the Vault backend) comes from PyPI at the versions
+# the floors above admit, which `uv.lock` records with their hashes; the images
+# install exactly those files. `.github/plugin-pins.json` names the plugin
+# release each floor belongs to. To work on a plugin and the platform together,
+# link your checkouts after `uv sync`: `task plugins:link` (see CONTRIBUTING.md).
 
 [tool.ruff]
 target-version = "py311"

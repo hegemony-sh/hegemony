@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import pytest
 
-from scripts.release.floors import check_floors, main, rewrite_floors
+from scripts.release.floors import check_floors, lock_mismatches, main, rewrite_floors
 from scripts.release.pins import (
     ReleaseTrainError,
     Requirement,
@@ -263,3 +263,57 @@ def test_requirement_dataclass_is_hashable_and_keyed() -> None:
     )
     assert requirement.key == "hegemony-step-sdk"
     assert hash(requirement)
+
+
+_PINNED = {"hegemony-step-sdk": ("1.1.1", "hegemony-step-plugins @ v0.59.1")}
+
+
+def _lock(tmp_path, body: str):
+    lock = tmp_path / "uv.lock"
+    lock.write_text("version = 1\n" + body, encoding="utf-8")
+    return lock
+
+
+def test_the_lock_takes_each_pinned_package_from_pypi_at_its_version(tmp_path) -> None:
+    lock = _lock(
+        tmp_path,
+        '[[package]]\nname = "hegemony-step-sdk"\nversion = "1.1.1"\n'
+        'source = { registry = "https://pypi.org/simple" }\n'
+        '[[package]]\nname = "httpx"\nversion = "0.28.1"\n'
+        'source = { registry = "https://pypi.org/simple" }\n',
+    )
+    assert lock_mismatches(lock, _PINNED) == []
+
+
+def test_a_newer_patch_in_the_lock_is_reported(tmp_path) -> None:
+    lock = _lock(
+        tmp_path,
+        '[[package]]\nname = "hegemony_step_sdk"\nversion = "1.1.2"\n'
+        'source = { registry = "https://pypi.org/simple" }\n',
+    )
+    (problem,) = lock_mismatches(lock, _PINNED)
+    assert "1.1.2 differs from the pinned 1.1.1" in problem
+
+
+def test_a_package_left_on_a_local_path_is_reported(tmp_path) -> None:
+    lock = _lock(
+        tmp_path,
+        '[[package]]\nname = "hegemony-step-sdk"\nversion = "1.1.1"\n'
+        'source = { editable = "../hegemony-step-plugins/packages/step_sdk" }\n',
+    )
+    (problem,) = lock_mismatches(lock, _PINNED)
+    assert "not taken from a package index" in problem
+
+
+def test_a_package_from_another_index_is_reported(tmp_path) -> None:
+    lock = _lock(
+        tmp_path,
+        '[[package]]\nname = "hegemony-step-sdk"\nversion = "1.1.1"\n'
+        'source = { registry = "https://mirror.example.invalid/simple" }\n',
+    )
+    (problem,) = lock_mismatches(lock, _PINNED)
+    assert "comes from https://mirror.example.invalid/simple, not from PyPI" in problem
+
+
+def test_no_lock_means_nothing_to_check(tmp_path) -> None:
+    assert lock_mismatches(tmp_path / "uv.lock", _PINNED) == []

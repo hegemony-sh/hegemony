@@ -40,8 +40,11 @@ hegemony/
   hegemony-inventory-plugins/
 ```
 
-Hegemony resolves inventory packages from the sibling checkout during local
-development:
+Hegemony installs the inventory SDK (and, for its tests, the NetBox provider)
+from PyPI at the pinned versions. To work on them together with the platform,
+link the sibling checkout into `.venv` with `task plugins:link`, and run the
+tests with `UV_NO_SYNC=1` (for example `UV_NO_SYNC=1 task test`), since every
+`uv run` otherwise puts the PyPI packages back (see `CONTRIBUTING.md`):
 
 ```text
 ../hegemony-inventory-plugins/packages/inventory_sdk
@@ -99,10 +102,9 @@ described in [the release process](release-process.md#release-train-plugins--hos
 
 ## Docker Install Workflow
 
-Hegemony source-built images receive the sibling plugin repository as a Docker
-named build context and copy only `hegemony-inventory-plugins/packages/inventory_sdk` from it. This keeps
-the SDK in the base API, worker, and scheduler images without copying optional
-provider implementations into those images.
+Hegemony's API, worker and scheduler images install the inventory SDK from
+PyPI, at the version and hashes `uv.lock` records. No provider implementation
+is installed in those images.
 
 The API process discovers and runs inventory provider plugins. Install selected
 provider wheels into each API container's `/opt/venv` as `root`, then restart the

@@ -818,6 +818,10 @@ unmapped_ok:
     reason: >-
       Documents the migration process, not individual migrations; watching
       alembic/versions would demand a doc update per migration.
+  - path: docs/operations/compatibility-policy.md
+    reason: >-
+      Release policy for every public interface (API, settings, flows,
+      bundles, database upgrades); no single code area owns it.
   - path: docs/operations/temporal-history-limits.md
     reason: Operational guidance on Temporal limits; not bound to repo code.
   - path: docs/operations/temporal-admin-access.md

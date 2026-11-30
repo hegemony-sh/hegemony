@@ -22,15 +22,19 @@ Hegemony uses semantic versioning; the current version is on the [Releases page]
 | LTS line | For five years from the first release of its major version |
 | Any other major version | No; upgrade to the newest major version or an LTS line |
 
+What an upgrade within a major version keeps compatible, and how much notice a deprecation gets, is in the [Compatibility and Deprecation Policy](docs/operations/compatibility-policy.md).
+
 ### Long-term-support lines
 
-No LTS line has been named yet. The first one is named once the conditions in
+`1.x` is the intended first LTS line. It is not named yet: it is confirmed,
+and its dates are added to this table, once the conditions in
 [Before naming the first LTS line](docs/development/release-process.md#before-naming-the-first-lts-line)
-hold, and this table then lists it.
+hold, at the latest before 2.0.0. Until 2.0.0, version 1 is the newest major
+version, so it receives security fixes as normal 1.y releases.
 
 | LTS line | First release | Security fixes until |
 | --- | --- | --- |
-| None yet | — | — |
+| `1.x` (intended, not yet named) | 1.0.0 | Set when the line is named |
 
 Once a newer major version exists, an LTS line receives only security fixes and what it takes to deliver them: the fix for a vulnerability and the minimal changes the fix needs to work, such as a dependency update it requires; repairs that keep the line buildable and releasable, such as replacing a retired base image or build tool; and fixes for regressions that a security fix caused. It receives no new features and no other changes. Each fix is published as a patch release of the line, for example `3.4.1` after `3.4.0`.
 

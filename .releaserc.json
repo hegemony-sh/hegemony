@@ -1,5 +1,9 @@
 {
-  "branches": [{ "name": "+([0-9]).x", "channel": false }, "main"],
+  "branches": [
+    { "name": "+([0-9]).x", "channel": false },
+    "main",
+    { "name": "next", "prerelease": "rc" }
+  ],
   "plugins": [
     "@semantic-release/commit-analyzer",
     [

@@ -12,6 +12,8 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+from packaging.version import Version
+
 from packages.core.settings import reset_settings
 from packages.core.version import HEGEMONY_VERSION, __version__
 
@@ -46,7 +48,9 @@ def test_release_metadata_versions_are_in_sync() -> None:
 
     assert expected == HEGEMONY_VERSION
     assert _read_toml("pyproject.toml")["project"]["version"] == expected
-    assert _uv_project_version() == expected
+    # uv writes the version in its normalised Python form (PEP 440): a release
+    # candidate 1.0.0-rc.1 is locked as 1.0.0rc1. Compare what it means.
+    assert Version(_uv_project_version()) == Version(expected)
     assert _read_json("apps/api/openapi.json")["info"]["version"] == expected
     assert _read_json("apps/ui/package.json")["version"] == expected
     assert package_lock["version"] == expected
@@ -68,3 +72,10 @@ def test_fastapi_openapi_version_uses_core_version(monkeypatch) -> None:
 
     assert app.version == HEGEMONY_VERSION
     assert app.openapi()["info"]["version"] == HEGEMONY_VERSION
+
+
+def test_lock_version_comparison_accepts_release_candidates() -> None:
+    """semantic-release cuts 1.0.0-rc.1 from next; uv locks it as 1.0.0rc1."""
+    assert Version("1.0.0rc1") == Version("1.0.0-rc.1")
+    assert Version("1.0.0rc2") != Version("1.0.0-rc.1")
+    assert Version("1.0.0") != Version("1.0.0-rc.1")

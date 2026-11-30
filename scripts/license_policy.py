@@ -30,6 +30,7 @@ this function.
 from __future__ import annotations
 
 import json
+import re
 import tomllib
 from pathlib import Path
 
@@ -68,13 +69,48 @@ def _is_local_path_source(spec: object) -> bool:
     return False
 
 
-def first_party_packages(pyproject: Path = DEFAULT_PYPROJECT) -> list[str]:
-    """Names of the project itself plus every unconditional local-path dependency.
+def _requirement_name(text: str) -> str:
+    """The distribution name of a PEP 508 requirement string."""
+    return re.split(r"[\s\[<>=!~;@(]", text.strip(), maxsplit=1)[0]
 
-    Registry, Git and URL sources are excluded deliberately, even under the
-    hegemony-sh organisation: they are fetched rather than built from a checkout
-    the maintainer controls here, so they should face the allowlist like any
-    other third-party distribution. The safe default is to check, not to skip.
+
+def pinned_plugin_packages(pyproject: Path = DEFAULT_PYPROJECT) -> list[str]:
+    """The ``hegemony-*`` packages ``pyproject.toml`` itself declares.
+
+    These are the plugin packages (SDKs, core steps, probes, transports, the core
+    notification transports and the Vault backend) that the platform installs
+    from PyPI. Each is Hegemony's own AGPL code from a plugin repository pinned in
+    ``.github/plugin-pins.json``, and the release-train check
+    (``task release:manifest:check``, run by CI on every pull request) fails when
+    a declared ``hegemony-*`` requirement is not a package of a pinned plugin
+    release, or when ``uv.lock`` takes it at another version. That check is what
+    makes the name safe to trust here. A ``hegemony-*`` distribution that only
+    arrives as somebody else's dependency is not declared here, so it still faces
+    the allowlist like any third-party package.
+    """
+    data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+    project = data.get("project", {})
+    sections = [project.get("dependencies", [])]
+    sections += list(project.get("optional-dependencies", {}).values())
+    sections += list(data.get("dependency-groups", {}).values())
+    names = {
+        _requirement_name(item)
+        for items in sections
+        if isinstance(items, list)
+        for item in items
+        if isinstance(item, str) and item.lower().startswith("hegemony-")
+    }
+    return sorted(names)
+
+
+def first_party_packages(pyproject: Path = DEFAULT_PYPROJECT) -> list[str]:
+    """The project itself, every unconditional local-path dependency, and the
+    pinned plugin packages (:func:`pinned_plugin_packages`).
+
+    Other registry, Git and URL sources are excluded deliberately, even under the
+    hegemony-sh organisation: nothing here ties them to a release this repository
+    pins, so they face the allowlist like any other third-party distribution. The
+    safe default is to check, not to skip.
     """
     data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
 
@@ -85,6 +121,7 @@ def first_party_packages(pyproject: Path = DEFAULT_PYPROJECT) -> list[str]:
 
     sources = data.get("tool", {}).get("uv", {}).get("sources", {})
     names.extend(name for name, spec in sources.items() if _is_local_path_source(spec))
+    names.extend(pinned_plugin_packages(pyproject))
 
     return sorted(set(names))
 

@@ -732,11 +732,6 @@ jobs:
           # Dockerfiles; the dev UI image is the only one it does not publish.
           cache-from: type=gha,scope=api
           cache-to: type=gha,scope=api,mode=max
-          build-contexts: |
-            inventory_plugins=./_hegemony-inventory-plugins
-            notification_plugins=./_hegemony-notification-plugins
-            secret_plugins=./_hegemony-secret-plugins
-            step_plugins=./_hegemony-step-plugins
           tags: hegemony-api:test
 
       # Each scan is gated on its own build rather than on the job's running
@@ -820,11 +815,6 @@ jobs:
           load: true
           cache-from: type=gha,scope=worker
           cache-to: type=gha,scope=worker,mode=max
-          build-contexts: |
-            inventory_plugins=./_hegemony-inventory-plugins
-            notification_plugins=./_hegemony-notification-plugins
-            secret_plugins=./_hegemony-secret-plugins
-            step_plugins=./_hegemony-step-plugins
           tags: hegemony-worker:test
 
       - name: Scan Worker image (trivy)
@@ -863,9 +853,6 @@ jobs:
           load: true
           cache-from: type=gha,scope=scheduler
           cache-to: type=gha,scope=scheduler,mode=max
-          build-contexts: |
-            inventory_plugins=./_hegemony-inventory-plugins
-            step_plugins=./_hegemony-step-plugins
           tags: hegemony-scheduler:test
 
       - name: Scan Scheduler image (trivy)

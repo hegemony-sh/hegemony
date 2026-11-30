@@ -66,8 +66,11 @@ serves its schema to the flow editor.
    or a branch or SHA while integrating between releases) and the `commit` that ref
    resolves to. `task release:manifest:check` verifies the pin against the
    sibling checkout and the `pyproject.toml` version floors; see
-   `docs/development/release-process.md`. If the demo should ship the wheel,
-   also bump `HEGEMONY_PLUGIN_WHEELS` in `hegemony-demo/platform.env`.
+   `docs/development/release-process.md`. `task release:pins:bump` does the
+   whole bump (pin, version floors, `uv.lock` from PyPI) in one command. If the
+   demo should ship the new version, also bump `HEGEMONY_PLUGIN_WHEELS` in
+   `hegemony-demo/platform.env`.
+   <!-- claims-ignore: HEGEMONY_PLUGIN_WHEELS A variable of the hegemony-demo repository, not of this one. -->
 2. Refresh the catalog and the generated page together:
 
    ```bash
