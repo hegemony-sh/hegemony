@@ -353,7 +353,9 @@ python3 scripts/generate-sbom.py --timestamp "$SBOM_TIMESTAMP"
 ```
 
 Both the CycloneDX documents and the cryptography bill of materials use the
-same value. Naming a supplier in an SBOM says who produced the document; it is
+same value. The URL is optional: with a name and no URL the entry has no URL,
+because the project's address is never paired with another supplier's name. A
+URL without a name is ignored. Naming a supplier in an SBOM says who produced the document; it is
 not, by itself, a statement about anyone's regulatory role.
 
 ## Reading the documents against the licensing model

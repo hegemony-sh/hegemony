@@ -2815,3 +2815,15 @@ def test_blank_supplier_variables_fall_back_to_the_default(monkeypatch: pytest.M
     monkeypatch.setenv("HEGEMONY_SBOM_SUPPLIER_NAME", "  ")
     monkeypatch.setenv("HEGEMONY_SBOM_SUPPLIER_URL", "")
     assert cyclonedx.supplier()["name"] == "Hegemony project"
+
+
+def test_a_distributor_name_alone_gets_no_project_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HEGEMONY_SBOM_SUPPLIER_NAME", "Example Distributor Ltd")
+    monkeypatch.delenv("HEGEMONY_SBOM_SUPPLIER_URL", raising=False)
+    assert cyclonedx.supplier() == {"name": "Example Distributor Ltd"}
+
+
+def test_a_url_without_a_name_is_ignored(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("HEGEMONY_SBOM_SUPPLIER_NAME", raising=False)
+    monkeypatch.setenv("HEGEMONY_SBOM_SUPPLIER_URL", "https://example.com")
+    assert cyclonedx.supplier() == {"name": "Hegemony project", "url": ["https://hegemony.sh"]}
