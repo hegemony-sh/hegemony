@@ -305,5 +305,15 @@ def test_a_package_left_on_a_local_path_is_reported(tmp_path) -> None:
     assert "not taken from a package index" in problem
 
 
+def test_a_package_from_another_index_is_reported(tmp_path) -> None:
+    lock = _lock(
+        tmp_path,
+        '[[package]]\nname = "hegemony-step-sdk"\nversion = "1.1.1"\n'
+        'source = { registry = "https://mirror.example.invalid/simple" }\n',
+    )
+    (problem,) = lock_mismatches(lock, _PINNED)
+    assert "comes from https://mirror.example.invalid/simple, not from PyPI" in problem
+
+
 def test_no_lock_means_nothing_to_check(tmp_path) -> None:
     assert lock_mismatches(tmp_path / "uv.lock", _PINNED) == []

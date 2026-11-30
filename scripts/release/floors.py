@@ -123,14 +123,20 @@ def check_floors(pyproject: Path, pinned: dict[str, tuple[str, str]]) -> list[st
     return problems
 
 
+#: The one package index the pinned plugin packages may come from. uv records a
+#: package from PyPI as ``source = { registry = "https://pypi.org/simple" }``.
+PYPI_INDEX = "https://pypi.org/simple"
+
+
 def lock_mismatches(lock: Path, pinned: dict[str, tuple[str, str]]) -> list[str]:
-    """Every pinned package ``uv.lock`` does not take from a registry at the pinned version.
+    """Every pinned package ``uv.lock`` does not take from PyPI at the pinned version.
 
     The images install what ``uv.lock`` records, so the lock is what a release
     ships: a re-lock that picked a newer patch from PyPI than the pinned plugin
     release, or a package left on a local path, would ship something other than
-    what ``hegemony-release.json`` names. Packages the lock does not contain are
-    not checked here (an optional plugin is not a platform dependency).
+    what ``hegemony-release.json`` names. So would a package from another index,
+    which the threat model (TB8) does not cover. Packages the lock does not
+    contain are not checked here (an optional plugin is not a platform dependency).
     """
     if not lock.is_file():
         return []
@@ -141,8 +147,13 @@ def lock_mismatches(lock: Path, pinned: dict[str, tuple[str, str]]) -> list[str]
         if key not in pinned:
             continue
         version, source = pinned[key]
-        if "registry" not in package.get("source", {}):
+        registry = package.get("source", {}).get("registry")
+        if registry is None:
             problems.append(f"{lock.name}: {key} is not taken from a package index ({source})")
+        elif str(registry).rstrip("/") != PYPI_INDEX:
+            problems.append(
+                f"{lock.name}: {key} comes from {registry}, not from PyPI ({PYPI_INDEX}) ({source})"
+            )
         elif package.get("version") != version:
             problems.append(
                 f"{lock.name}: {key} {package.get('version')} differs from the pinned {version} "

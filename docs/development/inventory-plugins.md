@@ -42,7 +42,9 @@ hegemony/
 
 Hegemony installs the inventory SDK (and, for its tests, the NetBox provider)
 from PyPI at the pinned versions. To work on them together with the platform,
-link the sibling checkout into `.venv` with `task plugins:link`:
+link the sibling checkout into `.venv` with `task plugins:link`, and run the
+tests with `UV_NO_SYNC=1` (for example `UV_NO_SYNC=1 task test`), since every
+`uv run` otherwise puts the PyPI packages back (see `CONTRIBUTING.md`):
 
 ```text
 ../hegemony-inventory-plugins/packages/inventory_sdk

@@ -74,4 +74,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(" ".join(command))
     if args.dry_run:
         return 0
-    return subprocess.run(command, cwd=REPO_ROOT, check=False).returncode
+    status = subprocess.run(command, cwd=REPO_ROOT, check=False).returncode
+    if status == 0:
+        print(
+            "Linked. Every `uv run` (and `task test`) syncs .venv back to the PyPI packages "
+            "first: keep UV_NO_SYNC=1 set while you use the links, for example "
+            "`UV_NO_SYNC=1 task test`."
+        )
+    return status

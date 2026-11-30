@@ -86,8 +86,12 @@ task siblings:checkout   # clone them, at the pinned commits
 task plugins:link        # editable installs of the packages uv.lock names
 ```
 
-`task plugins:link` leaves `uv.lock` alone; the next `uv sync` restores the
-PyPI versions. The release checks (`task release:manifest:check`) also read
+`task plugins:link` leaves `uv.lock` alone, so `uv sync` restores the PyPI
+versions. So does every `uv run`, and with it every `task` command built on
+`uv run` (`task test` among them): it syncs `.venv` to `uv.lock` before it runs.
+While you work on the linked checkouts, keep `UV_NO_SYNC=1` set, for example
+`UV_NO_SYNC=1 task test`; unset it, or run `uv sync`, to go back to the PyPI
+packages. The release checks (`task release:manifest:check`) also read
 these checkouts, so run `task siblings:checkout` before them and after a pull
 that moves a pin. It leaves a plugin checkout with uncommitted changes as it is
 and says so. The repositories are public, so these clones need no GitHub
