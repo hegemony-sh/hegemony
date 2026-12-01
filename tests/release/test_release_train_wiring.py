@@ -102,6 +102,34 @@ def test_the_release_commit_is_made_by_the_github_actions_bot() -> None:
     assert env["GIT_COMMITTER_EMAIL"] == email
 
 
+def test_the_publish_is_dispatched_only_after_a_github_token_tag_push() -> None:
+    """docker-publish.yml starts once per release tag.
+
+    A tag pushed with the release App token or RELEASE_TOKEN starts the
+    publish through the workflow's own ``push: tags`` trigger; a dispatch on
+    top of it ran a second publish of the same tag. Only the GITHUB_TOKEN
+    fallback, whose pushes start no workflow, needs the dispatch.
+    """
+    publish = yaml.safe_load((WORKFLOWS / "docker-publish.yml").read_text(encoding="utf-8"))
+    triggers = publish[True]  # PyYAML reads the bare key ``on`` as True
+    assert triggers["push"]["tags"] == ["v*"]
+
+    workflow = yaml.safe_load((WORKFLOWS / "release.yml").read_text(encoding="utf-8"))
+    steps = workflow["jobs"]["release"]["steps"]
+    release = next(s for s in steps if s.get("name") == "Run semantic-release")
+    trigger = next(s for s in steps if s.get("name") == "Trigger Docker Publish")
+    pushed_with = trigger["env"]["PUSHED_WITH_RELEASE_CREDENTIAL"]
+    assert "steps.app-token.outputs.token != ''" in pushed_with
+    assert "secrets.RELEASE_TOKEN != ''" in pushed_with
+    # The credential test must cover every credential semantic-release can push with.
+    assert release["env"]["GITHUB_TOKEN"] == (
+        "${{ steps.app-token.outputs.token || secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}"
+    )
+    script = trigger["run"]
+    skip = script.index('if [ "$PUSHED_WITH_RELEASE_CREDENTIAL" = "true" ]')
+    assert "exit 0" in script[skip : script.index("gh workflow run")]
+
+
 def test_ci_runs_the_same_check_as_the_taskfile_task() -> None:
     taskfile = yaml.safe_load((REPO_ROOT / "Taskfile.yml").read_text(encoding="utf-8"))
     task = taskfile["tasks"]["release:manifest:check"]

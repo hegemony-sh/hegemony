@@ -181,11 +181,23 @@ jobs:
           GIT_COMMITTER_NAME: github-actions[bot]
           GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
 
+      # A tag pushed with the release App token or RELEASE_TOKEN starts
+      # docker-publish.yml through its own push trigger. Only a tag pushed
+      # with the GITHUB_TOKEN fallback starts no workflow, so only then is
+      # the publish dispatched here. Dispatching it in both cases ran two
+      # publishes of the same tag, the second rebuilding and re-tagging the
+      # images the first had just published.
       - name: Trigger Docker Publish
         if: env.NEW_RELEASE == 'true'
-        run: gh workflow run docker-publish.yml --ref "v${NEW_RELEASE_VERSION}"
+        run: |
+          if [ "$PUSHED_WITH_RELEASE_CREDENTIAL" = "true" ]; then
+            echo "The tag push started docker-publish.yml for v${NEW_RELEASE_VERSION}; not dispatching it again."
+            exit 0
+          fi
+          gh workflow run docker-publish.yml --ref "v${NEW_RELEASE_VERSION}"
         env:
           GH_TOKEN: ${{ github.token }}
+          PUSHED_WITH_RELEASE_CREDENTIAL: ${{ steps.app-token.outputs.token != '' || secrets.RELEASE_TOKEN != '' }}
 
       # The successCmd in .releaserc.json exports these into $GITHUB_ENV, which
       # does not cross a job boundary; the notify-demo job below reads them as
