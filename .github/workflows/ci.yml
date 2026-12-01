@@ -782,13 +782,25 @@ jobs:
       # privileged daemon. Left in, a dind that failed to come up would fail
       # the job every other test reports through, and its minutes would land on
       # the coverage run's clock. They get their own step below.
+      #
+      # -q -rfE, not -v: -v printed a line per test, some twenty thousand, and
+      # buried the failure. The JUnit report (xunit1, which records each test's
+      # file and line) feeds the summary step below.
       - name: Run tests with coverage
+        id: tests
         run: |
-          uv run pytest tests/ -v --tb=short -n auto --dist loadfile \
+          uv run pytest tests/ -q -rfE --tb=short -n auto --dist loadfile \
             --ignore=tests/worker/test_egress_docker_integration.py \
+            -o junit_family=xunit1 --junitxml="$RUNNER_TEMP/pytest-junit.xml" \
             --cov=apps --cov=packages --cov-fail-under=65
         env:
           HEGEMONY_AUTH_DISABLED: "true"
+
+      # Only when the test step itself failed: names each failing test as an
+      # annotation and in the job summary. It never changes the job's result.
+      - name: Summarize failed tests
+        if: failure() && steps.tests.outcome == 'failure'
+        run: python3 scripts/pytest-failure-summary.py "$RUNNER_TEMP/pytest-junit.xml"
 
       # The egress kernel tests skip themselves without NET_ADMIN (and the
       # forged-packet ones without iproute2), so the run above cannot vouch
