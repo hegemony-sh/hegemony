@@ -874,8 +874,7 @@ tasks:
   release:floors:sync:
     desc: Move the hegemony-* version floors in pyproject.toml to the pinned plugin versions and refresh uv.lock
     cmds:
-      - python3 scripts/release/sync-plugin-floors.py
-      - uv lock
+      - python3 scripts/release/sync-plugin-floors.py --lock
 
   # One plugin pin bump end to end: pin, sibling checkout, floors, uv.lock, the
   # step-handler fixture, the generated docs and the CI checks. Never commits or

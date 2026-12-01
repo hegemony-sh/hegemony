@@ -12,8 +12,11 @@ checkouts the workspace fixture builds.
 
 from __future__ import annotations
 
+import subprocess
+
 import pytest
 
+from scripts.release import floors as floors_module
 from scripts.release.floors import check_floors, lock_mismatches, main, rewrite_floors
 from scripts.release.pins import (
     ReleaseTrainError,
@@ -243,6 +246,31 @@ def test_sync_rewrites_the_floors_from_the_pins(
 
     assert main(["--root", str(workspace.root)]) == 0
     assert "already match" in capsys.readouterr().out
+
+
+def test_sync_with_lock_holds_the_lock_to_each_pinned_version(
+    workspace: Workspace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A plain `uv lock` keeps a newer patch (0.59.2 against a 0.59.1 pin); the
+    recovery the check names must move the lock to the pinned version."""
+    calls: list[tuple[list[str], object]] = []
+    real_run = subprocess.run
+
+    def fake_run(argv, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
+        if list(argv[:2]) != ["uv", "lock"]:
+            return real_run(argv, *args, **kwargs)
+        calls.append((list(argv), kwargs.get("cwd")))
+        return subprocess.CompletedProcess(argv, 0)
+
+    monkeypatch.setattr(floors_module.subprocess, "run", fake_run)
+    assert main(["--lock", "--root", str(workspace.root)]) == 0
+    assert len(calls) == 1
+    argv, cwd = calls[0]
+    assert cwd == workspace.root.resolve()
+    assert argv[:2] == ["uv", "lock"]
+    held = {argv[i + 1] for i, arg in enumerate(argv) if arg == "--upgrade-package"}
+    assert "hegemony-step-sdk==0.3.1" in held
+    assert "hegemony-inventory-sdk==0.4.0" in held
 
 
 def test_sync_refuses_a_sibling_that_is_not_at_its_pin(

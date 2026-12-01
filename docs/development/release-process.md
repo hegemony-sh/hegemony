@@ -338,8 +338,9 @@ this repository ships is an error.
   green; a Renovate bump onto a new minor lands red, visibly, with the fix
   named in the failure and in the pull request body.
 - `task release:floors:sync` moves every floor to the pinned version, sets the
-  window above it, and runs `uv lock` (the lockfile records the requirement
-  strings too). Commit `pyproject.toml` and `uv.lock` on the Renovate branch.
+  window above it, and runs `uv lock` holding each plugin package to its pinned
+  version (the lockfile records the requirement strings too, and a plain
+  `uv lock` would keep a newer patch release the window still admits). Commit `pyproject.toml` and `uv.lock` on the Renovate branch.
 
 ### Bumping a plugin pin in one command
 

@@ -53,7 +53,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
-from scripts.release.floors import check_floors, load_siblings, rewrite_floors
+from scripts.release.floors import (
+    check_floors,
+    load_siblings,
+    lock_command,
+    rewrite_floors,
+)
 from scripts.release.manifest import DEFAULT_OWNER, GitHubResolver, ResolverError
 from scripts.release.pins import (
     PACKAGE_DIRS,
@@ -79,7 +84,6 @@ FIXTURE_RELATIVE_PATH = "apps/ui/e2e/fixtures/step-handler-types.json"
 _PYTHON = sys.executable or "python3"
 _UV_PYTHON = ("uv", "run", "--no-sync", "python")
 
-LOCK_COMMAND = ("uv", "lock")
 INSTALL_COMMAND = ("uv", "sync", "--frozen", "--all-extras")
 FIXTURE_COMMAND = (*_UV_PYTHON, "scripts/dump-step-handler-types.py")
 DOCS_COMMAND = (*_UV_PYTHON, "scripts/generate-docs.py")
@@ -564,26 +568,6 @@ def wheel_notes(
             "lines"
         )
     return notes, info
-
-
-def lock_command(siblings: Sequence[Sibling]) -> tuple[str, ...]:
-    """``uv lock``, holding every package of every pinned release to its version.
-
-    A floor admits every patch release in its window, and ``uv lock`` alone
-    keeps whatever the lock already holds while it still fits, or takes the
-    newest release once it does not. Naming the exact version moves the lock to
-    the release the pin describes, no older and no newer, which is what
-    ``release:manifest:check`` then requires. All pinned siblings are named,
-    not only the one being bumped: the floor sync refreshes every pin's floors,
-    and a Renovate branch moves several pins at once. A package the lock did not
-    hold yet (a wheel just declared) is held the same way, and uv ignores a
-    named package that nothing requires.
-    """
-    upgrades: list[str] = []
-    for sibling in siblings:
-        for package in sibling.all_packages:
-            upgrades += ["--upgrade-package", f"{package.name}=={package.version}"]
-    return (*LOCK_COMMAND, *upgrades)
 
 
 def handler_test_notes(root: Path, added: set[str], removed: set[str]) -> list[str]:

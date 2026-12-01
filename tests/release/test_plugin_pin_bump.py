@@ -29,7 +29,6 @@ from scripts.release.bump import (
     FIXTURE_COMMAND,
     FIXTURE_RELATIVE_PATH,
     INSTALL_COMMAND,
-    LOCK_COMMAND,
     CommandResult,
     Tools,
     bump,
@@ -37,6 +36,7 @@ from scripts.release.bump import (
     handler_test_notes,
     wheel_notes,
 )
+from scripts.release.floors import LOCK_COMMAND
 from scripts.release.manifest import _parse_release_tags
 from scripts.release.pins import Pin, read_sibling
 from tests.release.conftest import _GIT_IDENTITY, Workspace, _git
