@@ -59,6 +59,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import tomllib
 import urllib.error
@@ -72,6 +73,7 @@ UV_LOCK = REPO_ROOT / "uv.lock"
 
 sys.path.insert(0, str(REPO_ROOT))
 
+from scripts.license_policy import first_party_packages  # noqa: E402
 from scripts.sbom.spdx_licenses import SPDX_LICENSE_IDS  # noqa: E402
 
 # A `license` field longer than this is a pasted licence text, not an
@@ -165,20 +167,28 @@ def spdx_resolves(value: str) -> bool:
     return bool(parts) and all(part in SPDX_LICENSE_IDS for part in parts if part)
 
 
-def pinned_distributions(lock_path: Path) -> list[tuple[str, str]]:
-    """Every registry-sourced distribution ``uv.lock`` pins, name and version.
+def _normalize(name: str) -> str:
+    """A distribution name as PEP 503 compares it."""
+    return re.sub(r"[-_.]+", "-", name).lower()
 
-    Path and editable dependencies are excluded: they are Hegemony's own or a
-    sibling repository's, PyPI knows nothing about them, and asserting a licence
-    for another repository's code is not this file's business.
+
+def pinned_distributions(lock_path: Path) -> list[tuple[str, str]]:
+    """Every third-party registry distribution ``uv.lock`` pins, name and version.
+
+    Path and editable dependencies are excluded, and so are the first-party
+    distributions the hegemony-sh organisation publishes on PyPI
+    (:func:`scripts.license_policy.first_party_packages`): they are Hegemony's
+    own code, and this file records third-party licences only.
     """
     lock = tomllib.loads(lock_path.read_text(encoding="utf-8"))
     if lock.get("version") != 1:
         raise SystemExit(f"unsupported uv.lock version {lock.get('version')!r}")
+    first_party = {_normalize(name) for name in first_party_packages()}
     return sorted(
         (package["name"], package["version"])
         for package in lock["package"]
         if package.get("source", {}).get("registry")
+        and _normalize(package["name"]) not in first_party
     )
 
 

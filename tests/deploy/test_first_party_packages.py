@@ -14,8 +14,8 @@ a permanent license exemption to any third-party distribution whose name merely
 starts with ``hegemony``.
 
 These tests pin the authoritative derivation -- ``[tool.uv.sources]`` local
-path entries -- and, most importantly, that a prefix-sharing impostor is *not*
-exempted.
+path entries plus the exact names in ``[tool.hegemony] first-party`` -- and,
+most importantly, that a prefix-sharing impostor is *not* exempted.
 """
 
 from __future__ import annotations
@@ -167,6 +167,49 @@ def test_real_pyproject_covers_every_declared_uv_source() -> None:
 
     assert declared <= listed, f"missing from the list: {sorted(declared - listed)}"
     assert data["project"]["name"] in listed
+
+
+def test_published_first_party_names_are_exempted_exactly(tmp_path: Path) -> None:
+    """A name on ``[tool.hegemony] first-party`` is listed; a prefix-sharer is not."""
+    path = tmp_path / "pyproject.toml"
+    path.write_text(
+        '[project]\nname = "hegemony"\n[tool.hegemony]\nfirst-party = ["hegemony-steps-general"]\n',
+        encoding="utf-8",
+    )
+    listed = set(run_script("--pyproject", str(path)).stdout.split())
+    assert listed == {"hegemony", "hegemony-steps-general"}
+
+
+def test_a_malformed_first_party_list_is_an_error(tmp_path: Path) -> None:
+    """A string instead of a list must fail loudly, not exempt its characters."""
+    path = tmp_path / "pyproject.toml"
+    path.write_text(
+        '[project]\nname = "hegemony"\n[tool.hegemony]\nfirst-party = "hegemony-x"\n',
+        encoding="utf-8",
+    )
+    assert run_script("--pyproject", str(path)).returncode != 0
+
+
+def test_first_party_list_matches_the_locked_hegemony_registry_packages() -> None:
+    """Every ``hegemony-*`` package uv.lock takes from PyPI is listed, and nothing else.
+
+    A missing name would put an AGPL first-party plugin in front of the
+    allowlist (and into the third-party notices); a stale name would keep an
+    exemption for a package nothing installs any more.
+    """
+    import tomllib
+
+    data = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))
+    listed = set(data["tool"]["hegemony"]["first-party"])
+    lock = tomllib.loads((REPO_ROOT / "uv.lock").read_text(encoding="utf-8"))
+    from_registry = {
+        package["name"]
+        for package in lock["package"]
+        if package["name"].startswith("hegemony-") and "registry" in package["source"]
+    }
+    assert listed == from_registry, (
+        f"not listed: {sorted(from_registry - listed)}, stale: {sorted(listed - from_registry)}"
+    )
 
 
 def test_every_alternative_marked_means_not_exempted(pyproject: Path) -> None:

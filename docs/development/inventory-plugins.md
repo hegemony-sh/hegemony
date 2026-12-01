@@ -20,41 +20,33 @@ repository:
 - `hegemony-inventory-netbox`
 - `hegemony-inventory-git`
 
-## Local Checkout Layout
+## Where the Packages Come From
 
-Clone the repositories as siblings for a full development checkout and whenever
-you work on inventory providers or run checks that install provider packages:
+Hegemony installs the inventory packages from PyPI, at the versions and hashes
+`uv.lock` records:
 
-```bash
-mkdir -p ~/work/hegemony
-cd ~/work/hegemony
-git clone https://github.com/hegemony-sh/hegemony.git Hegemony
-git clone https://github.com/hegemony-sh/hegemony-inventory-plugins.git
-```
-
-Expected layout:
-
-```text
-hegemony/
-  Hegemony/
-  hegemony-inventory-plugins/
-```
-
-Hegemony resolves inventory packages from the sibling checkout during local
-development:
-
-```text
-../hegemony-inventory-plugins/packages/inventory_sdk
-../hegemony-inventory-plugins/plugins/inventory_netbox
-```
-
-The SDK is a runtime dependency. The NetBox provider is a development
-dependency only, for the integration tests. The Git provider
-(`plugins/inventory_git`) is not a dependency of Hegemony at all.
+- `hegemony-inventory-sdk` is a runtime dependency;
+- `hegemony-inventory-netbox` is a development dependency only, for the
+  integration tests;
+- the Git provider (`hegemony-inventory-git`) is not a dependency of Hegemony
+  at all.
 
 This keeps Hegemony focused on app integration while provider package
-development, tests, versioning, release wheels, and plugin pre-commit hooks live
-in the plugin repository.
+development, tests, versioning, releases and plugin pre-commit hooks live in
+the plugin repository.
+
+To work on a provider and Hegemony together, clone the plugin repository beside
+this one and install your checkout over the locked release:
+
+```bash
+git clone https://github.com/hegemony-sh/hegemony-inventory-plugins.git ../hegemony-inventory-plugins
+uv sync
+uv pip install -e ../hegemony-inventory-plugins/plugins/inventory_netbox
+uv run --no-sync pytest tests/api
+```
+
+`uv run` without `--no-sync`, or a plain `uv sync`, puts the locked release
+back.
 
 ## Pinned Revisions
 
@@ -72,10 +64,10 @@ example:
 ```
 
 `ref` is what was pinned (a tag, a branch or a SHA); `commit` is the 40-hex
-commit it resolved to and what CI checks out. Keep the local sibling checkout
-at that commit: the step-handler fixture check and the release-train checks
-(`task release:manifest:check`) stand down or fail on a checkout that is
-elsewhere, because the versions it reports would not be the pinned ones.
+commit it resolved to. The pin and `uv.lock` must name the same release:
+`task release:manifest:check` fails when a locked plugin version differs from
+the pinned one. The release-train checks read the plugin repositories at the
+pinned commits (`task siblings:checkout` puts them there); installing does not.
 
 A Hegemony release requires every `ref` to be the plugin repository's release
 tag `v<release version>` (the version its packages carry), verified against
@@ -99,10 +91,9 @@ described in [the release process](release-process.md#release-train-plugins--hos
 
 ## Docker Install Workflow
 
-Hegemony source-built images receive the sibling plugin repository as a Docker
-named build context and copy only `hegemony-inventory-plugins/packages/inventory_sdk` from it. This keeps
-the SDK in the base API, worker, and scheduler images without copying optional
-provider implementations into those images.
+Hegemony images install `hegemony-inventory-sdk` from PyPI through `uv.lock`,
+like every other dependency. This keeps the SDK in the base API, worker and
+scheduler images without putting optional provider implementations into them.
 
 The API process discovers and runs inventory provider plugins. Install selected
 provider wheels into each API container's `/opt/venv` as `root`, then restart the
@@ -111,9 +102,10 @@ API so entry points are loaded. Do not use `--system`; Hegemony runs from
 installs can use `--no-deps`.
 
 Production deployments that need external inventory providers should install
-released provider wheels from `hegemony-inventory-plugins`. Development
-deployments can install the same release wheels or locally built wheels from a
-sibling `hegemony-inventory-plugins/dist/` directory.
+the released provider from PyPI (`hegemony-inventory-git`, pinned to a version
+and hash) or the same wheel from the plugin repository's GitHub Release.
+Development deployments can also install locally built wheels from a
+`hegemony-inventory-plugins/dist/` directory.
 
 Hegemony images that do not need external inventory providers should not
 install provider wheels at all.

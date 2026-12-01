@@ -120,8 +120,8 @@ Hegemony uses [Task](https://taskfile.dev/) as the canonical command runner: if 
 | `task release:run` | Start the Release workflow on main or an N.x line (usage: task release:run [-- 3.x]) |
 | `task release:verify-version-sync` | Verify release/runtime/OpenAPI/UI version metadata are in sync |
 | `task siblings:checkout` | Clone or update the four plugin repositories beside this one and check out their pinned commits |
-| `task release:manifest:check` | Verify the plugin pins, sibling checkouts and pyproject version floors are consistent (offline) |
-| `task release:lock:check` | Verify uv.lock matches pyproject.toml and the sibling checkouts (run with the siblings at the pinned commits) |
+| `task release:manifest:check` | Verify the plugin pins, sibling checkouts, pyproject version floors and uv.lock versions are consistent (offline) |
+| `task release:lock:check` | Verify uv.lock matches pyproject.toml (release:manifest:check holds its plugin versions to the pins) |
 | `task release:manifest:build` | Build hegemony-release.json from the pins and the plugin release tags (strict; needs the plugin repos) |
 | `task release:sdk:range` | Print the oldest and newest hegemony-step-sdk the platform supports (the floor and the pin) |
 | `task release:floors:sync` | Move the hegemony-* version floors in pyproject.toml to the pinned plugin versions and refresh uv.lock |

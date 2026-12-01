@@ -15,29 +15,16 @@ services:
     build:
       context: ../..
       dockerfile: deploy/compose/Dockerfile.api
-      additional_contexts:
-        inventory_plugins: ../../../hegemony-inventory-plugins
-        notification_plugins: ../../../hegemony-notification-plugins
-        secret_plugins: ../../../hegemony-secret-plugins
-        step_plugins: ../../../hegemony-step-plugins
 
   worker:
     build:
       context: ../..
       dockerfile: deploy/compose/Dockerfile.worker
-      additional_contexts:
-        inventory_plugins: ../../../hegemony-inventory-plugins
-        notification_plugins: ../../../hegemony-notification-plugins
-        secret_plugins: ../../../hegemony-secret-plugins
-        step_plugins: ../../../hegemony-step-plugins
 
   scheduler:
     build:
       context: ../..
       dockerfile: deploy/compose/Dockerfile.scheduler
-      additional_contexts:
-        inventory_plugins: ../../../hegemony-inventory-plugins
-        step_plugins: ../../../hegemony-step-plugins
 
   ui:
     build:
@@ -53,8 +40,3 @@ services:
     build:
       context: ../..
       dockerfile: deploy/compose/Dockerfile.api
-      additional_contexts:
-        inventory_plugins: ../../../hegemony-inventory-plugins
-        notification_plugins: ../../../hegemony-notification-plugins
-        secret_plugins: ../../../hegemony-secret-plugins
-        step_plugins: ../../../hegemony-step-plugins

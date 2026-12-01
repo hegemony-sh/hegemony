@@ -7,10 +7,11 @@
 
 Each first-party plugin package is declared as ``hegemony-<pkg>>=X.Y.Z,<X.(Y+1).0``:
 a floor at the version the platform was built against and a one-minor window
-above it. ``[tool.uv.sources]`` overrides every one of them with the editable
-sibling checkout, so uv never enforces the range -- which is exactly why nothing
-noticed when a pin moved past it. Renovate bumps the pins; this script is what
-makes a bump that crosses a floor visible.
+above it. uv enforces the range when it locks, and installs the one
+release from PyPI that ``uv.lock`` records. The lock must hold exactly the
+pinned versions, which ``--check`` verifies too: the floors say what the
+platform accepts, the lock says what the images install, and the pins say what
+the release manifest describes.
 
 Two modes::
 
@@ -43,6 +44,7 @@ from scripts.release.pins import (
     git_head,
     hegemony_requirements,
     load_pins,
+    lock_mismatches,
     next_minor,
     normalize_name,
     pinned_versions,
@@ -111,8 +113,11 @@ def rewrite_floors(text: str, pinned: dict[str, tuple[str, str]]) -> tuple[str, 
 
 
 def check_floors(pyproject: Path, pinned: dict[str, tuple[str, str]]) -> list[str]:
-    """Every way the floors disagree with the pins, or depart from the window shape."""
+    """Every way the floors or ``uv.lock`` disagree with the pins, or a window is misshapen."""
     problems = floor_violations(pyproject, pinned)
+    lock = pyproject.with_name("uv.lock")
+    if lock.is_file():
+        problems.extend(lock_mismatches(lock, pinned))
     for where, requirement in hegemony_requirements(pyproject):
         if not requirement.is_one_minor_window():
             problems.append(
@@ -148,14 +153,14 @@ def main(argv: list[str] | None = None) -> int:
         if args.check:
             print(
                 "version floors: run `task release:floors:sync` to move them to the pinned "
-                "versions (and refresh uv.lock)",
+                "versions and refresh uv.lock",
                 file=sys.stderr,
             )
         return 1
     if args.check:
         print(
-            "✓ pyproject.toml version floors admit every pinned plugin version "
-            f"({len(pinned)} packages)"
+            "✓ pyproject.toml version floors admit, and uv.lock installs, every pinned "
+            f"plugin version ({len(pinned)} packages)"
         )
         return 0
 

@@ -28,14 +28,10 @@ RUN useradd --create-home --shell /bin/bash appuser && \
 
 # Copy dependency files first (better layer caching)
 COPY --chown=appuser:appuser pyproject.toml uv.lock README.md /app/
-# The SDK editable path dependency must be present before `uv sync` resolves/builds it.
-# No plugins here: the scheduler never loads plugin entry points.
-# hadolint ignore=DL3022
-COPY --from=inventory_plugins --chown=appuser:appuser packages/inventory_sdk/ /hegemony-inventory-plugins/packages/inventory_sdk/
-# Step SDK is a base dependency (canonical StepKind enum), so its editable path
-# dep must be present before `uv sync`. Handler wheels are not installed here.
-# hadolint ignore=DL3022
-COPY --from=step_plugins --chown=appuser:appuser packages/step_sdk/ /hegemony-step-plugins/packages/step_sdk/
+# The plugin SDKs and plugins are ordinary dependencies now: `uv sync --frozen`
+# below installs them from PyPI at the versions and hashes uv.lock records.
+# The scheduler gets only the two SDKs from the base dependencies; it never loads
+# plugin entry points.
 
 # Install dependencies using lockfile (no dev deps)
 # Increase timeout for large packages like cryptography/protobuf/temporalio.

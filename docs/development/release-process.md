@@ -195,10 +195,12 @@ handler catalog is generated from the pinned wheels), the two release-train
 scripts below, and Renovate. `tests/deploy/test_ci_plugin_pins.py` fails a
 workflow that hardcodes a sibling SHA.
 
-Locally, keep the sibling checkouts (`../hegemony-*-plugins`, the layout
-`CONTRIBUTING.md` prescribes) at the pinned commits; both scripts below refuse
-to reason about a checkout that is somewhere else, since the versions it reports
-would not be the pinned ones.
+The platform installs the plugin packages from PyPI at the versions `uv.lock`
+records, so installing needs no plugin checkout. The release-train scripts
+below do: they read the plugin repositories beside this one
+(`../hegemony-*-plugins`, which `task siblings:checkout` places at the pinned
+commits) and refuse to reason about a checkout that is somewhere else, since
+the versions it reports would not be the pinned ones.
 
 ### The release gate and `hegemony-release.json`
 
@@ -313,10 +315,11 @@ Vulnerability-alert fixes skip the wait, and so do the plugin pins: the
 organisation's own releases and the gate, not their age, vouches for them.
 
 The `hegemony-*` requirements in `pyproject.toml` are one-minor windows,
-`hegemony-<pkg>>=X.Y.Z,<X.(Y+1).0`. `[tool.uv.sources]` overrides every one of
-them with the editable sibling checkout, so uv never enforces the range — it is
-the declared compatible range for an install without the override, so a
-separate check has to notice a pin moving past it. A `hegemony-*`
+`hegemony-<pkg>>=X.Y.Z,<X.(Y+1).0`. uv enforces the range when it locks, and
+`uv.lock` then holds one release of each from PyPI. Three things must agree:
+the pin (what the release manifest describes), the range (what the platform
+accepts) and the lock (what the images install), so a check has to notice a
+pin moving past its range or away from the locked version. A `hegemony-*`
 package whose source is a path inside this repository (the registry extension,
 `extensions/registry`) has no pin: its range is checked against the version in
 its own `pyproject.toml` instead, and a name that neither a pinned sibling nor
@@ -324,8 +327,9 @@ this repository ships is an error.
 `scripts/release/sync-plugin-floors.py` closes that gap:
 
 - `--check` (part of `task release:manifest:check`, run by CI on every pull
-  request) fails when a pinned version falls outside its declared range, or
-  when a range is not a one-minor window. A patch release of a plugin lands
+  request) fails when a pinned version falls outside its declared range, when
+  a range is not a one-minor window, or when `uv.lock` holds a pinned package
+  at another version or from somewhere other than the package index. A patch release of a plugin lands
   green; a Renovate bump onto a new minor lands red, visibly, with the fix
   named in the failure and in the pull request body.
 - `task release:floors:sync` moves every floor to the pinned version, sets the
@@ -351,12 +355,14 @@ In order, it:
 2. Writes the pin in `.github/plugin-pins.json`.
 3. Moves `../<repo>` to that commit, detached. A missing checkout is cloned
    from its public URL. Another sibling that is not at its own pin is moved to
-   it too, because `uv lock` and the checks read every sibling (a Renovate
-   branch moves several pins at once).
+   it too, because the checks read every sibling (a Renovate branch moves
+   several pins at once).
 4. Moves the version floors in `pyproject.toml`
    (`scripts/release/sync-plugin-floors.py`).
-5. Refreshes `uv.lock` and installs from it (`uv lock`, then
-   `uv sync --frozen --all-extras`).
+5. Refreshes `uv.lock` to exactly the released versions on PyPI and installs
+   from it (`uv lock --upgrade-package <name>==<version>` for each locked
+   package of the release, then `uv sync --frozen --all-extras`). The plugin
+   release must already be on PyPI; its release workflow publishes it there.
 6. Regenerates the step-handler fixture and the generated docs
    (`scripts/dump-step-handler-types.py`, `scripts/generate-docs.py`).
 7. Runs the checks CI runs: `release:manifest:check`, `release:lock:check`,
@@ -379,10 +385,10 @@ the handlers the release added or removed, and the changed files. Under
 *Needs a human* it lists what it cannot decide:
 
 - **A new wheel.** Whether the images install it is a decision. The summary
-  names what is missing for it: the requirement lines in `pyproject.toml`, the
-  `[tool.uv.sources]` path source, and the `COPY` lines in
-  `deploy/compose/Dockerfile.api` and `Dockerfile.worker`. Add them and run
-  the command again. A package the release removed is listed the same way.
+  names what is missing for it: the requirement lines in `pyproject.toml` and
+  its entry in `[tool.hegemony] first-party` (which keeps the AGPL wheel out of
+  the third-party licence gate and notices). Add them and run the command
+  again. A package the release removed is listed the same way.
   Wheels are counted against the pin as it was before the bump. On a Renovate
   branch, or on a re-run after a failed step, the pins file already holds the
   new commit, so the command looks further back: the pin at `HEAD`, the commit
@@ -888,8 +894,8 @@ for the same reason.
 |---|---|
 | `task release:run [-- N.x]` | Start the Release workflow on `main`, or on the named LTS line |
 | `task release:verify-version-sync` | Verify package, runtime, OpenAPI, and UI version metadata are in sync |
-| `task release:manifest:check` | Verify the plugin pins, sibling checkouts and `pyproject.toml` version floors are consistent (offline; what CI runs on every PR) |
-| `task release:lock:check` | Verify `uv.lock` matches `pyproject.toml` and the sibling checkouts: with the siblings at the pinned commits, a lock written against other sibling versions fails (what CI runs on every PR) |
+| `task release:manifest:check` | Verify the plugin pins, sibling checkouts, `pyproject.toml` version floors and the plugin versions in `uv.lock` are consistent (offline; what CI runs on every PR) |
+| `task release:lock:check` | Verify `uv.lock` matches `pyproject.toml` (what CI runs on every PR; `task release:manifest:check` holds its plugin versions to the pins) |
 | `task release:manifest:build` | Build `hegemony-release.json` against the plugin release tags (strict; what the release runs) |
 | `task release:floors:sync` | Move the `hegemony-*` version floors to the pinned plugin versions and refresh `uv.lock` |
 | `task release:pins:bump -- <repo> [vX.Y.Z] [--dry-run]` | Move one plugin pin to a release tag and refresh everything derived from it: sibling checkout, floors, `uv.lock`, step-handler fixture, generated docs, then the CI checks (see [Bumping a plugin pin in one command](#bumping-a-plugin-pin-in-one-command)) |

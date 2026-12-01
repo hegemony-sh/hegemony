@@ -113,13 +113,10 @@ def test_every_dockerfile_that_needs_a_named_context_declares_a_real_one() -> No
         path.name: _required_contexts(path) for path in sorted(COMPOSE_DIR.glob("Dockerfile.*"))
     }
     assert needed["Dockerfile.ui.prod"] == {"notices"}, needed["Dockerfile.ui.prod"]
-    # The sibling plugin checkouts, which every Python image copies in.
-    assert needed["Dockerfile.api"] == {
-        "inventory_plugins",
-        "notification_plugins",
-        "secret_plugins",
-        "step_plugins",
-    }, needed["Dockerfile.api"]
+    # The Python images install the plugin SDKs and plugins from PyPI through
+    # uv.lock, so they need no plugin checkout as a context.
+    for python_image in ("Dockerfile.api", "Dockerfile.worker", "Dockerfile.scheduler"):
+        assert needed[python_image] == set(), (python_image, needed[python_image])
     # A Dockerfile whose build context is the repository root copies the notices
     # directly, so it needs no named context for them.
     assert needed["Dockerfile.egress-nflog"] == set(), needed["Dockerfile.egress-nflog"]

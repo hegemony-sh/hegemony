@@ -432,3 +432,34 @@ def floor_violations(pyproject: Path, pinned: dict[str, tuple[str, str]]) -> lis
                 f"{requirement.name} {version} ({source})"
             )
     return problems
+
+
+def lock_mismatches(lock: Path, pinned: dict[str, tuple[str, str]]) -> list[str]:
+    """Every pinned package ``uv.lock`` holds at another version or from elsewhere.
+
+    The images and CI install the plugin packages from PyPI at the versions
+    ``uv.lock`` records, while the release manifest, the floors and the docs
+    follow the pins. The two must name the same releases, or an image would ship
+    a plugin the manifest does not describe. A pinned package the lock does not
+    hold at all is fine: the platform does not install every wheel a plugin
+    release publishes.
+    """
+    data = tomllib.loads(lock.read_text(encoding="utf-8"))
+    problems: list[str] = []
+    for package in data.get("package", []):
+        pin = pinned.get(normalize_name(package["name"]))
+        if pin is None:
+            continue
+        version, source = pin
+        if "registry" not in package.get("source", {}):
+            problems.append(
+                f"{lock.name}: {package['name']} does not come from the package index "
+                f"({package.get('source')}); install the published release instead"
+            )
+        elif package.get("version") != version:
+            problems.append(
+                f"{lock.name}: {package['name']} is locked at {package.get('version')} but "
+                f"the pin is {version} ({source}); run `uv lock --upgrade-package "
+                f"{package['name']}`"
+            )
+    return problems

@@ -70,13 +70,15 @@ Every stack, dev included, runs flow containers inside a Docker-in-Docker sandbo
 
 ## Local setup
 
-For the full development checkout, clone the four plugin repositories beside
-this repository before installing dependencies — their SDKs and core plugins
-are path dependencies of `uv sync` and build contexts for the compose images,
-so `uv sync` fails when any of them is missing. They are the repositories
-pinned in `.github/plugin-pins.json`, and they must sit at the pinned commits:
-the lockfile, the version floors and the release checks are all tested against
-those. From this checkout, clone them and check out the pins in one step:
+`uv sync` installs the plugin SDKs and core plugins from PyPI, at the versions
+and hashes in `uv.lock`, like any other dependency. The compose images do the
+same, so neither needs the plugin repositories.
+
+Two things still read the four plugin repositories, at the commits pinned in
+`.github/plugin-pins.json`: the release checks (`task release:manifest:check`,
+`task release:pins:bump`) and the plugin licence check (`task
+licenses:plugins`). For those, clone them beside this repository and check out
+the pins in one step:
 
 ```bash
 task siblings:checkout
@@ -85,6 +87,19 @@ task siblings:checkout
 Without `task`, `python3 scripts/release/checkout-sibling-pins.py` does the
 same. Run it again after a pull that moves a pin. It leaves a plugin checkout
 with uncommitted changes as it is and says so.
+
+To work on a plugin and the platform together, install your plugin checkout
+over the locked release after syncing, and run commands with `--no-sync`, which
+would otherwise put the locked release back:
+
+```bash
+uv sync
+uv pip install -e ../hegemony-step-plugins/plugins/steps_general
+uv run --no-sync pytest tests/worker
+```
+
+A plain `uv sync` returns to the locked releases. The step-handler fixture
+check skips while an editable plugin is installed, and says which one.
 
 The plugin packages live in those repos long term, while Hegemony keeps the
 app integration surface. See

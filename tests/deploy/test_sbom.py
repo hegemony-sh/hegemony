@@ -702,15 +702,17 @@ def test_an_unconditional_requirement_cancels_a_marker() -> None:
 
 
 def test_first_party_distributions_are_flagged_and_unlicensed() -> None:
-    """Sibling-checkout packages are marked first-party and assert no licence.
+    """First-party packages are flagged and assert no licence.
 
-    The flag is derivable from ``[tool.uv.sources]``. The licence of another
-    repository is not, so none is claimed -- see the honesty contract in
-    ``docs/development/sbom.md``.
+    The flag is derivable from ``pyproject.toml``: local path sources plus the
+    ``[tool.hegemony] first-party`` names. The licence of another repository is
+    not, so none is claimed -- see the honesty contract in
+    ``docs/development/sbom.md``. A local checkout has no registry package URL;
+    a first-party release installed from PyPI has one, because it exists there.
     """
     lock = python_lock.load(REPO_ROOT / "uv.lock")
     first_party = artifacts._first_party(REPO_ROOT)
-    assert first_party, "expected local path dependencies in [tool.uv.sources]"
+    assert first_party, "expected first-party packages in pyproject.toml"
 
     flagged = [
         component
@@ -720,7 +722,14 @@ def test_first_party_distributions_are_flagged_and_unlicensed() -> None:
     assert flagged
     for component in flagged:
         assert component.licenses == ()
-        assert component.purl == "", "a local checkout has no registry package URL"
+        source = dict(component.properties)["hegemony:pypi:source"]
+        if source == "registry":
+            assert component.purl == f"pkg:pypi/{component.name}@{component.version}"
+        else:
+            assert component.purl == "", "a local checkout has no registry package URL"
+    assert any(dict(c.properties)["hegemony:pypi:source"] == "registry" for c in flagged), (
+        "the plugin SDKs and plugins come from PyPI"
+    )
 
 
 def test_no_component_carries_two_contradictory_hashes() -> None:
@@ -1974,10 +1983,12 @@ def test_the_licence_map_covers_every_pinned_distribution() -> None:
     prevent, so it is worth two doors.
     """
     lock = python_lock.load(REPO_ROOT / "uv.lock")
+    first_party = artifacts._first_party(REPO_ROOT)
     pinned = {
         f"{package['name']}=={package['version']}"
         for package in lock["package"]
         if package.get("source", {}).get("registry")
+        and python_lock.normalize_pypi_name(package["name"]) not in first_party
     }
     committed = json.loads((REPO_ROOT / python_lock.LICENCE_MAP).read_text(encoding="utf-8"))[
         "packages"

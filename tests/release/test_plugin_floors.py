@@ -197,7 +197,7 @@ def test_check_passes_when_the_floors_admit_the_pins(
     # conftest: floors at 0.3.0 with the step plugins pinned at 0.3.1 -- a patch
     # release of a plugin must land green, only a crossed floor is red.
     assert main(["--check", "--root", str(workspace.root)]) == 0
-    assert "admit every pinned plugin version" in capsys.readouterr().out
+    assert "uv.lock installs, every pinned plugin version" in capsys.readouterr().out
 
 
 def test_check_fails_when_a_pin_bump_crosses_a_floor(
@@ -263,3 +263,31 @@ def test_requirement_dataclass_is_hashable_and_keyed() -> None:
     )
     assert requirement.key == "hegemony-step-sdk"
     assert hash(requirement)
+
+
+def test_check_fails_when_uv_lock_holds_another_version(
+    workspace: Workspace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The images install what uv.lock holds, so it must be the pinned release."""
+    (workspace.root / "uv.lock").write_text(
+        'version = 1\n[[package]]\nname = "hegemony-steps-general"\nversion = "0.3.0"\n'
+        'source = { registry = "https://pypi.org/simple" }\n',
+        encoding="utf-8",
+    )
+    assert main(["--check", "--root", str(workspace.root)]) == 1
+    assert "hegemony-steps-general is locked at 0.3.0 but the pin is 0.3.1" in (
+        capsys.readouterr().err
+    )
+
+
+def test_check_fails_when_uv_lock_takes_a_pinned_package_from_a_checkout(
+    workspace: Workspace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A local path in the lock would ship code the manifest does not describe."""
+    (workspace.root / "uv.lock").write_text(
+        'version = 1\n[[package]]\nname = "hegemony-steps-general"\nversion = "0.3.1"\n'
+        'source = { editable = "../hegemony-step-plugins/plugins/steps_general" }\n',
+        encoding="utf-8",
+    )
+    assert main(["--check", "--root", str(workspace.root)]) == 1
+    assert "does not come from the package index" in capsys.readouterr().err

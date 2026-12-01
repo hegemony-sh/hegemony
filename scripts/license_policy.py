@@ -19,8 +19,10 @@ handed a permanent exemption from the license gate by nothing more than its
 name, and would simultaneously be dropped from the attribution file it belongs
 in. Both consumers therefore derive the set from the same authoritative place.
 
-That place is ``[tool.uv.sources]`` in ``pyproject.toml``: the local path
-dependencies resolved from the sibling plugin checkouts.
+That place is ``pyproject.toml``: the unconditional local path entries in
+``[tool.uv.sources]`` (code built from this checkout), plus the exact names in
+``[tool.hegemony] first-party``, the plugin SDKs and plugins the hegemony-sh
+organisation publishes on PyPI and the platform installs from there.
 
 Implementation lives here rather than in ``scripts/first-party-packages.py``
 because a hyphenated filename is not importable; that script is a thin CLI over
@@ -69,12 +71,14 @@ def _is_local_path_source(spec: object) -> bool:
 
 
 def first_party_packages(pyproject: Path = DEFAULT_PYPROJECT) -> list[str]:
-    """Names of the project itself plus every unconditional local-path dependency.
+    """The project itself, its unconditional local-path dependencies, and the
+    distributions ``[tool.hegemony] first-party`` names.
 
-    Registry, Git and URL sources are excluded deliberately, even under the
-    hegemony-sh organisation: they are fetched rather than built from a checkout
-    the maintainer controls here, so they should face the allowlist like any
-    other third-party distribution. The safe default is to check, not to skip.
+    A registry, Git or URL source is first-party only when that list names it
+    exactly. Nothing is inferred from where a package comes from or what it is
+    called: a fetched distribution faces the allowlist like any third-party one
+    unless a reviewer put its name on the list. The safe default is to check,
+    not to skip.
     """
     data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
 
@@ -83,8 +87,14 @@ def first_party_packages(pyproject: Path = DEFAULT_PYPROJECT) -> list[str]:
     if project_name:
         names.append(project_name)
 
-    sources = data.get("tool", {}).get("uv", {}).get("sources", {})
+    tool = data.get("tool", {})
+    sources = tool.get("uv", {}).get("sources", {})
     names.extend(name for name, spec in sources.items() if _is_local_path_source(spec))
+
+    published = tool.get("hegemony", {}).get("first-party", [])
+    if not isinstance(published, list) or not all(isinstance(n, str) for n in published):
+        raise ValueError("[tool.hegemony] first-party must be a list of distribution names")
+    names.extend(published)
 
     return sorted(set(names))
 

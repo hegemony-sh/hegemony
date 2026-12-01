@@ -62,11 +62,14 @@ serves its schema to the flow editor.
 
 ## Then, in this repository
 
+<!-- claims-ignore: HEGEMONY_PLUGIN_WHEELS A setting of the hegemony-demo repository (platform.env), not of this one. -->
+
 1. Bump the pin in `.github/plugin-pins.json` — its `ref` (the release tag,
    or a branch or SHA while integrating between releases) and the `commit` that ref
-   resolves to. `task release:manifest:check` verifies the pin against the
-   sibling checkout and the `pyproject.toml` version floors; see
-   `docs/development/release-process.md`. If the demo should ship the wheel,
+   resolves to. `task release:pins:bump` does this and moves `uv.lock` to the
+   released wheels on PyPI; `task release:manifest:check` verifies the pin
+   against the sibling checkout, the `pyproject.toml` version floors and
+   `uv.lock`. See `docs/development/release-process.md`. If the demo should ship the wheel,
    also bump `HEGEMONY_PLUGIN_WHEELS` in `hegemony-demo/platform.env`.
 2. Refresh the catalog and the generated page together:
 
@@ -74,8 +77,8 @@ serves its schema to the flow editor.
    task docs:fixtures:refresh
    ```
 
-   This requires the sibling checkout to sit at the new pin; CI enforces the
-   result either way (`task docs:verify-fixtures`).
+   This requires the environment to hold the locked releases (`uv sync`); CI
+   enforces the result either way (`task docs:verify-fixtures`).
 3. Commit the regenerated `apps/ui/e2e/fixtures/step-handler-types.json` and
    `docs/reference/step-handlers.md`.
 
