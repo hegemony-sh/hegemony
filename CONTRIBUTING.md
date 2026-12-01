@@ -243,7 +243,7 @@ A feature is not done until all relevant layers are complete. Use this checklist
 | API | Route, schema, error shape, and persistence are implemented when applicable. |
 | Worker | Handler/activity, idempotency, and retry policy are implemented when applicable. |
 | UI | Page/component wiring, loading/error/empty states, and client/types are updated when applicable. |
-| Tests | At least one happy-path and one failure-path test are included. |
+| Tests | A change with logic carries a test that fails without it: the happy path, and the failure path it handles. A declarative change needs no test of its own. See [When to add a test](#when-to-add-a-test). |
 | Docs | Environment/config additions and migration notes are documented; docs mapped to the changed code in `docs/docs-map.yaml` are updated (or the PR carries the `docs-not-needed` override). |
 | Observability | Structured logs include `run_id`, `step_id`, and `device_id` when applicable. |
 
@@ -281,9 +281,22 @@ Notes:
 - `task test` runs tests in parallel with pytest-xdist.
 - Each test has five minutes, setup and teardown included (pytest-timeout, set in `pyproject.toml`). A test that hangs fails with the stack it was stuck in, so the run still finishes and names it. A test that must wait longer sets `@pytest.mark.timeout(<seconds>)`; `--timeout=0` lifts the limit for one run.
 - `task test:serial` is useful for debugging order-sensitive failures.
-- Add at least one happy-path and one failure-path test for behavior changes.
-- Prefer targeted tests first, then broader suites before review.
+- Run the tests for the area you changed first (`uv run pytest tests/<area>`), and the whole suite (`task test`) once before review.
+- Run a test again only after changing something it covers. A test that passes on a second run without a change is flaky: that is a bug to report, not a pass.
 - Keep tests deterministic; avoid network/device dependencies unless the test is explicitly integration-oriented.
+
+### When to add a test
+
+A test earns its place by catching a regression that nothing else would catch. Each one costs every later change a slower suite and every reader more code. Before writing one, name the breakage it catches. If the only answer is "someone deletes the line I just added", don't write it.
+
+- **Logic gets a test.** Parsing, branching, permissions, retries, state transitions and error handling get a test that fails without the change: the happy path, and the failure path the change handles.
+- **A bug fix gets one test** that fails on the base branch and passes with the fix.
+- **A declarative change gets none of its own:** a config value, a default, a string, a dependency bump, a rename, a docs change. The existing gates cover the contracts around them: OpenAPI and type sync, the RBAC and audit registries, the docs checks.
+- **A contract between two files is worth a test** when they can drift apart unnoticed, such as the CI job and the compose overlay starting the same image (`tests/deploy/test_objectstore_ci_parity.py`). Restating one file is not: a test that greps the source for the line you added, or asserts a value equals itself, guards nothing.
+- **Don't test your own fake.** If a stub or fixture the test writes provides the behaviour under test, nothing real is tested.
+- **No change detectors.** Snapshots of large output, exact file lists and exact counts break on unrelated changes and teach people to update them without reading.
+- **Check that it fails.** Revert the change, or reason it through, and confirm the test goes red for the reason the change exists.
+- **Extend the area's existing test file** rather than adding a new one, and keep tests in proportion to the change.
 
 ### UI tests
 
