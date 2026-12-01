@@ -756,9 +756,9 @@ cannot be mistaken for the inherited ones.
 
 | File | Ruleset | Adds |
 | --- | --- | --- |
-| [`main.json`](../../.github/rulesets/main.json) | `repo-main-checks` (ID 28357453) | Required checks `CI` and `DCO`, on a branch up to date with `main`; one approving review, given after the last push; bypass for organisation administrators (the release push) |
+| [`main.json`](../../.github/rulesets/main.json) | `repo-main-checks` (ID 28357453) | Required checks `CI` and `DCO`, on a branch up to date with `main`; one approving review, given after the last push; bypass for organisation administrators and the `hegemony-release` App (the release push) |
 | [`lts.json`](../../.github/rulesets/lts.json) | `repo-lts` (ID 28357468) | The full policy for the `N.x` lines, bypass included, mirroring the combined policy of `main` below, because no organisation ruleset covers them |
-| [`next.json`](../../.github/rulesets/next.json) | `repo-next` (ID 28357812) | The same full policy for `next`, the release-candidate branch, which no organisation ruleset covers either: pull requests with one approving review and code-owner review, merge commits only, `CI` and `DCO` required, no deletion or force pushes, and bypass for organisation administrators, which the release push to `next` needs |
+| [`next.json`](../../.github/rulesets/next.json) | `repo-next` (ID 28357812) | The same full policy for `next`, the release-candidate branch, which no organisation ruleset covers either: pull requests with one approving review and code-owner review, merge commits only, `CI` and `DCO` required, no deletion or force pushes, and bypass for organisation administrators and the `hegemony-release` App, which the release push to `next` needs |
 
 The files record the live rulesets in full: the id GitHub assigned at
 import and the settings it filled in where the import left them out
@@ -838,29 +838,31 @@ rotated. No credential reaches a pull request job.
 
 ### Release pushes and bypass
 
-semantic-release pushes the release commit and tag straight to `main`, and
-to an `N.x` branch for a maintenance release, with `RELEASE_TOKEN`. That
-push must clear **every** ruleset on the branch, and bypass is granted per
-ruleset:
+semantic-release pushes the release commit and tag straight to `main`, to
+`next` for a release candidate, and to an `N.x` branch for a maintenance
+release. It pushes as the organisation's release GitHub App,
+`hegemony-release` (App ID 6012869), with a short-lived installation token
+that `release.yml` mints for each run. That push must clear **every**
+ruleset on the branch, and bypass is granted per ruleset:
 
-- The organisation rulesets let only organisation administrators through.
-  `RELEASE_TOKEN` therefore has to be a personal access token of an
-  organisation administrator. A GitHub App installation token, or a token of
-  a member who is not an organisation administrator, is stopped by
-  `protect-main` whatever the repository rulesets say; if the token ever
-  moves to a GitHub App, add the App to the bypass list of the organisation
-  rulesets first.
-- Both repository rulesets let organisation administrators through
-  ("Organization admin", always), recorded in their files: the same actors
-  the organisation rulesets let through, so an administrator the
-  organisation already trusts is never stopped by a repository ruleset
-  alone, and `RELEASE_TOKEN` belongs to one of them, so nothing is added by
-  hand after an import. A ruleset cannot name an individual user as a
-  bypass actor, only organisation administrators, repository roles, teams,
-  GitHub Apps and deploy keys. A ruleset imported before the bypass was in
-  its file lacks it until the ruleset is edited (its page → Bypass list →
-  add "Organization admin" → Always allow); the drift check reports the
-  difference until then.
+- The organisation ruleset `protect-main` lets organisation administrators
+  and the release App through. The App must be on that list as well: an App
+  token is stopped by `protect-main` whatever the repository rulesets say.
+  The organisation rulesets are recorded, and changed, in the organisation's
+  `.github` repository.
+- The repository rulesets (`repo-main-checks`, `repo-next`, `repo-lts`) let
+  the same two actors through, "Organization admin" and the `hegemony-release`
+  App, both "Always", recorded in their files. A ruleset cannot name an
+  individual user as a bypass actor, only organisation administrators,
+  repository roles, teams, GitHub Apps and deploy keys. A ruleset imported
+  before a bypass was in its file lacks it until the ruleset is edited (its
+  page → Bypass list → add the actor → Always allow); the drift check
+  reports the difference until then.
+- While the move to the App is under way, `release.yml` falls back to
+  `RELEASE_TOKEN`, an organisation administrator's personal access token,
+  when the `RELEASE_APP_CLIENT_ID` variable is unset. Retire it once a
+  release has gone through with the App: delete the secret and revoke the
+  token.
 - `protect-release-tags` allows creating the release tag; it blocks only
   updates and deletion of a `v*` tag that already exists.
 
@@ -875,19 +877,20 @@ Combined policy: `protect-main` (organisation) plus `repo-main-checks`.
 - Code-owner review (`CODEOWNERS`), one approving review, every review
   thread resolved, stale approvals dismissed on push
 - Required status checks: `CI`, `DCO`
-- **Bypass:** organisation administrators, on both rulesets, so that
-  semantic-release can push the release commit and tag with
-  `RELEASE_TOKEN`, an organisation administrator's token
+- **Bypass:** organisation administrators and the `hegemony-release` App,
+  on both rulesets, so that semantic-release can push the release commit and
+  tag with the App's token
 
 ### Required Secrets
 
 | Secret | Purpose | Scope |
 |---|---|---|
-| `RELEASE_TOKEN` | PAT of an organisation administrator for semantic-release to push to `main` past branch protection | `contents: read+write` |
+| `RELEASE_APP_PRIVATE_KEY` | Private key of the `hegemony-release` GitHub App; `release.yml` mints a short-lived token from it for semantic-release to push past the rulesets. Its client ID is the repository **variable** `RELEASE_APP_CLIENT_ID` | App installed on this repository only, with `contents`, `issues` and `pull-requests: read+write` |
+| `RELEASE_TOKEN` | Being retired: PAT of an organisation administrator, used only while `RELEASE_APP_CLIENT_ID` is unset | `contents: read+write` |
 | `DEMO_DISPATCH_TOKEN` | Token that may send `repository_dispatch` to `hegemony-demo`; absent, the dispatch is skipped with a notice | `contents: write` on the demo repo |
 | `REPO_RULESETS_TOKEN` | Fine-grained PAT the [drift check](#drift-check) reads the live repository rulesets with, bypass actors included (GitHub shows them only to a writer of the ruleset) | `administration: read+write` on this repo |
 
-> **Why not `GITHUB_TOKEN`?** GitHub Actions' built-in `GITHUB_TOKEN` cannot bypass rulesets, even with `contents: write` permission. A token whose owner is on the bypass list of every ruleset on the branch is required, and every ruleset on `main` and the `N.x` lines lets organisation administrators through and nobody else.
+> **Why not `GITHUB_TOKEN`?** GitHub Actions' built-in `GITHUB_TOKEN` cannot bypass rulesets, even with `contents: write` permission. A token whose owner is on the bypass list of every ruleset on the branch is required, and every ruleset on `main`, `next` and the `N.x` lines lets through organisation administrators and the `hegemony-release` App, and nobody else.
 
 ### `N.x` (LTS lines)
 
@@ -902,9 +905,9 @@ workflows' `branches:` filters use would not match `3.x` here. `*.x` matches
   resolved, stale approvals dismissed on push, `CI` and `DCO`, no force
   pushes
 - No deletion: the branch holds the line's release history
-- **Bypass:** organisation administrators, recorded in the file, so that
-  semantic-release can push the maintenance release commit and tag with
-  `RELEASE_TOKEN`
+- **Bypass:** organisation administrators and the `hegemony-release` App,
+  recorded in the file, so that semantic-release can push the maintenance
+  release commit and tag with the App's token
 
 ## CI Runners
 
@@ -940,11 +943,11 @@ repository, so leaving the variable unset costs nothing.
 The `release` job and `scorecard.yml` are held back on purpose. Scorecard
 publishes its results only from a GitHub-hosted Ubuntu runner, so it never
 selects `CI_RUNNER`. While the repository is private its job is skipped:
-Scorecard cannot read a private repository with the workflow token. The `release` job's credential step writes
-`RELEASE_TOKEN` into the workspace's `.git/config`, which on a non-ephemeral
-runner outlives the job and is readable by every later job sharing that
-runner user. It runs a handful of times a month, so the minutes it would save
-do not pay for leaving a long-lived PAT on disk. The `notify-demo` job after
+Scorecard cannot read a private repository with the workflow token. The `release` job holds the release
+credential, and on a non-ephemeral runner anything a step leaves on disk
+outlives the job and is readable by every later job sharing that runner
+user. It runs a handful of times a month, so the minutes it would save do not
+pay for that risk. The `notify-demo` job after
 it checks nothing out and keeps its dispatch token in its environment, so it
 runs on `CI_RUNNER`.
 

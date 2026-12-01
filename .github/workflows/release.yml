@@ -28,14 +28,15 @@ env:
 jobs:
   release:
     name: Semantic Release
-    # Deliberately NOT on the self-hosted runner: the credential step below
-    # writes RELEASE_TOKEN into the workspace's .git/config, which on a
-    # non-ephemeral runner outlives the job and is readable by every later job
-    # sharing that runner user. It runs a handful of times a month, so the
-    # minutes it would save are not worth leaving a long-lived PAT on disk.
+    # Deliberately NOT on the self-hosted runner: the release credential must
+    # never reach a non-ephemeral runner, where anything a step leaves on disk
+    # outlives the job and is readable by every later job sharing that runner
+    # user. It runs a handful of times a month, so the minutes it would save
+    # are not worth that risk.
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # The fallback GITHUB_TOKEN needs these when RELEASE_TOKEN is unset:
+    # The fallback GITHUB_TOKEN needs these when no release credential is
+    # configured:
     # semantic-release pushes the release commit and tag (contents), comments
     # on the released issues and pull requests, and a later step starts
     # docker-publish.yml (actions).
@@ -62,11 +63,32 @@ jobs:
             exit 1
           fi
 
+      # A short-lived installation token of the organisation's release GitHub
+      # App (docs/development/release-process.md, "Release pushes and
+      # bypass"). The App is a bypass actor on every ruleset the release push
+      # meets, so semantic-release can push the release commit to main, next
+      # or N.x. The token is limited to this repository and to the
+      # permissions the release needs, and the action revokes it when the
+      # job ends. Skipped while RELEASE_APP_CLIENT_ID is unset, and then
+      # RELEASE_TOKEN (a personal access token, being retired) or the
+      # GITHUB_TOKEN fallback is used instead.
+      - name: Mint the release App token
+        id: app-token
+        if: vars.RELEASE_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-issues: write
+          permission-pull-requests: write
+
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
           persist-credentials: false
-          token: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          token: ${{ steps.app-token.outputs.token || secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
 
       # The release gate in bump-version.sh (build-release-manifest.py) reads
       # the plugin repositories at their pinned SHAs to name each plugin
@@ -140,7 +162,7 @@ jobs:
       - name: Run semantic-release
         run: npx semantic-release
         env:
-          GITHUB_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token || secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
           GIT_AUTHOR_NAME: github-actions[bot]
           GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
           GIT_COMMITTER_NAME: github-actions[bot]
