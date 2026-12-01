@@ -31,7 +31,7 @@ case "$TOOL_NAME" in
   run_in_terminal|runCommand|execute_command|Bash)
     # For terminal tools, only guard likely write operations targeting sensitive files.
     CMD=$(echo "$INPUT" | jq -r '.tool_input.command // empty' 2>/dev/null) \
-      || CMD=$(echo "$INPUT" | sed -n 's/.*"command"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)
+      || CMD=$(echo "$INPUT" | sed -nE 's/.*"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)".*/\1/p' | head -1)
     SENSITIVE_CMD_REASON=""
     if echo "$CMD" | grep -qiE '((>|>>)[[:space:]]*|tee[[:space:]]+|sed[[:space:]]+-i[^[:space:]]*[[:space:]]+|cp[[:space:]]+[^[:space:]]+[[:space:]]+|mv[[:space:]]+[^[:space:]]+[[:space:]]+|rm[[:space:]]+)([^;|&]*(\.(env|pem|key|p12|pfx)|/(secrets|credentials)/|\.vault-token|\.npmrc|\.pypirc|\.netrc|\.htpasswd|packages/core/settings\.py|alembic/versions/|\.github/hooks/|\.claude/settings\.json))'; then
       SENSITIVE_CMD_REASON="Terminal command may modify a sensitive file"
@@ -50,83 +50,94 @@ case "$TOOL_NAME" in
     ;;
 esac
 
-# Extract file path from tool_input (jq preferred, sed fallback)
-# Copilot sends filePath; Claude Code sends file_path (or notebook_path).
-FILE_PATH=$(echo "$INPUT" | jq -r '.tool_input.filePath // .tool_input.file_path // .tool_input.notebook_path // empty' 2>/dev/null) \
-  || FILE_PATH=$(echo "$INPUT" | sed -n 's/.*"\(filePath\|file_path\|notebook_path\)"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\2/p' | head -1)
+# The files the tool targets: Copilot sends filePath (and, for
+# multi_replace_string_in_file, one filePath per entry of replacements);
+# Claude Code sends file_path (or notebook_path). Without jq, fall back to
+# every path field. Any protected target asks for the whole call.
+FILE_PATHS=$(echo "$INPUT" | jq -r '[.tool_input.filePath, .tool_input.file_path, .tool_input.notebook_path, (.tool_input.replacements[]?.filePath)] | map(select(type == "string" and . != "")) | unique | .[]' 2>/dev/null) \
+  || FILE_PATHS=$(echo "$INPUT" | grep -oE '"(filePath|file_path|notebook_path)"[[:space:]]*:[[:space:]]*"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/' | sort -u)
 
-if [[ -z "$FILE_PATH" ]]; then
+if [[ -z "$FILE_PATHS" ]]; then
   echo '{"continue": true}'
   exit 0
 fi
 
 REASON=""
 
-# .env files (but not .env.*.example files)
-if echo "$FILE_PATH" | grep -qE '(^|/)\.env' \
-   && ! echo "$FILE_PATH" | grep -qE '\.env\.[^/]*\.example$'; then
-  REASON="Editing .env file — may contain secrets or affect runtime configuration"
-fi
+# Sets REASON when FILE_PATH is protected.
+check_path() {
+  # .env files (but not .env.*.example files)
+  if echo "$FILE_PATH" | grep -qE '(^|/)\.env' \
+     && ! echo "$FILE_PATH" | grep -qE '\.env\.[^/]*\.example$'; then
+    REASON="Editing .env file — may contain secrets or affect runtime configuration"
+  fi
 
-# Core settings file (centralized HEGEMONY_* runtime configuration)
-if [[ "$IS_READ_ONLY_TOOL" != "true" ]] \
-   && echo "$FILE_PATH" | grep -qE '(^|/)packages/core/settings\.py$'; then
-  REASON="Editing core settings file — changes affect runtime configuration"
-fi
+  # Core settings file (centralized HEGEMONY_* runtime configuration)
+  if [[ "$IS_READ_ONLY_TOOL" != "true" ]] \
+     && echo "$FILE_PATH" | grep -qE '(^|/)packages/core/settings\.py$'; then
+    REASON="Editing core settings file — changes affect runtime configuration"
+  fi
 
-# secrets / credentials directories (skip source code paths)
-if echo "$FILE_PATH" | grep -qiE '(^|/)(secrets|credentials)/' \
-   && ! echo "$FILE_PATH" | grep -qE '/(src|lib|apps|components|pages|hooks|tests|__tests__|e2e)/'; then
-  REASON="Editing file in secrets/credentials directory"
-fi
+  # secrets / credentials directories (skip source code paths)
+  if echo "$FILE_PATH" | grep -qiE '(^|/)(secrets|credentials)/' \
+     && ! echo "$FILE_PATH" | grep -qE '/(src|lib|apps|components|pages|hooks|tests|__tests__|e2e)/'; then
+    REASON="Editing file in secrets/credentials directory"
+  fi
 
-# Well-known secret / credential files (exact basenames or patterns)
-BASENAME=$(basename "$FILE_PATH")
-case "$BASENAME" in
-  # SSH / TLS keys and certificates
-  id_rsa|id_ed25519|id_ecdsa|*.pem|*.key|*.p12|*.pfx|*.jks|*.keystore)
-    REASON="Known secret file type ($BASENAME)" ;;
-  # Docker / container credentials
-  .dockercfg|config.json)
-    # config.json only under ~/.docker or similar docker config paths
-    if echo "$FILE_PATH" | grep -qiE '(^|/)\.docker/'; then
-      REASON="Docker credential config ($BASENAME)"
-    fi ;;
-  # Cloud / provider credentials (path-scoped to avoid false positives)
-  credentials)
-    if echo "$FILE_PATH" | grep -qiE '(^|/)(\.(aws|azure|config|gcp)|config)/' ; then
-      REASON="Cloud credentials file ($BASENAME)"
-    fi ;;
-  credentials.json|service-account*.json|gcloud-*.json)
-    REASON="Cloud credentials file ($BASENAME)" ;;
-  # Kubernetes secrets
-  kubeconfig|*.kubeconfig)
-    REASON="Kubernetes config ($BASENAME)" ;;
-  # GPG / age / SOPS
-  *.gpg|*.asc|*.age|.sops.yaml)
-    REASON="Encryption / SOPS config ($BASENAME)" ;;
-  # Vault / token files
-  .vault-token|vault-token|.npmrc|.pypirc|.netrc|.htpasswd)
-    REASON="Token or auth file ($BASENAME)" ;;
-  # Terraform state (may contain secrets in outputs)
-  terraform.tfstate|terraform.tfstate.backup)
-    REASON="Terraform state file — may contain secrets ($BASENAME)" ;;
-esac
+  # Well-known secret / credential files (exact basenames or patterns)
+  BASENAME=$(basename "$FILE_PATH")
+  case "$BASENAME" in
+    # SSH / TLS keys and certificates
+    id_rsa|id_ed25519|id_ecdsa|*.pem|*.key|*.p12|*.pfx|*.jks|*.keystore)
+      REASON="Known secret file type ($BASENAME)" ;;
+    # Docker / container credentials
+    .dockercfg|config.json)
+      # config.json only under ~/.docker or similar docker config paths
+      if echo "$FILE_PATH" | grep -qiE '(^|/)\.docker/'; then
+        REASON="Docker credential config ($BASENAME)"
+      fi ;;
+    # Cloud / provider credentials (path-scoped to avoid false positives)
+    credentials)
+      if echo "$FILE_PATH" | grep -qiE '(^|/)(\.(aws|azure|config|gcp)|config)/' ; then
+        REASON="Cloud credentials file ($BASENAME)"
+      fi ;;
+    credentials.json|service-account*.json|gcloud-*.json)
+      REASON="Cloud credentials file ($BASENAME)" ;;
+    # Kubernetes secrets
+    kubeconfig|*.kubeconfig)
+      REASON="Kubernetes config ($BASENAME)" ;;
+    # GPG / age / SOPS
+    *.gpg|*.asc|*.age|.sops.yaml)
+      REASON="Encryption / SOPS config ($BASENAME)" ;;
+    # Vault / token files
+    .vault-token|vault-token|.npmrc|.pypirc|.netrc|.htpasswd)
+      REASON="Token or auth file ($BASENAME)" ;;
+    # Terraform state (may contain secrets in outputs)
+    terraform.tfstate|terraform.tfstate.backup)
+      REASON="Terraform state file — may contain secrets ($BASENAME)" ;;
+  esac
 
-# Hook scripts themselves (meta-protection)
-if [[ "$IS_READ_ONLY_TOOL" != "true" ]] \
-   && echo "$FILE_PATH" | grep -qE '(\.github/hooks/|(^|/)\.claude/settings\.json$)'; then
-  REASON="Editing hook scripts or their wiring — changes affect agent safety guardrails"
-fi
+  # Hook scripts themselves (meta-protection)
+  if [[ "$IS_READ_ONLY_TOOL" != "true" ]] \
+     && echo "$FILE_PATH" | grep -qE '(\.github/hooks/|(^|/)\.claude/settings\.json$)'; then
+    REASON="Editing hook scripts or their wiring — changes affect agent safety guardrails"
+  fi
 
-# Alembic migration files (destructive potential). Changing a migration that
-# already exists can rewrite a database's history; writing a new one is the
-# normal way to change the schema, so only an existing file asks.
-if [[ "$IS_READ_ONLY_TOOL" != "true" ]] \
-   && echo "$FILE_PATH" | grep -qE 'alembic/versions/' \
-   && [[ -e "$FILE_PATH" ]]; then
-  REASON="Editing an existing migration — changes can be destructive to the database"
-fi
+  # Alembic migration files (destructive potential). Changing a migration that
+  # already exists can rewrite a database's history; writing a new one is the
+  # normal way to change the schema, so only an existing file asks.
+  if [[ "$IS_READ_ONLY_TOOL" != "true" ]] \
+     && echo "$FILE_PATH" | grep -qE 'alembic/versions/' \
+     && [[ -e "$FILE_PATH" ]]; then
+    REASON="Editing an existing migration — changes can be destructive to the database"
+  fi
+}
+
+while IFS= read -r FILE_PATH; do
+  [[ -n "$FILE_PATH" ]] || continue
+  check_path
+  [[ -z "$REASON" ]] || break
+done <<< "$FILE_PATHS"
 
 if [[ -n "$REASON" ]]; then
   ESCAPED_REASON=$(printf '%s' "$REASON" | sed 's/\\/\\\\/g; s/"/\\"/g')
