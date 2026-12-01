@@ -13,31 +13,21 @@
 import { test, expect } from './fixtures/base';
 import type { Page } from '@playwright/test';
 import { setupApiMocks } from './mocks/api';
+import { createInventoryProvider } from './mocks/factories';
 import type { InventoryObjectRead, InventoryProviderConfigRead } from '../src/api/contract';
 
 function provider(id: string, name: string): InventoryProviderConfigRead {
-  return {
+  return createInventoryProvider({
     id,
-    provider_type: 'netbox',
     name,
-    enabled: true,
-    config_version: 1,
     config_redacted: { url: `https://${name}.example.test`, token_ref: '***' },
-    sync_interval_seconds: 30 * 60,
     last_sync_status: 'ok',
     last_sync_at: '2026-05-20T11:00:00Z',
-    last_sync_error: null,
-    next_sync_at: null,
-    last_tested_at: null,
-    last_test_ok: null,
-    last_test_error: null,
     created_at: '2026-05-20T09:00:00Z',
     updated_at: '2026-05-20T09:30:00Z',
     created_by: 'admin',
     updated_by: 'admin',
-    deleted_at: null,
-    deleted_by: null,
-  } as InventoryProviderConfigRead;
+  });
 }
 
 let nextId = 1;

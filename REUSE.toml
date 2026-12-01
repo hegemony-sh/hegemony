@@ -28,6 +28,7 @@ path = [
     "apps/ui/components.json",
     "apps/ui/package.json",
     "apps/ui/tsconfig.json",
+    "apps/ui/e2e/tsconfig.json",
     "apps/ui/public/site.webmanifest",
     "apps/ui/e2e/fixtures/step-handler-types.json",
     "apps/ui/e2e/fixtures/registry-extension.json",

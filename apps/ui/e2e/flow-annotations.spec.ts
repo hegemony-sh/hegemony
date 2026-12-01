@@ -109,8 +109,12 @@ test.describe('@smoke Canvas note mapping', () => {
   });
 
   test('malformed stored notes are skipped instead of breaking the canvas', () => {
-    const malformed = graphWith() as FlowGraphDefinition & { annotations: unknown };
-    malformed.annotations = 'not a list';
+    // Deliberately malformed: `annotations` must be a list, and this test checks
+    // the canvas survives stored data that breaks that. The cast is the point.
+    const malformed = {
+      ...graphWith(),
+      annotations: 'not a list',
+    } as unknown as FlowGraphDefinition;
     expect(() => apiToReactFlow(malformed)).not.toThrow();
     expect(apiToReactFlow(malformed).nodes.map((n) => n.id)).toEqual(['start', 'grp', 'end']);
 

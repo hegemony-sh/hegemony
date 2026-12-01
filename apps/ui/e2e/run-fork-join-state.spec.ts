@@ -26,7 +26,7 @@ const JOIN_ANY = '.react-flow__node[data-id="join"] [title^="Join Any"]';
 function forkJoinFlow(joinMode: 'all' | 'any') {
   const step = (id: string, name: string, x: number) => ({
     id,
-    type: 'step',
+    type: 'step' as const,
     name,
     handler: 'flow.noop',
     position_x: x,

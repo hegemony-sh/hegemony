@@ -62,6 +62,7 @@ import {
   toPlatformSyncProfileListItem,
   buildSiteTree,
   getAllAuditLogEntries,
+  createInventoryProvider,
 } from './factories';
 import stepHandlerTypesFixture from '../fixtures/step-handler-types.json' with { type: 'json' };
 
@@ -507,7 +508,7 @@ export async function setupApiMocks(page: Page, options: MockApiOptions = {}): P
       created_by: string;
     }>
   >();
-  const secrets = options.secrets ?? [
+  const secrets: SecretRead[] = options.secrets ?? [
     {
       id: 'secret-1',
       org_id: null,
@@ -522,9 +523,11 @@ export async function setupApiMocks(page: Page, options: MockApiOptions = {}): P
       last_rotated_at: '2026-01-11T09:30:00Z',
       created_by: 'system',
       updated_by: 'system',
+      claimed: false,
+      shared: false,
     },
   ];
-  const secretBackends = options.secretBackends ?? [
+  const secretBackends: SecretBackendInfo[] = options.secretBackends ?? [
     {
       id: 'backend-internal',
       tag: 'vault_internal',
@@ -533,6 +536,8 @@ export async function setupApiMocks(page: Page, options: MockApiOptions = {}): P
       type: 'vault_kv2',
       schema_type: 'vault_approle',
       is_default: true,
+      enabled: true,
+      read_only: false,
     },
     {
       id: 'backend-external',
@@ -542,6 +547,8 @@ export async function setupApiMocks(page: Page, options: MockApiOptions = {}): P
       type: 'vault_kv2',
       schema_type: 'vault_token',
       is_default: false,
+      enabled: true,
+      read_only: false,
     },
   ];
 
@@ -996,6 +1003,8 @@ export async function setupApiMocks(page: Page, options: MockApiOptions = {}): P
         description: body.description ?? null,
         location: body.location ?? null,
         tags: body.tags ?? {},
+        sync_status: 'active' as const,
+        shared: false,
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       };
@@ -1507,27 +1516,17 @@ export async function setupApiMocks(page: Page, options: MockApiOptions = {}): P
     if (method === 'POST') {
       const body = route.request().postDataJSON() as Record<string, unknown>;
       const now = new Date().toISOString();
-      const created = {
+      const created = createInventoryProvider({
         id: `provider-${Date.now()}`,
         provider_type: String(body.provider_type || 'netbox'),
         name: String(body.name || 'primary'),
         enabled: Boolean(body.enabled ?? true),
-        config_version: 1,
         config_redacted: (body.config as Record<string, unknown> | undefined) ?? {},
         sync_interval_seconds: Number(body.sync_interval_seconds ?? 1800),
-        last_sync_status: null,
-        last_sync_at: null,
-        last_sync_error: null,
-        last_test_ok: null,
-        last_tested_at: null,
-        last_test_error: null,
         created_at: now,
         updated_at: now,
-        created_by: 'e2e-user',
         updated_by: 'e2e-user',
-        deleted_at: null,
-        deleted_by: null,
-      };
+      });
       inventoryProviders.push(created);
       await route.fulfill({ status: 201, json: created });
       return;
@@ -2775,6 +2774,8 @@ export async function setupApiMocks(page: Page, options: MockApiOptions = {}): P
         type: created.type,
         schema_type: created.schema_type,
         is_default: created.is_default,
+        enabled: true,
+        read_only: false,
       });
 
       await route.fulfill({ status: 201, json: created });
@@ -3770,6 +3771,8 @@ export async function setupApiMocks(page: Page, options: MockApiOptions = {}): P
         last_rotated_at: new Date().toISOString(),
         created_by: 'e2e-user',
         updated_by: 'e2e-user',
+        claimed: false,
+        shared: false,
       };
       secrets.push(created);
       await route.fulfill({ status: 201, json: created });
@@ -4766,6 +4769,11 @@ export async function setupApiMocks(page: Page, options: MockApiOptions = {}): P
         bucket: 'hegemony',
         prefix: 'files',
         is_default: !hasDefaultRepo,
+        // The API provisions this row from deployment settings.
+        managed: true,
+        access_key_id_ref_set: false,
+        secret_access_key_ref_set: false,
+        shared: false,
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       };
@@ -4788,6 +4796,7 @@ export async function setupApiMocks(page: Page, options: MockApiOptions = {}): P
         name: String(body.name ?? 'NEW_VARIABLE'),
         description: body.description == null ? null : String(body.description),
         value: body.value ?? '',
+        shared: false,
         created_at: now,
         updated_at: now,
       };

@@ -103,10 +103,10 @@ test.describe('@smoke Termination edge regression', () => {
     const reactFlowGraph = apiToReactFlow(buildNewFlowGraph());
 
     // A brand-new flow seeds no edges, so the first connection is unblocked.
+    // Only the source and its handle decide; the target does not matter.
     expect(
       getBlockingOutgoingEdgeForConnection(reactFlowGraph.edges, {
         source: START_NODE_ID,
-        target: 'step_1',
         sourceHandle: 'start',
       }),
     ).toBeUndefined();
@@ -132,7 +132,6 @@ test.describe('@smoke Termination edge regression', () => {
     expect(
       getBlockingOutgoingEdgeForConnection([...reactFlowGraph.edges, wired], {
         source: START_NODE_ID,
-        target: TERMINAL_SUCCESS_ID,
         sourceHandle: 'start',
       }),
     ).toMatchObject({ id: wiredKey });
