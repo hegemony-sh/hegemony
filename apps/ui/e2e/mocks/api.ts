@@ -4708,12 +4708,12 @@ export async function setupApiMocks(page: Page, options: MockApiOptions = {}): P
         return;
       }
       const body = route.request().postDataJSON() as StoredFileUpdate;
-      const tags = { ...(file.tags ?? {}) };
+      const tags = { ...file.tags };
       for (const key of body.remove_tags ?? []) delete tags[key];
-      const attributes: Record<string, unknown> = { ...(file.attributes ?? {}) };
+      const attributes: Record<string, unknown> = { ...file.attributes };
       for (const key of body.remove_attributes ?? []) delete attributes[key];
-      file.tags = { ...tags, ...(body.tags ?? {}) };
-      file.attributes = { ...attributes, ...(body.attributes ?? {}) };
+      file.tags = { ...tags, ...body.tags };
+      file.attributes = { ...attributes, ...body.attributes };
       await route.fulfill({ status: 200, json: file });
     } else {
       await route.fallback();

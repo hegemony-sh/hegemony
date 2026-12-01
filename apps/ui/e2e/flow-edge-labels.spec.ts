@@ -132,7 +132,10 @@ test.describe('@smoke Edge labels', () => {
     ]);
     const { nodes, edges } = apiToReactFlow(def);
     const moved = edges.find((e) => e.source === 'start');
-    expect((moved?.data as FlowGraphEdgeData).label_offset).toEqual({ x: -70, y: 10 });
+    expect((moved?.data as FlowGraphEdgeData | undefined)?.label_offset).toEqual({
+      x: -70,
+      y: 10,
+    });
 
     const back = reactFlowToApi(nodes, edges);
     const [first, second] = back.edges;
