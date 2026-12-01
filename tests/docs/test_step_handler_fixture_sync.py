@@ -16,17 +16,13 @@ egress-firewall controls.
 This is the missing gate. It compares the committed fixture with a live dump
 (the same call the API serves) and names the drifted fields.
 
-**Why it is conditional.** The step-handler wheels are editable path installs
-from the sibling ``../hegemony-step-plugins`` working tree
-(``[tool.uv.sources]``), so a "live" dump means *whatever revision that checkout
-sits at* - not a fixed input. The committed fixture must correspond to the
-revision this repo declares, i.e. the ``.github/plugin-pins.json`` pin, which is
-exactly what CI's ``checkout-siblings`` materialises (detached at the pin,
-symlinked as ``../<repo>``). A developer's clone is usually at some other
-revision, and comparing against it would fail for a drift they did not cause and
-cannot fix. So the gate runs only when the sibling checkout *is* at the pin -
-always true in CI, true locally when you are synced to it - and otherwise skips
-saying which two revisions disagree.
+**Why it is conditional.** The step-handler wheels come from PyPI at the
+versions ``uv.lock`` pins, so in CI and in a fresh ``uv sync`` the live dump is a
+fixed input. A developer working on a plugin links a local checkout over the
+locked release (``task plugins:link``), and comparing against that would fail for a
+drift the committed fixture is right not to have. So the gate runs only when the
+installed step-handler distributions are the locked releases, and otherwise
+skips saying which one differs.
 """
 
 from __future__ import annotations
@@ -79,8 +75,8 @@ _MISMATCH = _load_dump_module().pin_mismatch_reason()
 pytestmark = pytest.mark.skipif(
     _MISMATCH is not None,
     reason=(
-        f"{_MISMATCH}; the committed fixture tracks the pin, which CI enforces. "
-        f"To refresh it, check the sibling out at the pin and run '{REFRESH}'."
+        f"{_MISMATCH}; the committed fixture tracks uv.lock, which CI enforces. "
+        f"To refresh it, run 'uv sync' and then '{REFRESH}'."
     ),
 )
 

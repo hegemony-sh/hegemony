@@ -24,7 +24,8 @@ In order, it:
 2. writes the pin;
 3. moves ``../<repo>`` to the commit (cloning it first when it is missing);
 4. moves the ``hegemony-*`` version floors in ``pyproject.toml``;
-5. refreshes ``uv.lock`` and installs the environment from it;
+5. refreshes ``uv.lock`` to exactly the released versions on PyPI and installs
+   the environment from it;
 6. regenerates the step-handler fixture and the generated docs;
 7. runs the ``--check`` gates CI runs on every pull request.
 
@@ -32,8 +33,8 @@ It stops at the first step that fails and says which one. It never commits or
 pushes, and in a plugin repository it only clones, fetches and checks out.
 
 What it cannot do, it lists at the end: a wheel the release added or removed
-(requirement lines, a ``[tool.uv.sources]`` path source and Dockerfile ``COPY``
-lines are a decision) and the tests that name handler ids by hand.
+(its requirement lines are a decision) and the tests that name handler ids by
+hand.
 
 Like the other release-train scripts this one is stdlib-only, so it starts from
 a bare clone; the steps that need the project environment run through ``uv``.
@@ -77,11 +78,6 @@ from scripts.release.pins import (
 FIXTURE_RELATIVE_PATH = "apps/ui/e2e/fixtures/step-handler-types.json"
 #: The images that install first-party wheels from the sibling checkouts, by the
 #: ``pyproject.toml`` extra each one installs.
-IMAGE_DOCKERFILES = {
-    "api": "deploy/compose/Dockerfile.api",
-    "worker": "deploy/compose/Dockerfile.worker",
-}
-
 _PYTHON = sys.executable or "python3"
 _UV_PYTHON = ("uv", "run", "--no-sync", "python")
 
@@ -531,9 +527,10 @@ def wheel_notes(
     """Packages the release added or removed, with the wiring each one still lacks.
 
     A new wheel is a decision (do the images install it?), so nothing is edited:
-    each note names the requirement lines, the path source and the ``COPY``
-    lines that are missing for it. ``before`` is the package set before the
-    bump (see :func:`find_baseline`).
+    each note says that its requirement lines are missing. Declaring it is all
+    the wiring there is: uv then installs it from PyPI, and the declaration is
+    what makes it first-party (:func:`scripts.license_policy.pinned_plugin_packages`).
+    ``before`` is the package set before the bump (see :func:`find_baseline`).
 
     Returns the notes that need a human and the ones that are only information.
     """
@@ -544,12 +541,7 @@ def wheel_notes(
             "by hand"
         ], []
     pyproject = root / "pyproject.toml"
-    data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
-    uv_sources = data.get("tool", {}).get("uv", {}).get("sources", {})
-    sources = {normalize_name(name) for name in uv_sources}
-    required: dict[str, set[str]] = {}
-    for where, requirement in hegemony_requirements(pyproject):
-        required.setdefault(requirement.key, set()).add(where.rsplit(".", 1)[-1])
+    required = {requirement.key for _, requirement in hegemony_requirements(pyproject)}
 
     notes: list[str] = []
     info: list[str] = []
@@ -557,37 +549,46 @@ def wheel_notes(
     for package in sibling.all_packages:
         if package.location in before:
             continue
-        gaps: list[str] = []
-        sections = required.get(package.key, set())
-        if not sections:
-            gaps.append("no requirement in pyproject.toml (api / worker extras, or the dev group)")
-        if package.key not in sources:
-            gaps.append(
-                f"no [tool.uv.sources] path source (../{sibling.pin.repo}/{package.location})"
-            )
-        for extra, dockerfile in IMAGE_DOCKERFILES.items():
-            if sections and extra not in sections:
-                continue
-            path = root / dockerfile
-            if path.is_file() and f"{package.location}/" not in path.read_text(encoding="utf-8"):
-                gaps.append(f"no COPY line for {package.location}/ in {dockerfile}")
-        if not gaps:
+        if package.key in required:
             info.append(
-                f"new wheel {package.name} {package.version} is already wired in "
-                "(requirement, path source and COPY lines found)"
+                f"new wheel {package.name} {package.version} is already declared in pyproject.toml"
             )
             continue
         notes.append(
             f"new wheel {package.name} {package.version} ({sibling.pin.repo}/{package.location}). "
-            "Decide whether the images install it. If they do, add what is missing and run "
-            "this command again:\n" + "\n".join(f"      - {gap}" for gap in gaps)
+            "Decide whether the images install it. If they do, add its requirement to "
+            "pyproject.toml (api / worker extras, or the dev group), run this command again, "
+            "then `task licenses:python` to add it to the licence map"
         )
     for location in sorted(before - now):
         notes.append(
             f"{sibling.pin.repo}/{location} is gone in {sibling.pin.ref}: remove its requirement "
-            "lines, its [tool.uv.sources] entry and its Dockerfile COPY lines"
+            "lines"
         )
     return notes, info
+
+
+def lock_command(root: Path, sibling: Sibling) -> tuple[str, ...]:
+    """``uv lock``, moving each locked package of ``sibling`` to its released version.
+
+    A floor admits every patch release in its window, and ``uv lock`` alone
+    keeps whatever the lock already holds while it still fits, or takes the
+    newest release once it does not. Naming the exact version moves the lock to
+    the release the pin describes, no older and no newer, which is what
+    ``release:manifest:check`` then requires.
+    """
+    lock = root / "uv.lock"
+    if not lock.is_file():
+        return LOCK_COMMAND
+    locked = {
+        normalize_name(package["name"])
+        for package in tomllib.loads(lock.read_text(encoding="utf-8")).get("package", [])
+    }
+    upgrades: list[str] = []
+    for package in sibling.all_packages:
+        if package.key in locked:
+            upgrades += ["--upgrade-package", f"{package.name}=={package.version}"]
+    return (*LOCK_COMMAND, *upgrades)
 
 
 def handler_test_notes(root: Path, added: set[str], removed: set[str]) -> list[str]:
@@ -695,8 +696,8 @@ def execute(root: Path, plan: Plan, tools: Tools, summary: Summary) -> None:
     _say(f"[4/{steps}] sync the version floors in pyproject.toml")
     summary.floors = sync_floors(root)
 
-    _say(f"[5/{steps}] refresh uv.lock and install from it")
-    _run(tools, root, LOCK_COMMAND)
+    _say(f"[5/{steps}] refresh uv.lock to the released versions and install from it")
+    _run(tools, root, lock_command(root, sibling))
     _run(tools, root, INSTALL_COMMAND)
 
     _say(f"[6/{steps}] regenerate the step-handler fixture and the generated docs")

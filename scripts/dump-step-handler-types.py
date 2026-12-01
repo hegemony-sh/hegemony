@@ -29,7 +29,6 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import subprocess
 import sys
 from pathlib import Path
 
@@ -37,37 +36,51 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
 OUTPUT = "apps/ui/e2e/fixtures/step-handler-types.json"
-PINS = REPO_ROOT / ".github/plugin-pins.json"
-SIBLING = "hegemony-step-plugins"
+# The distributions hegemony-step-plugins publishes, which supply the handlers.
+STEP_DISTRIBUTION_PREFIXES = (
+    "hegemony-step-sdk",
+    "hegemony-steps-",
+    "hegemony-probe-",
+    "hegemony-transport-",
+)
 
 
 def pin_mismatch_reason() -> str | None:
-    """Explain why this checkout cannot be compared to the pin, else ``None``.
+    """Explain why this environment cannot be compared to the lock, else ``None``.
 
-    The step-handler wheels are editable path installs from the sibling
-    ``../hegemony-step-plugins`` working tree, so a dump reflects whatever
-    revision that checkout sits at. The committed fixture tracks the revision
-    this repo declares in ``.github/plugin-pins.json`` - which is what CI's
-    ``checkout-siblings`` materialises. Comparing against any other revision
-    would report drift the developer did not cause and cannot fix, so both
-    ``--check`` and ``tests/docs/test_step_handler_fixture_sync.py`` stand down
-    in that case and let CI be the authority.
+    The step-handler wheels come from PyPI at the versions ``uv.lock`` pins, and
+    the committed fixture describes exactly those. An environment where one of
+    them is missing, at another version, or replaced by an editable install of
+    a local ``hegemony-step-plugins`` checkout (``task plugins:link``) would
+    report drift that the committed fixture is right not
+    to have, so both ``--check`` and
+    ``tests/docs/test_step_handler_fixture_sync.py`` stand down in that case and
+    say why. CI installs from the lock, so there the check always runs.
     """
-    checkout = REPO_ROOT.parent / SIBLING
-    if not (checkout / ".git").exists():
-        return f"{SIBLING} checkout not found at {checkout}"
+    import importlib.metadata
+    import tomllib
+
     try:
-        pinned = str(json.loads(PINS.read_text(encoding="utf-8"))[SIBLING]["commit"])
-        head = subprocess.run(
-            ["git", "-C", str(checkout), "rev-parse", "HEAD"],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
-    except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as exc:
-        return f"could not resolve the {SIBLING} revision ({exc})"
-    if head != pinned:
-        return f"{SIBLING} is at {head[:12]} but .github/plugin-pins.json pins {pinned[:12]}"
+        lock = tomllib.loads((REPO_ROOT / "uv.lock").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return f"could not read uv.lock ({exc})"
+    locked = {
+        package["name"]: package["version"]
+        for package in lock.get("package", [])
+        if package["name"].startswith(STEP_DISTRIBUTION_PREFIXES)
+    }
+    if not locked:
+        return "uv.lock pins no step-handler distributions"
+    for name, version in sorted(locked.items()):
+        try:
+            dist = importlib.metadata.distribution(name)
+        except importlib.metadata.PackageNotFoundError:
+            continue  # an extra this environment did not sync; it adds no handlers
+        if dist.version != version:
+            return f"{name} is installed at {dist.version} but uv.lock pins {version}"
+        direct_url = dist.read_text("direct_url.json")
+        if direct_url and json.loads(direct_url).get("dir_info", {}).get("editable"):
+            return f"{name} is an editable install of a local checkout, not the locked release"
     return None
 
 

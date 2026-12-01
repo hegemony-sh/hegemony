@@ -370,11 +370,6 @@ def test_a_missing_sibling_is_cloned_from_the_remote(workspace: Workspace, tmp_p
 def test_a_new_wheel_is_listed_with_the_wiring_it_lacks(
     workspace: Workspace, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    (workspace.root / "deploy" / "compose").mkdir(parents=True)
-    for name in ("Dockerfile.api", "Dockerfile.worker"):
-        (workspace.root / "deploy" / "compose" / name).write_text(
-            "COPY --from=step_plugins plugins/steps_general/ /x/\n", encoding="utf-8"
-        )
     commit = _release(
         workspace, STEP, "0.4.0", **{"plugins/steps_netconf": "hegemony-steps-netconf"}
     )
@@ -385,35 +380,44 @@ def test_a_new_wheel_is_listed_with_the_wiring_it_lacks(
     out = capsys.readouterr().out
     assert "Needs a human:" in out
     assert "new wheel hegemony-steps-netconf 0.4.0" in out
-    assert "no requirement in pyproject.toml" in out
-    assert (
-        "no [tool.uv.sources] path source (../hegemony-step-plugins/plugins/steps_netconf)" in out
-    )
-    assert "no COPY line for plugins/steps_netconf/ in deploy/compose/Dockerfile.api" in out
-    assert "no COPY line for plugins/steps_netconf/ in deploy/compose/Dockerfile.worker" in out
+    assert "add its requirement to pyproject.toml" in out
+    assert "`task licenses:python`" in out
+    # The images install from PyPI now: there is no path source or COPY line to ask for.
+    assert "[tool.uv.sources]" not in out
+    assert "COPY" not in out
 
 
 def test_a_wired_new_wheel_is_only_information(workspace: Workspace, tmp_path: Path) -> None:
     sibling_root = workspace.root.parent / STEP
     before = {"packages/step_sdk", "plugins/steps_general"}
-    workspace.pyproject.write_text(
-        workspace.pyproject.read_text(encoding="utf-8")
-        + '\n[tool.uv.sources]\nhegemony-probe-net = { path = "../x/probes/probe_net" }\n',
-        encoding="utf-8",
-    )
-    (workspace.root / "deploy" / "compose").mkdir(parents=True)
-    (workspace.root / "deploy" / "compose" / "Dockerfile.api").write_text(
-        "COPY probes/probe_net/ /x/\n", encoding="utf-8"
-    )
     pin = Pin(STEP, "v0.3.1", workspace.commits[STEP])
     manual, info = wheel_notes(workspace.root, read_sibling(pin, sibling_root), before)
 
-    # probe_net is wired in; transport_netmiko is not (no path source, no COPY).
-    assert info == [
-        "new wheel hegemony-probe-net 0.3.1 is already wired in "
-        "(requirement, path source and COPY lines found)"
+    # conftest declares both new packages in pyproject.toml, so neither needs a human.
+    assert sorted(info) == [
+        "new wheel hegemony-probe-net 0.3.1 is already declared in pyproject.toml",
+        "new wheel hegemony-transport-netmiko 0.3.1 is already declared in pyproject.toml",
     ]
-    assert len(manual) == 1 and "hegemony-transport-netmiko" in manual[0]
+    assert manual == []
+
+
+def test_the_lock_moves_each_locked_package_to_its_released_version(
+    workspace: Workspace,
+) -> None:
+    """Exact versions, and only for the packages the lock holds."""
+    sibling_root = workspace.root.parent / STEP
+    pin = Pin(STEP, "v0.3.1", workspace.commits[STEP])
+    sibling = read_sibling(pin, sibling_root)
+    assert bump_module.lock_command(workspace.root, sibling) == LOCK_COMMAND  # no uv.lock yet
+    (workspace.root / "uv.lock").write_text(
+        'version = 1\n[[package]]\nname = "hegemony-steps-general"\nversion = "0.3.0"\n',
+        encoding="utf-8",
+    )
+    assert bump_module.lock_command(workspace.root, sibling) == (
+        *LOCK_COMMAND,
+        "--upgrade-package",
+        "hegemony-steps-general==0.3.1",
+    )
 
 
 def test_a_removed_package_is_listed(workspace: Workspace) -> None:
@@ -426,8 +430,7 @@ def test_a_removed_package_is_listed(workspace: Workspace) -> None:
     manual, info = wheel_notes(workspace.root, read_sibling(pin, sibling_root), before)
     assert info == []
     assert manual == [
-        "hegemony-step-plugins/plugins/steps_gone is gone in v0.3.1: remove its requirement "
-        "lines, its [tool.uv.sources] entry and its Dockerfile COPY lines"
+        "hegemony-step-plugins/plugins/steps_gone is gone in v0.3.1: remove its requirement lines"
     ]
 
 
@@ -467,8 +470,6 @@ def test_handler_list_notes_name_a_removed_handler_still_listed(tmp_path: Path) 
 def test_the_handler_list_tests_named_exist() -> None:
     for test in bump_module.HANDLER_LIST_TESTS:
         assert (REPO_ROOT / test.path).is_file(), test.path
-    for dockerfile in bump_module.IMAGE_DOCKERFILES.values():
-        assert (REPO_ROOT / dockerfile).is_file(), dockerfile
 
 
 # --- wiring ---------------------------------------------------------------------------------
