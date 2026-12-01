@@ -76,9 +76,10 @@ example:
 
 `ref` is what was pinned (a tag, a branch or a SHA); `commit` is the 40-hex
 commit it resolved to and what CI checks out. Keep the local sibling checkout
-at that commit: the step-handler fixture check and the release-train checks
-(`task release:manifest:check`) stand down or fail on a checkout that is
-elsewhere, because the versions it reports would not be the pinned ones.
+at that commit: the release-train checks (`task release:manifest:check`) fail
+on a checkout that is elsewhere, because the versions it reports would not be
+the pinned ones. The step-handler fixture check reads the installed packages
+instead, and stands down while `task plugins:link` has replaced one.
 
 A Hegemony release requires every `ref` to be the plugin repository's release
 tag `v<release version>` (the version its packages carry), verified against

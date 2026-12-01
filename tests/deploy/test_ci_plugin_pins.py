@@ -85,22 +85,17 @@ def test_workflows_have_no_hardcoded_sibling_pins() -> None:
 def test_workflows_use_the_checkout_siblings_action() -> None:
     """Every job needing the sibling plugin checkouts uses the shared action."""
     expected = {
-        # python-checks, license-compliance, security-scans, lint-and-test,
-        # objectstore-compat, registry-compat, postgres-tests. The licence gate
-        # and pip-audit need the siblings because the api/worker extras they
-        # scan resolve to editable path dependencies in the sibling plugin repos;
-        # the two round trips and the PostgreSQL-only tests because
-        # `uv sync --all-extras` resolves the same editable path dependencies.
-        "ci.yml": 7,
-        # security, license-compliance, objectstore-compat, registry-compat,
-        # cron-compat, docker-scan. The round trips need the siblings because
-        # `uv sync --all-extras` resolves editable sibling path dependencies.
-        "ci-heavy.yml": 6,
-        # build-and-push, attribution. The attribution job needs the siblings
-        # for the same reason the licence gate does: it runs `uv sync --frozen`,
-        # which resolves the first-party plugin wheels from local paths and
-        # fails outright when those paths are absent.
-        "docker-publish.yml": 2,
+        # python-checks (the release manifest and floor checks read the pinned
+        # checkouts), license-compliance (the plugin repositories' own licences
+        # and image gates) and lint-and-test (the oldest-SDK contract run reads
+        # the pinned step-plugins SDK version). Nothing installs from them: the
+        # plugin packages come from PyPI through uv.lock.
+        "ci.yml": 3,
+        # The release job builds the release manifest from the pinned checkouts.
+        "release.yml": 1,
+        # Every job here only installs, and installs from uv.lock.
+        "ci-heavy.yml": 0,
+        "docker-publish.yml": 0,
     }
     for name, count in expected.items():
         content = (WORKFLOWS_DIR / name).read_text(encoding="utf-8")
