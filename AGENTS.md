@@ -35,7 +35,7 @@ Rules for one part of the tree live in `.github/instructions/`. Copilot loads th
 - API: route + schema + error shape + persistence (if any)
 - Worker: handler/activity + idempotency + retry policy
 - UI: page/component wiring + loading/error/empty states + client/types updated
-- Tests: at least 1 happy-path + 1 failure-path test (unit or API)
+- Tests: a change with logic carries a test that fails without it (the happy path, and the failure path it handles); a declarative change needs none of its own. Read "When to add a test" in `CONTRIBUTING.md` before writing one.
 - Docs: any env/config additions + migration note if DB changed
 - Observability: structured logs include run_id/step_id/device_id when applicable
 
