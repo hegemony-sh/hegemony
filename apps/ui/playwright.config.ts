@@ -128,7 +128,7 @@ export default defineConfig({
   workers: intFromEnv('E2E_WORKERS', 1, 64) ?? 4,
   // In CI, `github` turns each failure into an annotation on its spec line (on
   // the run page and in the pull request), and the HTML report is the
-  // artifact for digging deeper. Each CI shard writes a report of its own.
+  // artifact for digging deeper.
   reporter: isCI ? [['github'], ['html', { open: 'never' }]] : 'list',
 
   // Global setup for coverage cleanup

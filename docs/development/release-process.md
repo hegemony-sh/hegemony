@@ -972,14 +972,15 @@ name: `ci.yml`'s object store gateway would clash with another, and its
 weekly image scan, names its containers and network at random for each run,
 for the same reason.
 
-The runners share the host's CPU as well. `ci.yml`'s Playwright suite runs as
-three shards (`e2e-ui`, a matrix over `--shard=1/3` to `3/3`), each with four
-browser workers and its own Vite dev server on a port the kernel picks, so the
-shards never collide on a port, but on a busy host they compete for the same
-cores. A shard runs about a third of the suite (about 3 minutes on four idle
-cores); when the shards run much slower than that, the host is short of CPU,
-and more shards will not help. Give the host more cores or fewer runner
-services instead.
+The runners share the host's CPU as well, and that is what sets the pace of
+`ci.yml`'s Playwright job (`e2e-ui`). Its four browser workers finish the
+whole suite in about 10 minutes on four idle cores; on a busy host the same
+run takes 16-19 minutes, and the load-sensitive specs
+(`e2e/container-handler.spec.ts` above all) start needing their retries. The
+job is not sharded for that reason. Three `--shard` jobs did finish in about
+10 minutes, but they tripled the browser load on the host, and one shard ran
+out of retries. Give the host more cores or fewer runner services before
+sharding again.
 
 ## Taskfile Commands
 

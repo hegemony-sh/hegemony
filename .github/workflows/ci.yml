@@ -1590,27 +1590,25 @@ jobs:
         run: python3 scripts/check-pq-tls.py --proxy
 
   # The longest job by far and the end of the pipeline's critical path, so it
-  # runs as three shards (Playwright's --shard; the 874 tests split ~290
-  # each) and starts as soon as the changes gate allows. It used to wait for
+  # starts as soon as the changes gate allows. It used to wait for
   # typecheck-ui, whose build it does not use: that put 3-6 minutes of
   # typecheck and build in front of a 16-19 minute suite on every UI pull
   # request. A red typecheck still fails the CI gate below; it just no longer
   # holds this job back.
+  #
+  # Not sharded: three Playwright shards finished in about 10 minutes but
+  # tripled the browser load on the shared self-hosted host, and the
+  # load-sensitive specs then ran out of retries. Shard again once the host
+  # has cores to spare (docs/development/release-process.md, "CI Runners").
   e2e-ui:
-    name: E2E Tests (Playwright ${{ matrix.shard }}/3)
+    name: E2E Tests (Playwright)
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
-    # The whole suite took 12-15 minutes on a quiet runner and past 37 on a
-    # busy self-hosted host; a shard runs a third of it, and the limit keeps
-    # twice the busy-host margin.
-    timeout-minutes: 30
+    # The suite takes 12-15 minutes on a quiet runner, but when the self-hosted
+    # host is busy it has run past 37, and a 40-minute limit cancelled runs
+    # that were passing.
+    timeout-minutes: 60
     needs: [changes]
     if: ${{ !cancelled() && (github.event_name == 'push' || needs.changes.outputs.ui_e2e == 'true') }}
-    strategy:
-      # Every shard reports its own failures; one red shard must not cancel
-      # the others and hide theirs.
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
     defaults:
       run:
         working-directory: apps/ui
@@ -1634,15 +1632,13 @@ jobs:
         run: npx playwright install --with-deps chromium
 
       - name: Run E2E tests
-        env:
-          SHARD: ${{ matrix.shard }}
-        run: npm run test:e2e -- --shard="$SHARD/3"
+        run: npm run test:e2e
 
       - name: Upload Playwright report
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7
         if: failure()
         with:
-          name: playwright-report-${{ matrix.shard }}
+          name: playwright-report
           path: apps/ui/playwright-report/
           retention-days: 7
 
