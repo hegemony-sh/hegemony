@@ -126,6 +126,27 @@ async def test_create_duplicate_name_raises(db_session, mock_principal):
 
 
 @pytest.mark.asyncio
+async def test_file_read_refuses_an_empty_path(db_session, mock_principal, monkeypatch):
+    """``?path=`` is a client mistake: 400 before the clone, not a git failure as 502."""
+    created = await create_git_repository(
+        GitRepositoryCreate(name="empty-path", url="git@github.com:org/x.git"),
+        principal=mock_principal,
+        db=db_session,
+    )
+
+    def no_clone():
+        raise AssertionError("an empty path must not reach the clone cache")
+
+    monkeypatch.setattr(git_repositories, "get_cache", no_clone)
+
+    with pytest.raises(HTTPException) as raised:
+        await git_repositories.get_git_file(created.id, path="", branch=None, db=db_session)
+
+    assert raised.value.status_code == 400
+    assert raised.value.detail == "path is required"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("refresh", [False, True])
 async def test_tree_passes_refresh_to_the_clone_cache(
     db_session, mock_principal, monkeypatch, tmp_path, refresh

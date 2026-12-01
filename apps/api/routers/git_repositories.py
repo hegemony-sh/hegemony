@@ -76,8 +76,12 @@ def _noop_cleanup() -> None:
 
 
 def _validate_git_path(p: str | None, *, required: bool = False) -> str:
-    """Validate and normalize a git path parameter."""
-    if p is None:
+    """Validate and normalize a git path parameter.
+
+    With ``required``, an empty string is refused like a missing one: git
+    rejects an empty pathspec, and a flow linked to "" names no file.
+    """
+    if not p:
         if required:
             raise HTTPException(status_code=400, detail="path is required")
         return ""
