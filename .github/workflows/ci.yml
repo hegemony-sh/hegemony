@@ -783,6 +783,9 @@ jobs:
       # the job every other test reports through, and its minutes would land on
       # the coverage run's clock. They get their own step below.
       #
+      # The coverage floor is `fail_under` in pyproject.toml; pytest-cov reads it
+      # from there, so this step and `task test:cov` cannot disagree.
+      #
       # -q -rfE, not -v: -v printed a line per test, some twenty thousand, and
       # buried the failure. The JUnit report (xunit1, which records each test's
       # file and line) feeds the summary step below.
@@ -792,7 +795,7 @@ jobs:
           uv run pytest tests/ -q -rfE --tb=short -n auto --dist loadfile \
             --ignore=tests/worker/test_egress_docker_integration.py \
             -o junit_family=xunit1 --junitxml="$RUNNER_TEMP/pytest-junit.xml" \
-            --cov=apps --cov=packages --cov-fail-under=65
+            --cov=apps --cov=packages
         env:
           HEGEMONY_AUTH_DISABLED: "true"
 
