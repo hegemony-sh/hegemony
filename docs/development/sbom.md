@@ -311,7 +311,7 @@ The seven NTIA minimum elements, honestly:
 
 | Element | Status |
 | --- | --- |
-| Author of SBOM data | Present — `metadata.tools` names the generator, `metadata.supplier` names Rexonix s.r.o. |
+| Author of SBOM data | Present — `metadata.tools` names the generator, `metadata.supplier` names who produced the documents: "Hegemony project" by default, or the distributor named in `HEGEMONY_SBOM_SUPPLIER_NAME` (see [Supplier](#supplier)) |
 | Component name | Present for every component |
 | Version of the component | **Partial** — absent for the OS packages, which are installed unpinned, and for the image references whose tag an operator supplies, for the reasons under "What the documents do not know" |
 | Other unique identifiers | **Partial** — a `bom-ref` on every component; a package URL on every component except the first-party `hegemony-*` distributions, which have none to name (see "Licences of the first-party plugin wheels") |
@@ -332,6 +332,31 @@ Only CycloneDX is emitted. A second format would double what every release
 generates, in exchange for a translation of the same facts. If SPDX is ever required, convert rather than
 regenerate: `cyclonedx-cli convert --input-file sbom/hegemony-platform.cdx.json
 --output-format spdxjson`.
+
+### Supplier
+
+`metadata.supplier` names who produced the documents. Upstream does not name a
+company: several organisations may build and distribute Hegemony, and the
+project's own releases use the neutral default:
+
+```json
+"supplier": {"name": "Hegemony project", "url": ["https://hegemony.sh"]}
+```
+
+A distributor that places its own build on the market, and wants its SBOM to
+name it, sets two variables when it generates the documents:
+
+```sh
+HEGEMONY_SBOM_SUPPLIER_NAME="Example Distributor Ltd" \
+HEGEMONY_SBOM_SUPPLIER_URL="https://example.com" \
+python3 scripts/generate-sbom.py --timestamp "$SBOM_TIMESTAMP"
+```
+
+Both the CycloneDX documents and the cryptography bill of materials use the
+same value. The URL is optional: with a name and no URL the entry has no URL,
+because the project's address is never paired with another supplier's name. A
+URL without a name is ignored. Naming a supplier in an SBOM says who produced the document; it is
+not, by itself, a statement about anyone's regulatory role.
 
 ## Reading the documents against the licensing model
 
