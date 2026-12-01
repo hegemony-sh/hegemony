@@ -72,6 +72,19 @@ jobs:
       # job ends. Skipped while RELEASE_APP_CLIENT_ID is unset, and then
       # RELEASE_TOKEN (a personal access token, being retired) or the
       # GITHUB_TOKEN fallback is used instead.
+      # With the variable set, a missing key is a setup mistake: stop here
+      # with a clear message instead of failing inside the token action or
+      # silently pushing with the old token.
+      - name: Check the release App credentials
+        if: vars.RELEASE_APP_CLIENT_ID != ''
+        env:
+          PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+        run: |
+          if [ -z "$PRIVATE_KEY" ]; then
+            echo "::error::RELEASE_APP_CLIENT_ID is set but the RELEASE_APP_PRIVATE_KEY secret is missing or empty. Add the App's private key (Settings → Secrets and variables → Actions), or unset the variable to release with RELEASE_TOKEN."
+            exit 1
+          fi
+
       - name: Mint the release App token
         id: app-token
         if: vars.RELEASE_APP_CLIENT_ID != ''

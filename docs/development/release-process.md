@@ -849,8 +849,12 @@ semantic-release pushes the release commit and tag straight to `main`, to
 `next` for a release candidate, and to an `N.x` branch for a maintenance
 release. It pushes as the organisation's release GitHub App,
 `hegemony-release` (App ID 6012869), with a short-lived installation token
-that `release.yml` mints for each run. That push must clear **every**
-ruleset on the branch, and bypass is granted per ruleset:
+that `release.yml` mints for each run. The App has two identifiers, used in
+different places: the rulesets name it by its **App ID** (6012869, as
+`actor_type: Integration`), and `release.yml` mints its token with its
+**Client ID** (it starts with `Iv`; the App's settings page shows both),
+stored in the `RELEASE_APP_CLIENT_ID` variable. That push must clear
+**every** ruleset on the branch, and bypass is granted per ruleset:
 
 - The organisation ruleset `protect-main` lets organisation administrators
   and the release App through. The App must be on that list as well: an App
@@ -888,7 +892,13 @@ Combined policy: `protect-main` (organisation) plus `repo-main-checks`.
   on both rulesets, so that semantic-release can push the release commit and
   tag with the App's token
 
-### Required Secrets
+### Release credentials
+
+The release job reads the `RELEASE_APP_CLIENT_ID` repository **variable**
+(the App's Client ID, not its App ID) and the secrets below. With the
+variable set, `RELEASE_APP_PRIVATE_KEY` is required and the job fails early
+without it; with the variable unset, the job falls back to `RELEASE_TOKEN`
+for as long as that secret exists.
 
 | Secret | Purpose | Scope |
 |---|---|---|
