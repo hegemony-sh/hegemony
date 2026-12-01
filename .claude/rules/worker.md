@@ -1,0 +1,1 @@
+../../.github/instructions/worker.instructions.md

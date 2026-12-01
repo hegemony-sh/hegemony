@@ -31,18 +31,24 @@ decisions are made by maintainers and settled before significant implementation 
 The repository configures its AI tooling explicitly, in version control,
 where you can audit it:
 
-- **[.github/copilot-instructions.md](../../.github/copilot-instructions.md)**
-  — the contract every agent session works under: search for existing code
-  before writing new code, prefer reuse over parallel implementations, ship
-  the full slice (API + worker + UI + tests + docs), and end with concrete
+- **[AGENTS.md](../../AGENTS.md)** — the contract every agent session works
+  under, whichever tool runs it (Copilot and Codex read it directly, Claude
+  Code through [CLAUDE.md](../../CLAUDE.md)): search for existing code before
+  writing new code, prefer reuse over parallel implementations, ship the full
+  slice (API + worker + UI + tests + docs), and end with concrete
   verification steps.
 - **[.github/instructions/](../../.github/instructions/)** — scoped
   conventions per area (backend, worker, UI, deploy, flow patterns), so
   generated code follows the same architecture the existing code does.
+  Copilot loads them by `applyTo`, Claude Code by `paths` through the links
+  in `.claude/rules/`.
 - **[.github/hooks/](../../.github/hooks/)** — runtime guardrails for agent
-  sessions: dangerous shell commands are blocked before execution, edits to
-  sensitive files (auth, permissions, deploy credentials) require explicit
-  human confirmation, and every edit is auto-formatted on write.
+  sessions, wired for Copilot by the JSON files beside them and for Claude
+  Code by [.claude/settings.json](../../.claude/settings.json): dangerous
+  shell commands are blocked before execution, edits to sensitive files
+  (credentials, core settings, existing migrations, the hooks themselves)
+  require explicit human confirmation, and each edited file is formatted
+  on write.
 
 ## The enforced gates and assurance checks
 

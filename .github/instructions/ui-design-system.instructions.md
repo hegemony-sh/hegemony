@@ -6,6 +6,10 @@
 
 description: "Use when working on UI design system, shared components, page layouts, or creating new visual patterns."
 applyTo: "apps/ui/src/components/**,apps/ui/src/pages/**"
+# Claude Code reads paths (through .claude/rules/); Copilot reads applyTo. Keep both in step.
+paths:
+  - "apps/ui/src/components/**"
+  - "apps/ui/src/pages/**"
 ---
 
 # UI Design System Rules

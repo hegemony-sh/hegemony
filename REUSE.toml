@@ -89,6 +89,14 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "2025-2026 Rexonix s.r.o."
 SPDX-License-Identifier = "AGPL-3.0-or-later"
 
+# Claude Code's CLAUDE.md is one import line: a header there would be read into
+# every agent session as instructions.
+[[annotations]]
+path = "CLAUDE.md"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2025-2026 Rexonix s.r.o."
+SPDX-License-Identifier = "AGPL-3.0-or-later"
+
 # Github Templates (no comment syntax, but not JSON)
 [[annotations]]
 path = [
