@@ -23,6 +23,7 @@ path = [
     ".github/rulesets/main.json",
     ".github/rulesets/lts.json",
     ".github/rulesets/next.json",
+    ".github/rulesets/history.json",
     "apps/ui/.oxfmtrc.json",
     "apps/ui/.oxlintrc.json",
     "apps/ui/components.json",
