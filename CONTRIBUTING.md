@@ -282,7 +282,7 @@ Notes:
 - Each test has five minutes, setup and teardown included (pytest-timeout, set in `pyproject.toml`). A test that hangs fails with the stack it was stuck in, so the run still finishes and names it. A test that must wait longer sets `@pytest.mark.timeout(<seconds>)`; `--timeout=0` lifts the limit for one run.
 - `task test:serial` is useful for debugging order-sensitive failures.
 - Run the tests for the area you changed first (`uv run pytest tests/<area>`), and the whole suite (`task test`) once before review.
-- Run a test again only after changing something it covers. A test that passes on a second run without a change is flaky: that is a bug to report, not a pass.
+- Don't rerun a failing test hoping it passes. Rerun it after a change it covers, as part of the full suite, or to diagnose it (for example `task test:serial` for an order-sensitive failure). A test that passes on a second run without a change is flaky: that is a bug to report, not a pass.
 - Keep tests deterministic; avoid network/device dependencies unless the test is explicitly integration-oriented.
 
 ### When to add a test
