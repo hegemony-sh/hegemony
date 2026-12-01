@@ -45,10 +45,10 @@ CMD_LOWER=$(echo "$COMMAND" | tr '[:upper:]' '[:lower:]' | tr -s ' ')
 
 REASON=""
 
-# git push --force / --force-with-lease / -f (alone or combined, e.g. -uf) /
-# +refspec. Each must be a whole argument, so a branch named "my-feature"
-# does not match.
-if echo "$CMD_LOWER" | grep -qE 'git\s+push\b.*(\s-[a-z]*f[a-z]*|\s--force[a-z-]*|\s\+[^ ]+)(\s|$)'; then
+# git push --force / --force-with-lease[=<ref>:<expect>] / -f (alone or
+# combined, e.g. -uf) / +refspec. Each must be a whole argument, so a branch
+# named "my-feature" does not match.
+if echo "$CMD_LOWER" | grep -qE 'git\s+push\b.*(\s-[a-z]*f[a-z]*|\s--force[a-z-]*(=[^ ]*)?|\s\+[^ ]+)(\s|$)'; then
   REASON="git push --force is blocked — use regular push or request confirmation"
 fi
 
