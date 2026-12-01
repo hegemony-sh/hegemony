@@ -33,7 +33,7 @@ case "$TOOL_NAME" in
     CMD=$(echo "$INPUT" | jq -r '.tool_input.command // empty' 2>/dev/null) \
       || CMD=$(echo "$INPUT" | sed -n 's/.*"command"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)
     SENSITIVE_CMD_REASON=""
-    if echo "$CMD" | grep -qiE '((>|>>)[[:space:]]*|tee[[:space:]]+|sed[[:space:]]+-i[^[:space:]]*[[:space:]]+|cp[[:space:]]+[^[:space:]]+[[:space:]]+|mv[[:space:]]+[^[:space:]]+[[:space:]]+|rm[[:space:]]+)([^;|&]*(\.(env|pem|key|p12|pfx)|/(secrets|credentials)/|\.vault-token|\.npmrc|\.pypirc|\.netrc|\.htpasswd|packages/core/settings\.py|alembic/versions/))'; then
+    if echo "$CMD" | grep -qiE '((>|>>)[[:space:]]*|tee[[:space:]]+|sed[[:space:]]+-i[^[:space:]]*[[:space:]]+|cp[[:space:]]+[^[:space:]]+[[:space:]]+|mv[[:space:]]+[^[:space:]]+[[:space:]]+|rm[[:space:]]+)([^;|&]*(\.(env|pem|key|p12|pfx)|/(secrets|credentials)/|\.vault-token|\.npmrc|\.pypirc|\.netrc|\.htpasswd|packages/core/settings\.py|alembic/versions/|\.github/hooks/|\.claude/settings\.json))'; then
       SENSITIVE_CMD_REASON="Terminal command may modify a sensitive file"
     fi
     if [[ -n "$SENSITIVE_CMD_REASON" ]]; then

@@ -32,13 +32,16 @@ case "$TOOL_NAME" in
     ;;
 esac
 
-# Copilot sends filePath; Claude Code sends file_path.
-FILE_PATH=$(echo "$INPUT" | jq -r '.tool_input.filePath // .tool_input.file_path // empty' 2>/dev/null) \
-  || FILE_PATH=$(echo "$INPUT" | sed -n 's/.*"\(filePath\|file_path\)"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\2/p' | head -1)
+# The files the tool wrote: Copilot sends filePath (and, for
+# multi_replace_string_in_file, one filePath per entry of replacements);
+# Claude Code sends file_path. Without jq, fall back to every path field.
+FILE_PATHS=$(echo "$INPUT" | jq -r '[.tool_input.filePath, .tool_input.file_path, (.tool_input.replacements[]?.filePath)] | map(select(type == "string" and . != "")) | unique | .[]' 2>/dev/null) \
+  || FILE_PATHS=$(echo "$INPUT" | grep -oE '"(filePath|file_path)"[[:space:]]*:[[:space:]]*"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/' | sort -u)
 ROOT=$(pwd)
-FILE_PATH=${FILE_PATH#"$ROOT"/}
 
-if [[ -n "$FILE_PATH" && -f "$FILE_PATH" ]]; then
+while IFS= read -r FILE_PATH; do
+  FILE_PATH=${FILE_PATH#"$ROOT"/}
+  [[ -n "$FILE_PATH" && -f "$FILE_PATH" ]] || continue
   case "$FILE_PATH" in
     *.py)
       uv run ruff format --quiet "$FILE_PATH" 2>/dev/null || true
@@ -47,7 +50,7 @@ if [[ -n "$FILE_PATH" && -f "$FILE_PATH" ]]; then
       (cd apps/ui && npx --no-install oxfmt "${FILE_PATH#apps/ui/}" >/dev/null 2>&1) || true
       ;;
   esac
-fi
+done <<< "$FILE_PATHS"
 
 # Return success — never block the agent
 echo '{"continue": true}'
