@@ -58,7 +58,7 @@ These checks are provenance-blind; where they run depends on the gate:
 | --- | --- |
 | Lint, formatting, strict type checking (`ruff`, `ty`) | pre-commit + CI |
 | Dead-code detection (`vulture`, curated whitelist) | pre-commit + CI |
-| Test suite with coverage floor (`pytest`) | CI |
+| Test suite with coverage floor (`pytest`; the floor is `fail_under` in `pyproject.toml`) | CI |
 | Every API route must be covered by the centralized RBAC registry (`RBACMiddleware` + `apps/api/auth/routes.yaml`, grouped into actions in `apps/api/auth/actions.yaml`) | pre-commit + CI |
 | Every mutating API route must carry an audit decision in `apps/api/audit_coverage.yaml` (audited, or exempt with a reason; the known-gaps list is ratcheted and currently empty), and every audited route must statically reach an audit emitter | pre-commit + CI |
 | Committed OpenAPI schema must match the code, byte for byte | CI |
