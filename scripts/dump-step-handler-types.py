@@ -36,13 +36,10 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
 OUTPUT = "apps/ui/e2e/fixtures/step-handler-types.json"
-# The distributions hegemony-step-plugins publishes, which supply the handlers.
-STEP_DISTRIBUTION_PREFIXES = (
-    "hegemony-step-sdk",
-    "hegemony-steps-",
-    "hegemony-probe-",
-    "hegemony-transport-",
-)
+# The distributions that register step handlers: the steps plugins, and the
+# probes behind the one-shot probe.* handlers. The SDK and the transports add
+# none, so whether they are installed does not change the catalog.
+STEP_DISTRIBUTION_PREFIXES = ("hegemony-steps-", "hegemony-probe-")
 
 
 def pin_mismatch_reason() -> str | None:
@@ -50,12 +47,13 @@ def pin_mismatch_reason() -> str | None:
 
     The step-handler wheels come from PyPI at the versions ``uv.lock`` pins, and
     the committed fixture describes exactly those. An environment where one of
-    them is missing, at another version, or replaced by an editable install of
-    a local ``hegemony-step-plugins`` checkout (``task plugins:link``) would
-    report drift that the committed fixture is right not
-    to have, so both ``--check`` and
-    ``tests/docs/test_step_handler_fixture_sync.py`` stand down in that case and
-    say why. CI installs from the lock, so there the check always runs.
+    them is missing (a bare ``uv sync`` leaves out the ``api`` and ``worker``
+    extras that carry them), at another version, or replaced by an editable
+    install of a local ``hegemony-step-plugins`` checkout (``task plugins:link``)
+    would report drift that the committed fixture is right not to have. So both
+    ``--check`` and ``tests/docs/test_step_handler_fixture_sync.py`` stand down
+    in that case and say why. CI syncs every extra from the lock, so there the
+    check always runs.
     """
     import importlib.metadata
     import tomllib
@@ -75,7 +73,7 @@ def pin_mismatch_reason() -> str | None:
         try:
             dist = importlib.metadata.distribution(name)
         except importlib.metadata.PackageNotFoundError:
-            continue  # an extra this environment did not sync; it adds no handlers
+            return f"{name} is not installed; run `uv sync --all-extras`"
         if dist.version != version:
             return f"{name} is installed at {dist.version} but uv.lock pins {version}"
         direct_url = dist.read_text("direct_url.json")
