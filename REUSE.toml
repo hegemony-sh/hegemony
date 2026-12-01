@@ -18,8 +18,8 @@ path = [
     ".github/renovate.json",
     ".github/hooks/block-dangerous-commands.json",
     ".github/hooks/guard-sensitive-files.json",
-    ".github/hooks/inject-conventions.json",
     ".github/hooks/post-edit-format.json",
+    ".claude/settings.json",
     ".github/rulesets/main.json",
     ".github/rulesets/lts.json",
     ".github/rulesets/next.json",
@@ -85,6 +85,14 @@ SPDX-License-Identifier = "AGPL-3.0-or-later"
 # Empty placeholder markers
 [[annotations]]
 path = "**/.gitkeep"
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2025-2026 Rexonix s.r.o."
+SPDX-License-Identifier = "AGPL-3.0-or-later"
+
+# Claude Code's CLAUDE.md is one import line: a header there would be read into
+# every agent session as instructions.
+[[annotations]]
+path = "CLAUDE.md"
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2025-2026 Rexonix s.r.o."
 SPDX-License-Identifier = "AGPL-3.0-or-later"

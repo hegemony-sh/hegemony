@@ -4,11 +4,9 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-name: "New Handler"
-description: "Add a new step handler — which lives in the hegemony-step-plugins repo, not here."
+name: new-handler
+description: "Add or change a flow step handler or probe. Handlers live in the hegemony-step-plugins repo, not here; this covers that repo's steps and then the pin, catalog and docs updates in this one. Use whenever a task asks for a new step type, handler or check."
 argument-hint: "Describe the handler (handler_id, what it does, target kind)"
-agent: "agent"
-tools: [read, search, edit, execute]
 ---
 Add a new step handler.
 
