@@ -86,6 +86,8 @@ class _FakeKeycloak(ThreadingHTTPServer):
         browser_flow: str = "browser",
         flows_status: int = 200,
         fail_provider: str | None = None,
+        fail_config: str | None = None,
+        fail_part_rename: bool = False,
         api_lookup_status: int = 200,
         api_admin_role_status: int | None = 200,
         ui_mappers: list[dict] | None = None,
@@ -105,6 +107,11 @@ class _FakeKeycloak(ThreadingHTTPServer):
         self.flows_status = flows_status
         # Adding this authenticator fails, as a half-built flow would.
         self.fail_provider = fail_provider
+        # Adding settings whose alias holds this text fails, as a run stopped
+        # between adding a condition and configuring it would leave it.
+        self.fail_config = fail_config
+        # Renaming a part (a flow that is not top level) fails.
+        self.fail_part_rename = fail_part_rename
         self.api_lookup_status = api_lookup_status
         # Reading the admin role of hegemony-api: 200 when the realm has it,
         # 404 when the client has no such role, None for no client at all.
@@ -151,7 +158,12 @@ class _FakeKeycloak(ThreadingHTTPServer):
 
     def add_flow(self, alias: str, *, top_level: bool) -> str:
         flow_id = self.new_id()
-        self.flows[alias] = {"id": flow_id, "top_level": top_level, "executions": []}
+        self.flows[alias] = {
+            "id": flow_id,
+            "top_level": top_level,
+            "description": "",
+            "executions": [],
+        }
         return flow_id
 
     def mfa_flow(self) -> dict:
@@ -190,11 +202,14 @@ class _FakeKeycloak(ThreadingHTTPServer):
                     execution = {"providerId": step}
                     if detail is not None:
                         config_id = self.new_id()
-                        self.configs[config_id] = {
-                            "id": config_id,
-                            "alias": f"{alias} {step}",
-                            "config": detail,
-                        }
+                        if "flow_to_check" in detail:
+                            name = f"{alias} unless {detail['flow_to_check']} asked"
+                        else:
+                            has = "lacks" if detail["negate"] == "true" else "has"
+                            name = (
+                                f"hegemony browser {has} {detail['condUserRole'].replace('.', ' ')}"
+                            )
+                        self.configs[config_id] = {"id": config_id, "alias": name, "config": detail}
                         execution["authenticationConfig"] = config_id
                 self.flows[alias]["executions"].append(
                     {"id": self.new_id(), "requirement": requirement, **execution}
@@ -209,7 +224,12 @@ class _FakeKeycloak(ThreadingHTTPServer):
         steps = []
         for index, execution in enumerate(self.flows[alias]["executions"]):
             if "flowId" in execution:
-                execution = {**execution, "displayName": by_id[execution["flowId"]]}
+                sub = by_id[execution["flowId"]]
+                execution = {
+                    **execution,
+                    "displayName": sub,
+                    "description": self.flows[sub]["description"],
+                }
             steps.append({**execution, "level": level, "index": index})
             if "flowId" in execution:
                 steps += self.flattened(by_id[execution["flowId"]], level + 1)
@@ -222,6 +242,9 @@ class _FakeKeycloak(ThreadingHTTPServer):
         succeeded: set[str] = set()
 
         def holds(execution: dict) -> bool:
+            if "authenticationConfig" not in execution:
+                # Keycloak finds a condition without settings false.
+                return False
             config = self.configs[execution["authenticationConfig"]]["config"]
             if execution["providerId"] == "conditional-user-role":
                 # ConditionalRoleAuthenticator: an unknown role is false, negated or not.
@@ -297,7 +320,11 @@ class _FakeKeycloakHandler(BaseHTTPRequestHandler):
             self._reply(201, location=f"{base}/flows/{flow_id}")
         elif method == "PUT" and parts[0] == "flows" and len(parts) == 2:
             [alias] = [alias for alias, flow in server.flows.items() if flow["id"] == parts[1]]
+            if server.fail_part_rename and not server.flows[alias]["top_level"]:
+                self._reply(500, {"error": "refused"})
+                return
             server.flows[body["alias"]] = server.flows.pop(alias)
+            server.flows[body["alias"]]["description"] = body.get("description", "")
             self._reply(204)
         elif method == "DELETE" and parts[0] == "flows" and len(parts) == 2:
             server.deleted_flows.append(parts[1])
@@ -327,6 +354,7 @@ class _FakeKeycloakHandler(BaseHTTPRequestHandler):
                 self._reply(201, location=f"{base}/executions/{execution_id}")
             elif method == "POST" and parts[3:] == ["flow"]:
                 flow_id = server.add_flow(body["alias"], top_level=False)
+                server.flows[body["alias"]]["description"] = body.get("description", "")
                 flow["executions"].append(
                     {
                         "id": server.new_id(),
@@ -340,6 +368,9 @@ class _FakeKeycloakHandler(BaseHTTPRequestHandler):
             else:
                 self._reply(404, {"error": "unexpected"})
         elif method == "POST" and parts[0] == "executions" and parts[2:] == ["config"]:
+            if server.fail_config and server.fail_config in body["alias"]:
+                self._reply(500, {"error": "refused"})
+                return
             config_id = server.new_id()
             server.configs[config_id] = {"id": config_id, **body}
             [execution] = [
@@ -1101,6 +1132,135 @@ def test_keycloak_init_adds_the_client_role_part_a_flow_was_built_without() -> N
 def test_keycloak_init_leaves_a_flow_without_its_parts_unchecked() -> None:
     server = _keycloak(browser_flow=MFA_FLOW)
     server.add_flow(MFA_FLOW, top_level=True)
+
+    result, server = _run_init_against(server)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _flow_writes(server) == []
+    assert "its conditions were not checked" in result.stdout
+
+
+def _restart(server: _FakeKeycloak) -> _FakeKeycloak:
+    """A fresh stand-in Keycloak with the realm state of one a run used, and no
+    failures: the next run of keycloak-init."""
+    again = _keycloak(browser_flow=server.browser_flow)
+    again.flows, again.configs, again.roles = server.flows, server.configs, server.roles
+    again._ids = server._ids
+    return again
+
+
+def _unconfigured_conditions(server: _FakeKeycloak) -> list[str]:
+    """Enabled conditions without settings, which Keycloak finds false."""
+    return [
+        alias
+        for alias, flow in server.flows.items()
+        for e in flow["executions"]
+        if e.get("providerId") in ("conditional-user-role", "conditional-sub-flow-executed")
+        and "authenticationConfig" not in e
+        and e["requirement"] != "DISABLED"
+    ]
+
+
+def _assert_nobody_asked_twice(server: _FakeKeycloak) -> None:
+    """Nobody gives the code twice, and everyone who set one up gives it."""
+    for roles, enrolled, _ in _USERS:
+        prompts = server.otp_prompts(roles, enrolled=enrolled)
+        assert prompts <= 1, (roles, enrolled)
+        if enrolled:
+            assert prompts == 1, (roles, enrolled)
+
+
+@needs_curl
+def test_a_condition_that_cannot_be_configured_never_turns_its_part_off() -> None:
+    """Keycloak finds a condition without settings false, so a required one
+    would skip the optional part for everyone who set up a code."""
+    server = _keycloak(browser_flow=MFA_FLOW, fail_config=f"{OTHERS_PART} unless")
+    server.install(_legacy_mfa_flow(api_admin_role=True))
+
+    result, server = _run_init_against(server)
+
+    assert result.returncode != 0
+    assert _unconfigured_conditions(server) == []
+    _assert_nobody_asked_twice(server)
+
+    result, server = _run_init_against(_restart(server))
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _in_any_order(server.mfa_flow()) == _in_any_order(
+        _expected_mfa_flow(api_admin_role=True)
+    )
+    for roles, enrolled, prompts in _USERS:
+        assert server.otp_prompts(roles, enrolled=enrolled) == prompts, (roles, enrolled)
+
+
+@needs_curl
+def test_keycloak_init_repairs_the_conditions_a_stopped_run_left() -> None:
+    """A condition added but never configured, and one configured but never
+    made required."""
+    legacy = _legacy_mfa_flow(api_admin_role=True)
+    forms = legacy[MFA_FLOW][2][2]
+    forms[3] = (
+        OTHERS_PART,
+        "CONDITIONAL",
+        [
+            *forms[3][2][:-1],
+            ("conditional-sub-flow-executed", "DISABLED", _not_asked_by(ROLE_PART)[2]),
+            ("conditional-sub-flow-executed", "REQUIRED", None),
+            ("auth-otp-form", "REQUIRED", None),
+        ],
+    )
+    server = _keycloak(browser_flow=MFA_FLOW)
+    server.install(legacy)
+    assert server.otp_prompts(set(), enrolled=True) == 0
+
+    result, server = _run_init_against(server)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _in_any_order(server.mfa_flow()) == _in_any_order(
+        _expected_mfa_flow(api_admin_role=True)
+    )
+    for roles, enrolled, prompts in _USERS:
+        assert server.otp_prompts(roles, enrolled=enrolled) == prompts, (roles, enrolled)
+
+
+@needs_curl
+@pytest.mark.parametrize(
+    "failure",
+    [{"fail_part_rename": True}, {"fail_config": f"{OTHERS_PART} unless {API_PART}"}],
+    ids=["rename", "optional-part-condition"],
+)
+def test_a_client_role_part_stays_off_until_the_optional_part_skips_its_users(
+    failure: dict,
+) -> None:
+    """Turned on first, it would ask its users, and the optional part again."""
+    server = _keycloak(browser_flow=MFA_FLOW, **failure)
+    server.install(_legacy_mfa_flow(api_admin_role=False))
+
+    result, server = _run_init_against(server)
+
+    assert result.returncode != 0
+    _assert_nobody_asked_twice(server)
+
+    # The next run finishes what this one began.
+    result, server = _run_init_against(_restart(server))
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _in_any_order(server.mfa_flow()) == _in_any_order(
+        _expected_mfa_flow(api_admin_role=True)
+    )
+    assert server.flows[API_PART]["description"] == (
+        "A one-time code, always, from users with the admin role of hegemony-api"
+    )
+    for roles, enrolled, prompts in _USERS:
+        assert server.otp_prompts(roles, enrolled=enrolled) == prompts, (roles, enrolled)
+    assert "client role (updated)" in result.stdout
+
+
+@needs_curl
+def test_keycloak_init_adds_no_second_client_role_part_beside_a_renamed_one() -> None:
+    server = _keycloak(browser_flow=MFA_FLOW)
+    server.install(_legacy_mfa_flow(api_admin_role=True))
+    server.flows["corporate admin code"] = server.flows.pop(API_PART)
 
     result, server = _run_init_against(server)
 

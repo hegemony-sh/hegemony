@@ -1074,7 +1074,9 @@ realm does. The client is the one `HEGEMONY_KEYCLOAK_AUDIENCE` names.
 - **An interrupted build.** `keycloak-init` builds the flow as
   `hegemony browser incomplete` and names it `hegemony browser` only once it
   is whole. If it stops part-way, its next run deletes the incomplete flow and
-  builds it again.
+  builds it again. Changes to a flow already built are made the same way: a
+  new condition or part stays disabled until it is complete, and the next run
+  finishes what a stopped one began.
 - **A code from everyone.** In the **Condition - user role** step of the
   `admin` part, change the role to `default-roles-hegemony`, which every user
   of the realm has. That part then asks everyone for a code, and the others,
