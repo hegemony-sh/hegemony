@@ -257,8 +257,11 @@ def test_sync_with_lock_holds_the_lock_to_each_pinned_version(
     real_run = subprocess.run
 
     def fake_run(argv, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
-        if list(argv[:2]) != ["uv", "lock"]:
+        # Reading the sibling checkouts runs git; anything else but the lock
+        # would leave the test's sandbox, so it fails the test.
+        if list(argv[:1]) == ["git"]:
             return real_run(argv, *args, **kwargs)
+        assert list(argv[:2]) == ["uv", "lock"], f"unexpected command: {argv}"
         calls.append((list(argv), kwargs.get("cwd")))
         return subprocess.CompletedProcess(argv, 0)
 

@@ -27,7 +27,7 @@ def no_jq_path(tmp_path: Path) -> str:
     jq = fake / "jq"
     jq.write_text("#!/bin/sh\nexit 127\n", encoding="utf-8")
     jq.chmod(0o755)
-    return f"{fake}{os.pathsep}{os.environ['PATH']}"
+    return f"{fake}{os.pathsep}{os.environ.get('PATH', os.defpath)}"
 
 
 def _run(hook: Path, payload: dict, path: str | None = None) -> dict:
