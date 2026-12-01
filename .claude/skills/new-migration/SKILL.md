@@ -4,11 +4,9 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-name: "New Migration"
-description: "Create a new Alembic database migration following Hegemony naming conventions and templates."
+name: new-migration
+description: "Create an Alembic database migration in Hegemony (apps/api/alembic/versions): naming, revision chain, template and the PostgreSQL baseline test. Use whenever a task changes a database model or the schema."
 argument-hint: "Describe the schema change (table, columns, constraints)"
-agent: "agent"
-tools: [read, search, edit, execute]
 ---
 Create a new Alembic migration for Hegemony.
 

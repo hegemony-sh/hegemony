@@ -83,6 +83,18 @@ These targets may vary based on severity, complexity, affected dependencies, mai
 4. Disclosure timing is coordinated with the reporter when possible.
 5. Public details are published after a fix or mitigation is available, or after the coordinated disclosure window expires, and announced as described below.
 
+Severity is rated with CVSS (Common Vulnerability Scoring System) and stated in the advisory. Each published vulnerability gets a GitHub Security Advisory and, where it qualifies, a CVE identifier requested through GitHub. Reporters are credited in the advisory unless they ask not to be.
+
+If a report is being actively exploited, say so in the report: it is handled first, and users are warned through the announcement channel below before a fix is ready if they need to act.
+
+## Vulnerabilities in components Hegemony uses
+
+If the vulnerability is in a third-party component that Hegemony ships or depends on, maintainers report it to that component's maintainers as well, and coordinate the disclosure with them. You may report it to them directly too; please tell us if you do.
+
+## If you got Hegemony from a supplier
+
+This policy covers the open-source project. If you obtained Hegemony as part of a product or service from a company, that company may have its own security contact and its own obligations to you and to authorities. Report to them as well; the project coordinates with them when a fix is needed upstream.
+
 ## Security announcements
 
 Security fixes and warnings are announced on GitHub:

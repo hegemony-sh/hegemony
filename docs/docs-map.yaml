@@ -791,6 +791,12 @@ generated:
 # Cross-cutting or historical docs that no single code area owns.
 # Like 'docs: none', every entry needs an auditable reason.
 unmapped_ok:
+  - path: docs/operations/intended-use.md
+    reason: >-
+      Intended purpose, foreseeable misuse and supported deployments; a policy
+      page that links to the feature docs rather than describing code.
+  - path: docs/operations/product-information-template.md
+    reason: Template for distributors; not bound to code.
   - path: docs/glossary.md
     reason: Platform-wide vocabulary; owned by every subsystem and none.
   - path: docs/architecture/overview.md
