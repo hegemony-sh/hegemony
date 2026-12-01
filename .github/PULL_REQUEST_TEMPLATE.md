@@ -1,68 +1,46 @@
+<!--
+One problem per PR, with a Conventional Commit title such as `fix(api): handle stale run status`.
+CI already checks the DCO sign-off, commit messages, the OpenAPI and UI type sync, licences and
+REUSE headers, so this template asks only for what a reviewer cannot see from CI.
+-->
+
 ## Summary
 
-<!-- What changed and why? Keep this concise and link the issue when possible. -->
+<!-- What was wrong or missing, what this changes, and why, in plain terms. Link the issue if there is one. -->
 
 Closes #
 
-## Type of change
+## Verification
 
-- [ ] `feat` — new feature
-- [ ] `fix` — bug fix
-- [ ] `docs` — documentation only
-- [ ] `test` — tests only
-- [ ] `refactor` — no behavior change
-- [ ] `ci` / `build` / `deploy` — automation, packaging, or deployment
-- [ ] `chore` — maintenance
-
-## Contributor requirements
-
-- [ ] I have read [CONTRIBUTING.md](../CONTRIBUTING.md).
-- [ ] I agree to follow the [Code of Conduct](../CODE_OF_CONDUCT.md).
-- [ ] Every commit is signed off under the [DCO](../CONTRIBUTING.md#licensing-and-dco) (`git commit -s`); the DCO app will check this PR.
-- [ ] My PR title and commits follow Conventional Commits, for example `fix(api): handle stale run status`.
+<!--
+The commands you ran and what you saw, for example "`task test`: 9982 passed" or
+"`task ui:verify`: green". Name anything you could not run and why.
+"Tests pass" alone is not enough.
+-->
 
 ## Definition of Done
 
-Check all that apply and mark non-applicable items as N/A in the notes below.
+<!-- Tick what applies and delete the rest. Details: CONTRIBUTING.md, "Definition of Done". -->
 
-- [ ] API: route, schema, error shape, and persistence are implemented/updated.
-- [ ] Worker: handler/activity, idempotency, and retry policy are implemented/updated.
-- [ ] UI: page/component wiring, loading/error/empty states, and client/types are updated.
-- [ ] Tests: at least one happy-path and one failure-path test are included.
-- [ ] Docs: environment/config additions and migration notes are documented.
-- [ ] Observability: structured logs include `run_id`, `step_id`, and `device_id` where applicable.
-- [ ] Audit: every new or changed mutating route or state-changing service emits an audit entry (when, who, object, action, details, diff) and is registered in `apps/api/audit_coverage.yaml`; `task test:audit` passes.
-
-## Validation
-
-<!-- List the commands you ran and their results. -->
-
-- [ ] `task py:all`
-- [ ] `task py:typecheck:strict`
-- [ ] `task test`
-- [ ] `task test:audit`
-- [ ] `task ui:verify`
-- [ ] `task ui:audit`
-- [ ] `task precommit`
-- [ ] Other / not applicable:
-
-## API, database, and generated artifacts
-
-- [ ] No API contract changes.
-- [ ] API contract changed; I ran `task api:regenerate` and committed `apps/api/openapi.json` plus `apps/ui/src/api/generated/`.
-- [ ] No database migration needed.
-- [ ] Database migration included and reviewed against `docs/development/migrations.md`.
-- [ ] No new dependencies.
-- [ ] Dependencies changed; license checks pass and `.licenses-allowed.txt` was updated if needed.
+- [ ] API: route, schema, error shape and persistence.
+- [ ] Worker: handler or activity, idempotency, retry policy.
+- [ ] UI: wiring, loading/error/empty states, client and types.
+- [ ] Tests: a test that fails without the change, for the happy path and the failure path it handles (none needed for a declarative change).
+- [ ] Docs: config and env additions, migration notes, docs mapped in `docs/docs-map.yaml`.
+- [ ] Observability: structured logs carry `run_id`, `step_id`, `device_id`.
+- [ ] Audit: new or changed mutating routes emit an audit entry and are registered in `apps/api/audit_coverage.yaml`.
 
 ## UI evidence
 
-<!-- Required for visible UI changes. Add screenshots, short recordings, or a note explaining why not applicable. -->
+<!--
+For a visible change: before and after screenshots, and a short recording for motion or interaction.
+Drag them into this box so GitHub hosts them. Otherwise one line: "No visible change: <why>".
+-->
 
-## Security and operations notes
+## Notes for review
 
-<!-- Mention secrets, auth/RBAC, config/env vars, migration impact, deployment impact, or follow-up work. -->
-
-## Reviewer notes
-
-<!-- Anything reviewers should focus on? -->
+<!--
+Anything a reviewer must know that the diff does not show: a database migration, new config or env vars,
+new dependencies (and any `.licenses-allowed.txt` change), auth or RBAC impact, secrets, deployment or
+upgrade impact, follow-up work, and where to focus. Write "None" if there is nothing.
+-->
