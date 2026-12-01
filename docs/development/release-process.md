@@ -85,7 +85,10 @@ On dispatch:
    request.
 5. **docker-publish** workflow publishes each of the 5 Docker images (api, ui,
    worker, scheduler, egress-nflog) in three steps, so that what Trivy clears
-   is by construction what gets a release tag:
+   is by construction what gets a release tag. The release tag's push starts
+   it once. Only when semantic-release pushed with the `GITHUB_TOKEN`
+   fallback, whose pushes start no workflow, does `release.yml` dispatch it
+   instead:
 
    1. **Build and push by digest.** The image is uploaded with *no tag*, so it
       is reachable only as `name@sha256:...`. Nothing resolvable by tag exists
