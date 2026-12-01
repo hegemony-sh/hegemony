@@ -319,7 +319,7 @@ tools from the UI's installed dependencies and does not fetch them on demand.
   run: |
     uv run pytest tests/ -v --tb=short -n auto --dist loadfile \
       --ignore=tests/worker/test_egress_docker_integration.py \
-      --cov=apps --cov=packages --cov-fail-under=65
+      --cov=apps --cov=packages
 ```
 
 1. **Verify generated types are up-to-date** (in `typecheck-ui` job):

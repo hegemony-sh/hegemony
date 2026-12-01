@@ -14,6 +14,7 @@ bump fails here until someone checks the product's defaults again.
 from __future__ import annotations
 
 import importlib.resources
+import importlib.util
 import json
 import re
 import subprocess
@@ -121,11 +122,19 @@ def test_every_file_the_inventory_names_exists() -> None:
             repository, _, path = location.rpartition(":")
             if repository:
                 assert repository in inventory.REPOSITORY_URLS, location
-                # The plugin repositories sit beside this one locally and under
-                # _<name> in CI; when neither is checked out, only the name is held.
+                # The plugin repositories may sit beside this one locally or under
+                # _<name> in CI; when one is checked out, the path must exist there.
                 for root in (REPO_ROOT.parent / repository, REPO_ROOT / f"_{repository}"):
                     if root.is_dir():
                         assert (root / path).is_file(), location
+                # Either way the module ships in the plugin's wheel, which uv
+                # installs from PyPI: what follows `src/` is its path in there.
+                if "/src/" in path:
+                    module_path = path.split("/src/", 1)[1]
+                    spec = importlib.util.find_spec(module_path.split("/", 1)[0])
+                    if spec is not None and spec.submodule_search_locations:
+                        package_root = Path(next(iter(spec.submodule_search_locations))).parent
+                        assert (package_root / module_path).is_file(), location
             else:
                 assert (REPO_ROOT / path).is_file(), location
 

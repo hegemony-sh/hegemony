@@ -75,7 +75,8 @@ serves its schema to the flow editor.
    task docs:fixtures:refresh
    ```
 
-   This requires the sibling checkout to sit at the new pin; CI enforces the
+   This requires the environment to hold the locked releases
+   (`uv sync --frozen --all-extras`, not `task plugins:link`); CI enforces the
    result either way (`task docs:verify-fixtures`).
 3. Commit the regenerated `apps/ui/e2e/fixtures/step-handler-types.json` and
    `docs/reference/step-handlers.md`.

@@ -386,6 +386,14 @@ timeout = 300
 # classic tracer's. On 3.11 coverage warns and falls back to the classic one.
 core = "sysmon"
 
+[tool.coverage.report]
+# The coverage floor for the Python test suite. CI (`Lint & Test (Python)`)
+# and `task test:cov` both read it from here, so set it nowhere else.
+# It sits about one point below the measured total (88.7% when last set).
+# It may only go up: when coverage rises, raise it. Coverage counts the lines
+# the tests run, not whether the tests check the results.
+fail_under = 87
+
 # ----------------------------------------
 # ty - Astral type checker (strict mode)
 # ----------------------------------------

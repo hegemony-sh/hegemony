@@ -554,3 +554,100 @@ async def test_pull_does_not_auto_commit_an_unpublished_mounted_attachment(db_se
 
     admin = await _pull_definition(db_session, flow, remote, allow_host_access=True)
     assert admin["ok"] is True
+
+
+async def _dirty_flow(db_session, linked_flow):
+    """A linked flow edited locally after its last sync, and a remote that differs."""
+    from datetime import timedelta
+
+    from apps.api.services.flow_serializer import deserialize_flow_definition
+
+    synced_at = datetime.now(UTC) - timedelta(hours=1)
+    stored = deserialize_flow_definition(_graph(_container_step()))
+    flow, _repo = await linked_flow(
+        definition_json=stored,
+        last_synced_at=synced_at,
+        draft_updated_at=synced_at + timedelta(minutes=5),
+    )
+    remote = _graph(_container_step())
+    remote["graph"]["nodes"][2]["name"] = "Finish"
+    return flow, remote
+
+
+async def _pull_history(db_session, flow):
+    from sqlalchemy import select
+
+    from apps.api.models import GitSyncHistory
+
+    return (
+        await db_session.execute(select(GitSyncHistory).where(GitSyncHistory.flow_id == flow.id))
+    ).scalar_one()
+
+
+@pytest.mark.asyncio
+async def test_pull_rejects_a_dirty_draft_and_keeps_it(db_session, linked_flow):
+    """The default policy refuses to overwrite local edits made since the last sync."""
+    from fastapi import HTTPException
+
+    flow, remote = await _dirty_flow(db_session, linked_flow)
+
+    with pytest.raises(HTTPException) as raised:
+        await _pull_definition(db_session, flow, remote, conflict_policy="reject_dirty")
+
+    assert raised.value.status_code == 409
+    detail = raised.value.detail
+    assert isinstance(detail, dict)
+    assert detail["conflict_policy"] == "reject_dirty"
+    assert detail["remote_head_sha"] == "def456"
+    history = await _pull_history(db_session, flow)
+    assert history.status == "conflict"
+    assert "Dirty draft" in (history.error_message or "")
+    await db_session.refresh(flow)
+    assert _node_name(flow, "end") == "End"
+    assert flow.last_synced_sha == "abc123"
+
+
+@pytest.mark.asyncio
+async def test_pull_skips_a_dirty_draft_and_keeps_it(db_session, linked_flow):
+    """The skip policy leaves the flow alone and reports why, without failing."""
+    flow, remote = await _dirty_flow(db_session, linked_flow)
+
+    result = await _pull_definition(db_session, flow, remote, conflict_policy="skip")
+
+    assert result["ok"] is True
+    assert result["changed"] is False
+    assert result["definition_changed"] is False
+    history = await _pull_history(db_session, flow)
+    assert history.status == "skipped"
+    assert history.changes_json["skip_reason"] == "dirty_draft"
+    await db_session.refresh(flow)
+    assert _node_name(flow, "end") == "End"
+    assert flow.last_synced_sha == "abc123"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("dirty", "kwargs"),
+    [
+        (False, {"conflict_policy": "reject_dirty"}),
+        (False, {"conflict_policy": "skip"}),
+        (True, {"conflict_policy": "skip", "force": True}),
+    ],
+    ids=["clean-reject-dirty", "clean-skip", "dirty-force"],
+)
+async def test_pull_applies_when_the_draft_is_clean_or_forced(
+    db_session, linked_flow, dirty, kwargs
+):
+    """The conflict guards only hold back a dirty draft, and force overrides them."""
+    flow, remote = await _dirty_flow(db_session, linked_flow)
+    if not dirty:
+        flow.draft_updated_at = flow.last_synced_at
+        await db_session.flush()
+
+    result = await _pull_definition(db_session, flow, remote, **kwargs)
+
+    assert result["ok"] is True
+    assert result["definition_changed"] is True
+    await db_session.refresh(flow)
+    assert _node_name(flow, "end") == "Finish"
+    assert flow.last_synced_sha == "def456"

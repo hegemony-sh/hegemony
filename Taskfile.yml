@@ -314,7 +314,7 @@ tasks:
     cmds:
       - >-
         uv run pytest -n ${PYTEST_WORKERS:-auto} --dist loadfile
-        --cov=apps --cov=packages --cov-report=term-missing --cov-fail-under=65
+        --cov=apps --cov=packages --cov-report=term-missing
 
   test:cron-compat:
     desc: Test cron expression compatibility between cronsim (backend) and cronstrue (frontend)
