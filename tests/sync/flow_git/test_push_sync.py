@@ -131,6 +131,28 @@ async def test_enqueue_async_push(db_session, synced_flow):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("sync_mode", [SyncMode.READONLY, SyncMode.DETACHED])
+async def test_enqueue_async_push_skips_a_flow_that_is_not_synced(
+    db_session, synced_flow, sync_mode
+):
+    """A read-only or detached flow is linked to Git, but a save must not push it."""
+    from sqlalchemy import select
+
+    from apps.api.models import GitSyncHistory
+    from apps.api.services.sync.flow_git.push import enqueue_async_push
+
+    flow, _repo = await synced_flow(sync_mode=sync_mode)
+
+    history = await enqueue_async_push(db_session, flow=flow, requested_by="user1")
+
+    assert history is None
+    queued = await db_session.execute(
+        select(GitSyncHistory).where(GitSyncHistory.flow_id == flow.id)
+    )
+    assert queued.first() is None
+
+
+@pytest.mark.asyncio
 async def test_push_flow_lock_not_acquired_returns_operation_in_progress(
     db_session, synced_flow, monkeypatch
 ):
