@@ -293,14 +293,10 @@ jobs:
               - '.github/plugin-pins.json'
               - 'scripts/check-plugin-licenses.py'
               - 'scripts/license_policy.py'
-              # The gate scans what `uv sync --all-extras` installs, and
-              # those extras resolve to path dependencies in the sibling
-              # plugin checkouts. The composite action decides which siblings are
-              # checked out and the pins file decides at which commit, so
-              # either one can change the licence set the gate sees -- while
-              # touching neither pyproject.toml nor uv.lock.
+              # The plugin repositories' own licence check reads them through
+              # the composite action at the pinned commits, so the action can
+              # change what that check sees.
               - '.github/actions/checkout-siblings/**'
-              - '.github/plugin-pins.json'
               # These four decide what actually gets installed into a published
               # image -- three `uv sync` extras and an `npm ci`. Editing one to
               # install something different is a dependency change, but it
@@ -487,15 +483,12 @@ jobs:
           python3 scripts/release/build-release-manifest.py --check
           python3 scripts/release/sync-plugin-floors.py --check
 
-      # uv.lock records the version of every sibling plugin package. The steps
-      # above compare the pins with the checkouts and with pyproject.toml, and
-      # `uv sync --frozen` installs an editable package without comparing its
-      # version with the lock -- so a lock written against sibling clones
-      # newer than the pins passed every check. With the siblings at the pinned
-      # commits, as they are here, `uv lock --check` fails when the lock would
-      # change. It runs before the first `uv run`, which would otherwise rewrite
-      # a stale lock and leave nothing to catch. Same command as
-      # `task release:lock:check`.
+      # uv.lock records the PyPI release, with hashes, of every plugin package
+      # the images install; sync-plugin-floors.py --check above holds those
+      # versions to the pins. `uv lock --check` holds the lock to
+      # pyproject.toml. It runs before the first `uv run`, which would
+      # otherwise rewrite a stale lock and leave nothing to catch. Same command
+      # as `task release:lock:check`.
       - name: Verify uv.lock matches pyproject.toml
         run: uv lock --check
 
@@ -649,13 +642,6 @@ jobs:
           # gitleaks reads the commits the pull request or push adds.
           fetch-depth: 0
           persist-credentials: false
-
-      - name: Checkout pinned sibling repos
-        uses: ./.github/actions/checkout-siblings
-        with:
-          repos: >-
-            hegemony-inventory-plugins hegemony-notification-plugins
-            hegemony-secret-plugins hegemony-step-plugins
 
       - name: Set up Python
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
@@ -903,13 +889,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Checkout pinned sibling repos
-        uses: ./.github/actions/checkout-siblings
-        with:
-          repos: >-
-            hegemony-inventory-plugins hegemony-notification-plugins
-            hegemony-secret-plugins hegemony-step-plugins
-
       - name: Set up Python
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
         with:
@@ -1023,13 +1002,6 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-
-      - name: Checkout pinned sibling repos
-        uses: ./.github/actions/checkout-siblings
-        with:
-          repos: >-
-            hegemony-inventory-plugins hegemony-notification-plugins
-            hegemony-secret-plugins hegemony-step-plugins
 
       - name: Set up Python
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
@@ -1337,13 +1309,6 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-
-      - name: Checkout pinned sibling repos
-        uses: ./.github/actions/checkout-siblings
-        with:
-          repos: >-
-            hegemony-inventory-plugins hegemony-notification-plugins
-            hegemony-secret-plugins hegemony-step-plugins
 
       - name: Set up Python
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6

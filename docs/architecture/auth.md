@@ -1038,39 +1038,49 @@ hegemony browser
     │   └── OTP Form                                          REQUIRED
     ├── hegemony browser hegemony-api admin one-time code     CONDITIONAL
     │   ├── Condition - user role: hegemony-api.admin         REQUIRED
-    │   ├── Condition - user role: not admin                  REQUIRED
+    │   ├── Condition - sub-flow executed: not the admin part REQUIRED
     │   └── OTP Form                                          REQUIRED
     └── hegemony browser optional one-time code               CONDITIONAL
         ├── Condition - user configured                       REQUIRED
-        ├── Condition - user role: not admin                  REQUIRED
-        ├── Condition - user role: not hegemony-api.admin     REQUIRED
+        ├── Condition - sub-flow executed: not the admin part REQUIRED
+        ├── Condition - sub-flow executed: not the hegemony-api part REQUIRED
         └── OTP Form                                          REQUIRED
 ```
 
-The conditions in each part must all hold. Each part skips the roles an
-earlier part asked, so a user with both `admin` roles is asked for the code
-once. The `hegemony-api` part, and its condition in the last part, are there
-only when the realm has that client role, as the bundled realm does: a
-condition on a role the realm lacks never holds. The client is the one
-`HEGEMONY_KEYCLOAK_AUDIENCE` names.
+The conditions in each part must all hold. Each part skips the users an
+earlier part asked for the code, so a user with both `admin` roles is asked
+once. It checks whether that part ran, not whether the user lacks its role:
+Keycloak finds a condition on a deleted role false for everyone, negated or
+not, so a part that skipped `not hegemony-api.admin` would ask nobody once
+that role was deleted. The `hegemony-api` part, and its condition in the last
+part, are there only when the realm has that client role, as the bundled
+realm does. The client is the one `HEGEMONY_KEYCLOAK_AUDIENCE` names.
 
 - **When it starts.** At each user's next sign-in. A session that is already
   open keeps going until it ends.
 - **A lost authenticator.** In the Keycloak administration console, open
   **Users →** the user **→ Credentials** and delete the **otp** credential. At
   the next sign-in the user sets up a new one.
-- **Your own changes.** `keycloak-init` builds the flow once and then leaves
-  it as it is, so changes you make under **Authentication → Flows →
-  hegemony browser** stay. A realm whose browser flow is neither the built-in
-  `browser` nor `hegemony browser` is left alone entirely.
+- **Your own changes.** `keycloak-init` builds the flow once. At every later
+  run, before it uses the flow, it brings the conditions of its parts in line:
+  the `hegemony-api` part asks the `admin` role of the client
+  `HEGEMONY_KEYCLOAK_AUDIENCE` names now (and is added if the flow was built
+  when that client had no such role), and the parts skip the users an earlier
+  part asked as shown above. It leaves the rest as it is, so other changes you
+  make under **Authentication → Flows → hegemony browser** stay. A flow whose
+  parts were renamed or removed is used without that check, with a warning.
+  A realm whose browser flow is neither the built-in `browser` nor
+  `hegemony browser` is left alone entirely.
 - **An interrupted build.** `keycloak-init` builds the flow as
   `hegemony browser incomplete` and names it `hegemony browser` only once it
   is whole. If it stops part-way, its next run deletes the incomplete flow and
-  builds it again.
-- **A code from everyone.** In each **Condition - user role** step on the
-  `admin` realm role, change the role to `default-roles-hegemony`, which every
-  user of the realm has. The first part then asks everyone for a code, and the
-  others, which skip users with that role, never run.
+  builds it again. Changes to a flow already built are made the same way: a
+  new condition or part stays disabled until it is complete, and the next run
+  finishes what a stopped one began.
+- **A code from everyone.** In the **Condition - user role** step of the
+  `admin` part, change the role to `default-roles-hegemony`, which every user
+  of the realm has. That part then asks everyone for a code, and the others,
+  which skip the users it asked, never run.
 - **Security keys and passkeys.** Keycloak's WebAuthn steps can ask for these
   instead of a code, or as well; see "WebAuthn" in Keycloak's *Server
   Administration Guide*.
@@ -1749,7 +1759,7 @@ configures the realm after import and reads:
 | `HEGEMONY_ADMIN_MFA_REQUIRED` | No | `false` stops requiring a one-time code from the `admin` role ([Multi-factor authentication](#multi-factor-authentication)); default `true` |
 | `HEGEMONY_KEYCLOAK_AUDIENCE` | No | The API's client, whose `admin` role also needs the one-time code; default `hegemony-api`, as for the API |
 | `HEGEMONY_WORKER_CLIENT_SECRET`, `HEGEMONY_SCHEDULER_CLIENT_SECRET` | Yes | Set on the worker and scheduler clients on every run ([Service Identities](#service-identities)) |
-| `HEGEMONY_WORKER_CLIENT_ID`, `HEGEMONY_SCHEDULER_CLIENT_ID` | No | Those clients; default `hegemony-worker`, `hegemony-scheduler` |
+| `HEGEMONY_WORKER_CLIENT_ID`, `HEGEMONY_SCHEDULER_CLIENT_ID` | No | Those clients, which must differ (`keycloak-init` stops otherwise); default `hegemony-worker`, `hegemony-scheduler` |
 
 ### Client Configuration Summary
 
