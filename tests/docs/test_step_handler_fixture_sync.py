@@ -17,7 +17,7 @@ This is the missing gate. It compares the committed fixture with a live dump
 (the same call the API serves) and names the drifted fields.
 
 **Why it is conditional.** The step-handler wheels come from PyPI at the
-versions ``uv.lock`` pins, so in CI and in a fresh ``uv sync`` the live dump is a
+versions ``uv.lock`` pins, so in CI and after ``uv sync --all-extras`` the live dump is a
 fixed input. A developer working on a plugin links a local checkout over the
 locked release (``task plugins:link``), and comparing against that would fail for a
 drift the committed fixture is right not to have. So the gate runs only when the
@@ -76,7 +76,7 @@ pytestmark = pytest.mark.skipif(
     _MISMATCH is not None,
     reason=(
         f"{_MISMATCH}; the committed fixture tracks uv.lock, which CI enforces. "
-        f"To refresh it, run 'uv sync' and then '{REFRESH}'."
+        f"To refresh it, run 'uv sync --frozen --all-extras' and then '{REFRESH}'."
     ),
 )
 
@@ -121,7 +121,7 @@ def test_fixture_covers_the_installed_handler_set(catalogs) -> None:
     assert not missing, (
         f"Handlers in the fixture that the pinned wheels no longer register: {missing} - "
         f"run '{REFRESH}'. If they are missing because this environment installed only "
-        "part of the handler set, sync with the dev group ('uv sync') first."
+        "part of the handler set, sync every extra ('uv sync --frozen --all-extras') first."
     )
 
 

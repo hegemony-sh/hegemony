@@ -48,7 +48,6 @@ import os
 import re
 import subprocess
 import sys
-import tomllib
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -68,7 +67,6 @@ from scripts.release.pins import (
     git_head,
     hegemony_requirements,
     load_pins,
-    normalize_name,
     parse_version,
     pinned_versions,
     read_sibling,
@@ -568,25 +566,22 @@ def wheel_notes(
     return notes, info
 
 
-def lock_command(root: Path, sibling: Sibling) -> tuple[str, ...]:
-    """``uv lock``, moving each locked package of ``sibling`` to its released version.
+def lock_command(siblings: Sequence[Sibling]) -> tuple[str, ...]:
+    """``uv lock``, holding every package of every pinned release to its version.
 
     A floor admits every patch release in its window, and ``uv lock`` alone
     keeps whatever the lock already holds while it still fits, or takes the
     newest release once it does not. Naming the exact version moves the lock to
     the release the pin describes, no older and no newer, which is what
-    ``release:manifest:check`` then requires.
+    ``release:manifest:check`` then requires. All pinned siblings are named,
+    not only the one being bumped: the floor sync refreshes every pin's floors,
+    and a Renovate branch moves several pins at once. A package the lock did not
+    hold yet (a wheel just declared) is held the same way, and uv ignores a
+    named package that nothing requires.
     """
-    lock = root / "uv.lock"
-    if not lock.is_file():
-        return LOCK_COMMAND
-    locked = {
-        normalize_name(package["name"])
-        for package in tomllib.loads(lock.read_text(encoding="utf-8")).get("package", [])
-    }
     upgrades: list[str] = []
-    for package in sibling.all_packages:
-        if package.key in locked:
+    for sibling in siblings:
+        for package in sibling.all_packages:
             upgrades += ["--upgrade-package", f"{package.name}=={package.version}"]
     return (*LOCK_COMMAND, *upgrades)
 
@@ -697,7 +692,11 @@ def execute(root: Path, plan: Plan, tools: Tools, summary: Summary) -> None:
     summary.floors = sync_floors(root)
 
     _say(f"[5/{steps}] refresh uv.lock to the released versions and install from it")
-    _run(tools, root, lock_command(root, sibling))
+    try:
+        siblings, _ = load_siblings(root)  # sync_floors has just checked them
+    except ReleaseTrainError as exc:
+        raise BumpError(str(exc)) from exc
+    _run(tools, root, lock_command(siblings))
     _run(tools, root, INSTALL_COMMAND)
 
     _say(f"[6/{steps}] regenerate the step-handler fixture and the generated docs")

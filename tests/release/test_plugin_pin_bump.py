@@ -43,6 +43,7 @@ from tests.release.conftest import _GIT_IDENTITY, Workspace, _git
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 STEP = "hegemony-step-plugins"
+INVENTORY = "hegemony-inventory-plugins"
 
 
 @dataclass
@@ -63,6 +64,15 @@ class FakeTags:
         )
 
 
+def _step(command: tuple[str, ...]) -> tuple[str, ...]:
+    """The pipeline step ``command`` is: the lock, whatever versions it holds."""
+    if command[: len(LOCK_COMMAND)] == LOCK_COMMAND and (
+        len(command) == len(LOCK_COMMAND) or command[len(LOCK_COMMAND)] == "--upgrade-package"
+    ):
+        return LOCK_COMMAND
+    return command
+
+
 @dataclass
 class FakeRunner:
     """Records every command; can fail one and can act like the fixture generator."""
@@ -70,9 +80,12 @@ class FakeRunner:
     fail: tuple[str, ...] | None = None
     on_fixture: Callable[[Path], None] | None = None
     calls: list[tuple[str, ...]] = field(default_factory=list)
+    #: Every command exactly as run; ``calls`` records the lock as ``LOCK_COMMAND``.
+    raw_calls: list[tuple[str, ...]] = field(default_factory=list)
 
     def __call__(self, argv: Sequence[str], cwd: Path) -> CommandResult:
-        command = tuple(argv)
+        self.raw_calls.append(tuple(argv))
+        command = _step(tuple(argv))
         self.calls.append(command)
         if command == self.fail:
             return CommandResult(1, "something went wrong\nlast line of output")
@@ -330,7 +343,8 @@ def test_the_first_failing_command_stops_the_bump(
 
     assert runner.calls == [LOCK_COMMAND]
     captured = capsys.readouterr()
-    assert "`uv lock` failed (exit status 1)" in captured.err
+    assert "`uv lock --upgrade-package " in captured.err
+    assert "` failed (exit status 1)" in captured.err
     assert "last line of output" in captured.err
     assert "What was done before the failure" in captured.out
     assert "run the same command again" in captured.out
@@ -401,23 +415,43 @@ def test_a_wired_new_wheel_is_only_information(workspace: Workspace, tmp_path: P
     assert manual == []
 
 
-def test_the_lock_moves_each_locked_package_to_its_released_version(
-    workspace: Workspace,
-) -> None:
-    """Exact versions, and only for the packages the lock holds."""
-    sibling_root = workspace.root.parent / STEP
-    pin = Pin(STEP, "v0.3.1", workspace.commits[STEP])
-    sibling = read_sibling(pin, sibling_root)
-    assert bump_module.lock_command(workspace.root, sibling) == LOCK_COMMAND  # no uv.lock yet
-    (workspace.root / "uv.lock").write_text(
-        'version = 1\n[[package]]\nname = "hegemony-steps-general"\nversion = "0.3.0"\n',
-        encoding="utf-8",
-    )
-    assert bump_module.lock_command(workspace.root, sibling) == (
-        *LOCK_COMMAND,
-        "--upgrade-package",
+def test_the_lock_holds_every_pinned_release_to_its_version(workspace: Workspace) -> None:
+    """Exact versions for every package of every pinned sibling, locked or not yet.
+
+    A Renovate branch moves several pins at once and the floor sync refreshes
+    every pin's floors, so naming only the bumped repository would let uv move
+    another one past its pin. A wheel the release just added is not in the old
+    lock, and must be held to its version all the same.
+    """
+    siblings = [
+        read_sibling(Pin(repo, "", workspace.commits[repo]), workspace.root.parent / repo)
+        for repo in (INVENTORY, STEP)
+    ]
+    command = bump_module.lock_command(siblings)
+    assert command[: len(LOCK_COMMAND)] == LOCK_COMMAND
+    held = {command[i + 1] for i, arg in enumerate(command) if arg == "--upgrade-package"}
+    assert held == {
+        "hegemony-inventory-sdk==0.4.0",
+        "hegemony-inventory-netbox==0.4.0",
+        "hegemony-step-sdk==0.3.1",
         "hegemony-steps-general==0.3.1",
-    )
+        "hegemony-transport-netmiko==0.3.1",
+        "hegemony-probe-net==0.3.1",
+    }
+
+
+def test_the_bump_locks_with_the_exact_versions(workspace: Workspace) -> None:
+    """The lock the bump runs is the one :func:`lock_command` builds, not a bare ``uv lock``."""
+    commit = _release(workspace, STEP, "0.4.0")
+    _back_to(workspace, STEP)
+    runner = FakeRunner()
+
+    assert bump(workspace.root, STEP, "v0.4.0", _tools({"v0.4.0": commit}, runner)) == 0
+
+    locks = [call for call in runner.raw_calls if _step(call) == LOCK_COMMAND]
+    assert len(locks) == 1
+    assert "hegemony-steps-general==0.4.0" in locks[0]
+    assert "hegemony-inventory-sdk==0.4.0" in locks[0]
 
 
 def test_a_removed_package_is_listed(workspace: Workspace) -> None:

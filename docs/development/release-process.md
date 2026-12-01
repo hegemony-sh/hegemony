@@ -365,8 +365,11 @@ In order, it:
 4. Moves the version floors in `pyproject.toml`
    (`scripts/release/sync-plugin-floors.py`).
 5. Refreshes `uv.lock` to exactly the released versions on PyPI and installs
-   from it (`uv lock --upgrade-package <name>==<version>` for each locked
-   package of the release, then `uv sync --frozen --all-extras`). A plain
+   from it (`uv lock --upgrade-package <name>==<version>` for every package of
+   every pinned release, then `uv sync --frozen --all-extras`). Every pin, not
+   only the bumped one, because the floor sync refreshes them all and a
+   Renovate branch moves several at once; a wheel the release just added is
+   held to its version too. A plain
    `uv lock` would keep, or pick, whatever patch release fits the floor, and
    `release:manifest:check` accepts only the pinned one. The plugin release
    must already be on PyPI; its release workflow publishes it there.
