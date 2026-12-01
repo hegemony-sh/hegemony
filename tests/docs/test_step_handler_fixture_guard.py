@@ -80,35 +80,31 @@ def _installed(monkeypatch: pytest.MonkeyPatch, dists: dict[str, _Dist]) -> None
     monkeypatch.setattr(importlib.metadata, "distribution", distribution)
 
 
-def test_the_locked_releases_installed_may_be_compared(
-    lock_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@pytest.mark.usefixtures("lock_root")
+def test_the_locked_releases_installed_may_be_compared(monkeypatch: pytest.MonkeyPatch) -> None:
     _installed(monkeypatch, {"hegemony-steps-general": _Dist("1.2.3")})
     # The transport registers no handler, so its absence does not matter.
     assert DUMP.pin_mismatch_reason() is None
 
 
-def test_a_missing_handler_wheel_stands_the_check_down(
-    lock_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@pytest.mark.usefixtures("lock_root")
+def test_a_missing_handler_wheel_stands_the_check_down(monkeypatch: pytest.MonkeyPatch) -> None:
     """A bare `uv sync` leaves the handler wheels out; comparing would be false drift."""
     _installed(monkeypatch, {})
     reason = DUMP.pin_mismatch_reason()
     assert reason == "hegemony-steps-general is not installed; run `uv sync --all-extras`"
 
 
-def test_another_version_stands_the_check_down(
-    lock_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@pytest.mark.usefixtures("lock_root")
+def test_another_version_stands_the_check_down(monkeypatch: pytest.MonkeyPatch) -> None:
     _installed(monkeypatch, {"hegemony-steps-general": _Dist("1.2.4")})
     assert DUMP.pin_mismatch_reason() == (
         "hegemony-steps-general is installed at 1.2.4 but uv.lock pins 1.2.3"
     )
 
 
-def test_an_editable_checkout_stands_the_check_down(
-    lock_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@pytest.mark.usefixtures("lock_root")
+def test_an_editable_checkout_stands_the_check_down(monkeypatch: pytest.MonkeyPatch) -> None:
     editable = {"url": "file:///x", "dir_info": {"editable": True}}
     _installed(monkeypatch, {"hegemony-steps-general": _Dist("1.2.3", editable)})
     reason = DUMP.pin_mismatch_reason()
