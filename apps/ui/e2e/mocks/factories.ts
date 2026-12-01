@@ -19,6 +19,7 @@ import type {
   SiteTreeNode,
   RunListItem,
   Flow,
+  FlowDetail,
   FlowDefinitionJson,
   FileRepository,
   RegistryCredential,
@@ -33,6 +34,7 @@ import type {
   WebhookAuthMode,
   WebhookEndpointListItem,
   GitRepositoryRead,
+  InventoryProviderConfigRead,
   PlatformSyncProfileListItem,
   PlatformSyncProfileRead,
   PlatformSyncRunListItem,
@@ -74,6 +76,8 @@ export function createSite(overrides: Partial<Site> = {}): Site {
     updated_by: updatedBy,
     deleted_at: deletedAt,
     deleted_by: deletedBy,
+    sync_status: syncStatus,
+    shared,
   } = overrides;
   return {
     id,
@@ -92,6 +96,8 @@ export function createSite(overrides: Partial<Site> = {}): Site {
     updated_by: updatedBy,
     deleted_at: deletedAt,
     deleted_by: deletedBy,
+    sync_status: syncStatus ?? 'active',
+    shared: shared ?? false,
   };
 }
 
@@ -157,6 +163,7 @@ export function createDevice(overrides: Partial<Device> = {}): Device {
     source_object_id: overrides.source_object_id ?? null,
     source_object_type: overrides.source_object_type ?? null,
     shared: overrides.shared ?? false,
+    sync_status: overrides.sync_status ?? 'active',
     provider_id: providerId ?? 'local',
     external_id: externalId ?? null,
     display_name: displayName ?? null,
@@ -221,7 +228,14 @@ export function createFlowDefinitionJson(
   };
 }
 
-export function createFlow(overrides: Partial<Flow> = {}): Flow {
+/**
+ * A flow as the mock stores it. One record serves both the list route
+ * (`FlowDefinitionListItem`) and the detail route (`FlowDefinition`), so it
+ * also carries the detail-only `draft_revision`.
+ */
+export type MockFlow = Flow & Pick<FlowDetail, 'draft_revision'>;
+
+export function createFlow(overrides: Partial<MockFlow> = {}): MockFlow {
   const id = overrides.id || nextId('flow');
   const definition = overrides.definition_json || createFlowDefinitionJson();
   // Count step nodes (exclude start/terminal/fork/join/group)
@@ -242,6 +256,7 @@ export function createFlow(overrides: Partial<Flow> = {}): Flow {
     last_run_status: null,
     last_run_at: null,
     pinned: false,
+    shared: false,
     // Hand-startable unless a test says otherwise, matching the API default.
     manual_runs_enabled: true,
     has_draft_changes: false,
@@ -342,6 +357,7 @@ export function createRunListItem(overrides: Partial<RunListItem> = {}): RunList
     finished_at: '2026-01-17T10:05:00Z',
     duration: 300,
     created_at: '2026-01-17T09:59:00Z',
+    shared: false,
     ...overrides,
   };
 }
@@ -431,6 +447,7 @@ export function createDashboardStats(
       running: byStatus('RUNNING'),
       paused: byStatus('PAUSED'),
       waiting_approval: byStatus('WAITING_APPROVAL'),
+      waiting_window: byStatus('WAITING_WINDOW'),
       total: ACTIVE_RUN_STATUSES.reduce((sum, status) => sum + byStatus(status), 0),
     },
     runs_24h: outcomesSince(now - 24 * 60 * 60 * 1000),
@@ -489,7 +506,14 @@ export function createDashboardStats(
 }
 
 /** Statuses the endpoint counts as occupying a slot (services/run_limits.py). */
-const ACTIVE_RUN_STATUSES = ['PENDING', 'RUNNING', 'PAUSED', 'WAITING_APPROVAL'] as const;
+// In-flight statuses, as the API counts them (IN_FLIGHT_RUN_STATUSES).
+const ACTIVE_RUN_STATUSES: readonly RunListItem['status'][] = [
+  'PENDING',
+  'RUNNING',
+  'PAUSED',
+  'WAITING_APPROVAL',
+  'WAITING_WINDOW',
+];
 
 /**
  * Flows with failed runs in the shared run store, worst first — the shape the
@@ -554,7 +578,15 @@ export function createOrgHealth(
     // Overdue schedules are what puts the fixture in "attention", so the
     // badge and the warning both have something to render.
     schedules: { active: 3, overdue: 1, overdue_after_seconds: 300 },
-    inventory_sync: { total: 2, ok: 2, failing: 0, running: 0, never_synced: 0, overdue: 0 },
+    inventory_sync: {
+      total: 2,
+      ok: 2,
+      failing: 0,
+      partial: 0,
+      running: 0,
+      never_synced: 0,
+      overdue: 0,
+    },
     // Derived from the same run store the /runs mock serves, so following a
     // row's link lands on exactly the rows it counted. Hard-coding a flow name
     // here made the link open an empty list while the card claimed failures,
@@ -604,6 +636,7 @@ export function createPlatformHealth(overrides: Partial<PlatformHealth> = {}): P
       total: 2,
       ok: 2,
       failing: 0,
+      partial: 0,
       running: 0,
       never_synced: 0,
       overdue: 0,
@@ -923,6 +956,43 @@ export const fileRepositoryMockData = {
 };
 
 // ============================================================
+// Inventory provider factories
+// ============================================================
+
+/** An inventory provider config as the API returns it, with its defaults. */
+export function createInventoryProvider(
+  overrides: Partial<InventoryProviderConfigRead> = {},
+): InventoryProviderConfigRead {
+  return {
+    id: overrides.id || nextId('provider'),
+    provider_type: 'netbox',
+    name: 'NetBox',
+    enabled: true,
+    config_version: 1,
+    config_redacted: {},
+    config_valid: true,
+    sync_interval_seconds: 1800,
+    delta_sync_enabled: false,
+    full_reconcile_interval_seconds: 86400,
+    step_sync_enabled: false,
+    last_sync_status: null,
+    last_sync_at: null,
+    last_sync_error: null,
+    next_sync_at: null,
+    last_tested_at: null,
+    last_test_ok: null,
+    last_test_error: null,
+    created_at: '2026-01-10T10:00:00Z',
+    updated_at: null,
+    created_by: 'e2e-user',
+    updated_by: null,
+    deleted_at: null,
+    deleted_by: null,
+    ...overrides,
+  };
+}
+
+// ============================================================
 // Git Repository factories
 // ============================================================
 
@@ -934,6 +1004,7 @@ export function createGitRepository(overrides: Partial<GitRepositoryRead> = {}):
     url: 'git@github.com:org/infra-configs.git',
     branch: 'main',
     sync_stale_seconds: 300,
+    allow_insecure_url: false,
     auth_secret_ref: null,
     ssh_key_secret_ref: "{{ secret('vault://ssh/github/private_key') }}",
     auth_secret_ref_set: false,
@@ -942,6 +1013,7 @@ export function createGitRepository(overrides: Partial<GitRepositoryRead> = {}):
     created_at: '2026-03-01T10:00:00Z',
     updated_at: null,
     created_by: 'admin',
+    shared: false,
     ...overrides,
   };
 }
@@ -1006,6 +1078,7 @@ export function createSchedule(overrides: Partial<ScheduleListItem> = {}): Sched
     last_run_at: null,
     next_run_at: nextRun.toISOString(),
     created_at: now.toISOString(),
+    shared: false,
     ...overrides,
   };
 }

@@ -238,7 +238,7 @@ async function denyStateActions(page: Page) {
     { method: 'POST', path: '/tf-states/{name}/import', policy: 'editor' },
     { method: 'POST', path: '/tf-states/{name}/force-unlock', policy: 'admin' },
     { method: 'DELETE', path: '/tf-states/{name}', policy: 'admin' },
-  ].map((item) => ({ ...item, allowed: false }));
+  ].map((item) => ({ ...item, allowed: false, scope: 'org' as const }));
   await page.route('**/api/auth/capabilities', async (route) => {
     if (route.request().method() !== 'GET') {
       await route.fallback();

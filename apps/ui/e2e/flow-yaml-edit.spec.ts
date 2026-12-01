@@ -213,8 +213,9 @@ test.describe('Flow editor YAML tab: editing', () => {
                 message: 'graph.nodes.0.params.timeout_seconds: Input should be a valid integer',
                 line: 10,
                 column: 15,
+                blocks_commit: false,
               },
-              { message: 'Something without a place' },
+              { message: 'Something without a place', blocks_commit: false },
             ],
           }
         : {

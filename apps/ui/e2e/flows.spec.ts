@@ -1149,7 +1149,9 @@ test.describe('Flows Page', () => {
     test.setTimeout(90000);
     await openFlowsPage(page);
 
-    let savedUpdateRequest: SavedFlowCreateRequest | null = null;
+    // Set inside a route callback, which TypeScript does not track: typed this
+    // way so the reads after the save are not narrowed to `null`.
+    let savedUpdateRequest = null as SavedFlowCreateRequest | null;
     const deviceInterfaceGraph = {
       nodes: [
         {
@@ -1187,13 +1189,8 @@ test.describe('Flows Page', () => {
         multiple: boolean;
         description?: string | null;
       }>;
-      definition_json: {
-        graph: SavedFlowGraph;
-        form: {
-          nodes: Array<Record<string, unknown>>;
-          edges: Array<Record<string, unknown>>;
-        };
-      };
+      // The form comes from the /interface route below, not from the flow.
+      definition_json: { graph: SavedFlowGraph };
     } & Record<string, unknown> = {
       ...mockData.flows.preChangeChecks,
       target_roles: [
@@ -1624,9 +1621,10 @@ test.describe('Flows Page', () => {
   test('step tags save as one map; phase and kind are ordinary keys', async ({ page }) => {
     await openFlowsPage(page);
 
-    let savedGraph: {
+    // Set inside a route callback (see savedUpdateRequest above).
+    let savedGraph = null as {
       nodes?: Array<{ id: string; tags?: Record<string, string> }>;
-    } | null = null;
+    } | null;
 
     let flowDetail: {
       name: string;
@@ -1778,10 +1776,11 @@ test.describe('Flows Page', () => {
   }) => {
     await openFlowsPage(page);
 
-    let savedGraph: {
+    // Set inside a route callback (see savedUpdateRequest above).
+    let savedGraph = null as {
       nodes?: Array<{ id: string; params?: Record<string, unknown> }>;
       edges?: Array<{ source: string; target: string }>;
-    } | null = null;
+    } | null;
 
     let flowDetail: {
       name: string;
@@ -2557,7 +2556,11 @@ test.describe("Flow Detail — actions follow the caller's permissions", () => {
 
   /** Deny the given routes; every other route stays allowed (the mock fails open). */
   async function denyRoutes(page: Page, items: { method: string; path: string; policy: string }[]) {
-    const denied: CapabilityItem[] = items.map((item) => ({ ...item, allowed: false }));
+    const denied: CapabilityItem[] = items.map((item) => ({
+      ...item,
+      allowed: false,
+      scope: 'org',
+    }));
     await page.route('**/api/auth/capabilities', async (route) => {
       if (route.request().method() !== 'GET') {
         await route.fallback();

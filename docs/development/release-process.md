@@ -364,8 +364,15 @@ In order, it:
    branch moves several pins at once).
 4. Moves the version floors in `pyproject.toml`
    (`scripts/release/sync-plugin-floors.py`).
-5. Refreshes `uv.lock` and installs from it (`uv lock`, then
-   `uv sync --frozen --all-extras`).
+5. Refreshes `uv.lock` to exactly the released versions on PyPI and installs
+   from it (`uv lock --upgrade-package <name>==<version>` for every package of
+   every pinned release, then `uv sync --frozen --all-extras`). Every pin, not
+   only the bumped one, because the floor sync refreshes them all and a
+   Renovate branch moves several at once; a wheel the release just added is
+   held to its version too. A plain
+   `uv lock` would keep, or pick, whatever patch release fits the floor, and
+   `release:manifest:check` accepts only the pinned one. The plugin release
+   must already be on PyPI; its release workflow publishes it there.
 6. Regenerates the step-handler fixture and the generated docs
    (`scripts/dump-step-handler-types.py`, `scripts/generate-docs.py`).
 7. Runs the checks CI runs: `release:manifest:check`, `release:lock:check`,
@@ -388,10 +395,10 @@ the handlers the release added or removed, and the changed files. Under
 *Needs a human* it lists what it cannot decide:
 
 - **A new wheel.** Whether the images install it is a decision. The summary
-  names what is missing for it: the requirement lines in `pyproject.toml`, the
-  `[tool.uv.sources]` path source, and the `COPY` lines in
-  `deploy/compose/Dockerfile.api` and `Dockerfile.worker`. Add them and run
-  the command again. A package the release removed is listed the same way.
+  says when its requirement lines in `pyproject.toml` are missing; declaring
+  it is all the wiring there is, since the images install it from PyPI. Add
+  them, run the command again, then `task licenses:python` to add the wheel to
+  the licence map. A package the release removed is listed the same way.
   Wheels are counted against the pin as it was before the bump. On a Renovate
   branch, or on a re-run after a failed step, the pins file already holds the
   new commit, so the command looks further back: the pin at `HEAD`, the commit
