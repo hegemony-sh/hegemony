@@ -2794,3 +2794,36 @@ def test_the_summary_states_that_it_is_not_legal_advice(
     text = (generated / summary.OUTPUT_NAME).read_text(encoding="utf-8")
     assert "states no legal conclusion" in text
     assert "GENERATED FILE" in text
+
+
+def test_supplier_defaults_to_the_project(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("HEGEMONY_SBOM_SUPPLIER_NAME", raising=False)
+    monkeypatch.delenv("HEGEMONY_SBOM_SUPPLIER_URL", raising=False)
+    assert cyclonedx.supplier() == {"name": "Hegemony project", "url": ["https://hegemony.sh"]}
+
+
+def test_supplier_can_be_set_by_a_distributor(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HEGEMONY_SBOM_SUPPLIER_NAME", "Example Distributor Ltd")
+    monkeypatch.setenv("HEGEMONY_SBOM_SUPPLIER_URL", "https://example.com")
+    assert cyclonedx.supplier() == {
+        "name": "Example Distributor Ltd",
+        "url": ["https://example.com"],
+    }
+
+
+def test_blank_supplier_variables_fall_back_to_the_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HEGEMONY_SBOM_SUPPLIER_NAME", "  ")
+    monkeypatch.setenv("HEGEMONY_SBOM_SUPPLIER_URL", "")
+    assert cyclonedx.supplier()["name"] == "Hegemony project"
+
+
+def test_a_distributor_name_alone_gets_no_project_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HEGEMONY_SBOM_SUPPLIER_NAME", "Example Distributor Ltd")
+    monkeypatch.delenv("HEGEMONY_SBOM_SUPPLIER_URL", raising=False)
+    assert cyclonedx.supplier() == {"name": "Example Distributor Ltd"}
+
+
+def test_a_url_without_a_name_is_ignored(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("HEGEMONY_SBOM_SUPPLIER_NAME", raising=False)
+    monkeypatch.setenv("HEGEMONY_SBOM_SUPPLIER_URL", "https://example.com")
+    assert cyclonedx.supplier() == {"name": "Hegemony project", "url": ["https://hegemony.sh"]}
