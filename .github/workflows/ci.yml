@@ -1500,8 +1500,8 @@ jobs:
         run: npm run build
 
   # Split out of typecheck-ui deliberately. It was that job's last step, and
-  # e2e-ui waits on the whole job -- so a ~4.5 minute `npm audit` sat on the
-  # critical path of every UI pull request while having nothing to do with
+  # e2e-ui then waited on the whole job -- so a ~4.5 minute `npm audit` sat on
+  # the critical path of every UI pull request while having nothing to do with
   # whether the E2E suite can run. As its own job it runs alongside them
   # instead.
   #
@@ -1601,6 +1601,17 @@ jobs:
       - name: Check the key exchange
         run: python3 scripts/check-pq-tls.py --proxy
 
+  # The longest job by far and the end of the pipeline's critical path, so it
+  # starts as soon as the changes gate allows. It used to wait for
+  # typecheck-ui, whose build it does not use: that put 3-6 minutes of
+  # typecheck and build in front of a 16-19 minute suite on every UI pull
+  # request. A red typecheck still fails the CI gate below; it just no longer
+  # holds this job back.
+  #
+  # Not sharded: three Playwright shards finished in about 10 minutes but
+  # tripled the browser load on the shared self-hosted host, and the
+  # load-sensitive specs then ran out of retries. Shard again once the host
+  # has cores to spare (docs/development/release-process.md, "CI Runners").
   e2e-ui:
     name: E2E Tests (Playwright)
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
@@ -1608,12 +1619,8 @@ jobs:
     # host is busy it has run past 37, and a 40-minute limit cancelled runs
     # that were passing.
     timeout-minutes: 60
-    needs: [changes, typecheck-ui]
-    # typecheck-ui really must have succeeded (its build feeds nothing here,
-    # but a red typecheck makes an E2E run meaningless), so its result is
-    # checked explicitly — !cancelled() alone would run this job even when
-    # typecheck-ui failed.
-    if: ${{ !cancelled() && needs.typecheck-ui.result == 'success' && (github.event_name == 'push' || needs.changes.outputs.ui_e2e == 'true') }}
+    needs: [changes]
+    if: ${{ !cancelled() && (github.event_name == 'push' || needs.changes.outputs.ui_e2e == 'true') }}
     defaults:
       run:
         working-directory: apps/ui

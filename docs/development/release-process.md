@@ -972,6 +972,16 @@ name: `ci.yml`'s object store gateway would clash with another, and its
 weekly image scan, names its containers and network at random for each run,
 for the same reason.
 
+The runners share the host's CPU as well, and that is what sets the pace of
+`ci.yml`'s Playwright job (`e2e-ui`). Its four browser workers finish the
+whole suite in about 10 minutes on four idle cores; on a busy host the same
+run takes 16-19 minutes, and the load-sensitive specs
+(`e2e/container-handler.spec.ts` above all) start needing their retries. The
+job is not sharded for that reason. Three `--shard` jobs did finish in about
+10 minutes, but they tripled the browser load on the host, and one shard ran
+out of retries. Give the host more cores or fewer runner services before
+sharding again.
+
 ## Taskfile Commands
 
 | Command | Description |
