@@ -69,8 +69,14 @@ FORMS_FLOW="${MFA_FLOW_ALIAS} forms"
 ROLE_FLOW="${MFA_FLOW_ALIAS} ${MFA_ROLE} one-time code"
 CLIENT_ROLE_FLOW="${MFA_FLOW_ALIAS} ${MFA_CLIENT_ID} ${MFA_ROLE} one-time code"
 CLIENT_ROLE_FLOW_DESCRIPTION="A one-time code, always, from users with the ${MFA_ROLE} role of ${MFA_CLIENT_ID}"
-# Its description while it is being added to a flow built without it.
-CLIENT_ROLE_FLOW_STAGED="${CLIENT_ROLE_FLOW_DESCRIPTION}; being added, not used yet"
+# A client part this script keeps off ends its description with this: one
+# being added to a flow built without it, or one turned off while the audience
+# has no MFA_ROLE role. The audience may change between runs, so a part is
+# known for one by this end alone. A part an operator turned off lacks it and
+# stays off.
+CLIENT_ROLE_FLOW_OFF_MARK="not used yet"
+CLIENT_ROLE_FLOW_STAGED="${CLIENT_ROLE_FLOW_DESCRIPTION}; being added, ${CLIENT_ROLE_FLOW_OFF_MARK}"
+CLIENT_ROLE_FLOW_OFF="${CLIENT_ROLE_FLOW_DESCRIPTION}; off while ${MFA_CLIENT_ID} has no ${MFA_ROLE} role, ${CLIENT_ROLE_FLOW_OFF_MARK}"
 OTHERS_FLOW="${MFA_FLOW_ALIAS} optional one-time code"
 MFA_FLOW_DESCRIPTION="Browser login with a one-time code required for the ${MFA_ROLE} role"
 
@@ -491,13 +497,25 @@ kc_create() {
 }
 
 # Give step $2 of flow $1 the requirement $3. Keycloak adds every step disabled.
+# Keycloak stores the priority of the update too, an omitted one as 0, and
+# orders the steps of a flow by it; the step's own is sent, so it keeps its place.
 set_requirement() {
+  if ! read_steps "$1" "${WORK_DIR}/kc-requirement-steps.txt"; then
+    echo "ERROR: Failed to read the '${1}' flow (HTTP ${HTTP_CODE})"
+    return 1
+  fi
+  STEP_PRIORITY=$(grep -F "\"id\":\"$2\"" "${WORK_DIR}/kc-requirement-steps.txt" | head -1 \
+    | grep -o '"priority":-\{0,1\}[0-9]*' | cut -d: -f2 || true)
+  if [ -z "$STEP_PRIORITY" ]; then
+    echo "ERROR: Failed to find the place of a step of '${1}'"
+    return 1
+  fi
   HTTP_CODE=$(kc_curl -o "${WORK_DIR}/kc-requirement-response.txt" -w "%{http_code}" \
     -X PUT \
     -H "Authorization: Bearer ${ACCESS_TOKEN}" \
     -H "Content-Type: application/json" \
     "${KEYCLOAK_URL}/admin/realms/${REALM}/authentication/flows/$(url_path "$1")/executions" \
-    -d "{\"id\":\"$2\",\"requirement\":\"$3\"}")
+    -d "{\"id\":\"$2\",\"requirement\":\"$3\",\"priority\":${STEP_PRIORITY}}")
 
   if [ "$HTTP_CODE" -lt 200 ] || [ "$HTTP_CODE" -ge 300 ]; then
     echo "ERROR: Failed to make a step of '${1}' ${3} (HTTP ${HTTP_CODE})"
@@ -830,43 +848,67 @@ rename_part() {
   fi
 }
 
+# Whether the client part, step CLIENT_PART_STEP of FORMS_FLOW, runs after
+# ROLE_FLOW and before OTHERS_FLOW, as build_mfa_flow places it: before
+# ROLE_FLOW, it would ask users with both roles a second time. Reads FORMS_FLOW
+# into kc-forms-steps.txt and sets PART_INDEX, ROLE_INDEX and OTHERS_INDEX.
+# Returns 2 when the flow cannot be read or a part is missing.
+client_part_in_order() {
+  if ! read_steps "$FORMS_FLOW" "${WORK_DIR}/kc-forms-steps.txt"; then
+    echo "ERROR: Failed to read the '${FORMS_FLOW}' flow (HTTP ${HTTP_CODE})"
+    return 2
+  fi
+  PART_INDEX=$(step_index "\"id\":\"${CLIENT_PART_STEP}\"" "${WORK_DIR}/kc-forms-steps.txt")
+  ROLE_INDEX=$(step_index "\"displayName\":\"${ROLE_FLOW}\"" "${WORK_DIR}/kc-forms-steps.txt")
+  OTHERS_INDEX=$(step_index "\"displayName\":\"${OTHERS_FLOW}\"" "${WORK_DIR}/kc-forms-steps.txt")
+  if [ -z "$PART_INDEX" ] || [ -z "$ROLE_INDEX" ] || [ -z "$OTHERS_INDEX" ]; then
+    echo "ERROR: Failed to find the parts of '${FORMS_FLOW}'"
+    return 2
+  fi
+  [ "$ROLE_INDEX" -lt "$PART_INDEX" ] && [ "$PART_INDEX" -lt "$OTHERS_INDEX" ]
+}
+
+# Move the client part, step CLIENT_PART_STEP of FORMS_FLOW, up to just before
+# OTHERS_FLOW, and fail unless it then runs after ROLE_FLOW too.
+place_client_part() {
+  MOVES=0
+  while :; do
+    ORDER=0
+    client_part_in_order || ORDER=$?
+    case "$ORDER" in
+      0) return 0 ;;
+      2) return 1 ;;
+    esac
+    if [ "$PART_INDEX" -lt "$OTHERS_INDEX" ] || [ "$MOVES" -ge 50 ]; then
+      echo "ERROR: Failed to place '${CLIENT_PART}' after '${ROLE_FLOW}' and before '${OTHERS_FLOW}'"
+      return 1
+    fi
+    HTTP_CODE=$(kc_curl -o /dev/null -w "%{http_code}" -X POST \
+      -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+      "${KEYCLOAK_URL}/admin/realms/${REALM}/authentication/executions/${CLIENT_PART_STEP}/raise-priority")
+    if [ "$HTTP_CODE" -lt 200 ] || [ "$HTTP_CODE" -ge 300 ]; then
+      echo "ERROR: Failed to move '${CLIENT_PART}' up (HTTP ${HTTP_CODE})"
+      return 1
+    fi
+    MOVES=$((MOVES + 1))
+  done
+}
+
 # Stage CLIENT_ROLE_FLOW in a flow built without it, placed as build_mfa_flow
-# places it: before OTHERS_FLOW, which skips the users it asks. It stays
-# disabled, with CLIENT_ROLE_FLOW_STAGED as its description, until
-# reconcile_mfa_flow has given OTHERS_FLOW the condition skipping those users;
-# a run stopped before then leaves a disabled part that asks nobody, which
-# the next run finishes (or, still under its building name, builds again).
-# Sets CLIENT_PART_STEP and CLIENT_PART_ID.
+# places it: after ROLE_FLOW and before OTHERS_FLOW, which skips the users it
+# asks. It stays disabled, with CLIENT_ROLE_FLOW_STAGED as its description,
+# until reconcile_mfa_flow has given OTHERS_FLOW the condition skipping those
+# users; a run stopped before then leaves a disabled part that asks nobody,
+# which the next run finishes (or, still under its building name, builds
+# again). Sets CLIENT_PART_STEP and CLIENT_PART_ID.
 stage_client_role_flow() {
   BUILDING_PART="${CLIENT_ROLE_FLOW} incomplete"
   add_subflow "$FORMS_FLOW" "$BUILDING_PART" DISABLED "$CLIENT_ROLE_FLOW_STAGED" || return 1
   CLIENT_PART_STEP="$EXECUTION_ID"
   CLIENT_PART_ID="$SUBFLOW_ID"
   add_client_role_steps "$BUILDING_PART" || return 1
-  MOVES=0
-  while :; do
-    if ! read_steps "$FORMS_FLOW" "${WORK_DIR}/kc-forms-steps.txt"; then
-      echo "ERROR: Failed to read the '${FORMS_FLOW}' flow (HTTP ${HTTP_CODE})"
-      return 1
-    fi
-    PART_INDEX=$(step_index "\"id\":\"${CLIENT_PART_STEP}\"" "${WORK_DIR}/kc-forms-steps.txt")
-    OTHERS_INDEX=$(step_index "\"displayName\":\"${OTHERS_FLOW}\"" "${WORK_DIR}/kc-forms-steps.txt")
-    if [ -z "$PART_INDEX" ] || [ -z "$OTHERS_INDEX" ] || [ "$MOVES" -ge 50 ]; then
-      echo "ERROR: Failed to place '${CLIENT_ROLE_FLOW}' before '${OTHERS_FLOW}'"
-      return 1
-    fi
-    if [ "$PART_INDEX" -lt "$OTHERS_INDEX" ]; then
-      break
-    fi
-    HTTP_CODE=$(kc_curl -o /dev/null -w "%{http_code}" -X POST \
-      -H "Authorization: Bearer ${ACCESS_TOKEN}" \
-      "${KEYCLOAK_URL}/admin/realms/${REALM}/authentication/executions/${CLIENT_PART_STEP}/raise-priority")
-    if [ "$HTTP_CODE" -lt 200 ] || [ "$HTTP_CODE" -ge 300 ]; then
-      echo "ERROR: Failed to move '${CLIENT_ROLE_FLOW}' up (HTTP ${HTTP_CODE})"
-      return 1
-    fi
-    MOVES=$((MOVES + 1))
-  done
+  CLIENT_PART="$BUILDING_PART"
+  place_client_part || return 1
   rename_part "$CLIENT_PART_ID" "$CLIENT_ROLE_FLOW" "$CLIENT_ROLE_FLOW_STAGED"
 }
 
@@ -935,11 +977,15 @@ reconcile_mfa_flow() {
     "${WORK_DIR}/kc-forms-steps.txt" | head -1 || true)
   CLIENT_PART=$(json_field displayName "$CLIENT_PART_LINE")
   CLIENT_PART_STAGED=false
+  CLIENT_PART_ACTIVE=false
   if [ -n "$CLIENT_PART" ]; then
     CLIENT_PART_STEP=$(json_field id "$CLIENT_PART_LINE")
     CLIENT_PART_ID=$(json_field flowId "$CLIENT_PART_LINE")
-    if [ "$(json_field description "$CLIENT_PART_LINE")" = "$CLIENT_ROLE_FLOW_STAGED" ]; then
-      CLIENT_PART_STAGED=true
+    case "$(json_field description "$CLIENT_PART_LINE")" in
+      *"${CLIENT_ROLE_FLOW_OFF_MARK}") CLIENT_PART_STAGED=true ;;
+    esac
+    if [ "$(json_field requirement "$CLIENT_PART_LINE")" != DISABLED ]; then
+      CLIENT_PART_ACTIVE=true
     fi
   elif [ -n "$MFA_CLIENT_ROLE" ]; then
     # Adding a second client part beside one an operator renamed would ask
@@ -958,17 +1004,42 @@ reconcile_mfa_flow() {
     CLIENT_PART_STAGED=true
   fi
   if [ -n "$CLIENT_PART" ]; then
-    reconcile_part "$CLIENT_PART" true "$ROLE_FLOW" &&
-      reconcile_part "$OTHERS_FLOW" false "$ROLE_FLOW" "$CLIENT_PART" || return 1
+    # OTHERS_FLOW skips the users the client part asks before that part
+    # changes the role it asks, so a run stopped in between leaves nobody
+    # skipped whom no part asks.
+    reconcile_part "$OTHERS_FLOW" false "$ROLE_FLOW" "$CLIENT_PART" &&
+      reconcile_part "$CLIENT_PART" true "$ROLE_FLOW" || return 1
   else
     reconcile_part "$OTHERS_FLOW" false "$ROLE_FLOW" || return 1
   fi
-  if [ "$CLIENT_PART_STAGED" = true ]; then
-    # OTHERS_FLOW now skips the users it asks: turn it on.
-    set_requirement "$FORMS_FLOW" "$CLIENT_PART_STEP" CONDITIONAL &&
+  if [ -n "$CLIENT_PART" ] && [ -z "$MFA_CLIENT_ROLE" ]; then
+    # The audience has no MFA_ROLE role, so the part would go on asking an
+    # earlier audience's. Marked before it is turned off, so a run once the
+    # audience has the role turns it on again.
+    if [ "$CLIENT_PART_ACTIVE" = true ]; then
+      rename_part "$CLIENT_PART_ID" "$CLIENT_PART" "$CLIENT_ROLE_FLOW_OFF" &&
+        set_requirement "$FORMS_FLOW" "$CLIENT_PART_STEP" DISABLED || return 1
+      echo "  turned '${CLIENT_PART}' off: '${MFA_CLIENT_ID}' has no '${MFA_ROLE}' role"
+      MFA_FLOW_CHANGED=true
+    fi
+  elif [ "$CLIENT_PART_STAGED" = true ]; then
+    # OTHERS_FLOW now skips the users it asks: turn it on, in its place.
+    place_client_part &&
+      set_requirement "$FORMS_FLOW" "$CLIENT_PART_STEP" CONDITIONAL &&
       rename_part "$CLIENT_PART_ID" "$CLIENT_PART" "$CLIENT_ROLE_FLOW_DESCRIPTION" || return 1
+    if ! client_part_in_order; then
+      echo "ERROR: '${CLIENT_PART}' left its place after '${ROLE_FLOW}' when it was turned on"
+      return 1
+    fi
     echo "  added '${CLIENT_PART}'"
     MFA_FLOW_CHANGED=true
+  elif [ "$CLIENT_PART_ACTIVE" = true ]; then
+    ORDER=0
+    client_part_in_order || ORDER=$?
+    case "$ORDER" in
+      1) MFA_FLOW_OUT_OF_ORDER=true ;;
+      2) return 1 ;;
+    esac
   fi
 }
 
@@ -1030,6 +1101,7 @@ elif [ "$CURRENT_BROWSER_FLOW" = "$MFA_FLOW_ALIAS" ] \
   fi
   MFA_FLOW_CHANGED=false
   MFA_FLOW_UNKNOWN=false
+  MFA_FLOW_OUT_OF_ORDER=false
   CLIENT_PART=""
   if [ "$MFA_FLOW_EXISTS" = true ]; then
     # Built by an earlier run, perhaps for another audience, or before parts
@@ -1042,6 +1114,9 @@ elif [ "$CURRENT_BROWSER_FLOW" = "$MFA_FLOW_ALIAS" ] \
     fi
     if [ "$MFA_FLOW_UNKNOWN" = true ]; then
       echo "WARNING: '${MFA_FLOW_ALIAS}' lacks the parts it was built with; its conditions were not checked"
+    fi
+    if [ "$MFA_FLOW_OUT_OF_ORDER" = true ]; then
+      echo "WARNING: '${CLIENT_PART}' does not run between '${ROLE_FLOW}' and '${OTHERS_FLOW}'; users with both roles may be asked for the code twice"
     fi
   else
     if [ -n "$LEFTOVER_FLOW_ID" ]; then
@@ -1078,6 +1153,9 @@ elif [ "$CURRENT_BROWSER_FLOW" = "$MFA_FLOW_ALIAS" ] \
     ADMIN_MFA_STATE="required by '${MFA_FLOW_ALIAS}' as changed in the realm; its conditions were not checked"
   elif [ -n "$CLIENT_PART" ] && [ -n "$MFA_CLIENT_ROLE" ]; then
     ADMIN_MFA_STATE="required for the '${MFA_ROLE}' role and the '${MFA_CLIENT_ROLE}' client role"
+    if [ "$MFA_FLOW_OUT_OF_ORDER" = true ]; then
+      ADMIN_MFA_STATE="${ADMIN_MFA_STATE}; its parts are out of order, so users with both roles may be asked twice"
+    fi
   else
     ADMIN_MFA_STATE="required for the '${MFA_ROLE}' role"
   fi

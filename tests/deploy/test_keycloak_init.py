@@ -142,8 +142,9 @@ class _FakeKeycloak(ThreadingHTTPServer):
         self.calls: list[tuple[str, str]] = []
         self.realm_updates: list[dict] = []
         # Flows by alias: {"id", "top_level", "executions"}; each execution is
-        # {"id", "requirement", and "providerId" (and "authenticationConfig")
-        # or "flowId" plus "displayName"}. Settings by their id.
+        # {"id", "requirement", "priority", and "providerId" (and
+        # "authenticationConfig") or "flowId" plus "displayName"}. Keycloak runs
+        # and lists a flow's steps by priority (see steps()). Settings by their id.
         self.flows: dict[str, dict] = {
             alias: {"id": f"builtin-{alias}", "top_level": True, "executions": []}
             for alias in ("browser", "direct grant", "registration", "reset credentials")
@@ -155,6 +156,17 @@ class _FakeKeycloak(ThreadingHTTPServer):
     def new_id(self) -> str:
         self._ids += 1
         return f"00000000-0000-0000-0000-{self._ids:012d}"
+
+    @staticmethod
+    def steps(flow: dict) -> list:
+        """A flow's steps in the order Keycloak 26.1 runs them: by priority,
+        steps of equal priority in the order they were stored."""
+        return sorted(flow["executions"], key=lambda e: e["priority"])
+
+    def next_priority(self, flow: dict) -> int:
+        """The priority Keycloak gives a step added to a flow: one above its last."""
+        steps = self.steps(flow)
+        return steps[-1]["priority"] + 1 if steps else 0
 
     def add_flow(self, alias: str, *, top_level: bool) -> str:
         flow_id = self.new_id()
@@ -172,7 +184,7 @@ class _FakeKeycloak(ThreadingHTTPServer):
 
         def describe(alias: str) -> list:
             steps = []
-            for execution in self.flows[alias]["executions"]:
+            for execution in self.steps(self.flows[alias]):
                 if "flowId" in execution:
                     sub = by_id[execution["flowId"]]
                     steps.append((sub, execution["requirement"], describe(sub)))
@@ -211,8 +223,14 @@ class _FakeKeycloak(ThreadingHTTPServer):
                             )
                         self.configs[config_id] = {"id": config_id, "alias": name, "config": detail}
                         execution["authenticationConfig"] = config_id
-                self.flows[alias]["executions"].append(
-                    {"id": self.new_id(), "requirement": requirement, **execution}
+                flow = self.flows[alias]
+                flow["executions"].append(
+                    {
+                        "id": self.new_id(),
+                        "requirement": requirement,
+                        "priority": self.next_priority(flow),
+                        **execution,
+                    }
                 )
 
         [(alias, steps)] = flow.items()
@@ -222,7 +240,7 @@ class _FakeKeycloak(ThreadingHTTPServer):
         """The steps of a flow as Keycloak lists them: its parts' steps follow each part."""
         by_id = {flow["id"]: a for a, flow in self.flows.items()}
         steps = []
-        for index, execution in enumerate(self.flows[alias]["executions"]):
+        for index, execution in enumerate(self.steps(self.flows[alias])):
             if "flowId" in execution:
                 sub = by_id[execution["flowId"]]
                 execution = {
@@ -258,7 +276,7 @@ class _FakeKeycloak(ThreadingHTTPServer):
 
         def run(alias: str) -> int:
             prompts = 0
-            for execution in self.flows[alias]["executions"]:
+            for execution in self.steps(self.flows[alias]):
                 if execution["requirement"] == "DISABLED":
                     continue
                 if "flowId" in execution:
@@ -342,6 +360,10 @@ class _FakeKeycloakHandler(BaseHTTPRequestHandler):
             elif method == "PUT" and len(parts) == 3:
                 [execution] = [e for e in flow["executions"] if e["id"] == body["id"]]
                 execution["requirement"] = body["requirement"]
+                # Keycloak 26.1 reads the priority as an int, so an omitted one
+                # is 0, and stores it (AuthenticationManagementResource
+                # .updateExecutions).
+                execution["priority"] = body.get("priority", 0)
                 self._reply(204)
             elif method == "POST" and parts[3:] == ["execution"]:
                 if body["provider"] == server.fail_provider:
@@ -349,7 +371,12 @@ class _FakeKeycloakHandler(BaseHTTPRequestHandler):
                     return
                 execution_id = server.new_id()
                 flow["executions"].append(
-                    {"id": execution_id, "requirement": "DISABLED", "providerId": body["provider"]}
+                    {
+                        "id": execution_id,
+                        "requirement": "DISABLED",
+                        "priority": server.next_priority(flow),
+                        "providerId": body["provider"],
+                    }
                 )
                 self._reply(201, location=f"{base}/executions/{execution_id}")
             elif method == "POST" and parts[3:] == ["flow"]:
@@ -359,6 +386,7 @@ class _FakeKeycloakHandler(BaseHTTPRequestHandler):
                     {
                         "id": server.new_id(),
                         "requirement": "DISABLED",
+                        "priority": server.next_priority(flow),
                         "displayName": body["alias"],
                         "authenticationFlow": True,
                         "flowId": flow_id,
@@ -395,11 +423,17 @@ class _FakeKeycloakHandler(BaseHTTPRequestHandler):
                             del server.flows[sub]
             self._reply(204)
         elif parts[0] == "executions" and parts[2:] == ["raise-priority"] and method == "POST":
+            # Keycloak swaps the step's priority with the one before it, so
+            # two steps of equal priority stay where they are.
             for flow in server.flows.values():
-                steps = flow["executions"]
+                steps = server.steps(flow)
                 for i, execution in enumerate(steps):
                     if execution["id"] == parts[1] and i > 0:
-                        steps[i - 1], steps[i] = steps[i], steps[i - 1]
+                        previous = steps[i - 1]
+                        previous["priority"], execution["priority"] = (
+                            execution["priority"],
+                            previous["priority"],
+                        )
                         break
             self._reply(204)
         else:
@@ -1254,6 +1288,154 @@ def test_a_client_role_part_stays_off_until_the_optional_part_skips_its_users(
     for roles, enrolled, prompts in _USERS:
         assert server.otp_prompts(roles, enrolled=enrolled) == prompts, (roles, enrolled)
     assert "client role (updated)" in result.stdout
+
+
+def _rerun(server: _FakeKeycloak, **kwargs) -> _FakeKeycloak:
+    """Like _restart, with a stand-in built from kwargs (another audience's client)."""
+    again = _keycloak(browser_flow=server.browser_flow, **kwargs)
+    again.flows, again.configs, again._ids = server.flows, server.configs, server._ids
+    again.roles |= server.roles
+    return again
+
+
+def _api_part_step(server: _FakeKeycloak) -> dict:
+    [step] = [
+        e
+        for e in server.flows[f"{MFA_FLOW} forms"]["executions"]
+        if e.get("flowId") == server.flows[API_PART]["id"]
+    ]
+    return step
+
+
+@needs_curl
+def test_every_step_keeps_its_own_priority() -> None:
+    """Keycloak 26.1 stores the priority of a requirement update, an omitted one
+    as 0; steps of one priority then run in whatever order the database
+    returns them."""
+    result, server = _run_init_against(_keycloak())
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    for alias, flow in server.flows.items():
+        priorities = [e["priority"] for e in flow["executions"]]
+        assert len(set(priorities)) == len(priorities), (alias, priorities)
+
+
+@needs_curl
+def test_a_part_staged_for_one_audience_is_turned_on_for_the_next() -> None:
+    """A run stopped after staging the part for hegemony-api; the next runs for
+    another audience. The part is known as staged by its description's end, not
+    by the audience it names."""
+    server = _keycloak(browser_flow=MFA_FLOW, fail_config=f"{OTHERS_PART} unless {API_PART}")
+    server.install(_legacy_mfa_flow(api_admin_role=False))
+    result, server = _run_init_against(server)
+    assert result.returncode != 0
+    assert _api_part_step(server)["requirement"] == "DISABLED"
+
+    result, server = _run_init_against(
+        _rerun(server, other_clients={"other-api": True}), HEGEMONY_KEYCLOAK_AUDIENCE="other-api"
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _api_part_step(server)["requirement"] == "CONDITIONAL"
+    server.roles.discard("hegemony-api.admin")
+    for roles, enrolled, prompts in _USERS:
+        roles = {"other-api.admin" if r == "hegemony-api.admin" else r for r in roles}
+        assert server.otp_prompts(roles, enrolled=enrolled) == prompts, (roles, enrolled)
+    assert "the 'other-api.admin' client role (updated)" in result.stdout
+
+
+@needs_curl
+def test_an_operator_disabled_client_part_stays_off() -> None:
+    server = _keycloak(browser_flow=MFA_FLOW)
+    server.install(_legacy_mfa_flow(api_admin_role=True))
+    _api_part_step(server)["requirement"] = "DISABLED"
+
+    result, server = _run_init_against(server)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _api_part_step(server)["requirement"] == "DISABLED"
+
+
+@needs_curl
+def test_the_optional_part_skips_by_execution_before_the_client_role_moves() -> None:
+    """A run stopped between the two updates on a bound legacy flow still asks
+    the old role's holders, who the optional part skips by their role."""
+    server = _keycloak(
+        browser_flow=MFA_FLOW,
+        other_clients={"other-api": True},
+        fail_config=f"{OTHERS_PART} unless {API_PART}",
+    )
+    server.install(_legacy_mfa_flow(api_admin_role=True))
+
+    result, server = _run_init_against(server, HEGEMONY_KEYCLOAK_AUDIENCE="other-api")
+
+    assert result.returncode != 0
+    assert server.otp_prompts({"hegemony-api.admin"}, enrolled=True) == 1
+    assert server.otp_prompts({"hegemony-api.admin"}, enrolled=False) == 1
+
+
+@needs_curl
+def test_the_client_part_is_off_while_the_audience_has_no_admin_role() -> None:
+    """The old audience's admins would otherwise still be asked, while the run
+    reports the code required for the realm role alone; once the audience has
+    the role, the part is on again."""
+    server = _keycloak(browser_flow=MFA_FLOW, other_clients={"plain-api": False})
+    server.install(_expected_mfa_flow(api_admin_role=True))
+
+    result, server = _run_init_against(server, HEGEMONY_KEYCLOAK_AUDIENCE="plain-api")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _api_part_step(server)["requirement"] == "DISABLED"
+    assert server.otp_prompts({"hegemony-api.admin"}, enrolled=False) == 0
+    assert server.otp_prompts({"hegemony-api.admin"}, enrolled=True) == 1
+    assert server.otp_prompts({"admin"}, enrolled=False) == 1
+    assert "admin one-time code: required for the 'admin' role (updated)" in result.stdout
+
+    result, server = _run_init_against(_restart(server))
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert server.mfa_flow() == _expected_mfa_flow(api_admin_role=True)
+    for roles, enrolled, prompts in _USERS:
+        assert server.otp_prompts(roles, enrolled=enrolled) == prompts, (roles, enrolled)
+
+
+def _with_client_part_first(flow: dict) -> dict:
+    """The flow with the client-role part moved ahead of the realm-role part."""
+    forms = flow[MFA_FLOW][2][2]
+    names = [step[0] for step in forms]
+    api = forms.pop(names.index(API_PART))
+    forms.insert(names.index(ROLE_PART), api)
+    return flow
+
+
+@needs_curl
+def test_a_client_part_ahead_of_the_realm_role_part_is_reported() -> None:
+    """Users with both roles would give the code twice."""
+    server = _keycloak(browser_flow=MFA_FLOW)
+    server.install(_with_client_part_first(_expected_mfa_flow(api_admin_role=True)))
+    assert server.otp_prompts({"admin", "hegemony-api.admin"}, enrolled=True) == 2
+
+    result, server = _run_init_against(server)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "users with both roles may be asked for the code twice" in result.stdout
+    assert "its parts are out of order" in result.stdout
+
+
+@needs_curl
+def test_a_client_part_is_never_staged_ahead_of_the_realm_role_part() -> None:
+    """With the optional part ahead of the realm-role part, no place fits."""
+    legacy = _legacy_mfa_flow(api_admin_role=False)
+    forms = legacy[MFA_FLOW][2][2]
+    forms[1], forms[2] = forms[2], forms[1]
+    server = _keycloak(browser_flow=MFA_FLOW)
+    server.install(legacy)
+
+    result, server = _run_init_against(server)
+
+    assert result.returncode != 0
+    assert "Failed to place" in result.stdout
+    assert server.otp_prompts({"admin", "hegemony-api.admin"}, enrolled=True) <= 1
 
 
 @needs_curl
