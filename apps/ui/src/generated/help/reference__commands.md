@@ -40,7 +40,7 @@ Hegemony uses [Task](https://taskfile.dev/) as the canonical command runner: if 
 | `task docs:fixtures:refresh` | Refresh the step-handler catalog fixture from the installed plugin wheels |
 | `task docs:verify-fixtures` | Verify the step-handler fixture matches the installed plugin wheels |
 | `task docs:all` | Run every documentation check (lint, links, sync, claims, fixtures, meta-tests) |
-| `task ui:typecheck` | Typecheck UI (tsc) |
+| `task ui:typecheck` | Typecheck UI app and E2E tests (tsc) |
 | `task ui:e2e:install` | Install Playwright browsers using the locked UI dependency |
 | `task ui:e2e:install:deps` | Install Playwright Chromium browser and Linux OS dependencies (may prompt for sudo) |
 | `task ui:e2e` | Run all UI E2E tests |

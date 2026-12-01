@@ -63,7 +63,12 @@ In addition to Oxlint, the enforced UI gate also includes:
 ### Type Safety
 
 * **TypeScript (`tsc --noEmit`)**
-  Enforces type correctness.
+  Enforces type correctness. `npm run typecheck` checks two projects: the app
+  (`tsconfig.json`, `src/`) and the Playwright tests (`e2e/tsconfig.json`:
+  `e2e/` and `playwright.config.ts`, with Node types). The E2E check keeps
+  the API mocks in step with the generated API types, so a mock cannot drift
+  from what the backend really sends. `npm run typecheck:e2e` runs the E2E
+  part alone.
 
 Oxlint does **not** replace TypeScript type checking.
 
@@ -189,7 +194,8 @@ The scripts in `apps/ui/package.json`:
     "check:e2e-route-fallback": "node scripts/check-e2e-route-fallback.mjs",
     "check:page-docs": "node scripts/check-page-docs.mjs",
 
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && npm run typecheck:e2e",
+    "typecheck:e2e": "tsc --noEmit -p e2e/tsconfig.json",
     "preview": "vite preview",
 
     "test:e2e": "playwright test",

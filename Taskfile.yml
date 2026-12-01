@@ -165,7 +165,7 @@ tasks:
       - uv run pytest tests/docs -q
 
   ui:typecheck:
-    desc: Typecheck UI (tsc)
+    desc: Typecheck UI app and E2E tests (tsc)
     deps: ["ui:install"]
     cmds:
       - npm --prefix apps/ui run typecheck
