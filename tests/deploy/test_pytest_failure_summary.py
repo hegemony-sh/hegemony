@@ -28,6 +28,9 @@ trace line 2</failure>
   <testcase classname="tests.worker.test_ssh.TestConnect" name="test_retry[3]">
     <error message="failed on setup with &quot;OSError&quot;">setup trace</error>
   </testcase>
+  <testcase classname="" name="tests.core.test_broken">
+    <error message="collection failure">ModuleNotFoundError: No module named 'x'</error>
+  </testcase>
 </testsuite></testsuites>
 """
 
@@ -55,7 +58,16 @@ def test_failures_and_errors_are_named_with_file_class_and_line(tmp_path: Path) 
             None,
             "error",
         ),
+        # A module that failed to import: no classname, its dotted path in name.
+        ("tests/core/test_broken.py", "tests/core/test_broken.py", None, "error"),
     ]
+
+
+def test_a_truncated_report_is_explained_not_raised(tmp_path: Path, capsys) -> None:
+    junit = tmp_path / "junit.xml"
+    junit.write_text("<testsuites><testsuite", encoding="utf-8")
+    assert _load().main(["pytest-failure-summary.py", str(junit)]) == 0
+    assert "Could not read the JUnit report" in capsys.readouterr().out
 
 
 def test_annotation_cannot_be_broken_out_of() -> None:

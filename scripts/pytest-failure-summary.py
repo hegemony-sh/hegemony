@@ -71,19 +71,27 @@ def read_failures(junit: Path) -> list[Failure]:
             if node is None:
                 continue
             classname = case.get("classname", "")
-            file = _test_file(classname, case.get("file"))
-            # The classname is the module's dotted path plus any test classes.
-            module = file.removesuffix(".py").replace("/", ".")
-            classes = (
-                classname[len(module) + 1 :].split(".")
-                if classname.startswith(module + ".")
-                else []
-            )
+            name = case.get("name", "?")
+            if classname:
+                file = _test_file(classname, case.get("file"))
+                # The classname is the module's dotted path plus any test classes.
+                module = file.removesuffix(".py").replace("/", ".")
+                classes = (
+                    classname[len(module) + 1 :].split(".")
+                    if classname.startswith(module + ".")
+                    else []
+                )
+                test_id = "::".join([file, *classes, name])
+            else:
+                # A collection error (the module failed to import) has no
+                # classname; its name is the module's dotted path.
+                file = case.get("file") or name.replace(".", "/") + ".py"
+                test_id = file
             line = case.get("line")
             message = (node.get("message") or "").strip() or (node.text or "").strip()
             failures.append(
                 Failure(
-                    test_id="::".join([file, *classes, case.get("name", "?")]),
+                    test_id=test_id,
                     file=file,
                     # xunit1 lines are 0-based; the xunit2 default has none.
                     line=int(line) + 1 if line and line.isdigit() else None,
@@ -148,7 +156,12 @@ def main(argv: list[str]) -> int:
     if not junit.is_file():
         print(f"No JUnit report at {junit}: pytest stopped before writing one; read the job log.")
         return 0
-    failures = read_failures(junit)
+    try:
+        failures = read_failures(junit)
+    except (ET.ParseError, OSError) as error:
+        # A run killed mid-write leaves a truncated report.
+        print(f"Could not read the JUnit report at {junit} ({error}); read the job log.")
+        return 0
     if not failures:
         print(
             "The JUnit report lists no failed test; the step failed for another reason (see the job log)."
@@ -157,11 +170,16 @@ def main(argv: list[str]) -> int:
     for failure in failures[:MAX_ANNOTATIONS]:
         print(annotation(failure))
     step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
-    if step_summary:
-        with open(step_summary, "a", encoding="utf-8") as out:
-            out.write(summary(failures))
-    else:
-        print(summary(failures))
+    try:
+        if step_summary:
+            with open(step_summary, "a", encoding="utf-8") as out:
+                out.write(summary(failures))
+        else:
+            print(summary(failures))
+    except OSError as error:
+        print(
+            f"Could not write the job summary ({error}); the annotations above name the failures."
+        )
     return 0
 
 
