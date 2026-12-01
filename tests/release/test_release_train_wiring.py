@@ -127,7 +127,7 @@ def test_the_publish_is_dispatched_only_after_a_github_token_tag_push() -> None:
     )
     script = trigger["run"]
     skip = script.index('if [ "$PUSHED_WITH_RELEASE_CREDENTIAL" = "true" ]')
-    assert "exit 0" in script[skip:script.index("gh workflow run")]
+    assert "exit 0" in script[skip : script.index("gh workflow run")]
 
 
 def test_ci_runs_the_same_check_as_the_taskfile_task() -> None:
