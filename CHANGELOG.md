@@ -1,3 +1,27 @@
+# [1.0.0-rc.25](https://github.com/hegemony-sh/hegemony/compare/v1.0.0-rc.24...v1.0.0-rc.25) (2026-12-01)
+
+
+### Bug Fixes
+
+* **agents:** block --force-with-lease with an explicit lease again ([1b4f540](https://github.com/hegemony-sh/hegemony/commit/1b4f540d470ba803a8e669d45ed82dfb9b7f6ce0))
+* **agents:** close three gaps the hook review found ([1090d5b](https://github.com/hegemony-sh/hegemony/commit/1090d5b80edc3399dc6feb98193e43f513c32f98))
+* **agents:** run the agent hooks in Claude Code and fix their false blocks ([d702b3a](https://github.com/hegemony-sh/hegemony/commit/d702b3ad2e4ea9eabee1dcaacef3394c8f302eba))
+* **api:** refuse an empty git path where one is required ([af87953](https://github.com/hegemony-sh/hegemony/commit/af879539f3d57ef96d796b5708d52d7455ff248e))
+* **ci:** report collection errors and broken reports cleanly ([d47e196](https://github.com/hegemony-sh/hegemony/commit/d47e1966225c345ae71036f022c1c9f719fabfd9))
+* **deploy:** keep keycloak-init's admin one-time code in line with the realm ([3a00b2c](https://github.com/hegemony-sh/hegemony/commit/3a00b2c26d42bae284075d85582677f64021e606))
+* **deploy:** stage keycloak-init's changes to a bound MFA flow ([52e43d0](https://github.com/hegemony-sh/hegemony/commit/52e43d0331346b04f7223f3acc3fbcf511c1a14c))
+* **docs:** stand the fixture check down when handler wheels are missing ([bc38e6d](https://github.com/hegemony-sh/hegemony/commit/bc38e6d679be1d00ca453417a4805523a7f29f8e))
+* **release:** accept a release candidate as the platform version ([2d5ab9f](https://github.com/hegemony-sh/hegemony/commit/2d5ab9f4824bb46a60f2f3d71efa9e71f85ee819))
+* **release:** hold every pinned release in the bump's lock ([c061b17](https://github.com/hegemony-sh/hegemony/commit/c061b17799696c46ecdf4f0b6f597aee92f66f91))
+* **release:** lock the pinned plugin release exactly and drop stale checkouts ([b2b93ef](https://github.com/hegemony-sh/hegemony/commit/b2b93ef11941441d571a899ed90f6734c4af8e35))
+* **sbom:** never pair the project URL with a distributor's name ([f50ecac](https://github.com/hegemony-sh/hegemony/commit/f50ecac29d63f53520a3e01f5640101c522ef629))
+* **ui:** update react-router and cross-spawn past published advisories ([bcb6529](https://github.com/hegemony-sh/hegemony/commit/bcb6529e724812c6a84cdd9b7232288b47f2be94))
+
+
+### Features
+
+* **sbom:** let distributors name the SBOM supplier ([be05c73](https://github.com/hegemony-sh/hegemony/commit/be05c738ba3a91a1fc0f96d9d50dbc0ed7a7e9e6))
+
 # [1.0.0-rc.24](https://github.com/hegemony-sh/hegemony/compare/v1.0.0-rc.23...v1.0.0-rc.24) (2026-11-30)
 
 
