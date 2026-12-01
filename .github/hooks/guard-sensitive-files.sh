@@ -53,9 +53,25 @@ esac
 # The files the tool targets: Copilot sends filePath (and, for
 # multi_replace_string_in_file, one filePath per entry of replacements);
 # Claude Code sends file_path (or notebook_path). Without jq, fall back to
-# every path field. Any protected target asks for the whole call.
+# every path field, read whole, escaped quotes included; no match is no path.
+# Any protected target asks for the whole call.
+FALLBACK_UNDECODED=false
 FILE_PATHS=$(echo "$INPUT" | jq -r '[.tool_input.filePath, .tool_input.file_path, .tool_input.notebook_path, (.tool_input.replacements[]?.filePath)] | map(select(type == "string" and . != "")) | unique | .[]' 2>/dev/null) \
-  || FILE_PATHS=$(echo "$INPUT" | grep -oE '"(filePath|file_path|notebook_path)"[[:space:]]*:[[:space:]]*"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/' | sort -u)
+  || {
+    RAW_PATHS=$({ echo "$INPUT" | grep -oE '"(filePath|file_path|notebook_path)"[[:space:]]*:[[:space:]]*"([^"\\]|\\.)*"' || true; } \
+      | sed -E 's/^"[a-zA-Z_]+"[[:space:]]*:[[:space:]]*"(.*)"$/\1/')
+    # Only \" and \\ are decoded here; a path with any other escape cannot be
+    # checked as written, so the call asks.
+    if printf '%s\n' "$RAW_PATHS" | sed -E 's/\\["\\]//g' | grep -q '[\]'; then
+      FALLBACK_UNDECODED=true
+    fi
+    FILE_PATHS=$(printf '%s\n' "$RAW_PATHS" | sed -E 's/\\(["\\])/\1/g' | sort -u)
+  }
+
+if [[ "$FALLBACK_UNDECODED" == "true" ]]; then
+  echo '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"Could not read a target path from the hook payload"}}'
+  exit 0
+fi
 
 if [[ -z "$FILE_PATHS" ]]; then
   echo '{"continue": true}'

@@ -47,7 +47,11 @@ def _run(hook: Path, payload: dict, path: str | None = None) -> dict:
 
 
 def _decision(output: dict) -> str:
-    return output.get("hookSpecificOutput", {}).get("permissionDecision", "continue")
+    """ "continue" only for the hook's explicit go-ahead; anything else must name
+    a decision, so a missing or malformed answer fails the test."""
+    if output == {"continue": True}:
+        return "continue"
+    return output["hookSpecificOutput"]["permissionDecision"]
 
 
 def _bash(command: str) -> dict:
@@ -117,3 +121,36 @@ def test_bulk_edit_of_ordinary_files_continues() -> None:
 def test_single_edit_of_protected_file_still_asks() -> None:
     payload = {"tool_name": "Edit", "tool_input": {"file_path": ".env"}}
     assert _decision(_run(GUARD_SENSITIVE, payload)) == "ask"
+
+
+def test_a_payload_without_paths_continues_without_jq(no_jq_path: str) -> None:
+    """A no-match path search is no path, not a failed hook."""
+    payload = {"tool_name": "Edit", "tool_input": {"old_string": "a", "new_string": "b"}}
+    assert _decision(_run(GUARD_SENSITIVE, payload, no_jq_path)) == "continue"
+
+
+@pytest.mark.parametrize("with_jq", [True, False])
+def test_a_protected_path_with_an_escaped_quote_asks(with_jq: bool, no_jq_path: str) -> None:
+    payload = _multi_replace('config"archive/.env')
+    output = _run(GUARD_SENSITIVE, payload, None if with_jq else no_jq_path)
+    assert _decision(output) == "ask"
+
+
+def test_a_path_the_fallback_cannot_decode_asks(no_jq_path: str) -> None:
+    """A \\u escape is valid JSON the sed fallback does not decode; it asks."""
+    raw = r'{"tool_name": "Edit", "tool_input": {"file_path": "a\u002eenv"}}'
+    result = subprocess.run(
+        ["bash", str(GUARD_SENSITIVE)],
+        input=raw,
+        capture_output=True,
+        text=True,
+        check=True,
+        cwd=REPO_ROOT,
+        env={**os.environ, "PATH": no_jq_path},
+    )
+    assert _decision(json.loads(result.stdout)) == "ask"
+
+
+def test_an_escaped_backslash_in_a_path_is_read_without_jq(no_jq_path: str) -> None:
+    payload = {"tool_name": "Edit", "tool_input": {"file_path": "C:\\work\\notes.txt"}}
+    assert _decision(_run(GUARD_SENSITIVE, payload, no_jq_path)) == "continue"
