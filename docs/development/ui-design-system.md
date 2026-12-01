@@ -1008,9 +1008,9 @@ All UI changes must pass:
 
 ---
 
-## Copilot Instructions Integration
+## Agent Instructions Integration
 
-This design system is enforced via `.github/copilot-instructions.md`:
+Coding agents get this design system through `AGENTS.md` and `.github/instructions/ui-design-system.instructions.md`:
 
 1. **Require shadcn + Tailwind usage**
    - No custom CSS files

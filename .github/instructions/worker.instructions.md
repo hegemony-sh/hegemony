@@ -6,9 +6,12 @@
 
 description: "Use when writing Temporal worker code: handler registration, activity implementations, SSH transport, or device interaction logic."
 applyTo: "apps/worker/**/*.py"
+# Claude Code reads paths (through .claude/rules/); Copilot reads applyTo. Keep both in step.
+paths:
+  - "apps/worker/**/*.py"
 ---
-- Add new step logic only via registered handlers (no ad-hoc scripts).
-- Handler classes must extend `BaseHandler` and define `handler_id`, `supported_kinds`, and `async def execute()`.
+- Step logic runs only in registered handlers (no ad-hoc scripts), and new handlers are written in the `hegemony-step-plugins` repo, not here: see `.github/instructions/flow-patterns.instructions.md`. Do not add an in-tree `@register_handler` class.
+- A handler extends `hegemony_step_sdk.BaseHandler` and defines `handler_id`, `supported_kinds`, and `async def execute()`.
 - Handlers must be idempotent (safe to retry by Temporal).
 - Always resolve targets via `ctx.get_target_devices()`; never assume a single device.
 - Never log secrets.

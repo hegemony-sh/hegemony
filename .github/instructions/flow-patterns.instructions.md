@@ -6,6 +6,11 @@
 
 description: "Use when working on flow definitions, graph nodes/edges, fork/join patterns, Temporal workflows, or execution engine logic."
 applyTo: "apps/worker/flow_workflow.py,apps/worker/flow_graph_runtime.py,apps/api/schemas.py"
+# Claude Code reads paths (through .claude/rules/); Copilot reads applyTo. Keep both in step.
+paths:
+  - "apps/worker/flow_workflow.py"
+  - "apps/worker/flow_graph_runtime.py"
+  - "apps/api/schemas.py"
 ---
 # Flow & Workflow Patterns
 
@@ -16,19 +21,15 @@ Node types: `start`, `step`, `fork`, `join`, `approval`, `terminal`.
 
 See `docs/features/connectivity-monitor.md` for monitor-specific patterns.
 
-## Handler Registration
+## Where Handlers Live
 
-All step logic via **registered handlers** — never ad-hoc scripts:
-
-```python
-@register_handler
-class MyHandler(BaseHandler):
-    handler_id = "namespace.action"
-    supported_kinds = [StepKind.CHECK]
-    async def execute(self, ctx: HandlerContext) -> HandlerResult:
-        # ctx.get_target_devices() for targets
-        # Return HandlerResult(success=True, summary="...", evidence=[...])
-```
+All step logic runs in **registered handlers**, never ad-hoc scripts. Handlers
+are not written in this repository: they ship as wheels from the
+`hegemony-step-plugins` repo, register through the `hegemony.step_handlers`
+entry-point group and implement `hegemony_step_sdk.BaseHandler`. The in-tree
+`@register_handler` decorator in `apps/worker/handler_registry.py` has no
+production callers; do not add one. This repository consumes the wheels, pins
+them in `.github/plugin-pins.json` and serves their schemas to the flow editor.
 
 ## Token-Based Graph Scheduler
 

@@ -21,18 +21,19 @@ TOOL_NAME=$(echo "$INPUT" | jq -r '.tool_name // empty' 2>/dev/null) \
 IS_READ_ONLY_TOOL=false
 
 # Guard file-related tools and terminal tools that can modify sensitive files
+# Tool names: Copilot's first, then Claude Code's on each line.
 case "$TOOL_NAME" in
-  read_file)
+  read_file|Read)
     IS_READ_ONLY_TOOL=true
     ;; # read-only path checks are handled below
-  editFiles|createFile|create_file|replace_string_in_file|multi_replace_string_in_file|edit_notebook_file)
+  editFiles|createFile|create_file|replace_string_in_file|multi_replace_string_in_file|edit_notebook_file|Edit|Write|MultiEdit|NotebookEdit)
     ;; # proceed with path checks below
-  run_in_terminal|runCommand|execute_command)
+  run_in_terminal|runCommand|execute_command|Bash)
     # For terminal tools, only guard likely write operations targeting sensitive files.
     CMD=$(echo "$INPUT" | jq -r '.tool_input.command // empty' 2>/dev/null) \
       || CMD=$(echo "$INPUT" | sed -n 's/.*"command"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)
     SENSITIVE_CMD_REASON=""
-    if echo "$CMD" | grep -qiE '((>|>>)[[:space:]]*|tee[[:space:]]+|sed[[:space:]]+-i[^[:space:]]*[[:space:]]+|cp[[:space:]]+[^[:space:]]+[[:space:]]+|mv[[:space:]]+[^[:space:]]+[[:space:]]+|rm[[:space:]]+)([^;|&]*(\.(env|pem|key|p12|pfx)|/(secrets|credentials)/|\.vault-token|\.npmrc|\.pypirc|\.netrc|\.htpasswd|packages/core/settings\.py|alembic/versions/))'; then
+    if echo "$CMD" | grep -qiE '((>|>>)[[:space:]]*|tee[[:space:]]+|sed[[:space:]]+-i[^[:space:]]*[[:space:]]+|cp[[:space:]]+[^[:space:]]+[[:space:]]+|mv[[:space:]]+[^[:space:]]+[[:space:]]+|rm[[:space:]]+)([^;|&]*(\.(env|pem|key|p12|pfx)|/(secrets|credentials)/|\.vault-token|\.npmrc|\.pypirc|\.netrc|\.htpasswd|packages/core/settings\.py|alembic/versions/|\.github/hooks/|\.claude/settings\.json))'; then
       SENSITIVE_CMD_REASON="Terminal command may modify a sensitive file"
     fi
     if [[ -n "$SENSITIVE_CMD_REASON" ]]; then
@@ -50,8 +51,9 @@ case "$TOOL_NAME" in
 esac
 
 # Extract file path from tool_input (jq preferred, sed fallback)
-FILE_PATH=$(echo "$INPUT" | jq -r '.tool_input.filePath // empty' 2>/dev/null) \
-  || FILE_PATH=$(echo "$INPUT" | sed -n 's/.*"filePath"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)
+# Copilot sends filePath; Claude Code sends file_path (or notebook_path).
+FILE_PATH=$(echo "$INPUT" | jq -r '.tool_input.filePath // .tool_input.file_path // .tool_input.notebook_path // empty' 2>/dev/null) \
+  || FILE_PATH=$(echo "$INPUT" | sed -n 's/.*"\(filePath\|file_path\|notebook_path\)"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\2/p' | head -1)
 
 if [[ -z "$FILE_PATH" ]]; then
   echo '{"continue": true}'
@@ -113,14 +115,17 @@ esac
 
 # Hook scripts themselves (meta-protection)
 if [[ "$IS_READ_ONLY_TOOL" != "true" ]] \
-   && echo "$FILE_PATH" | grep -qE '\.github/hooks/'; then
-  REASON="Editing hook scripts — changes affect agent safety guardrails"
+   && echo "$FILE_PATH" | grep -qE '(\.github/hooks/|(^|/)\.claude/settings\.json$)'; then
+  REASON="Editing hook scripts or their wiring — changes affect agent safety guardrails"
 fi
 
-# Alembic migration files (destructive potential)
+# Alembic migration files (destructive potential). Changing a migration that
+# already exists can rewrite a database's history; writing a new one is the
+# normal way to change the schema, so only an existing file asks.
 if [[ "$IS_READ_ONLY_TOOL" != "true" ]] \
-   && echo "$FILE_PATH" | grep -qE 'alembic/versions/'; then
-  REASON="Editing migration file — changes can be destructive to the database"
+   && echo "$FILE_PATH" | grep -qE 'alembic/versions/' \
+   && [[ -e "$FILE_PATH" ]]; then
+  REASON="Editing an existing migration — changes can be destructive to the database"
 fi
 
 if [[ -n "$REASON" ]]; then

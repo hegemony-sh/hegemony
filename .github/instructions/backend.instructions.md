@@ -6,6 +6,11 @@
 
 description: "Use when writing Python backend code: API routes, FastAPI endpoints, worker handlers, Temporal activities, database models, or tests."
 applyTo: "apps/**/*.py,packages/**/*.py,tests/**/*.py"
+# Claude Code reads paths (through .claude/rules/); Copilot reads applyTo. Keep both in step.
+paths:
+  - "apps/**/*.py"
+  - "packages/**/*.py"
+  - "tests/**/*.py"
 ---
 - Search for existing endpoints/handlers before adding new ones; avoid duplicates.
 - New API route must also update UI client/types and add at least one test.

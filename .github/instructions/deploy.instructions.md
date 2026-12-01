@@ -6,6 +6,13 @@
 
 description: "Use when working on Docker, compose files, deployment configs, environment variables, settings, or 12-Factor compliance."
 applyTo: "deploy/**,packages/core/settings.py,**/.env*,**/Dockerfile*,**/docker-compose*"
+# Claude Code reads paths (through .claude/rules/); Copilot reads applyTo. Keep both in step.
+paths:
+  - "deploy/**"
+  - "packages/core/settings.py"
+  - "**/.env*"
+  - "**/Dockerfile*"
+  - "**/docker-compose*"
 ---
 # 12-Factor App Principles
 
