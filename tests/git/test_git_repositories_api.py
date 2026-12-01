@@ -14,6 +14,7 @@ from apps.api.routers import git_repositories
 from apps.api.routers.git_repositories import (
     create_git_repository,
     delete_git_repository,
+    get_git_file,
     get_git_repository,
     get_git_tree,
     list_git_repositories,
@@ -165,3 +166,80 @@ async def test_tree_passes_refresh_to_the_clone_cache(
     assert seen["rev"] == "abc123"
     assert tree.head_sha == "abc123"
     assert [e.name for e in tree.entries] == ["backup.cfg"]
+
+
+async def _browse_repo(db_session, mock_principal, monkeypatch, tmp_path) -> tuple[object, dict]:
+    """A repository whose clone and reader are faked; ``seen`` records what reached them."""
+    created = await create_git_repository(
+        GitRepositoryCreate(name="paths", url="git@github.com:org/x.git"),
+        principal=mock_principal,
+        db=db_session,
+    )
+    seen: dict[str, object] = {}
+
+    class _FakeCache:
+        async def get_or_create_workdir(self, repo_id, url, branch, **kwargs):
+            seen["cloned"] = True
+            return CacheEntry(path=tmp_path, head_sha="abc123")
+
+    async def fake_auth(repo, db):
+        return {}, lambda: None
+
+    async def fake_head_sha(workdir):
+        return "abc123"
+
+    async def fake_read(workdir, path, *, rev):
+        seen["read"] = path
+        return {"content": "x", "encoding": "utf-8", "size_bytes": 1, "is_binary": False}
+
+    monkeypatch.setattr(git_repositories, "get_cache", lambda: _FakeCache())
+    monkeypatch.setattr(git_repositories, "resolve_auth_env", fake_auth)
+    monkeypatch.setattr(git_repositories, "get_head_sha", fake_head_sha)
+    monkeypatch.setattr(git_repositories, "git_read_file_content", fake_read)
+    return created.id, seen
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("path", "reason"),
+    [
+        (None, "path is required"),
+        ("flows/a\x00b.yaml", "null bytes"),
+        ("flows\\a.yaml", "backslashes"),
+        ("/etc/passwd", "leading slash"),
+        ("../outside.yaml", "path traversal"),
+        ("flows/../../outside.yaml", "path traversal"),
+        ("a/" * 512 + "b", "too long"),
+    ],
+    ids=["missing", "null-byte", "backslash", "leading-slash", "dotdot", "nested-dotdot", "1025"],
+)
+async def test_file_read_refuses_unsafe_paths_before_touching_the_clone(
+    db_session, mock_principal, monkeypatch, tmp_path, path, reason
+):
+    """A path that could escape the repository, or confuse git, never reaches it."""
+    repo_id, seen = await _browse_repo(db_session, mock_principal, monkeypatch, tmp_path)
+
+    with pytest.raises(HTTPException) as raised:
+        await get_git_file(repo_id, path=path, branch=None, db=db_session)
+
+    assert raised.value.status_code == 400
+    assert reason in str(raised.value.detail)
+    assert seen == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "path",
+    ["flows/core/flow.yaml", "flows/..hidden/a..b.yaml", "a/" * 511 + "bc"],
+    ids=["nested", "dots-in-names", "1024"],
+)
+async def test_file_read_passes_a_safe_path_through_unchanged(
+    db_session, mock_principal, monkeypatch, tmp_path, path
+):
+    """Dots inside a name are not traversal, and 1024 characters is still allowed."""
+    repo_id, seen = await _browse_repo(db_session, mock_principal, monkeypatch, tmp_path)
+
+    result = await get_git_file(repo_id, path=path, branch=None, db=db_session)
+
+    assert seen["read"] == path
+    assert result.path == path
