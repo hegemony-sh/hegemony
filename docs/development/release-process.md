@@ -125,9 +125,15 @@ On dispatch:
    [Dispatch to the demo](#dispatch-to-the-demo).
 
 semantic-release pushes the release commit
-(`chore(release): X.Y.Z [skip ci]`, carrying `CHANGELOG.md` and the version
+(`chore(release): X.Y.Z`, carrying `CHANGELOG.md` and the version
 bumps) and the tag straight to the branch it released, so nothing has to be
-merged back afterwards.
+merged back afterwards. The release commit carries no `[skip ci]`: its push
+runs CI and the Semgrep scan like any other, and so does a pull request that
+ends on it, such as the promotion of `next` into `main`. GitHub skips the
+`pull_request` workflows of a pull request whose newest commit says
+`[skip ci]`, which would leave the required `CI` check pending for good.
+It does not start another release, which only `workflow_dispatch` does.
+(Release commits up to `1.0.0-rc.25` still carry the marker.)
 
 The release commit carries no `Signed-off-by:` line. Its push is not a pull
 request, so the DCO app does not check it. Should a pull request ever carry
