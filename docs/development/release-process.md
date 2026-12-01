@@ -756,7 +756,9 @@ table below is a reference, checked against the live rulesets on 2026-11-06.
 | `protect-main` (ID 21484617) | `main` | Pull requests only; one approving review, given after the last push; code-owner review; every review thread resolved; stale approvals dismissed on push; merge commits only; no deletion; no force pushes |
 | `protect-release-tags` (ID 21485846) | `refs/tags/v*` | No updates, deletion or force pushes to a release tag once it exists (creating one is not restricted; see [Reserved tag names](#reserved-tag-names-and-the-v100-rc23-marker) for the tags GitHub refuses) |
 
-Each of them lets only organisation administrators bypass it ("always").
+Both let organisation administrators bypass them ("always");
+`protect-main` also lets the `hegemony-release` App through (see
+[Release pushes and bypass](#release-pushes-and-bypass)).
 None of them requires a status check, and none covers the `N.x` LTS
 branches.
 
@@ -773,6 +775,7 @@ cannot be mistaken for the inherited ones.
 | [`main.json`](../../.github/rulesets/main.json) | `repo-main-checks` (ID 28357453) | Required checks `CI` and `DCO`, on a branch up to date with `main`; one approving review, given after the last push; bypass for organisation administrators and the `hegemony-release` App (the release push) |
 | [`lts.json`](../../.github/rulesets/lts.json) | `repo-lts` (ID 28357468) | The full policy for the `N.x` lines, bypass included, mirroring the combined policy of `main` below, because no organisation ruleset covers them |
 | [`next.json`](../../.github/rulesets/next.json) | `repo-next` (ID 28357812) | The same full policy for `next`, the release-candidate branch, which no organisation ruleset covers either: pull requests with one approving review and code-owner review, merge commits only, `CI` and `DCO` required, no deletion or force pushes, and bypass for organisation administrators and the `hegemony-release` App, which the release push to `next` needs |
+| [`history.json`](../../.github/rulesets/history.json) | `repo-history-guard` (ID 28516404) | No deletion and no force pushes on `main`, `next` and `N.x`, with **no** bypass for the `hegemony-release` App, only for organisation administrators. Bypass covers every rule of a ruleset, so the App, which must bypass the review and check rules above to push a release commit, would otherwise also be able to force-push or delete these branches. A release never needs either |
 
 The files record the live rulesets in full: the id GitHub assigned at
 import and the settings it filled in where the import left them out
@@ -876,6 +879,11 @@ stored in the `RELEASE_APP_CLIENT_ID` variable. That push must clear
   before a bypass was in its file lacks it until the ruleset is edited (its
   page → Bypass list → add the actor → Always allow); the drift check
   reports the difference until then.
+- Bypass covers every rule in a ruleset, including "no force pushes" and
+  "no deletion". `repo-history-guard` repeats those two rules for `main`,
+  `next` and `N.x` without the App on its bypass list, so the App can add a
+  release commit but cannot rewrite or delete a release branch. If the App is
+  ever installed on another repository, give that repository the same guard.
 - While the move to the App is under way, `release.yml` falls back to
   `RELEASE_TOKEN`, an organisation administrator's personal access token,
   when the `RELEASE_APP_CLIENT_ID` variable is unset. Retire it once a
@@ -889,7 +897,8 @@ per branch. Change them together with the files.
 
 ### `main`
 
-Combined policy: `protect-main` (organisation) plus `repo-main-checks`.
+Combined policy: `protect-main` (organisation) plus `repo-main-checks` and
+`repo-history-guard`.
 
 - Pull requests only, merged as merge commits; no force pushes, no deletion
 - Code-owner review (`CODEOWNERS`), one approving review, every review
