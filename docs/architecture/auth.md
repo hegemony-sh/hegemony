@@ -1065,10 +1065,13 @@ realm does. The client is the one `HEGEMONY_KEYCLOAK_AUDIENCE` names.
   run, before it uses the flow, it brings the conditions of its parts in line:
   the `hegemony-api` part asks the `admin` role of the client
   `HEGEMONY_KEYCLOAK_AUDIENCE` names now (and is added if the flow was built
-  when that client had no such role), and the parts skip the users an earlier
-  part asked as shown above. It leaves the rest as it is, so other changes you
-  make under **Authentication → Flows → hegemony browser** stay. A flow whose
-  parts were renamed or removed is used without that check, with a warning.
+  when that client had no such role, or turned off while it has none), and
+  the parts skip the users an earlier part asked as shown above. It leaves the
+  rest as it is, so other changes you make under **Authentication → Flows →
+  hegemony browser** stay: a `hegemony-api` part you disabled stays disabled.
+  A flow whose parts were renamed or removed is used without that check, with
+  a warning, as is a `hegemony-api` part moved ahead of the `admin` part, which
+  asks users with both roles twice.
   A realm whose browser flow is neither the built-in `browser` nor
   `hegemony browser` is left alone entirely.
 - **An interrupted build.** `keycloak-init` builds the flow as

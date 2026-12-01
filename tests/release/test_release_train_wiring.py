@@ -120,7 +120,7 @@ def test_ci_runs_the_same_check_as_the_taskfile_task() -> None:
     assert names.index("Checkout pinned sibling repos") < names.index(step["name"])
 
     sync = taskfile["tasks"]["release:floors:sync"]
-    assert sync["cmds"] == ["python3 scripts/release/sync-plugin-floors.py", "uv lock"]
+    assert sync["cmds"] == ["python3 scripts/release/sync-plugin-floors.py --lock"]
     assert (
         "python3 scripts/release/build-release-manifest.py build"
         in taskfile["tasks"]["release:manifest:build"]["cmds"]

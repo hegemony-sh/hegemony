@@ -77,27 +77,6 @@ those files. The versions are the plugin releases pinned in
 `.github/plugin-pins.json`, and `task release:manifest:check` fails if the lock
 and the pins disagree. So `uv sync` needs no plugin checkout.
 
-The plugin packages live in their own repositories. To change a plugin and
-the platform together, put the four plugin repositories beside this one and
-install them into `.venv` in place of the PyPI packages:
-
-```bash
-task siblings:checkout   # clone them, at the pinned commits
-task plugins:link        # editable installs of the packages uv.lock names
-```
-
-`task plugins:link` leaves `uv.lock` alone, so `uv sync` restores the PyPI
-versions. So does every `uv run`, and with it every `task` command built on
-`uv run` (`task test` among them): it syncs `.venv` to `uv.lock` before it runs.
-While you work on the linked checkouts, keep `UV_NO_SYNC=1` set, for example
-`UV_NO_SYNC=1 task test`; unset it, or run `uv sync`, to go back to the PyPI
-packages. The release checks (`task release:manifest:check`) also read
-these checkouts, so run `task siblings:checkout` before them and after a pull
-that moves a pin. It leaves a plugin checkout with uncommitted changes as it is
-and says so. The repositories are public, so these clones need no GitHub
-credentials. See [Inventory Plugin Development](docs/development/inventory-plugins.md)
-for the sibling layout and the provider install model.
-
 From the Hegemony checkout, use these commands (`--all-extras` installs the
 step-handler wheels the api and worker images ship, which the tests import):
 
@@ -119,6 +98,29 @@ Then open:
 - API: <http://localhost:8000>
 
 The Temporal console is not started by the dev stack: it authenticates nobody and is scoped to no organization. Open it on demand with `task compose:temporal:ui:dev` and close it again — see [`docs/operations/temporal-admin-access.md`](docs/operations/temporal-admin-access.md).
+
+The plugin packages live in their own repositories. To change a plugin and
+the platform together, finish the setup above first, since a later
+`uv sync --frozen --all-extras` puts the PyPI packages back. Then put the four
+plugin repositories beside this one and install them into `.venv` in place of
+the PyPI packages:
+
+```bash
+task siblings:checkout   # clone them, at the pinned commits
+task plugins:link        # editable installs of the packages uv.lock names
+```
+
+`task plugins:link` leaves `uv.lock` alone, so `uv sync` restores the PyPI
+versions. So does every `uv run`, and with it every `task` command built on
+`uv run` (`task test` among them): it syncs `.venv` to `uv.lock` before it runs.
+While you work on the linked checkouts, keep `UV_NO_SYNC=1` set, for example
+`UV_NO_SYNC=1 task test`; unset it, or run `uv sync`, to go back to the PyPI
+packages. The release checks (`task release:manifest:check`) also read
+these checkouts, so run `task siblings:checkout` before them and after a pull
+that moves a pin. It leaves a plugin checkout with uncommitted changes as it is
+and says so. The repositories are public, so these clones need no GitHub
+credentials. See [Inventory Plugin Development](docs/development/inventory-plugins.md)
+for the sibling layout and the provider install model.
 
 To drive Compose without Task, use `deploy/compose/dc.sh`, a thin wrapper around `docker compose` that the compose tasks share. From `deploy/compose`, with `.env.dev` in place:
 
