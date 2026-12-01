@@ -126,7 +126,10 @@ export default defineConfig({
   // is therefore safe to parallelise; it was previously pinned to one worker
   // in CI, which made it the longest job in the pipeline by a wide margin.
   workers: intFromEnv('E2E_WORKERS', 1, 64) ?? 4,
-  reporter: isCI ? 'html' : 'list',
+  // In CI, `github` turns each failure into an annotation on its spec line (on
+  // the run page and in the pull request), and the HTML report is the
+  // artifact for digging deeper. Each CI shard writes a report of its own.
+  reporter: isCI ? [['github'], ['html', { open: 'never' }]] : 'list',
 
   // Global setup for coverage cleanup
   globalSetup: enableCoverage ? './e2e/global-setup.ts' : undefined,
