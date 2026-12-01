@@ -4,11 +4,9 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-name: "New API Endpoint"
-description: "Add a new REST API endpoint to Hegemony following project conventions."
+name: new-api-endpoint
+description: "Add or change a REST API endpoint in Hegemony (apps/api/routers): routing, schemas, RBAC registry, audit coverage, regenerated UI types and tests. Use whenever a task adds a route or changes a route's request or response."
 argument-hint: "Describe the endpoint (resource, methods, purpose)"
-agent: "agent"
-tools: [read, search, edit, execute]
 ---
 Add a new API endpoint to Hegemony.
 
