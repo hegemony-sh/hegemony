@@ -14,10 +14,6 @@ import { setupApiMocks } from './mocks/api';
 import { mockData } from './mocks/factories';
 import stepHandlerTypesFixture from './fixtures/step-handler-types.json' with { type: 'json' };
 
-declare const Buffer: {
-  from(input: string): Uint8Array;
-};
-
 interface FlowAttachmentFixture {
   id: string;
   flow_id: string;

@@ -19,7 +19,7 @@ async function shot(page: Page, name: string) {
 /** Open the editor on a flow whose two steps run Collect Evidence and Execute Shell. */
 async function openFlowEditor(
   page: Page,
-  beforeOpen?: () => Promise<void>,
+  beforeOpen?: () => Promise<unknown>,
   docMarkdown = '# TLS Certificate Check\n\nReads the certificate each target serves.',
 ) {
   await setupApiMocks(page);

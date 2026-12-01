@@ -200,7 +200,7 @@ test.describe('Git Repositories in the sidebar follows the right to add one', ()
 
   test('an operator, who may not, does not see it', async ({ page }) => {
     const denied: CapabilityItem[] = [
-      { method: 'POST', path: '/git-repositories', policy: 'editor', allowed: false },
+      { method: 'POST', path: '/git-repositories', policy: 'editor', allowed: false, scope: 'org' },
     ];
     await page.route('**/api/auth/capabilities', async (route) => {
       if (route.request().method() !== 'GET') {

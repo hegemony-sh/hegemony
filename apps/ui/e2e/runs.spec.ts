@@ -15,6 +15,7 @@ import {
   createRunListItem,
   createSite,
   createStoredFile,
+  createInventoryProvider,
 } from './mocks/factories';
 
 async function openRunsPage(page: Page) {
@@ -429,24 +430,7 @@ test.describe('Runs Page', () => {
       devices: targetDevices,
       flows: [targetFlow],
       inventoryProviders: [
-        {
-          id: 'netbox-prod',
-          provider_type: 'netbox',
-          name: 'NetBox Production',
-          enabled: true,
-          sync_interval_seconds: 1800,
-          config_version: 1,
-          config_redacted: {},
-          last_tested_at: null,
-          last_test_ok: null,
-          last_test_error: null,
-          created_at: '2026-01-10T10:00:00Z',
-          updated_at: null,
-          created_by: 'e2e-user',
-          updated_by: null,
-          deleted_at: null,
-          deleted_by: null,
-        },
+        createInventoryProvider({ id: 'netbox-prod', name: 'NetBox Production' }),
       ],
     });
     await page.route(/\/api\/flows\/[^/]+\/interface(\?.*)?$/, async (route) => {
@@ -1742,7 +1726,13 @@ test.describe('Runs grouped by top-level run', () => {
         created_at: new Date(Date.UTC(2026, 9, 18, 9, 10, 0)).toISOString(),
         finished_at: null,
         duration: null,
-        maintenance_window: { start, end, timezone: 'UTC', message: 'Change CHG-1234' },
+        maintenance_window: {
+          start,
+          end,
+          timezone: 'UTC',
+          message: 'Change CHG-1234',
+          start_now: false,
+        },
       }),
     );
     await setupApiMocks(page, data);
@@ -1776,7 +1766,13 @@ test.describe('Runs grouped by top-level run', () => {
         created_at: new Date(Date.UTC(2026, 9, 18, 9, 10, 0)).toISOString(),
         finished_at: null,
         duration: null,
-        maintenance_window: { start, end, timezone: 'UTC', message: 'Change CHG-1234' },
+        maintenance_window: {
+          start,
+          end,
+          timezone: 'UTC',
+          message: 'Change CHG-1234',
+          start_now: false,
+        },
       }),
     );
     await setupApiMocks(page, data);
