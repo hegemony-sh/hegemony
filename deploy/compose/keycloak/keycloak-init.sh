@@ -29,7 +29,8 @@
 #   HEGEMONY_WORKER_CLIENT_SECRET, HEGEMONY_SCHEDULER_CLIENT_SECRET - The secrets
 #                           the workers and the scheduler log in with; set on
 #                           their clients every run (required)
-#   HEGEMONY_WORKER_CLIENT_ID, HEGEMONY_SCHEDULER_CLIENT_ID - Those clients
+#   HEGEMONY_WORKER_CLIENT_ID, HEGEMONY_SCHEDULER_CLIENT_ID - Those clients, which
+#                           must differ
 #                           (optional, default: hegemony-worker, hegemony-scheduler)
 
 set -e
@@ -63,6 +64,13 @@ MFA_ROLE="admin"
 # checks tokens for, for a platform administrator, so where the realm has that
 # client role, it needs the one-time code too.
 MFA_CLIENT_ID="${HEGEMONY_KEYCLOAK_AUDIENCE:-hegemony-api}"
+# The parts of MFA_FLOW_ALIAS (see build_mfa_flow).
+FORMS_FLOW="${MFA_FLOW_ALIAS} forms"
+ROLE_FLOW="${MFA_FLOW_ALIAS} ${MFA_ROLE} one-time code"
+CLIENT_ROLE_FLOW="${MFA_FLOW_ALIAS} ${MFA_CLIENT_ID} ${MFA_ROLE} one-time code"
+CLIENT_ROLE_FLOW_DESCRIPTION="A one-time code, always, from users with the ${MFA_ROLE} role of ${MFA_CLIENT_ID}"
+OTHERS_FLOW="${MFA_FLOW_ALIAS} optional one-time code"
+MFA_FLOW_DESCRIPTION="Browser login with a one-time code required for the ${MFA_ROLE} role"
 
 # Validate required env vars
 if [ -z "${KEYCLOAK_ADMIN:-}" ]; then
@@ -448,10 +456,12 @@ fi
 
 # ---------- 9. Require a one-time code from users with the admin role ----------
 # A realm still on Keycloak's built-in browser flow gets MFA_FLOW_ALIAS, built
-# once and then left as it is, so changes an operator makes to it stay; a flow
-# an interrupted build left under MFA_FLOW_BUILDING is built again. A realm
-# bound to any other flow is the operator's choice and is left alone.
-# HEGEMONY_ADMIN_MFA_REQUIRED=false binds the built-in flow back.
+# once; a flow an interrupted build left under MFA_FLOW_BUILDING is built
+# again. Once built, every run, before binding it or calling the code
+# required, brings the conditions of its parts in line with the current
+# audience and leaves the rest as it is, so other changes an operator makes to
+# it stay. A realm bound to any other flow is the operator's choice and is
+# left alone. HEGEMONY_ADMIN_MFA_REQUIRED=false binds the built-in flow back.
 
 url_path() {
   printf '%s' "$1" | sed 's/ /%20/g'
@@ -525,13 +535,30 @@ add_subflow() {
 }
 
 # Add to flow $1 a condition that holds for users with role $3 (a realm role,
-# or client.role), or, when $4 is true, for users without it. $2 names the
-# setting.
+# or client.role). $2 names the setting.
 add_role_condition() {
   add_execution "$1" conditional-user-role REQUIRED &&
     kc_create "${KEYCLOAK_URL}/admin/realms/${REALM}/authentication/executions/${EXECUTION_ID}/config" \
-      "{\"alias\":\"$2\",\"config\":{\"condUserRole\":\"$3\",\"negate\":\"$4\"}}" \
+      "{\"alias\":\"$2\",\"config\":{\"condUserRole\":\"$3\",\"negate\":\"false\"}}" \
       "the '${2}' condition"
+}
+
+# Add to part $1 a condition that holds when part $2 did not ask for the code.
+# A part skips the users an earlier part asked this way, never by a negated
+# role condition: Keycloak finds a condition on a deleted role false for
+# everyone, negated or not, so the part would then ask nobody.
+add_not_asked_condition() {
+  add_execution "$1" conditional-sub-flow-executed REQUIRED &&
+    kc_create "${KEYCLOAK_URL}/admin/realms/${REALM}/authentication/executions/${EXECUTION_ID}/config" \
+      "{\"alias\":\"${1} unless ${2} asked\",\"config\":{\"flow_to_check\":\"$2\",\"check_result\":\"not-executed\"}}" \
+      "the '${1} unless ${2} asked' condition"
+}
+
+# The steps of part $1, the part that asks MFA_CLIENT_ROLE for the code.
+add_client_role_steps() {
+  add_role_condition "$1" "${MFA_FLOW_ALIAS} has ${MFA_CLIENT_ID} ${MFA_ROLE}" "$MFA_CLIENT_ROLE" &&
+    add_not_asked_condition "$1" "$ROLE_FLOW" &&
+    add_execution "$1" auth-otp-form REQUIRED
 }
 
 # Set MFA_CLIENT_ROLE to MFA_CLIENT_ID.MFA_ROLE when the realm has that client
@@ -573,16 +600,10 @@ find_mfa_client_role() {
 # Keycloak's built-in browser flow less Kerberos (off by default) and
 # Organizations (the realm does not enable them), with the one-time code
 # always asked of MFA_ROLE, then of MFA_CLIENT_ROLE where the realm has it,
-# and of everyone else only once they set one up. Each part skips the roles
+# and of everyone else only once they set one up. Each part skips the users
 # an earlier part asked, so nobody gives the code twice. Built as
 # MFA_FLOW_BUILDING, and renamed to MFA_FLOW_ALIAS as the last step.
 build_mfa_flow() {
-  FORMS_FLOW="${MFA_FLOW_ALIAS} forms"
-  ROLE_FLOW="${MFA_FLOW_ALIAS} ${MFA_ROLE} one-time code"
-  CLIENT_ROLE_FLOW="${MFA_FLOW_ALIAS} ${MFA_CLIENT_ID} ${MFA_ROLE} one-time code"
-  OTHERS_FLOW="${MFA_FLOW_ALIAS} optional one-time code"
-  MFA_FLOW_DESCRIPTION="Browser login with a one-time code required for the ${MFA_ROLE} role"
-
   kc_create "${KEYCLOAK_URL}/admin/realms/${REALM}/authentication/flows" \
     "{\"alias\":\"${MFA_FLOW_BUILDING}\",\"description\":\"${MFA_FLOW_DESCRIPTION}\",\"providerId\":\"basic-flow\",\"topLevel\":true,\"builtIn\":false}" \
     "the '${MFA_FLOW_BUILDING}' flow" || return 1
@@ -595,27 +616,20 @@ build_mfa_flow() {
     add_execution "$FORMS_FLOW" auth-username-password-form REQUIRED &&
     add_subflow "$FORMS_FLOW" "$ROLE_FLOW" CONDITIONAL \
       "A one-time code, always, from users with the ${MFA_ROLE} role" &&
-    add_role_condition "$ROLE_FLOW" "${MFA_FLOW_ALIAS} has ${MFA_ROLE}" "$MFA_ROLE" false &&
+    add_role_condition "$ROLE_FLOW" "${MFA_FLOW_ALIAS} has ${MFA_ROLE}" "$MFA_ROLE" &&
     add_execution "$ROLE_FLOW" auth-otp-form REQUIRED || return 1
 
   if [ -n "$MFA_CLIENT_ROLE" ]; then
-    add_subflow "$FORMS_FLOW" "$CLIENT_ROLE_FLOW" CONDITIONAL \
-      "A one-time code, always, from users with the ${MFA_ROLE} role of ${MFA_CLIENT_ID}" &&
-      add_role_condition "$CLIENT_ROLE_FLOW" \
-        "${MFA_FLOW_ALIAS} has ${MFA_CLIENT_ID} ${MFA_ROLE}" "$MFA_CLIENT_ROLE" false &&
-      add_role_condition "$CLIENT_ROLE_FLOW" \
-        "${MFA_FLOW_ALIAS} has ${MFA_CLIENT_ID} ${MFA_ROLE} only" "$MFA_ROLE" true &&
-      add_execution "$CLIENT_ROLE_FLOW" auth-otp-form REQUIRED || return 1
+    add_subflow "$FORMS_FLOW" "$CLIENT_ROLE_FLOW" CONDITIONAL "$CLIENT_ROLE_FLOW_DESCRIPTION" &&
+      add_client_role_steps "$CLIENT_ROLE_FLOW" || return 1
   fi
 
   add_subflow "$FORMS_FLOW" "$OTHERS_FLOW" CONDITIONAL \
     "A one-time code from other users who set one up" &&
     add_execution "$OTHERS_FLOW" conditional-user-configured REQUIRED &&
-    add_role_condition "$OTHERS_FLOW" "${MFA_FLOW_ALIAS} lacks ${MFA_ROLE}" "$MFA_ROLE" true ||
-    return 1
+    add_not_asked_condition "$OTHERS_FLOW" "$ROLE_FLOW" || return 1
   if [ -n "$MFA_CLIENT_ROLE" ]; then
-    add_role_condition "$OTHERS_FLOW" \
-      "${MFA_FLOW_ALIAS} lacks ${MFA_CLIENT_ID} ${MFA_ROLE}" "$MFA_CLIENT_ROLE" true || return 1
+    add_not_asked_condition "$OTHERS_FLOW" "$CLIENT_ROLE_FLOW" || return 1
   fi
   add_execution "$OTHERS_FLOW" auth-otp-form REQUIRED || return 1
 
@@ -630,6 +644,232 @@ build_mfa_flow() {
     echo "ERROR: Failed to name the finished flow '${MFA_FLOW_ALIAS}' (HTTP ${HTTP_CODE})"
     cat "${WORK_DIR}/kc-rename-response.txt"
     return 1
+  fi
+}
+
+# Print field $1 of the JSON object $2, a string field of a flat object.
+json_field() {
+  printf '%s\n' "$2" | grep -o "\"$1\":\"[^\"]*\"" | head -1 | cut -d'"' -f4
+}
+
+# Write the steps of flow $1 to file $2, one per line. Keycloak lists the steps
+# of its parts too. Fails, with HTTP_CODE set, when the flow cannot be read.
+read_steps() {
+  HTTP_CODE=$(kc_curl -o "${WORK_DIR}/kc-steps.json" -w "%{http_code}" \
+    -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+    "${KEYCLOAK_URL}/admin/realms/${REALM}/authentication/flows/$(url_path "$1")/executions")
+  if [ "$HTTP_CODE" -lt 200 ] || [ "$HTTP_CODE" -ge 300 ]; then
+    return 1
+  fi
+  tr -d '\n\r' < "${WORK_DIR}/kc-steps.json" | grep -o '{[^{}]*}' > "$2" || true
+}
+
+# Set CONFIG_ALIAS, CONFIG_ROLE, CONFIG_NEGATE, CONFIG_FLOW and CONFIG_CHECK
+# from the settings $1 of a condition.
+read_config() {
+  HTTP_CODE=$(kc_curl -o "${WORK_DIR}/kc-config.json" -w "%{http_code}" \
+    -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+    "${KEYCLOAK_URL}/admin/realms/${REALM}/authentication/config/$1")
+  if [ "$HTTP_CODE" -lt 200 ] || [ "$HTTP_CODE" -ge 300 ]; then
+    echo "ERROR: Failed to read the settings of a condition in '${MFA_FLOW_ALIAS}' (HTTP ${HTTP_CODE})"
+    return 1
+  fi
+  CONFIG=$(tr -d '\n\r' < "${WORK_DIR}/kc-config.json")
+  CONFIG_ALIAS=$(json_field alias "$CONFIG")
+  CONFIG_ROLE=$(json_field condUserRole "$CONFIG")
+  CONFIG_NEGATE=$(json_field negate "$CONFIG")
+  CONFIG_FLOW=$(json_field flow_to_check "$CONFIG")
+  CONFIG_CHECK=$(json_field check_result "$CONFIG")
+}
+
+# Bring the conditions of part $1 in line: the negated role conditions earlier
+# versions built go, and a condition skipping the users part $3 (and $4, ...)
+# asked is added where missing. When $2 is true, a condition on the MFA_ROLE
+# role of a client moves to MFA_CLIENT_ROLE, the audience's. New conditions
+# are added before old ones are deleted, so the part never asks fewer users.
+reconcile_part() {
+  PART="$1"
+  MOVE_CLIENT_ROLE="$2"
+  shift 2
+  if ! read_steps "$PART" "${WORK_DIR}/kc-part-steps.txt"; then
+    echo "ERROR: Failed to read the '${PART}' flow (HTTP ${HTTP_CODE})"
+    return 1
+  fi
+  PART_STEPS=$(while IFS= read -r STEP; do
+    CONFIG_ID=$(json_field authenticationConfig "$STEP")
+    if [ -n "$CONFIG_ID" ]; then
+      printf '%s,%s,%s\n' "$(json_field providerId "$STEP")" "$(json_field id "$STEP")" "$CONFIG_ID"
+    fi
+  done < "${WORK_DIR}/kc-part-steps.txt")
+  STALE_STEPS=""
+  NOT_ASKED="|"
+  for STEP in $PART_STEPS; do
+    STEP_PROVIDER="${STEP%%,*}"
+    STEP_REST="${STEP#*,}"
+    STEP_ID="${STEP_REST%%,*}"
+    CONFIG_ID="${STEP_REST#*,}"
+    read_config "$CONFIG_ID" || return 1
+    case "$STEP_PROVIDER" in
+      conditional-user-role)
+        case "$CONFIG_ALIAS" in
+          "${MFA_FLOW_ALIAS} "*) ;;
+          *) continue ;;
+        esac
+        if [ "$CONFIG_NEGATE" = true ]; then
+          STALE_STEPS="${STALE_STEPS} ${STEP_ID}"
+        elif [ "$MOVE_CLIENT_ROLE" = true ] && [ -n "$MFA_CLIENT_ROLE" ] \
+          && [ "$CONFIG_ROLE" != "$MFA_CLIENT_ROLE" ]; then
+          case "$CONFIG_ROLE" in
+            *".${MFA_ROLE}") ;;
+            *) continue ;;
+          esac
+          HTTP_CODE=$(kc_curl -o "${WORK_DIR}/kc-config-response.txt" -w "%{http_code}" \
+            -X PUT \
+            -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+            -H "Content-Type: application/json" \
+            "${KEYCLOAK_URL}/admin/realms/${REALM}/authentication/config/${CONFIG_ID}" \
+            -d "{\"id\":\"${CONFIG_ID}\",\"alias\":\"${MFA_FLOW_ALIAS} has ${MFA_CLIENT_ID} ${MFA_ROLE}\",\"config\":{\"condUserRole\":\"${MFA_CLIENT_ROLE}\",\"negate\":\"false\"}}")
+          if [ "$HTTP_CODE" -lt 200 ] || [ "$HTTP_CODE" -ge 300 ]; then
+            echo "ERROR: Failed to move the condition of '${PART}' to '${MFA_CLIENT_ROLE}' (HTTP ${HTTP_CODE})"
+            cat "${WORK_DIR}/kc-config-response.txt"
+            return 1
+          fi
+          echo "  '${PART}' now asks '${MFA_CLIENT_ROLE}', not '${CONFIG_ROLE}'"
+          MFA_FLOW_CHANGED=true
+        fi
+        ;;
+      conditional-sub-flow-executed)
+        if [ "$CONFIG_CHECK" = not-executed ]; then
+          NOT_ASKED="${NOT_ASKED}${CONFIG_FLOW}|"
+        fi
+        ;;
+    esac
+  done
+  for ASKED_BY in "$@"; do
+    case "$NOT_ASKED" in
+      *"|${ASKED_BY}|"*) ;;
+      *)
+        add_not_asked_condition "$PART" "$ASKED_BY" || return 1
+        echo "  '${PART}' now skips the users '${ASKED_BY}' asked"
+        MFA_FLOW_CHANGED=true
+        ;;
+    esac
+  done
+  for STEP_ID in $STALE_STEPS; do
+    HTTP_CODE=$(kc_curl -o "${WORK_DIR}/kc-delete-response.txt" -w "%{http_code}" \
+      -X DELETE \
+      -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+      "${KEYCLOAK_URL}/admin/realms/${REALM}/authentication/executions/${STEP_ID}")
+    if [ "$HTTP_CODE" -lt 200 ] || [ "$HTTP_CODE" -ge 300 ]; then
+      echo "ERROR: Failed to delete a negated role condition of '${PART}' (HTTP ${HTTP_CODE})"
+      return 1
+    fi
+    echo "  deleted a negated role condition of '${PART}'"
+    MFA_FLOW_CHANGED=true
+  done
+}
+
+# Print the place of step $1 among the steps of FORMS_FLOW in file $2.
+step_index() {
+  grep -F "$1" "$2" | head -1 | grep -o '"index":[0-9]*' | cut -d: -f2
+}
+
+# Add CLIENT_ROLE_FLOW to a flow built without it, as build_mfa_flow places
+# it: before OTHERS_FLOW, which skips the users it asked. It is built
+# disabled, under a name of its own, so a run killed part-way leaves a part
+# that asks nobody and that the next run deletes and builds again.
+add_client_role_flow() {
+  BUILDING_PART="${CLIENT_ROLE_FLOW} incomplete"
+  LEFTOVER_PARTS=$(grep "\"displayName\":\"${MFA_FLOW_ALIAS} [^\"]* ${MFA_ROLE} one-time code incomplete\"" \
+    "${WORK_DIR}/kc-forms-steps.txt" | grep -o '"id":"[0-9a-f-]*"' | cut -d'"' -f4 || true)
+  for STEP_ID in $LEFTOVER_PARTS; do
+    HTTP_CODE=$(kc_curl -o /dev/null -w "%{http_code}" -X DELETE \
+      -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+      "${KEYCLOAK_URL}/admin/realms/${REALM}/authentication/executions/${STEP_ID}")
+    if [ "$HTTP_CODE" -lt 200 ] || [ "$HTTP_CODE" -ge 300 ]; then
+      echo "ERROR: Failed to delete the part an earlier run left incomplete (HTTP ${HTTP_CODE})"
+      return 1
+    fi
+  done
+  add_subflow "$FORMS_FLOW" "$BUILDING_PART" DISABLED "$CLIENT_ROLE_FLOW_DESCRIPTION" || return 1
+  CLIENT_PART_STEP="$EXECUTION_ID"
+  CLIENT_PART_ID="$SUBFLOW_ID"
+  add_client_role_steps "$BUILDING_PART" || return 1
+  MOVES=0
+  while :; do
+    if ! read_steps "$FORMS_FLOW" "${WORK_DIR}/kc-forms-steps.txt"; then
+      echo "ERROR: Failed to read the '${FORMS_FLOW}' flow (HTTP ${HTTP_CODE})"
+      return 1
+    fi
+    PART_INDEX=$(step_index "\"id\":\"${CLIENT_PART_STEP}\"" "${WORK_DIR}/kc-forms-steps.txt")
+    OTHERS_INDEX=$(step_index "\"displayName\":\"${OTHERS_FLOW}\"" "${WORK_DIR}/kc-forms-steps.txt")
+    if [ -z "$PART_INDEX" ] || [ -z "$OTHERS_INDEX" ] || [ "$MOVES" -ge 50 ]; then
+      echo "ERROR: Failed to place '${CLIENT_ROLE_FLOW}' before '${OTHERS_FLOW}'"
+      return 1
+    fi
+    if [ "$PART_INDEX" -lt "$OTHERS_INDEX" ]; then
+      break
+    fi
+    HTTP_CODE=$(kc_curl -o /dev/null -w "%{http_code}" -X POST \
+      -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+      "${KEYCLOAK_URL}/admin/realms/${REALM}/authentication/executions/${CLIENT_PART_STEP}/raise-priority")
+    if [ "$HTTP_CODE" -lt 200 ] || [ "$HTTP_CODE" -ge 300 ]; then
+      echo "ERROR: Failed to move '${CLIENT_ROLE_FLOW}' up (HTTP ${HTTP_CODE})"
+      return 1
+    fi
+    MOVES=$((MOVES + 1))
+  done
+  set_requirement "$FORMS_FLOW" "$CLIENT_PART_STEP" CONDITIONAL || return 1
+  HTTP_CODE=$(kc_curl -o "${WORK_DIR}/kc-rename-response.txt" -w "%{http_code}" \
+    -X PUT \
+    -H "Authorization: Bearer ${ACCESS_TOKEN}" \
+    -H "Content-Type: application/json" \
+    "${KEYCLOAK_URL}/admin/realms/${REALM}/authentication/flows/${CLIENT_PART_ID}" \
+    -d "{\"id\":\"${CLIENT_PART_ID}\",\"alias\":\"${CLIENT_ROLE_FLOW}\",\"description\":\"${CLIENT_ROLE_FLOW_DESCRIPTION}\",\"providerId\":\"basic-flow\",\"topLevel\":false,\"builtIn\":false}")
+  if [ "$HTTP_CODE" -lt 200 ] || [ "$HTTP_CODE" -ge 300 ]; then
+    echo "ERROR: Failed to name the finished part '${CLIENT_ROLE_FLOW}' (HTTP ${HTTP_CODE})"
+    cat "${WORK_DIR}/kc-rename-response.txt"
+    return 1
+  fi
+  echo "  added '${CLIENT_ROLE_FLOW}'"
+  MFA_FLOW_CHANGED=true
+}
+
+# Bring the conditions of an MFA_FLOW_ALIAS an earlier run built in line with
+# the current audience, whether or not it is bound: the part for the client
+# role asks MFA_CLIENT_ROLE (added where the flow has no such part and the
+# realm has the role), and each part skips the users an earlier part asked
+# without a negated role condition. Sets CLIENT_PART to that part's name, or
+# to nothing. A flow whose parts an operator renamed or removed is left as it
+# is, with MFA_FLOW_UNKNOWN set.
+reconcile_mfa_flow() {
+  CLIENT_PART=""
+  if ! read_steps "$FORMS_FLOW" "${WORK_DIR}/kc-forms-steps.txt"; then
+    if [ "$HTTP_CODE" = 404 ]; then
+      MFA_FLOW_UNKNOWN=true
+      return 0
+    fi
+    echo "ERROR: Failed to read the '${FORMS_FLOW}' flow (HTTP ${HTTP_CODE})"
+    return 1
+  fi
+  if ! grep -qF "\"displayName\":\"${ROLE_FLOW}\"" "${WORK_DIR}/kc-forms-steps.txt" \
+    || ! grep -qF "\"displayName\":\"${OTHERS_FLOW}\"" "${WORK_DIR}/kc-forms-steps.txt"; then
+    MFA_FLOW_UNKNOWN=true
+    return 0
+  fi
+  # Named after the audience it was built for, which may not be the current one.
+  CLIENT_PART=$(grep -o "\"displayName\":\"${MFA_FLOW_ALIAS} [^\"]* ${MFA_ROLE} one-time code\"" \
+    "${WORK_DIR}/kc-forms-steps.txt" | head -1 | cut -d'"' -f4)
+  if [ -n "$CLIENT_PART" ]; then
+    reconcile_part "$CLIENT_PART" true "$ROLE_FLOW" || return 1
+  elif [ -n "$MFA_CLIENT_ROLE" ]; then
+    add_client_role_flow || return 1
+    CLIENT_PART="$CLIENT_ROLE_FLOW"
+  fi
+  if [ -n "$CLIENT_PART" ]; then
+    reconcile_part "$OTHERS_FLOW" false "$ROLE_FLOW" "$CLIENT_PART"
+  else
+    reconcile_part "$OTHERS_FLOW" false "$ROLE_FLOW"
   fi
 }
 
@@ -684,11 +924,27 @@ if [ "$ADMIN_MFA_REQUIRED" = false ]; then
     ADMIN_MFA_STATE="not required (HEGEMONY_ADMIN_MFA_REQUIRED=false)"
     echo "  not required; unchanged"
   fi
-elif [ "$CURRENT_BROWSER_FLOW" = "$MFA_FLOW_ALIAS" ]; then
-  ADMIN_MFA_STATE="required for the '${MFA_ROLE}' role"
-  echo "  already required; unchanged"
-elif [ "$CURRENT_BROWSER_FLOW" = "$BUILTIN_BROWSER_FLOW" ]; then
-  if [ "$MFA_FLOW_EXISTS" = false ]; then
+elif [ "$CURRENT_BROWSER_FLOW" = "$MFA_FLOW_ALIAS" ] \
+  || [ "$CURRENT_BROWSER_FLOW" = "$BUILTIN_BROWSER_FLOW" ]; then
+  if ! find_mfa_client_role; then
+    exit 1
+  fi
+  MFA_FLOW_CHANGED=false
+  MFA_FLOW_UNKNOWN=false
+  CLIENT_PART=""
+  if [ "$MFA_FLOW_EXISTS" = true ]; then
+    # Built by an earlier run, perhaps for another audience, or before parts
+    # skipped users without negated role conditions: brought in line before
+    # it is bound or called required. A failure leaves the stack down, as the
+    # API waits for this script to succeed.
+    if ! reconcile_mfa_flow; then
+      echo "ERROR: Failed to bring the conditions of '${MFA_FLOW_ALIAS}' in line with the '${MFA_CLIENT_ID}' audience"
+      exit 1
+    fi
+    if [ "$MFA_FLOW_UNKNOWN" = true ]; then
+      echo "WARNING: '${MFA_FLOW_ALIAS}' lacks the parts it was built with; its conditions were not checked"
+    fi
+  else
     if [ -n "$LEFTOVER_FLOW_ID" ]; then
       HTTP_CODE=$(kc_curl -o "${WORK_DIR}/kc-leftover-response.txt" -w "%{http_code}" \
         -X DELETE \
@@ -699,9 +955,6 @@ elif [ "$CURRENT_BROWSER_FLOW" = "$BUILTIN_BROWSER_FLOW" ]; then
         exit 1
       fi
       echo "  deleted the '${MFA_FLOW_BUILDING}' flow an earlier run left"
-    fi
-    if ! find_mfa_client_role; then
-      exit 1
     fi
     MFA_FLOW_ID=""
     if ! build_mfa_flow; then
@@ -716,12 +969,26 @@ elif [ "$CURRENT_BROWSER_FLOW" = "$BUILTIN_BROWSER_FLOW" ]; then
       exit 1
     fi
     echo "  built the '${MFA_FLOW_ALIAS}' flow"
+    MFA_FLOW_CHANGED=true
+    if [ -n "$MFA_CLIENT_ROLE" ]; then
+      CLIENT_PART="$CLIENT_ROLE_FLOW"
+    fi
   fi
-  bind_browser_flow "$MFA_FLOW_ALIAS"
-  if [ -n "${MFA_CLIENT_ROLE:-}" ]; then
-    ADMIN_MFA_STATE="required for the '${MFA_ROLE}' role and the '${MFA_CLIENT_ROLE}' client role (applied)"
+
+  if [ "$MFA_FLOW_UNKNOWN" = true ]; then
+    ADMIN_MFA_STATE="required by '${MFA_FLOW_ALIAS}' as changed in the realm; its conditions were not checked"
+  elif [ -n "$CLIENT_PART" ] && [ -n "$MFA_CLIENT_ROLE" ]; then
+    ADMIN_MFA_STATE="required for the '${MFA_ROLE}' role and the '${MFA_CLIENT_ROLE}' client role"
   else
-    ADMIN_MFA_STATE="required for the '${MFA_ROLE}' role (applied)"
+    ADMIN_MFA_STATE="required for the '${MFA_ROLE}' role"
+  fi
+  if [ "$CURRENT_BROWSER_FLOW" != "$MFA_FLOW_ALIAS" ]; then
+    bind_browser_flow "$MFA_FLOW_ALIAS"
+    ADMIN_MFA_STATE="${ADMIN_MFA_STATE} (applied)"
+  elif [ "$MFA_FLOW_CHANGED" = true ]; then
+    ADMIN_MFA_STATE="${ADMIN_MFA_STATE} (updated)"
+  else
+    echo "  already required; unchanged"
   fi
 else
   ADMIN_MFA_STATE="left to the realm's own browser flow '${CURRENT_BROWSER_FLOW}'"
@@ -919,6 +1186,13 @@ EOF
   rm -f "${WORK_DIR}/kc-svc-mappers.json" "${WORK_DIR}/kc-svc-response.txt"
   SVC_SECRET=""
 }
+
+# One client for both would take whichever secret is set last, and the other
+# service could no longer log in.
+if [ "${HEGEMONY_WORKER_CLIENT_ID:-hegemony-worker}" = "${HEGEMONY_SCHEDULER_CLIENT_ID:-hegemony-scheduler}" ]; then
+  echo "ERROR: HEGEMONY_WORKER_CLIENT_ID and HEGEMONY_SCHEDULER_CLIENT_ID are both '${HEGEMONY_WORKER_CLIENT_ID:-hegemony-worker}'; the workers and the scheduler need clients of their own"
+  exit 1
+fi
 
 ensure_service_client "${HEGEMONY_WORKER_CLIENT_ID:-hegemony-worker}" \
   "${HEGEMONY_WORKER_CLIENT_SECRET:-}" "HEGEMONY_WORKER_CLIENT_SECRET"
