@@ -395,3 +395,40 @@ async def test_flow_git_mutations_emit_audit_logs(db_session, mock_principal, sa
     assert audit_rows[0].details_json["after"]["git_repo_id"] == str(repo.id)
     assert audit_rows[1].details_json["before"]["sync_mode"] == SyncMode.SYNCED.value
     assert audit_rows[1].details_json["after"]["sync_mode"] == SyncMode.DETACHED.value
+
+
+@pytest.mark.asyncio
+async def test_update_flow_git_config_rejects_an_empty_path_on_a_linked_flow(
+    db_session, mock_principal, sample_flow
+) -> None:
+    """A new link already refuses an empty path; a partial update must too."""
+    repo = await _create_git_repo(db_session)
+    flow_id = sample_flow.id
+    await update_flow_git_config(
+        flow_id=flow_id,
+        request=FlowGitConfigUpdate(
+            git_repo_id=repo.id,
+            git_path="flows/test-flow.yaml",
+            git_branch="main",
+            sync_mode=SyncMode.SYNCED,
+        ),
+        principal=mock_principal,
+        org=DEFAULT_ORG_CTX,
+        db=db_session,
+    )
+
+    with pytest.raises(HTTPException) as excinfo:
+        await update_flow_git_config(
+            flow_id=flow_id,
+            request=FlowGitConfigUpdate(git_path=""),
+            principal=mock_principal,
+            org=DEFAULT_ORG_CTX,
+            db=db_session,
+        )
+
+    assert excinfo.value.status_code == 400
+    assert excinfo.value.detail == "path is required"
+    await db_session.rollback()
+    flow_after = await db_session.get(type(sample_flow), flow_id)
+    assert flow_after is not None
+    assert flow_after.git_path == "flows/test-flow.yaml"
