@@ -1,3 +1,20 @@
+# [1.0.0-rc.26](https://github.com/hegemony-sh/hegemony/compare/v1.0.0-rc.25...v1.0.0-rc.26) (2026-12-01)
+
+
+### Bug Fixes
+
+* **deploy:** keep the admin one-time code flow in order and in step with the audience ([ec16bfc](https://github.com/hegemony-sh/hegemony/commit/ec16bfc3adafeaa48622b4e834619632e9a5bb83))
+* **release:** make release:floors:sync lock the exact pinned versions ([f3419f4](https://github.com/hegemony-sh/hegemony/commit/f3419f432d9c71936cd630a8745738279a44a321))
+* **security:** close gaps in the agent guard hooks ([22a8f9c](https://github.com/hegemony-sh/hegemony/commit/22a8f9c7c7834267fdc68d058018594c30749505))
+* **security:** read target paths whole in the sensitive-file guard without jq ([1e8ecab](https://github.com/hegemony-sh/hegemony/commit/1e8ecab1adbe6e1c4a2ac0e8bdb89f9cad4261da))
+* **ui:** raise the minimatch override past GHSA-cf2h-pxjq-68xw ([8779ced](https://github.com/hegemony-sh/hegemony/commit/8779ced8c77cb205a5187460b51cbff16166cd8e))
+* **ui:** update minimatch to 11.0.9 for three advisories ([c3362da](https://github.com/hegemony-sh/hegemony/commit/c3362da5ed8fc593cfbc7f5e4442f3160d010f5c))
+
+
+### Features
+
+* **rulesets:** keep force-push and deletion blocked for the release App ([db7b64f](https://github.com/hegemony-sh/hegemony/commit/db7b64f5274c24fa424167a0e662338293bcb500))
+
 # [1.0.0-rc.25](https://github.com/hegemony-sh/hegemony/compare/v1.0.0-rc.24...v1.0.0-rc.25) (2026-12-01)
 
 
