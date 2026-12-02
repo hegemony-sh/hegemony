@@ -201,7 +201,10 @@ def parse_manifest(body: bytes, media_type_hint: str, where: str) -> tuple[str, 
     """
     try:
         data = json.loads(body)
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (ValueError, RecursionError) as exc:
+        # JSONDecodeError, UnicodeDecodeError for bytes that are not UTF-8,
+        # the ValueError for an integer too long to convert, and the
+        # RecursionError for arrays or objects nested too deeply to decode.
         raise ArchiveFormatError(f"{where} is not a JSON manifest") from exc
     if not isinstance(data, dict):
         raise ArchiveFormatError(f"{where} is not a JSON manifest")
@@ -553,7 +556,8 @@ def read_layout(fileobj: BinaryIO, *, tag: str) -> LayoutArchive:
         )
     try:
         layout = json.loads(read_member(fileobj, members[OCI_LAYOUT_FILE], limit=4096))
-    except json.JSONDecodeError as exc:
+    except ValueError as exc:
+        # JSONDecodeError, or UnicodeDecodeError for bytes that are not UTF-8.
         raise ArchiveFormatError("The archive's oci-layout file is not JSON.") from exc
     version = layout.get("imageLayoutVersion") if isinstance(layout, dict) else None
     if version != OCI_LAYOUT_VERSION:

@@ -389,6 +389,25 @@ def test_other_files_are_refused_as_not_image_archives() -> None:
     assert "version '2.0.0'" in _refusal(_tar(files))
 
 
+def test_layout_files_that_are_not_json_text_are_refused() -> None:
+    node, blobs = _image()
+    files = _layout_files(node, blobs)
+
+    not_utf8 = dict(files)
+    not_utf8["oci-layout"] = b'{"imageLayoutVersion": "\xff"}'
+    assert "oci-layout file is not JSON" in _refusal(_tar(not_utf8))
+
+    # Python refuses to convert an integer this long, which json reports as
+    # a ValueError of its own rather than as a JSONDecodeError.
+    long_number = dict(files)
+    long_number["index.json"] = b'{"schemaVersion": ' + b"9" * 5000 + b"}"
+    assert "index.json is not a JSON manifest" in _refusal(_tar(long_number))
+
+    too_deep = dict(files)
+    too_deep["index.json"] = b"[" * 100_000 + b"]" * 100_000
+    assert "index.json is not a JSON manifest" in _refusal(_tar(too_deep))
+
+
 def test_a_damaged_archive_is_refused() -> None:
     node, blobs = _image()
     files = _layout_files(node, blobs)
