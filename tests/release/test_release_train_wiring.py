@@ -294,6 +294,149 @@ def test_ci_ignores_pull_request_events_on_closed_pull_requests() -> None:
     assert "github.event.pull_request.state == 'open'" in semgrep["jobs"]["semgrep"]["if"]
 
 
+SIGN_ASSETS = REPO_ROOT / "scripts" / "release" / "sign-assets.sh"
+
+
+def test_every_release_asset_is_uploaded_with_its_signature() -> None:
+    """Each file the release carries has its Sigstore bundle beside it.
+
+    sign-assets.sh writes ``<file>.sigstore.json`` for every asset in the
+    prepare step; @semantic-release/github must upload each bundle, under the
+    asset's own name plus the suffix, or the release ships an unsigned file
+    (and Scorecard's Signed-Releases check sees none).
+    """
+    assets = _semantic_release_plugin("@semantic-release/github")["assets"]
+    entries = [{"path": a} if isinstance(a, str) else a for a in assets]
+    by_path = {entry["path"]: entry for entry in entries}
+    signed = [path for path in by_path if not path.endswith(".sigstore.json")]
+    assert signed, by_path
+    for path in signed:
+        bundle = by_path.get(f"{path}.sigstore.json")
+        assert bundle is not None, f"{path} is uploaded without its signature"
+        if "name" in by_path[path]:
+            assert bundle.get("name") == f"{by_path[path]['name']}.sigstore.json", bundle
+
+
+def test_the_release_signs_its_assets_before_anything_is_committed() -> None:
+    """Signing runs in prepare, before @semantic-release/git commits and tags.
+
+    The exec plugin sits before the git plugin, so a signing failure stops
+    the release with nothing committed, tagged or published. The job needs
+    an OIDC token for keyless signing and cosign before semantic-release.
+    """
+    releaserc = json.loads((REPO_ROOT / ".releaserc.json").read_text(encoding="utf-8"))
+    names = [p[0] if isinstance(p, list) else p for p in releaserc["plugins"]]
+    assert names.index("@semantic-release/exec") < names.index("@semantic-release/git")
+    prepare = _semantic_release_plugin("@semantic-release/exec")["prepareCmd"]
+    assert prepare.endswith("&& bash scripts/release/sign-assets.sh"), prepare
+
+    job = yaml.safe_load((WORKFLOWS / "release.yml").read_text(encoding="utf-8"))["jobs"]["release"]
+    assert job["permissions"]["id-token"] == "write"
+    steps = [step.get("name") for step in job["steps"]]
+    assert steps.index("Install cosign") < steps.index("Run semantic-release")
+
+
+def _fake_cosign(tmp_path: Path) -> dict[str, str]:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    cosign = bin_dir / "cosign"
+    cosign.write_text(
+        '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = --bundle ] && echo "{}" > "$2"; shift; done\n',
+        encoding="utf-8",
+    )
+    cosign.chmod(0o755)
+    return {"PATH": f"{bin_dir}:/usr/bin:/bin"}
+
+
+def _release_tree(tmp_path: Path) -> Path:
+    root = tmp_path / "repo"
+    (root / "scripts" / "release").mkdir(parents=True)
+    shutil.copy(SIGN_ASSETS, root / "scripts" / "release" / "sign-assets.sh")
+    (root / "sbom").mkdir()
+    for name in ("hegemony-release.json", "sbom/hegemony-api.cdx.json", "sbom/README.md"):
+        (root / name).write_text("{}\n", encoding="utf-8")
+    (root / "sbom" / "hegemony-cryptography.cbom.json").write_text("{}\n", encoding="utf-8")
+    return root
+
+
+def test_sign_assets_writes_a_bundle_for_every_asset(tmp_path: Path) -> None:
+    root = _release_tree(tmp_path)
+    subprocess.run(
+        ["bash", "scripts/release/sign-assets.sh"],
+        cwd=root,
+        env=_fake_cosign(tmp_path),
+        check=True,
+        capture_output=True,
+    )
+    for name in (
+        "hegemony-release.json",
+        "sbom/hegemony-api.cdx.json",
+        "sbom/hegemony-cryptography.cbom.json",
+        "sbom/README.md",
+    ):
+        assert (root / f"{name}.sigstore.json").is_file(), name
+
+
+@pytest.mark.parametrize("missing", ["hegemony-release.json", "sbom/README.md"])
+def test_sign_assets_fails_when_an_asset_is_missing(tmp_path: Path, missing: str) -> None:
+    root = _release_tree(tmp_path)
+    (root / missing).unlink()
+    result = subprocess.run(
+        ["bash", "scripts/release/sign-assets.sh"],
+        cwd=root,
+        env=_fake_cosign(tmp_path),
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert missing in result.stderr
+
+
+def test_sign_assets_fails_without_cosign(tmp_path: Path) -> None:
+    root = _release_tree(tmp_path)
+    result = subprocess.run(
+        ["bash", "scripts/release/sign-assets.sh"],
+        cwd=root,
+        env={"PATH": "/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0
+    assert "cosign" in result.stderr
+
+
+def _documented_signing_identities() -> set[str]:
+    pattern = re.compile(r"--certificate-identity-regexp '([^']+)'")
+    return {
+        found
+        for path in ("docs/development/release-process.md", "scripts/release/sign-assets.sh")
+        for found in pattern.findall((REPO_ROOT / path).read_text(encoding="utf-8"))
+    }
+
+
+@pytest.mark.parametrize(
+    ("ref", "accepted"),
+    [
+        ("refs/heads/main", True),
+        ("refs/heads/next", True),
+        ("refs/heads/2.x", True),
+        ("refs/heads/12.x", True),
+        ("refs/heads/feature/login", False),
+        ("refs/heads/mainline", False),
+        ("refs/heads/next-gen", False),
+        ("refs/heads/2.4.x", False),
+        ("refs/tags/v1.0.1", False),
+    ],
+)
+def test_the_documented_signature_check_accepts_only_release_branches(
+    ref: str, accepted: bool
+) -> None:
+    identities = _documented_signing_identities()
+    assert len(identities) == 1, identities
+    identity = f"https://github.com/hegemony-sh/hegemony/.github/workflows/release.yml@{ref}"
+    assert bool(re.search(identities.pop(), identity)) is accepted
+
+
 def test_the_preset_reaches_the_angular_preset_through_the_release_tools() -> None:
     """The preset's one dependency resolves where release.yml installs it.
 
