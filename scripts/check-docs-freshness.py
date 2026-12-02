@@ -129,7 +129,20 @@ def uv_lock_structure(text: str) -> frozenset[tuple[Any, ...]]:
 
 
 NPM_MARKER = "node_modules/"
-NPM_FLAGS = ("dev", "optional", "devOptional", "peer", "license", "bundled", "inBundle")
+# Every field scripts/sbom/npm_lock.py reads besides the version: flags,
+# licence, workspace links, bundled packages and optional peers.
+NPM_FLAGS = (
+    "dev",
+    "optional",
+    "devOptional",
+    "peer",
+    "license",
+    "bundled",
+    "inBundle",
+    "link",
+    "bundleDependencies",
+    "peerDependenciesMeta",
+)
 NPM_EDGES = ("dependencies", "optionalDependencies", "peerDependencies", "devDependencies")
 
 

@@ -187,7 +187,14 @@ def test_a_package_lock_with_a_new_package_or_changed_flag_is_not_cosmetic() -> 
         **NPM_BASE,
         "node_modules/a": {**NPM_BASE["node_modules/a"], "license": "GPL-3.0"},
     }
-    for after in (new_package, now_dev, new_license):
+    a = NPM_BASE["node_modules/a"]
+    now_link = {**NPM_BASE, "node_modules/a": {**a, "link": True}}
+    bundles = {**NPM_BASE, "node_modules/a": {**a, "bundleDependencies": ["c"]}}
+    optional_peer = {
+        **NPM_BASE,
+        "node_modules/a": {**a, "peerDependenciesMeta": {"c": {"optional": True}}},
+    }
+    for after in (new_package, now_dev, new_license, now_link, bundles, optional_peer):
         assert not check_docs_freshness.is_cosmetic_change(
             "apps/ui/package-lock.json", _npm(NPM_BASE), _npm(after)
         )
