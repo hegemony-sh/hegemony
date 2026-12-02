@@ -55,14 +55,21 @@ run ends without one.
 
 On dispatch:
 
-1. **semantic-release** analyzes commits, determines the next version.
+1. **semantic-release** analyzes commits, determines the next version. It and
+   its plugins are installed with `npm ci` from
+   `.github/release-tools/package.json` and the lockfile beside it, so every
+   package, transitive ones included, is the one the lockfile pins with its
+   integrity hash. To move a version, edit `package.json` there and run
+   `npm install --package-lock-only` in that directory.
 2. **The release gate runs first** inside the prepare step: every plugin pin
    must be a released tag whose commit is the pinned one (see
    [Release train](#release-train-plugins--host--demo)). A pin that is not
    fails the release here, before anything is committed or tagged.
    The gate writes `hegemony-release.json`, the manifest of what the release
    was built with.
-3. Updates `CHANGELOG.md`, bumps Python/UI/runtime version metadata,
+3. Updates `CHANGELOG.md`, bumps Python/UI/runtime version metadata (in
+   `apps/ui/package-lock.json` only the two root `version` fields, so a
+   release commit moves no other lockfile entry),
    regenerates committed OpenAPI/UI contract artifacts, and generates the
    [software bills of materials](sbom.md) in `sbom/`, which are not committed:
    `@semantic-release/github` attaches them to the GitHub release. Each
