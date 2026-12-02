@@ -65,6 +65,10 @@ def _bash(command: str) -> dict:
         "git push '-f' origin HEAD",
         "git push --force",
         "git push origin +main",
+        "git push -uf origin HEAD",
+        "git push -fo ci.skip origin HEAD",
+        "git push --force>push.log",
+        "git push origin +main>push.log",
     ],
 )
 def test_force_push_is_denied_even_when_quoted(command: str) -> None:
@@ -73,7 +77,14 @@ def test_force_push_is_denied_even_when_quoted(command: str) -> None:
 
 @pytest.mark.parametrize(
     "command",
-    ["git push origin my-feature", "git push origin feat/a+b", "git status"],
+    [
+        "git push origin my-feature",
+        "git push origin feat/a+b",
+        "git status",
+        "git push -ofast origin HEAD",
+        "git push -o ci.skip origin HEAD",
+        "git push origin main>push.log",
+    ],
 )
 def test_ordinary_push_and_branch_names_are_allowed(command: str) -> None:
     assert _decision(_run(BLOCK_DANGEROUS, _bash(command))) == "continue"
@@ -154,3 +165,15 @@ def test_a_path_the_fallback_cannot_decode_asks(no_jq_path: str) -> None:
 def test_an_escaped_backslash_in_a_path_is_read_without_jq(no_jq_path: str) -> None:
     payload = {"tool_name": "Edit", "tool_input": {"file_path": "C:\\work\\notes.txt"}}
     assert _decision(_run(GUARD_SENSITIVE, payload, no_jq_path)) == "continue"
+
+
+@pytest.mark.parametrize("with_jq", [True, False])
+@pytest.mark.parametrize(
+    "file_path",
+    [".claude\\settings.json", "C:\\work\\repo\\.github\\hooks\\guard.sh", "C:\\work\\repo\\.env"],
+)
+def test_a_protected_windows_path_asks(file_path: str, with_jq: bool, no_jq_path: str) -> None:
+    """Native Windows sessions pass backslash paths; the rules still apply."""
+    payload = {"tool_name": "Write", "tool_input": {"file_path": file_path, "content": "x"}}
+    path = None if with_jq else no_jq_path
+    assert _decision(_run(GUARD_SENSITIVE, payload, path)) == "ask"

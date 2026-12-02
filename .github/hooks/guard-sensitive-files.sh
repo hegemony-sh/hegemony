@@ -82,6 +82,10 @@ REASON=""
 
 # Sets REASON when FILE_PATH is protected.
 check_path() {
+  # Native Windows sessions pass backslash paths (`.claude\settings.json`);
+  # every rule below is written for forward slashes.
+  FILE_PATH="${FILE_PATH//\\//}"
+
   # .env files (but not .env.*.example files)
   if echo "$FILE_PATH" | grep -qE '(^|/)\.env' \
      && ! echo "$FILE_PATH" | grep -qE '\.env\.[^/]*\.example$'; then
