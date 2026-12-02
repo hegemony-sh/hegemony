@@ -127,6 +127,7 @@ Contributions are welcome. Please read the project guidelines before opening an 
 - [AI-Assisted Development](docs/development/ai-assisted-development.md) - how AI-drafted changes are held to the same gates as any other, with the table of checks every pull request must pass.
 - [Code of Conduct](CODE_OF_CONDUCT.md) - expected community behavior and enforcement process.
 - [Security Policy](SECURITY.md) - private vulnerability reporting process.
+- [Governance](GOVERNANCE.md) and [Maintainers](MAINTAINERS.md) - how decisions are made and how anyone, from any organisation, becomes a reviewer or maintainer.
 - [Developer Certificate of Origin](CONTRIBUTING.md#licensing-and-dco) - sign off every commit (`git commit -s`).
 
 Pull requests should target `main` unless a maintainer asks otherwise.
