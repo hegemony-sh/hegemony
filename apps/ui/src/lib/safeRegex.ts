@@ -39,6 +39,9 @@ export function isSafeClientRegexPattern(pattern: string): boolean {
   const groupHasAlternation: boolean[] = [];
   let escaped = false;
   let inCharClass = false;
+  // Where the last unescaped `(` stood: a `?` right after it opens a group
+  // (`(?:`), while a `?` after an escaped `\(` repeats it.
+  let groupOpenedAt = -1;
 
   for (let index = 0; index < pattern.length; index += 1) {
     const ch = pattern[index];
@@ -62,6 +65,7 @@ export function isSafeClientRegexPattern(pattern: string): boolean {
     if (ch === '(') {
       groupHasInnerQuantifier.push(false);
       groupHasAlternation.push(false);
+      groupOpenedAt = index;
       continue;
     }
     if (ch === '|') {
@@ -100,7 +104,7 @@ export function isSafeClientRegexPattern(pattern: string): boolean {
 
     const quantifierLength = isRegexQuantifierAt(pattern, index);
     if (quantifierLength > 0) {
-      if (ch === '?' && pattern[index - 1] === '(') {
+      if (ch === '?' && groupOpenedAt === index - 1) {
         continue;
       }
       if (groupHasInnerQuantifier.length > 0) {
@@ -148,6 +152,7 @@ export function fitsClientRegexBudget(pattern: string, subjectLength: number): b
   let escaped = false;
   let inCharClass = false;
   let afterQuantifier = false;
+  let groupOpenedAt = -1;
 
   for (let index = 0; index < pattern.length; index += 1) {
     const ch = pattern[index];
@@ -169,8 +174,14 @@ export function fitsClientRegexBudget(pattern: string, subjectLength: number): b
       afterQuantifier = false;
       continue;
     }
-    // `(?:`, `(?=`, `(?!`: the `?` opens a group, it repeats nothing.
-    if (ch === '?' && pattern[index - 1] === '(') continue;
+    if (ch === '(') {
+      groupOpenedAt = index;
+      afterQuantifier = false;
+      continue;
+    }
+    // `(?:`, `(?=`, `(?!`: the `?` opens a group, it repeats nothing. After an
+    // escaped `\(` it is an ordinary optional.
+    if (ch === '?' && groupOpenedAt === index - 1) continue;
     // `*?`, `+?`, `??`: a lazy marker changes the order of the tries, not their number.
     if (ch === '?' && afterQuantifier) {
       afterQuantifier = false;

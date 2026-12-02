@@ -247,6 +247,11 @@ def test_runtime_regex_operand_fails_closed_when_invalid():
         (r"(\w+)\1", False),  # backreference
         ("(?<=foo)bar", False),  # lookbehind
         ("a" * 257, False),  # exceeds length cap
+        ("(?:ab)+c", True),  # the ? of (?: opens a group, it repeats nothing
+        (r"\\(?:ab)+c", True),  # an escaped backslash, then a real group
+        # After an escaped \( the ? repeats it, so these quantify a quantifier.
+        (r"^(\(?\(?)+$", False),
+        (r"(x\(?)*y", False),
     ],
 )
 def test_is_safe_regex_pattern(pattern, safe):

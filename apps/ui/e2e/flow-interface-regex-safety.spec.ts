@@ -112,6 +112,18 @@ test.describe('Flow interface regex safety guard @smoke', () => {
     expect(fitsClientRegexBudget(`${'a?'.repeat(22)}${'a'.repeat(22)}`, 22)).toBe(false);
   });
 
+  test('a ? after an escaped parenthesis is a quantifier, not a group prefix', () => {
+    // (?: opens a group; \(? makes a literal parenthesis optional.
+    expect(isSafeClientRegexPattern('(?:ab)+c')).toBe(true);
+    expect(isSafeClientRegexPattern('\\\\(?:ab)+c')).toBe(true);
+    // Read as group prefixes, these let a quantified group hold quantifiers:
+    // V8 took 90 s on the first with 27 characters.
+    expect(isSafeClientRegexPattern('^(\\(?\\(?)+$')).toBe(false);
+    expect(isSafeClientRegexPattern('(x\\(?)*y')).toBe(false);
+    // Twenty-eight optional parentheses are 2^28 ways to try.
+    expect(fitsClientRegexBudget(`${'\\(?'.repeat(28)}${'\\('.repeat(28)}`, 28)).toBe(false);
+  });
+
   test('ordinary patterns stay within the browser budget', () => {
     expect(fitsClientRegexBudget('^[A-Za-z0-9_-]+$', 256)).toBe(true);
     expect(fitsClientRegexBudget('\\.txt$', 255)).toBe(true);
