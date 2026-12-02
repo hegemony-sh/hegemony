@@ -907,9 +907,11 @@ Combined policy: `protect-main` (organisation) plus `repo-main-checks` and
 - Code-owner review (`CODEOWNERS`), one approving review, every review
   thread resolved, stale approvals dismissed on push
 - Required status checks: `CI`, `DCO`
-- **Bypass:** organisation administrators and the `hegemony-release` App,
-  on both rulesets, so that semantic-release can push the release commit and
-  tag with the App's token
+- **Bypass:** organisation administrators and the `hegemony-release` App on
+  `protect-main` and `repo-main-checks`, so that semantic-release can push the
+  release commit and tag with the App's token. `repo-history-guard` admits
+  only organisation administrators: the App's pushes are ordinary
+  fast-forwards, so it never needs to force-push or delete a branch
 
 ### Release credentials
 
@@ -926,7 +928,7 @@ for as long as that secret exists.
 | `DEMO_DISPATCH_TOKEN` | Token that may send `repository_dispatch` to `hegemony-demo`; absent, the dispatch is skipped with a notice | `contents: write` on the demo repo |
 | `REPO_RULESETS_TOKEN` | Fine-grained PAT the [drift check](#drift-check) reads the live repository rulesets with, bypass actors included (GitHub shows them only to a writer of the ruleset) | `administration: read+write` on this repo |
 
-> **Why not `GITHUB_TOKEN`?** GitHub Actions' built-in `GITHUB_TOKEN` cannot bypass rulesets, even with `contents: write` permission. A token whose owner is on the bypass list of every ruleset on the branch is required, and every ruleset on `main`, `next` and the `N.x` lines lets through organisation administrators and the `hegemony-release` App, and nobody else.
+> **Why not `GITHUB_TOKEN`?** GitHub Actions' built-in `GITHUB_TOKEN` cannot bypass rulesets, even with `contents: write` permission. A token whose owner is on the bypass list of the rulesets that gate a push to the branch is required. On `main`, `next` and the `N.x` lines those let through organisation administrators and the `hegemony-release` App, and nobody else. `repo-history-guard`, which only blocks force pushes and branch deletion, lets through organisation administrators alone.
 
 ### `N.x` (LTS lines)
 
