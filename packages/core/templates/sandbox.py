@@ -31,7 +31,7 @@ from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
 from jinja2.compiler import CodeGenerator, Frame
-from jinja2.exceptions import SecurityError
+from jinja2.exceptions import SecurityError, TemplateSyntaxError
 from jinja2.filters import make_attrgetter, sync_do_join
 from jinja2.nodes import Concat
 from jinja2.runtime import Context, EvalContext
@@ -475,6 +475,28 @@ def _bounded_join(
     return check_length(sync_do_join(eval_ctx, items, d), "The join filter")
 
 
+# The line Jinja writes at the end of a generated module, mapping template
+# lines to the lines of the code generated for them.
+_DEBUG_INFO_RE = re.compile(r"^debug_info = '([0-9=&]*)'$", re.MULTILINE)
+
+
+def _template_lineno(source: str, code_lineno: int | None) -> int:
+    """Return the template line that generated line ``code_lineno`` of ``source``.
+
+    Reads the map the way :meth:`jinja2.Template.get_corresponding_lineno` does.
+    """
+    match = _DEBUG_INFO_RE.search(source)
+    template_lineno = 1
+    if match is None or code_lineno is None:
+        return template_lineno
+    for pair in filter(None, match.group(1).split("&")):
+        template_line, _, code_line = pair.partition("=")
+        if int(code_line) > code_lineno:
+            break
+        template_lineno = int(template_line)
+    return template_lineno
+
+
 class BoundedSandboxedEnvironment(SandboxedEnvironment):
     """A :class:`SandboxedEnvironment` that refuses to build oversized values."""
 
@@ -487,6 +509,24 @@ class BoundedSandboxedEnvironment(SandboxedEnvironment):
             self.filters[name] = _bounded_filter(self.filters[name], check)
         self.filters["replace"] = _bounded_replace
         self.filters["join"] = _bounded_join
+
+    def _compile(self, source: str, filename: str) -> types.CodeType:
+        """Compile the generated module, reporting code Python refuses as a template error.
+
+        Jinja's parser accepts a few expressions its code generator cannot
+        write as Python, such as a slice inside a tuple subscript
+        (``x[1, :]``), and Python then refuses the module with a plain
+        :class:`SyntaxError`. It is raised as the :class:`TemplateSyntaxError`
+        it is, on the template line that produced it, so callers that handle
+        template syntax errors handle this one too.
+        """
+        try:
+            return super()._compile(source, filename)
+        except SyntaxError as exc:
+            raise TemplateSyntaxError(
+                "Jinja cannot compile this expression",
+                _template_lineno(source, exc.lineno),
+            ) from exc
 
     def call_binop(self, context: Context, operator: str, left: Any, right: Any) -> Any:
         """Run an intercepted operator after checking the size of its result."""
