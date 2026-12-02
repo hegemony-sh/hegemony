@@ -292,3 +292,25 @@ def test_ci_ignores_pull_request_events_on_closed_pull_requests() -> None:
         assert "needs.changes.result != 'skipped'" in ci["jobs"][job]["if"], job
     semgrep = yaml.safe_load((WORKFLOWS / "semgrep.yml").read_text(encoding="utf-8"))
     assert "github.event.pull_request.state == 'open'" in semgrep["jobs"]["semgrep"]["if"]
+
+
+def test_the_preset_reaches_the_angular_preset_through_the_release_tools() -> None:
+    """The preset's one dependency resolves where release.yml installs it.
+
+    The release tooling lives in .github/release-tools/node_modules (`npm ci
+    --prefix`). A bare import in scripts/release/changelog-preset.mjs resolves
+    from scripts/release/ upwards and never reaches it, so release-note
+    generation failed with ERR_MODULE_NOT_FOUND; the preset imports a module
+    inside .github/release-tools instead, whose bare import does resolve there,
+    and the lockfile installs the package at that top level.
+    """
+    tools = REPO_ROOT / ".github" / "release-tools"
+    preset = (REPO_ROOT / "scripts" / "release" / "changelog-preset.mjs").read_text(
+        encoding="utf-8"
+    )
+    assert '"../../.github/release-tools/angular-preset.mjs"' in preset
+    assert 'import("conventional-changelog-angular")' not in preset
+    reexport = (tools / "angular-preset.mjs").read_text(encoding="utf-8")
+    assert 'export { default } from "conventional-changelog-angular";' in reexport
+    locked = json.loads((tools / "package-lock.json").read_text(encoding="utf-8"))["packages"]
+    assert "node_modules/conventional-changelog-angular" in locked
