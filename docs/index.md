@@ -124,6 +124,7 @@ Conventions, tooling, and design records for contributors.
 - [Database Migrations](development/migrations.md)
 - [Documentation System](development/documentation-system.md)
 - [Extension Development](development/extensions.md)
+- [Fuzzing](development/fuzzing.md)
 - [Inventory Plugin Development](development/inventory-plugins.md)
 - [Personal Access Tokens (PATs)](development/api-tokens.md)
 - [Release Process](development/release-process.md)

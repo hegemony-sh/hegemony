@@ -999,6 +999,7 @@ repository, so leaving the variable unset costs nothing.
 | `release.yml`, `notify-demo` job | `CI_RUNNER` |
 | `release.yml`, `release` job | GitHub-hosted, always |
 | `scorecard.yml` | GitHub-hosted, always |
+| `fuzz_nightly.yml` | GitHub-hosted, always |
 
 > **Fork pull requests.** The repository is public, so anyone can open a pull
 > request from a fork, and the workflows that start on a pull request —
@@ -1018,7 +1019,10 @@ outlives the job and is readable by every later job sharing that runner
 user. It runs a handful of times a month, so the minutes it would save do not
 pay for that risk. The `notify-demo` job after
 it checks nothing out and keeps its dispatch token in its environment, so it
-runs on `CI_RUNNER`.
+runs on `CI_RUNNER`. `fuzz_nightly.yml` runs the fuzz harnesses on whatever
+input they find, which has no business on our own host, and its twelve-minute
+jobs cost nothing on GitHub-hosted runners
+([Fuzzing](fuzzing.md)).
 
 The host must provide what the jobs assume of `ubuntu-latest`: a Docker
 daemon the runner users may reach, passwordless `sudo` (the kernel egress

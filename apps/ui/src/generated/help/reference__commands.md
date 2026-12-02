@@ -64,6 +64,9 @@ Hegemony uses [Task](https://taskfile.dev/) as the canonical command runner: if 
 | `task test:audit:coverage` | Verify every mutating route carries an audit decision and reaches an audit emitter |
 | `task test:schema` | Run schema alignment tests only |
 | `task test:cov` | Run Python tests with coverage in parallel (pytest-xdist, loadfile) |
+| `task fuzz:replay` | Replay every fuzz target's seed corpus once, no fuzzing (CI Lint &amp; Test (Python)) |
+| `task fuzz:run` | Fuzz locally, then minimize and replay under coverage (usage: task fuzz:run TARGET=egress_rule_fuzzer FUZZ_SECONDS=60) |
+| `task fuzz:typecheck` | Type check the fuzz harnesses strictly (needs the fuzz group, which plain `ty check` leaves out) |
 | `task test:cron-compat` | Test cron expression compatibility between cronsim (backend) and cronstrue (frontend) |
 | `task test:cron-compat:strict` | Test cron compatibility (fail on validation mismatches) |
 | `task py:vulture` | Find dead Python code (vulture) |
