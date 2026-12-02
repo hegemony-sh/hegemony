@@ -219,6 +219,25 @@ Three consumers enforce and use the map:
 3. **Help-content generation** (see Pillar 5): the same map compiles into the
    route → documentation bundle rendered by the in-app Help drawer.
 
+### Changes the gate does not count
+
+Two kinds of change to a watched file never call for a docs change, so the gate
+leaves them out before it checks, and prints each one as a notice so the skip
+is on the record:
+
+- a workflow or composite action whose only changed lines are `uses:` pins
+  moved to another commit SHA of the same action, as Renovate's digest updates
+  do;
+- a lockfile (`uv.lock`, `package-lock.json`) whose packages, dependency links,
+  markers and package flags are the same before and after, so only versions,
+  hashes and URLs moved, as Dependabot's and Renovate's version bumps do. The
+  SBOM docs quote counts drawn from the lockfiles' structure, and such a
+  change cannot move them.
+
+Anything else in those files (a new step, a changed input, a different action,
+an added or removed package or link) is checked as before. Bot pull requests
+therefore pass without an override, and the override stays a human decision.
+
 ### Override semantics
 
 A PR that legitimately does not need doc updates (pure refactor, typo fix in a
