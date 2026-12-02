@@ -4,22 +4,26 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""Fuzz the ReDoS guard: :func:`apps.api.services.flow_interface.validation.is_safe_regex_pattern`.
+"""Fuzz the browser's ReDoS defences for form-field regex rules.
 
 Input: a ``regex``/``not_regex`` rule a flow author puts on a form field, as
 the pattern (the first line) and a value someone types into the form (the
-rest). The server matches rules with RE2, which is linear; the browser runs
-them with a backtracking engine, and runs only a pattern this guard (a port
-of the client's own) calls safe. Python's ``re`` backtracks like the
-browser's engine, so it stands in for it here.
+rest). The server matches rules with RE2, which is linear. The browser runs
+them with a backtracking engine, and only when two checks let it: the shape
+guard, :func:`apps.api.services.flow_interface.validation.is_safe_regex_pattern`
+(a port of the client's ``isSafeClientRegexPattern``), and the work budget,
+:func:`fits_client_regex_budget` below (a port of the client's
+``fitsClientRegexBudget`` in ``apps/ui/src/lib/safeRegex.ts``; keep the two
+aligned). Python's ``re`` backtracks like the browser's engine, so it stands
+in for it here.
 
-Oracle: a pattern the guard calls safe, and Python compiles, fully matches
-the typed value and a set of values built to make a backtracking engine
-work hard (each literal character of the pattern repeated, then a character
-that cannot match) quickly: each match under :data:`MAX_MATCH_SECONDS`, and
-the whole input within the libFuzzer ``-timeout``. A pattern the guard calls
-safe must also be one RE2 accepts or refuses with ``ValueError``, as the
-server compiles it.
+Oracle: a pattern the guard calls safe, and Python compiles, matches each
+subject the budget admits (the typed value, and values built to make a
+backtracking engine work hard: each literal character of the pattern
+repeated, then a character that cannot match) quickly: each match under
+:data:`MAX_MATCH_SECONDS`, and the whole input within the libFuzzer
+``-timeout``. A pattern the guard calls safe must also be one RE2 accepts or
+refuses with ``ValueError``, as the server compiles it.
 """
 
 import contextlib
@@ -39,7 +43,10 @@ os.environ.setdefault("HEGEMONY_TEMPORAL_HOST", "localhost:1")
 os.environ.setdefault("HEGEMONY_AUTH_DISABLED", "true")
 
 with atheris.instrument_imports(include=["apps.api.services.flow_interface.validation"]):
-    from apps.api.services.flow_interface.validation import is_safe_regex_pattern
+    from apps.api.services.flow_interface.validation import (
+        _regex_quantifier_len,
+        is_safe_regex_pattern,
+    )
     from packages.core.templates.filters import compile_linear_regex
 
 #: A safe pattern matches these subjects in microseconds; a second means the
@@ -48,6 +55,61 @@ MAX_MATCH_SECONDS = 1.0
 #: How long the typed value and the built values are.
 SUBJECT_CHARS = 64
 _META = frozenset("\\^$.|?*+()[]{}")
+#: ``MAX_CLIENT_REGEX_STEPS`` in ``apps/ui/src/lib/safeRegex.ts``.
+MAX_CLIENT_REGEX_STEPS = 1_000_000
+_BOUNDS = re.compile(r"^\{(\d+)(,(\d*))?\}")
+
+
+def _quantifier_factor(pattern: str, index: int, lengths: int) -> int:
+    """How many lengths the quantifier at ``index`` lets its atom take."""
+    if pattern[index] == "?":
+        return 2
+    bounds = _BOUNDS.match(pattern[index:]) if pattern[index] == "{" else None
+    if bounds is None:
+        return lengths  # *, +
+    if bounds.group(2) is None:
+        return 1  # {n}
+    if not bounds.group(3):
+        return lengths  # {n,}
+    return min(int(bounds.group(3)) - int(bounds.group(1)) + 1, lengths)
+
+
+def fits_client_regex_budget(pattern: str, subject_length: int) -> bool:
+    """Port of ``fitsClientRegexBudget``: whether the browser matches at all.
+
+    Each quantifier multiplies the ways to try a value (``*``, ``+``, ``{n,}``:
+    the length plus one; ``?``: two; ``{n,m}``: m - n + 1), and an unanchored
+    search multiplies by the start positions.
+    """
+    lengths = subject_length + 1
+    steps = 1 if pattern.startswith("^") and "|" not in pattern else lengths
+    escaped = in_class = after_quantifier = False
+    index = 0
+    while index < len(pattern):
+        ch = pattern[index]
+        if escaped:
+            escaped = after_quantifier = False
+        elif ch == "\\":
+            escaped = True
+        elif in_class:
+            in_class = ch != "]"
+        elif ch == "[":
+            in_class, after_quantifier = True, False
+        elif ch == "?" and index > 0 and pattern[index - 1] == "(":
+            pass
+        elif (ch == "?" and after_quantifier) or (
+            (length := _regex_quantifier_len(pattern, index)) == 0
+        ):
+            # A lazy marker after a quantifier, or no quantifier at all.
+            after_quantifier = False
+        else:
+            steps *= max(_quantifier_factor(pattern, index, lengths), 1)
+            if steps > MAX_CLIENT_REGEX_STEPS:
+                return False
+            index += length - 1
+            after_quantifier = True
+        index += 1
+    return True
 
 
 def _subjects(pattern: str, typed: str) -> list[str]:
@@ -71,6 +133,8 @@ def test_one_input(data: bytes) -> None:
     except (re.error, OverflowError, RecursionError):
         return
     for subject in _subjects(pattern, typed):
+        if not fits_client_regex_budget(pattern, len(subject)):
+            continue  # the browser leaves this one to the server
         started = time.perf_counter()
         compiled.fullmatch(subject)
         elapsed = time.perf_counter() - started
