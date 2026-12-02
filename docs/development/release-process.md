@@ -739,6 +739,26 @@ while this repository carried another path verifies against that path
 instead. The plugin repositories' release attestations follow the same rule
 under their own names.
 
+#### Release assets
+
+Every file attached to a GitHub release (`hegemony-release.json`, the bills
+of materials in `sbom/` and `sbom-README.md`) is uploaded with a Sigstore
+bundle of the same name plus `.sigstore.json`. `scripts/release/sign-assets.sh`
+signs them keyless with cosign in semantic-release's prepare step, after
+`bump-version.sh` has written them and before the release commit, tag or
+release exist, so a signing failure stops the release with nothing published.
+The certificate names `release.yml` and the branch it ran for. Releases up to
+1.0.0 carry no bundles.
+
+Check a downloaded asset against its bundle:
+
+```bash
+cosign verify-blob --bundle hegemony-release.json.sigstore.json \
+  --certificate-identity-regexp '^https://github\.com/hegemony-sh/hegemony/\.github/workflows/release\.yml@refs/heads/' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  hegemony-release.json
+```
+
 ## Recommended Branch Protection
 
 Branch protection for this repository is the **combination** of two layers.
