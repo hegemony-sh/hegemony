@@ -33,7 +33,11 @@ their area needs, not more.
 - Every change reaches a release branch (`main`, `next`, `N.x`) through a pull
   request that passes the required checks: CI, the DCO sign-off and the
   others the [rulesets](docs/development/release-process.md#recommended-branch-protection)
-  require.
+  require. The one exception is the release commit the release workflow
+  generates (version numbers and changelog), which the `hegemony-release`
+  App pushes directly as [Release Process](docs/development/release-process.md)
+  describes; a maintainer starts that workflow, and nothing else may use the
+  App's bypass.
 - A pull request needs an approving review from a maintainer, or from a
   reviewer for their area, who is not its author.
 - While the project has only one maintainer, that maintainer may merge their
@@ -51,10 +55,18 @@ in an issue, discussion or pull request, and it goes ahead if no maintainer
 objects within seven days (two for a time-critical fix). Anyone may comment;
 maintainers' objections carry a reason and, where possible, an alternative.
 
-If consensus fails, the maintainers **vote**. Each maintainer has one vote, and
-a simple majority of all maintainers decides. Maintainers employed by the same
-organisation hold together at most half of the votes; when they would hold
-more, their votes are scaled down to half.
+If consensus fails, the maintainers **vote**. Each maintainer who may vote has
+one vote, and a simple majority of those votes decides. Maintainers employed by
+the same organisation hold together at most half of the votes; when they would
+hold more, their votes are scaled down so they hold exactly half. Every
+threshold in this document is counted on these weighted votes, among the
+maintainers who may vote on the question: a maintainer a decision is about
+(their own removal, a report about them) does not vote and is not counted.
+
+While the project has **fewer than three maintainers**, the organisation cap
+does not apply and every decision that would need a vote is taken unanimously
+by the maintainers. This lets the first maintainers from other organisations
+join; once there are three, the rules above apply in full.
 
 These need a vote, with two thirds of all maintainers in favour:
 
@@ -106,4 +118,8 @@ area is affected.
 
 Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md). Its
 enforcement is a maintainer responsibility; a report about a maintainer is
-handled by the other maintainers, without them.
+handled by the other maintainers, without them. While there is no other
+maintainer, a report about the sole maintainer can go to GitHub through its
+[abuse reporting](https://docs.github.com/en/communities/maintaining-your-safety-on-github/reporting-abuse-or-spam),
+which is independent of the project; the project names an independent contact
+here once it has a second maintainer.
