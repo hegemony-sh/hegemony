@@ -20,7 +20,7 @@
 # Needs cosign on PATH and a GitHub Actions OIDC token (`id-token: write`).
 # Verify a downloaded asset with:
 #   cosign verify-blob --bundle FILE.sigstore.json \
-#     --certificate-identity-regexp '^https://github\.com/hegemony-sh/hegemony/\.github/workflows/release\.yml@refs/heads/' \
+#     --certificate-identity-regexp '^https://github\.com/hegemony-sh/hegemony/\.github/workflows/release\.yml@refs/heads/(main|next|[0-9]+\.x)$' \
 #     --certificate-oidc-issuer https://token.actions.githubusercontent.com FILE
 
 set -euo pipefail

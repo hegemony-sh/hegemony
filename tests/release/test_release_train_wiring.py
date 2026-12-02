@@ -403,3 +403,35 @@ def test_sign_assets_fails_without_cosign(tmp_path: Path) -> None:
     )
     assert result.returncode != 0
     assert "cosign" in result.stderr
+
+
+def _documented_signing_identities() -> set[str]:
+    pattern = re.compile(r"--certificate-identity-regexp '([^']+)'")
+    return {
+        found
+        for path in ("docs/development/release-process.md", "scripts/release/sign-assets.sh")
+        for found in pattern.findall((REPO_ROOT / path).read_text(encoding="utf-8"))
+    }
+
+
+@pytest.mark.parametrize(
+    ("ref", "accepted"),
+    [
+        ("refs/heads/main", True),
+        ("refs/heads/next", True),
+        ("refs/heads/2.x", True),
+        ("refs/heads/12.x", True),
+        ("refs/heads/feature/login", False),
+        ("refs/heads/mainline", False),
+        ("refs/heads/next-gen", False),
+        ("refs/heads/2.4.x", False),
+        ("refs/tags/v1.0.1", False),
+    ],
+)
+def test_the_documented_signature_check_accepts_only_release_branches(
+    ref: str, accepted: bool
+) -> None:
+    identities = _documented_signing_identities()
+    assert len(identities) == 1, identities
+    identity = f"https://github.com/hegemony-sh/hegemony/.github/workflows/release.yml@{ref}"
+    assert bool(re.search(identities.pop(), identity)) is accepted

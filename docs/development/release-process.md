@@ -747,14 +747,15 @@ bundle of the same name plus `.sigstore.json`. `scripts/release/sign-assets.sh`
 signs them keyless with cosign in semantic-release's prepare step, after
 `bump-version.sh` has written them and before the release commit, tag or
 release exist, so a signing failure stops the release with nothing published.
-The certificate names `release.yml` and the branch it ran for. Releases up to
+The certificate names `release.yml` and the branch it ran for; the check below
+accepts only the release branches `main`, `next` and `N.x`. Releases up to
 1.0.0 carry no bundles.
 
 Check a downloaded asset against its bundle:
 
 ```bash
 cosign verify-blob --bundle hegemony-release.json.sigstore.json \
-  --certificate-identity-regexp '^https://github\.com/hegemony-sh/hegemony/\.github/workflows/release\.yml@refs/heads/' \
+  --certificate-identity-regexp '^https://github\.com/hegemony-sh/hegemony/\.github/workflows/release\.yml@refs/heads/(main|next|[0-9]+\.x)$' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   hegemony-release.json
 ```
