@@ -915,15 +915,18 @@ Combined policy: `protect-main` (organisation) plus `repo-main-checks` and
 
 ### Release credentials
 
-The release job reads the `RELEASE_APP_CLIENT_ID` repository **variable**
-(the App's Client ID, not its App ID) and the secrets below. With the
+The release job reads the `RELEASE_APP_CLIENT_ID` **variable** (the App's
+Client ID, not its App ID) and the secrets below. `RELEASE_APP_CLIENT_ID` and
+`RELEASE_APP_PRIVATE_KEY` are set once at organisation level and shared with
+the repositories that release as the App: this one and the plugin
+repositories, whose shared release workflow reads the same two. With the
 variable set, `RELEASE_APP_PRIVATE_KEY` is required and the job fails early
 without it; with the variable unset, the job falls back to `RELEASE_TOKEN`
 for as long as that secret exists.
 
 | Secret | Purpose | Scope |
 |---|---|---|
-| `RELEASE_APP_PRIVATE_KEY` | Private key of the `hegemony-release` GitHub App; `release.yml` mints a short-lived token from it for semantic-release to push past the rulesets. Its client ID is the repository **variable** `RELEASE_APP_CLIENT_ID` | App installed on this repository only, with `contents`, `issues` and `pull-requests: read+write` |
+| `RELEASE_APP_PRIVATE_KEY` | Private key of the `hegemony-release` GitHub App; `release.yml` mints a short-lived token from it for semantic-release to push past the rulesets. Organisation-level secret; its client ID is the organisation **variable** `RELEASE_APP_CLIENT_ID` | App installed only on the repositories that release with it, with `contents`, `issues` and `pull-requests: read+write`; each token is limited to the releasing repository |
 | `RELEASE_TOKEN` | Being retired: PAT of an organisation administrator, used only while `RELEASE_APP_CLIENT_ID` is unset | `contents: read+write` |
 | `DEMO_DISPATCH_TOKEN` | Token that may send `repository_dispatch` to `hegemony-demo`; absent, the dispatch is skipped with a notice | `contents: write` on the demo repo |
 | `REPO_RULESETS_TOKEN` | Fine-grained PAT the [drift check](#drift-check) reads the live repository rulesets with, bypass actors included (GitHub shows them only to a writer of the ruleset) | `administration: read+write` on this repo |
