@@ -54,6 +54,23 @@ def test_refuses_oversized_and_deeply_nested_input():
         load_bounded("[" * 100_000, max_bytes=1 << 20)
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "d: 2026-02-30\n",
+        "n: " + "9" * 5000 + "\n",
+        "n: !!int abc\n",
+        "n: !!float ''\n",
+        "b: !!bool abc\n",
+    ],
+)
+def test_a_scalar_python_cannot_convert_is_a_yaml_error(text: str):
+    with pytest.raises(yaml.MarkedYAMLError, match="can't be read as") as raised:
+        load_bounded(text, max_bytes=1 << 20)
+    assert raised.value.problem_mark is not None
+    assert raised.value.problem_mark.line == 0
+
+
 def test_single_yaml_bundle_refuses_alias_expansion():
     text = "schema_version: 2\na0: &a0 {k: v}\n" + "".join(
         f"a{i}: &a{i} {{<<: [*a{i - 1}, *a{i - 1}]}}\n" for i in range(1, 31)
