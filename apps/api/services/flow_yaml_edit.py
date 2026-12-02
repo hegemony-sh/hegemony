@@ -31,7 +31,7 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, ValidationError
 from yaml.constructor import ConstructorError
-from yaml.reader import ReaderError
+from yaml.reader import Reader, ReaderError
 
 from ..schemas import (
     FlowAnnotation,
@@ -263,8 +263,12 @@ def _load(text: str) -> tuple[Any, yaml.Node]:
     except ReaderError as exc:
         # The reader refuses a character YAML does not allow (a control
         # character) before parsing, so the error gives an offset, not a mark.
-        line = text.count("\n", 0, exc.position) + 1
-        column = exc.position - text.rfind("\n", 0, exc.position)
+        # A reader over the text before it counts lines as YAML does: at LF,
+        # CR, CRLF (once), NEL, LS and PS. The text before the first refused
+        # character holds none, so this reader accepts it.
+        before = Reader(text[: exc.position])
+        before.forward(exc.position)
+        line, column = before.line + 1, before.column + 1
         raise FlowYamlError(
             [
                 YamlIssue(

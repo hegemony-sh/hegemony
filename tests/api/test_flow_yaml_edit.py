@@ -535,8 +535,10 @@ def test_yaml_nested_too_deeply_is_reported() -> None:
     assert raised.value.issues[0].message == "The YAML is nested too deeply."
 
 
-def test_a_character_yaml_does_not_allow_is_reported_on_its_line() -> None:
-    text = "flows:\n- name: a\x05b\n"
+@pytest.mark.parametrize("newline", ["\n", "\r\n", "\r", "\x85", " ", " "])
+def test_a_character_yaml_does_not_allow_is_reported_on_its_line(newline: str) -> None:
+    # YAML ends a line at any of these, and at CRLF once.
+    text = f"flows:{newline}- name: a\x05b{newline}"
 
     with pytest.raises(FlowYamlError) as raised:
         parse_flow_yaml(text, text)
