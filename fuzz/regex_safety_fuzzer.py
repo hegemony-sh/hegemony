@@ -84,6 +84,7 @@ def fits_client_regex_budget(pattern: str, subject_length: int) -> bool:
     lengths = subject_length + 1
     steps = 1 if pattern.startswith("^") and "|" not in pattern else lengths
     escaped = in_class = after_quantifier = False
+    group_opened_at = -1
     index = 0
     while index < len(pattern):
         ch = pattern[index]
@@ -95,8 +96,10 @@ def fits_client_regex_budget(pattern: str, subject_length: int) -> bool:
             in_class = ch != "]"
         elif ch == "[":
             in_class, after_quantifier = True, False
-        elif ch == "?" and index > 0 and pattern[index - 1] == "(":
-            pass
+        elif ch == "(":
+            group_opened_at, after_quantifier = index, False
+        elif ch == "?" and group_opened_at == index - 1:
+            pass  # (?: opens a group; after an escaped \( a ? is a quantifier
         elif (ch == "?" and after_quantifier) or (
             (length := _regex_quantifier_len(pattern, index)) == 0
         ):
