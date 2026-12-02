@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 from pathlib import Path
 
@@ -88,3 +89,136 @@ def test_trailer_regex_accepts_reason_and_rejects_empty() -> None:
     assert trailer_re.search("fix(ui): tweak\n\nDocs-Not-Needed: pure refactor\n")
     assert not trailer_re.search("fix(ui): tweak\n\nDocs-Not-Needed:\n")
     assert not trailer_re.search("fix(ui): mentions Docs-Not-Needed: inline")
+
+
+SHA_A = "a" * 40
+SHA_B = "b" * 40
+
+
+WORKFLOW = """jobs:
+  build:
+    steps:
+      - uses: actions/checkout@{a} # v5
+      - run: make
+  publish:
+    steps:
+      - uses: org/act@{b}
+"""
+
+
+def test_a_pin_moved_to_another_sha_of_the_same_action_is_pin_only() -> None:
+    before = WORKFLOW.format(a=SHA_A, b=SHA_A)
+    after = WORKFLOW.format(a=SHA_B, b=SHA_B).replace("# v5", "# v6")
+    assert check_docs_freshness.is_pin_only_change(before, after)
+
+
+def test_a_moved_step_another_action_or_any_other_line_is_not_pin_only() -> None:
+    before = WORKFLOW.format(a=SHA_A, b=SHA_A)
+    pinned = WORKFLOW.format(a=SHA_B, b=SHA_B)
+    other_action = pinned.replace("actions/checkout@", "evil/checkout@")
+    other_line = pinned.replace("run: make", "run: make release")
+    tag_pin = pinned.replace(f"actions/checkout@{SHA_B}", "actions/checkout@v6")
+    # The checkout step leaves `build` for `publish`, unchanged and at the same SHA.
+    moved = before.replace(f"      - uses: actions/checkout@{SHA_A} # v5\n", "").replace(
+        f"      - uses: org/act@{SHA_A}\n",
+        f"      - uses: org/act@{SHA_A}\n      - uses: actions/checkout@{SHA_A} # v5\n",
+    )
+    for after in (other_action, other_line, tag_pin, moved, before):
+        assert not check_docs_freshness.is_pin_only_change(before, after)
+
+
+UV_LOCK = """version = 1
+requires-python = ">=3.12"
+
+[[package]]
+name = "app"
+version = "1.0.0"
+source = {{ editable = "." }}
+dependencies = [{{ name = "lib" }}{extra_dep}]
+
+[[package]]
+name = "lib"
+version = "{lib_version}"
+source = {{ registry = "https://pypi.org/simple" }}
+sdist = {{ url = "https://example.invalid/lib-{lib_version}.tar.gz", hash = "sha256:{digest}" }}
+"""
+
+
+def _uv(lib_version: str = "1.0", digest: str = "0" * 64, extra_dep: str = "") -> str:
+    return UV_LOCK.format(lib_version=lib_version, digest=digest, extra_dep=extra_dep)
+
+
+def test_a_uv_lock_version_bump_is_cosmetic() -> None:
+    before, after = _uv(), _uv(lib_version="1.1", digest="1" * 64)
+    assert check_docs_freshness.is_cosmetic_change("uv.lock", before, after)
+
+
+def test_a_uv_lock_with_a_new_link_or_marker_is_not_cosmetic() -> None:
+    new_link = _uv(extra_dep=', { name = "other" }')
+    new_marker = _uv(extra_dep=', { name = "lib", marker = "sys_platform == \'win32\'" }')
+    for after in (new_link, new_marker):
+        assert not check_docs_freshness.is_cosmetic_change("uv.lock", _uv(), after)
+
+
+def _npm(packages: dict[str, dict]) -> str:
+    return json.dumps({"lockfileVersion": 3, "packages": packages})
+
+
+NPM_BASE = {
+    "": {"version": "1.0.0", "dependencies": {"a": "^1"}},
+    "node_modules/a": {"version": "1.0.0", "integrity": "sha512-x", "license": "MIT"},
+}
+
+
+def test_a_package_lock_version_bump_is_cosmetic() -> None:
+    bumped = {
+        "": {"version": "1.0.1", "dependencies": {"a": "^1"}},
+        "node_modules/a": {"version": "1.2.0", "integrity": "sha512-y", "license": "MIT"},
+    }
+    assert check_docs_freshness.is_cosmetic_change(
+        "apps/ui/package-lock.json", _npm(NPM_BASE), _npm(bumped)
+    )
+
+
+def test_a_package_lock_with_a_new_package_or_changed_flag_is_not_cosmetic() -> None:
+    new_package = {**NPM_BASE, "node_modules/b": {"version": "1.0.0"}}
+    now_dev = {**NPM_BASE, "node_modules/a": {**NPM_BASE["node_modules/a"], "dev": True}}
+    new_license = {
+        **NPM_BASE,
+        "node_modules/a": {**NPM_BASE["node_modules/a"], "license": "GPL-3.0"},
+    }
+    a = NPM_BASE["node_modules/a"]
+    now_link = {**NPM_BASE, "node_modules/a": {**a, "link": True}}
+    bundles = {**NPM_BASE, "node_modules/a": {**a, "bundleDependencies": ["c"]}}
+    optional_peer = {
+        **NPM_BASE,
+        "node_modules/a": {**a, "peerDependenciesMeta": {"c": {"optional": True}}},
+    }
+    for after in (new_package, now_dev, new_license, now_link, bundles, optional_peer):
+        assert not check_docs_freshness.is_cosmetic_change(
+            "apps/ui/package-lock.json", _npm(NPM_BASE), _npm(after)
+        )
+
+
+def test_two_copies_reaching_one_version_is_not_cosmetic() -> None:
+    """The SBOM merges copies at one version into one component, so its count moves."""
+    nested = {
+        **NPM_BASE,
+        "node_modules/b": {"version": "5.0.1"},
+        "node_modules/a/node_modules/b": {"version": "3.4.3"},
+    }
+    merged = {**nested, "node_modules/a/node_modules/b": {"version": "5.0.1"}}
+    bumped = {**nested, "node_modules/a/node_modules/b": {"version": "3.4.4"}}
+    assert not check_docs_freshness.is_cosmetic_change(
+        "apps/ui/package-lock.json", _npm(nested), _npm(merged)
+    )
+    assert check_docs_freshness.is_cosmetic_change(
+        "apps/ui/package-lock.json", _npm(nested), _npm(bumped)
+    )
+
+
+def test_added_deleted_and_other_files_are_never_cosmetic() -> None:
+    pinned = WORKFLOW.format(a=SHA_A, b=SHA_A)
+    assert not check_docs_freshness.is_cosmetic_change(".github/workflows/ci.yml", None, pinned)
+    assert not check_docs_freshness.is_cosmetic_change("uv.lock", _uv(), None)
+    assert not check_docs_freshness.is_cosmetic_change("scripts/generate-sbom.py", "a", "b")
