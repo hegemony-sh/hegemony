@@ -15,9 +15,10 @@ guard, :func:`apps.api.services.flow_interface.validation.is_safe_regex_pattern`
 :func:`fits_client_regex_budget` below (a port of the client's
 ``fitsClientRegexBudget`` in ``apps/ui/src/lib/safeRegex.ts``; keep the two
 aligned). Python's ``re`` backtracks like the browser's engine, so it stands
-in for it here.
+in for it here, searching as the browser's ``RegExp.test`` does: unanchored,
+from every start position until one matches.
 
-Oracle: a pattern the guard calls safe, and Python compiles, matches each
+Oracle: a pattern the guard calls safe, and Python compiles, searches each
 subject the budget admits (the typed value, and values built to make a
 backtracking engine work hard: each literal character of the pattern
 repeated, then a character that cannot match) quickly: each match under
@@ -139,7 +140,7 @@ def test_one_input(data: bytes) -> None:
         if not fits_client_regex_budget(pattern, len(subject)):
             continue  # the browser leaves this one to the server
         started = time.perf_counter()
-        compiled.fullmatch(subject)
+        compiled.search(subject)  # RegExp.test, as the browser runs it
         elapsed = time.perf_counter() - started
         assert elapsed < MAX_MATCH_SECONDS, (
             f"{pattern!r} took {elapsed:.2f} s on {subject!r}, yet the guard calls it safe"
