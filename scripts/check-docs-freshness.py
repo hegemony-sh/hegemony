@@ -13,18 +13,34 @@ with the ``docs-not-needed`` label (delivered via the
 ``HEGEMONY_DOCS_OVERRIDE_LABEL`` env var) or a ``Docs-Not-Needed: <reason>``
 commit-message trailer; overrides are printed so skips stay on the record.
 
+Two kinds of change to a watched file are not a reason to touch its docs and
+are left out before the check, each printed so the skip stays on the record:
+
+- a workflow or action whose only changed lines are ``uses:`` pins moved to
+  another commit SHA of the same action (Renovate's digest updates);
+- a lockfile (``uv.lock``, ``package-lock.json``) whose packages and dependency
+  links are the same before and after, only versions, hashes and URLs moved
+  (Dependabot's and Renovate's version bumps). The docs quote counts drawn
+  from the lockfiles' structure, which such a change cannot move.
+
+A change that adds or removes a package, a dependency link or a marker, or
+touches any other line, is checked as before.
+
 See ``docs/development/documentation-system.md`` (Pillar 2).
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import subprocess
 import sys
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
@@ -38,6 +54,10 @@ from scripts.docs_gen.docs_map import (  # noqa: E402
 
 TRAILER_RE = re.compile(r"^Docs-Not-Needed:\s*(?P<reason>\S.*)$", re.MULTILINE)
 MAX_LISTED_FILES = 5
+
+# A `uses:` line pinned to a full commit SHA, with an optional version comment.
+USES_PIN_RE = re.compile(r"^\s*(?:-\s*)?uses:\s*(?P<action>[^@\s]+)@[0-9a-f]{40}\s*(?:#.*)?$")
+WORKFLOW_GLOBS = (".github/workflows/*.yml", ".github/workflows/*.yaml", ".github/actions/**")
 
 
 @dataclass(frozen=True)
@@ -62,6 +82,122 @@ def find_violations(entries: list[MappedEntry], changed_paths: list[str]) -> lis
             continue
         violations.append(Violation(entry=entry, changed=touched))
     return violations
+
+
+def is_pin_only_diff(diff: str) -> bool:
+    """True when a unified diff only moves ``uses:`` pins of the same actions.
+
+    Every removed and added line must be a SHA-pinned ``uses:`` line, the two
+    sides must name the same actions in the same order, and at least one line
+    must change. Anything else (a new step, a changed input, a new action) is
+    not a pin-only change.
+    """
+    removed: list[str] = []
+    added: list[str] = []
+    for line in diff.splitlines():
+        if line.startswith(("---", "+++", "@@", "diff ", "index ")):
+            continue
+        if line.startswith("-"):
+            removed.append(line[1:])
+        elif line.startswith("+"):
+            added.append(line[1:])
+    if not removed or len(removed) != len(added):
+        return False
+    for old, new in zip(removed, added, strict=True):
+        old_match, new_match = USES_PIN_RE.match(old), USES_PIN_RE.match(new)
+        if old_match is None or new_match is None:
+            return False
+        if old_match.group("action") != new_match.group("action"):
+            return False
+    return True
+
+
+def uv_lock_structure(text: str) -> frozenset[tuple[Any, ...]]:
+    """Packages and dependency links of a uv.lock, without versions or hashes."""
+    data = tomllib.loads(text)
+    shape: set[tuple[Any, ...]] = set()
+    for package in data.get("package", []):
+        name = package.get("name")
+        source = tuple(sorted(package.get("source", {})))
+        shape.add(("package", name, source, "version" in package))
+        groups: list[tuple[str, list[dict[str, Any]]]] = [
+            ("dependencies", package.get("dependencies", []))
+        ]
+        for key in ("optional-dependencies", "dev-dependencies"):
+            for group, deps in package.get(key, {}).items():
+                groups.append((f"{key}:{group}", deps))
+        for group, deps in groups:
+            for dep in deps:
+                extras = tuple(sorted(dep.get("extra", [])))
+                shape.add(("edge", name, group, dep.get("name"), dep.get("marker"), extras))
+    for key in ("requires-python", "resolution-markers", "manifest"):
+        if key in data:
+            shape.add(("top", key, json.dumps(data[key], sort_keys=True)))
+    return frozenset(shape)
+
+
+NPM_FLAGS = ("dev", "optional", "devOptional", "peer", "license", "bundled", "inBundle")
+NPM_EDGES = ("dependencies", "optionalDependencies", "peerDependencies", "devDependencies")
+
+
+def npm_lock_structure(text: str) -> frozenset[tuple[Any, ...]]:
+    """Packages and dependency links of a package-lock.json, without versions."""
+    data = json.loads(text)
+    shape: set[tuple[Any, ...]] = set()
+    for path, package in data.get("packages", {}).items():
+        flags = tuple((flag, json.dumps(package.get(flag), sort_keys=True)) for flag in NPM_FLAGS)
+        shape.add(("package", path, flags, "version" in package))
+        for kind in NPM_EDGES:
+            for dep in package.get(kind, {}):
+                shape.add(("edge", path, kind, dep))
+    return frozenset(shape)
+
+
+LOCKFILE_STRUCTURE = {
+    "uv.lock": uv_lock_structure,
+    "package-lock.json": npm_lock_structure,
+}
+
+
+def is_cosmetic_change(path: str, base_text: str | None, head_text: str | None, diff: str) -> bool:
+    """True when a change to ``path`` cannot bear on any doc (see module docstring)."""
+    if base_text is None or head_text is None:
+        return False  # added or deleted
+    if matches_any(path, WORKFLOW_GLOBS):
+        return is_pin_only_diff(diff)
+    structure = LOCKFILE_STRUCTURE.get(Path(path).name)
+    if structure is None:
+        return False
+    try:
+        return structure(base_text) == structure(head_text)
+    except (ValueError, tomllib.TOMLDecodeError):
+        return False
+
+
+def _git_show(rev: str, path: str) -> str | None:
+    result = subprocess.run(
+        ["git", "show", f"{rev}:{path}"], cwd=REPO_ROOT, capture_output=True, text=True
+    )
+    return result.stdout if result.returncode == 0 else None
+
+
+def find_cosmetic_changes(base: str, changed_paths: list[str]) -> list[str]:
+    """The changed paths whose change is cosmetic for the docs, base...HEAD."""
+    merge_base = _git_lines("merge-base", base, "HEAD")[0]
+    cosmetic: list[str] = []
+    for path in changed_paths:
+        if not (matches_any(path, WORKFLOW_GLOBS) or Path(path).name in LOCKFILE_STRUCTURE):
+            continue
+        diff = subprocess.run(
+            ["git", "diff", "-U0", f"{merge_base}..HEAD", "--", path],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        if is_cosmetic_change(path, _git_show(merge_base, path), _git_show("HEAD", path), diff):
+            cosmetic.append(path)
+    return cosmetic
 
 
 def _git_lines(*args: str) -> list[str]:
@@ -102,6 +238,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     changed = _git_lines("diff", "--name-only", f"{args.base}...HEAD")
+    cosmetic = find_cosmetic_changes(args.base, changed)
+    for path in cosmetic:
+        print(f"::notice::docs freshness: {path} changed only pins or versions; not checked")
+    changed = [path for path in changed if path not in cosmetic]
     violations = find_violations(iter_entries(load_docs_map()), changed)
     if not violations:
         print("✓ docs freshness: no mapped sources changed without their docs")
