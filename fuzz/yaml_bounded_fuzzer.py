@@ -56,7 +56,8 @@ def _check_plain(value: Any) -> None:
     seen: set[int] = set()
     while stack:
         item = stack.pop()
-        if isinstance(item, (dict, list, set)):
+        # Tuples come from the safe !!omap and !!pairs tags.
+        if isinstance(item, (dict, list, tuple, set)):
             if id(item) in seen:
                 continue
             seen.add(id(item))

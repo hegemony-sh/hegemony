@@ -245,6 +245,9 @@ SEEDS: dict[str, list[bytes]] = {
             "&a [*a]\n",
             "[" * 5000 + "]" * 5000,
             "!!binary aGVsbG8=\n",
+            # Safe tags whose values are lists of tuples.
+            "!!omap [{a: 1}, {b: 2}]\n",
+            "!!pairs [{a: 1}, {a: 2}]\n",
             "!!python/object/apply:os.system ['true']\n",
             "a: 1\na: 2\n",
             "--- 1\n--- 2\n",
