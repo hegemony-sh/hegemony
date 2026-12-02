@@ -31,6 +31,7 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, ValidationError
 from yaml.constructor import ConstructorError
+from yaml.reader import ReaderError
 
 from ..schemas import (
     FlowAnnotation,
@@ -42,6 +43,7 @@ from ..schemas import (
 )
 from ..schemas_config_exchange import FlowBundle
 from .flow_serializer import deserialize_flow_definition
+from .sync._shared.yaml_safe import CheckedSafeLoader
 
 #: Values a text may stand for once its aliases (``*name``) are expanded. An
 #: alias repeats what its anchor (``&name``) holds, so a short text can stand
@@ -203,13 +205,13 @@ def _child(node: yaml.Node, part: str | int) -> tuple[yaml.Node, yaml.Node] | No
 # ── Parsing ──────────────────────────────────────────────────
 
 
-class _JsonLoader(yaml.SafeLoader):
+class _JsonLoader(CheckedSafeLoader):
     """A safe loader that leaves dates as text.
 
     A flow is stored as JSON. YAML would read an unquoted ``2026-11-12`` as a
-    date, which JSON cannot hold, and an impossible one (``2026-02-30``) as an
-    error raised outside the YAML errors. The export always quotes text that
-    looks like a date, so nothing it writes changes meaning.
+    date, which JSON cannot hold, and refuse an impossible one
+    (``2026-02-30``). The export always quotes text that looks like a date, so
+    nothing it writes changes meaning.
     """
 
 
@@ -222,8 +224,7 @@ _JsonLoader.yaml_implicit_resolvers = {
 def _refuse_timestamp(loader: yaml.SafeLoader, node: yaml.Node) -> None:
     """An explicit ``!!timestamp`` is refused on its line.
 
-    Constructing one would raise outside the YAML errors for an impossible
-    date, and a valid one is a date JSON cannot store anyway.
+    A date, possible or not, is a value JSON cannot store.
     """
     raise ConstructorError(None, None, "dates can't be stored; quote the value", node.start_mark)
 
@@ -257,7 +258,22 @@ def _json_issues(value: Any, path: tuple[str | int, ...], locate: _Locator) -> l
 
 
 def _load(text: str) -> tuple[Any, yaml.Node]:
-    loader = _JsonLoader(text)
+    try:
+        loader = _JsonLoader(text)
+    except ReaderError as exc:
+        # The reader refuses a character YAML does not allow (a control
+        # character) before parsing, so the error gives an offset, not a mark.
+        line = text.count("\n", 0, exc.position) + 1
+        column = exc.position - text.rfind("\n", 0, exc.position)
+        raise FlowYamlError(
+            [
+                YamlIssue(
+                    f"YAML syntax error: the character #x{exc.character:04x} is not allowed",
+                    line,
+                    column,
+                )
+            ]
+        ) from exc
     try:
         node = loader.get_single_node()
         if node is None:

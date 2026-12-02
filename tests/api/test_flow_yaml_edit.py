@@ -535,6 +535,27 @@ def test_yaml_nested_too_deeply_is_reported() -> None:
     assert raised.value.issues[0].message == "The YAML is nested too deeply."
 
 
+def test_a_character_yaml_does_not_allow_is_reported_on_its_line() -> None:
+    text = "flows:\n- name: a\x05b\n"
+
+    with pytest.raises(FlowYamlError) as raised:
+        parse_flow_yaml(text, text)
+    issue = raised.value.issues[0]
+    assert issue.message == "YAML syntax error: the character #x0005 is not allowed"
+    assert (issue.line, issue.column) == (2, 10)
+
+
+@pytest.mark.parametrize("value", ["9" * 5000, "!!int abc", "!!float abc", "!!bool abc"])
+def test_a_scalar_python_cannot_convert_is_reported_on_its_line(value: str) -> None:
+    text = f"flows:\n- name: a\n  score: {value}\n"
+
+    with pytest.raises(FlowYamlError) as raised:
+        parse_flow_yaml(text, text)
+    issue = raised.value.issues[0]
+    assert issue.message.startswith("YAML syntax error: this value can't be read as")
+    assert issue.line == 3
+
+
 def _revision(flow: FlowDefinition) -> str:
     from apps.api.draft_revision import compute_draft_revision
 
