@@ -57,63 +57,94 @@ MAX_MATCH_SECONDS = 1.0
 SUBJECT_CHARS = 64
 _META = frozenset("\\^$.|?*+()[]{}")
 #: ``MAX_CLIENT_REGEX_STEPS`` in ``apps/ui/src/lib/safeRegex.ts``.
-MAX_CLIENT_REGEX_STEPS = 1_000_000
+MAX_CLIENT_REGEX_STEPS = 100_000_000
 _BOUNDS = re.compile(r"^\{(\d+)(,(\d*))?\}")
 
 
-def _quantifier_factor(pattern: str, index: int, lengths: int) -> int:
-    """How many lengths the quantifier at ``index`` lets its atom take."""
+def _quantifier_reach(pattern: str, index: int, lengths: int) -> tuple[int, int]:
+    """The choices and the most repetitions the quantifier at ``index`` allows."""
     if pattern[index] == "?":
-        return 2
+        return 2, 1
     bounds = _BOUNDS.match(pattern[index:]) if pattern[index] == "{" else None
-    if bounds is None:
-        return lengths  # *, +
+    if bounds is None or (bounds.group(2) is not None and not bounds.group(3)):
+        return lengths, lengths  # *, +, {n,}
     if bounds.group(2) is None:
-        return 1  # {n}
-    if not bounds.group(3):
-        return lengths  # {n,}
-    return min(int(bounds.group(3)) - int(bounds.group(1)) + 1, lengths)
+        return 1, int(bounds.group(1))  # {n}
+    low, high = int(bounds.group(1)), int(bounds.group(3))
+    return min(high - low + 1, lengths), min(high, lengths)
 
 
-def fits_client_regex_budget(pattern: str, subject_length: int) -> bool:
-    """Port of ``fitsClientRegexBudget``: whether the browser matches at all.
+def estimate_client_regex_steps(pattern: str, subject_length: int) -> float:
+    """Port of ``estimateClientRegexSteps`` in ``apps/ui/src/lib/safeRegex.ts``.
 
-    Each quantifier multiplies the ways to try a value (``*``, ``+``, ``{n,}``:
-    the length plus one; ``?``: two; ``{n,m}``: m - n + 1), and an unanchored
-    search multiplies by the start positions.
+    The start positions (one for a ``^`` pattern with no alternation), times the
+    choices (each quantifier's possible lengths and each group's alternatives),
+    times the width one try can walk. Keep it aligned with the TypeScript.
     """
     lengths = subject_length + 1
-    steps = 1 if pattern.startswith("^") and "|" not in pattern else lengths
+    starts = 1 if pattern.startswith("^") and "|" not in pattern else lengths
+    # Each frame: [width of the current alternative, widest closed, alternatives].
+    frames: list[list[int]] = [[0, 0, 1]]
+    choices = 1
+    last_atom_width = 0
     escaped = in_class = after_quantifier = False
     group_opened_at = -1
+
+    def add_atom(width: int) -> None:
+        nonlocal last_atom_width, after_quantifier
+        frames[-1][0] += width
+        last_atom_width = width
+        after_quantifier = False
+
     index = 0
     while index < len(pattern):
         ch = pattern[index]
         if escaped:
-            escaped = after_quantifier = False
+            escaped = False
+            add_atom(1)
         elif ch == "\\":
             escaped = True
         elif in_class:
-            in_class = ch != "]"
+            if ch == "]":
+                in_class = False
+                add_atom(1)
         elif ch == "[":
-            in_class, after_quantifier = True, False
+            in_class = True
         elif ch == "(":
+            frames.append([0, 0, 1])
             group_opened_at, after_quantifier = index, False
+        elif ch == "|":
+            frame = frames[-1]
+            frame[1], frame[0] = max(frame[1], frame[0]), 0
+            frame[2] += 1
+            after_quantifier = False
+        elif ch == ")" and len(frames) > 1:
+            width, widest, alternatives = frames.pop()
+            choices *= alternatives
+            add_atom(max(widest, width))
         elif ch == "?" and group_opened_at == index - 1:
             pass  # (?: opens a group; after an escaped \( a ? is a quantifier
-        elif (ch == "?" and after_quantifier) or (
-            (length := _regex_quantifier_len(pattern, index)) == 0
-        ):
-            # A lazy marker after a quantifier, or no quantifier at all.
-            after_quantifier = False
+        elif ch == "?" and after_quantifier:
+            after_quantifier = False  # a lazy marker
+        elif (length := _regex_quantifier_len(pattern, index)) == 0:
+            add_atom(0 if ch in "^$" else 1)
         else:
-            steps *= max(_quantifier_factor(pattern, index, lengths), 1)
-            if steps > MAX_CLIENT_REGEX_STEPS:
-                return False
+            factor, most = _quantifier_reach(pattern, index, lengths)
+            choices *= max(factor, 1)
+            frames[-1][0] += last_atom_width * max(most - 1, 0)
+            if choices > MAX_CLIENT_REGEX_STEPS:
+                return float("inf")
             index += length - 1
             after_quantifier = True
         index += 1
-    return True
+
+    width, widest, alternatives = frames[0]
+    return float(starts * choices * alternatives * max(widest, width, 1))
+
+
+def fits_client_regex_budget(pattern: str, subject_length: int) -> bool:
+    """Port of ``fitsClientRegexBudget``: whether the browser matches at all."""
+    return estimate_client_regex_steps(pattern, subject_length) <= MAX_CLIENT_REGEX_STEPS
 
 
 def _subjects(pattern: str, typed: str) -> list[str]:
