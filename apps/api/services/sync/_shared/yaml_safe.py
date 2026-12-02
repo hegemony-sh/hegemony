@@ -18,6 +18,7 @@ from __future__ import annotations
 from typing import Any
 
 import yaml
+from yaml.constructor import ConstructorError
 from yaml.nodes import MappingNode, Node, SequenceNode
 
 # ``width`` for every YAML the platform writes. PyYAML folds a quoted string
@@ -76,7 +77,45 @@ def _check_expansion(root: Node) -> None:
         raise YamlLimitError("YAML aliases expand the document beyond the allowed size")
 
 
-class _BoundedSafeLoader(yaml.SafeLoader):
+class CheckedSafeLoader(yaml.SafeLoader):
+    """A safe loader that reports a scalar it cannot convert as a YAML error.
+
+    PyYAML converts integers, floats, booleans and dates with Python's own
+    conversions, which raise ``ValueError`` (an impossible date such as
+    ``2026-02-30``, an integer longer than Python converts, ``!!int abc``),
+    ``KeyError`` (``!!bool abc``) or ``IndexError`` (``!!float ''``) rather
+    than a YAML error. Here each is a :class:`yaml.constructor.ConstructorError`
+    on the value's line.
+    """
+
+
+_SCALAR_KINDS = {
+    "tag:yaml.org,2002:int": "an integer",
+    "tag:yaml.org,2002:float": "a number",
+    "tag:yaml.org,2002:bool": "a boolean",
+    "tag:yaml.org,2002:timestamp": "a date",
+}
+
+
+def _checked_scalar(tag: str, kind: str) -> Any:
+    construct = yaml.SafeLoader.yaml_constructors[tag]
+
+    def checked(loader: yaml.SafeLoader, node: Node) -> Any:
+        try:
+            return construct(loader, node)
+        except (ValueError, KeyError, IndexError) as exc:
+            raise ConstructorError(
+                None, None, f"this value can't be read as {kind}", node.start_mark
+            ) from exc
+
+    return checked
+
+
+for _tag, _kind in _SCALAR_KINDS.items():
+    CheckedSafeLoader.add_constructor(_tag, _checked_scalar(_tag, _kind))
+
+
+class _BoundedSafeLoader(CheckedSafeLoader):
     def compose_document(self):
         node = super().compose_document()
         if node is not None:
@@ -90,7 +129,8 @@ def load_bounded(content: str | bytes, *, max_bytes: int) -> Any:
     Raises:
         YamlLimitError: the input is larger than ``max_bytes``, nests too deeply,
             or its aliases expand beyond :data:`ALIAS_EXPANSION_BUDGET`.
-        yaml.YAMLError: the input is not valid YAML.
+        yaml.YAMLError: the input is not valid YAML, or holds a value that
+            cannot be converted (see :class:`CheckedSafeLoader`).
     """
     size = len(content) if isinstance(content, bytes) else len(content.encode("utf-8"))
     if size > max_bytes:
