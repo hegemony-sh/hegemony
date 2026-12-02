@@ -749,7 +749,9 @@ subsystems:
       # those counts drift when a dependency was added and nothing here changed.
       # Deliberately not `sbom/**`: that would fire on every regeneration, which
       # is every Renovate bump, and manufacture exactly the override traffic
-      # documentation-system.md warns about.
+      # documentation-system.md warns about. A lockfile change that only moves
+      # versions and hashes is not counted either (check-docs-freshness.py),
+      # since it cannot move those counts.
       - uv.lock
       - apps/ui/package-lock.json
       - THIRD-PARTY-LICENSES.json

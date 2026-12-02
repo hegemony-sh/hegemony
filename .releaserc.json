@@ -21,7 +21,7 @@
     [
       "@semantic-release/exec",
       {
-        "prepareCmd": "bash scripts/bump-version.sh ${nextRelease.version}",
+        "prepareCmd": "bash scripts/bump-version.sh ${nextRelease.version} && bash scripts/release/sign-assets.sh",
         "successCmd": "echo NEW_RELEASE=true >> \"$GITHUB_ENV\" && echo NEW_RELEASE_VERSION=${nextRelease.version} >> \"$GITHUB_ENV\""
       }
     ],
@@ -46,9 +46,13 @@
       {
         "assets": [
           "hegemony-release.json",
+          "hegemony-release.json.sigstore.json",
           { "path": "sbom/*.cdx.json" },
+          { "path": "sbom/*.cdx.json.sigstore.json" },
           { "path": "sbom/*.cbom.json" },
-          { "path": "sbom/README.md", "name": "sbom-README.md", "label": "SBOM licence summary" }
+          { "path": "sbom/*.cbom.json.sigstore.json" },
+          { "path": "sbom/README.md", "name": "sbom-README.md", "label": "SBOM licence summary" },
+          { "path": "sbom/README.md.sigstore.json", "name": "sbom-README.md.sigstore.json" }
         ],
         "releasedLabels": false
       }
