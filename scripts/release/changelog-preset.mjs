@@ -58,7 +58,11 @@ export function cleanCommit(commit) {
 }
 
 export default async function preset() {
-  const { default: angular } = await import("conventional-changelog-angular");
+  // From the release tooling .github/release-tools installs (release.yml),
+  // through a module there, so the package resolves from that directory.
+  const { default: angular } = await import(
+    new URL("../../.github/release-tools/angular-preset.mjs", import.meta.url)
+  );
   const base = await angular();
   const baseTransform = base.writer.transform;
   return {

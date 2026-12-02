@@ -55,14 +55,21 @@ run ends without one.
 
 On dispatch:
 
-1. **semantic-release** analyzes commits, determines the next version.
+1. **semantic-release** analyzes commits, determines the next version. It and
+   its plugins are installed with `npm ci` from
+   `.github/release-tools/package.json` and the lockfile beside it, so every
+   package, transitive ones included, is the one the lockfile pins with its
+   integrity hash. To move a version, edit `package.json` there and run
+   `npm install --package-lock-only` in that directory.
 2. **The release gate runs first** inside the prepare step: every plugin pin
    must be a released tag whose commit is the pinned one (see
    [Release train](#release-train-plugins--host--demo)). A pin that is not
    fails the release here, before anything is committed or tagged.
    The gate writes `hegemony-release.json`, the manifest of what the release
    was built with.
-3. Updates `CHANGELOG.md`, bumps Python/UI/runtime version metadata,
+3. Updates `CHANGELOG.md`, bumps Python/UI/runtime version metadata (in
+   `apps/ui/package-lock.json` only the two root `version` fields, so a
+   release commit moves no other lockfile entry),
    regenerates committed OpenAPI/UI contract artifacts, and generates the
    [software bills of materials](sbom.md) in `sbom/`, which are not committed:
    `@semantic-release/github` attaches them to the GitHub release. Each
@@ -738,6 +745,27 @@ Both are bound to the repository path at publish time: an image published
 while this repository carried another path verifies against that path
 instead. The plugin repositories' release attestations follow the same rule
 under their own names.
+
+#### Release assets
+
+Every file attached to a GitHub release (`hegemony-release.json`, the bills
+of materials in `sbom/` and `sbom-README.md`) is uploaded with a Sigstore
+bundle of the same name plus `.sigstore.json`. `scripts/release/sign-assets.sh`
+signs them keyless with cosign in semantic-release's prepare step, after
+`bump-version.sh` has written them and before the release commit, tag or
+release exist, so a signing failure stops the release with nothing published.
+The certificate names `release.yml` and the branch it ran for; the check below
+accepts only the release branches `main`, `next` and `N.x`. Releases up to
+1.0.0 carry no bundles.
+
+Check a downloaded asset against its bundle:
+
+```bash
+cosign verify-blob --bundle hegemony-release.json.sigstore.json \
+  --certificate-identity-regexp '^https://github\.com/hegemony-sh/hegemony/\.github/workflows/release\.yml@refs/heads/(main|next|[0-9]+\.x)$' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  hegemony-release.json
+```
 
 ## Recommended Branch Protection
 
