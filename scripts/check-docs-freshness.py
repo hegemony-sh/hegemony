@@ -56,7 +56,7 @@ TRAILER_RE = re.compile(r"^Docs-Not-Needed:\s*(?P<reason>\S.*)$", re.MULTILINE)
 MAX_LISTED_FILES = 5
 
 # A `uses:` line pinned to a full commit SHA, with an optional version comment.
-USES_PIN_RE = re.compile(r"^\s*(?:-\s*)?uses:\s*(?P<action>[^@\s]+)@[0-9a-f]{40}\s*(?:#.*)?$")
+USES_PIN_RE = re.compile(r"^(?P<head>\s*(?:-\s*)?uses:\s*[^@\s]+)@[0-9a-f]{40}\s*(?:#.*)?$")
 WORKFLOW_GLOBS = (".github/workflows/*.yml", ".github/workflows/*.yaml", ".github/actions/**")
 
 
@@ -84,32 +84,19 @@ def find_violations(entries: list[MappedEntry], changed_paths: list[str]) -> lis
     return violations
 
 
-def is_pin_only_diff(diff: str) -> bool:
-    """True when a unified diff only moves ``uses:`` pins of the same actions.
+def _blank_pins(text: str) -> str:
+    """The text with every SHA pin of a ``uses:`` line, and its comment, blanked."""
+    return "\n".join(USES_PIN_RE.sub(r"\g<head>@<pin>", line) for line in text.splitlines())
 
-    Every removed and added line must be a SHA-pinned ``uses:`` line, the two
-    sides must name the same actions in the same order, and at least one line
-    must change. Anything else (a new step, a changed input, a new action) is
-    not a pin-only change.
+
+def is_pin_only_change(base_text: str, head_text: str) -> bool:
+    """True when two versions of a workflow differ only in ``uses:`` SHA pins.
+
+    The whole files are compared with every pin blanked, so each action keeps
+    its place: moving a step to another job, adding or removing one, or
+    swapping one action for another is not a pin-only change.
     """
-    removed: list[str] = []
-    added: list[str] = []
-    for line in diff.splitlines():
-        if line.startswith(("---", "+++", "@@", "diff ", "index ")):
-            continue
-        if line.startswith("-"):
-            removed.append(line[1:])
-        elif line.startswith("+"):
-            added.append(line[1:])
-    if not removed or len(removed) != len(added):
-        return False
-    for old, new in zip(removed, added, strict=True):
-        old_match, new_match = USES_PIN_RE.match(old), USES_PIN_RE.match(new)
-        if old_match is None or new_match is None:
-            return False
-        if old_match.group("action") != new_match.group("action"):
-            return False
-    return True
+    return base_text != head_text and _blank_pins(base_text) == _blank_pins(head_text)
 
 
 def uv_lock_structure(text: str) -> frozenset[tuple[Any, ...]]:
@@ -130,12 +117,18 @@ def uv_lock_structure(text: str) -> frozenset[tuple[Any, ...]]:
             for dep in deps:
                 extras = tuple(sorted(dep.get("extra", [])))
                 shape.add(("edge", name, group, dep.get("name"), dep.get("marker"), extras))
+    versions: dict[str, list[Any]] = {}
+    for package in data.get("package", []):
+        versions.setdefault(package.get("name"), []).append(package.get("version"))
+    for name, seen in versions.items():
+        shape.add(("versions", name, len(seen), len(set(seen))))
     for key in ("requires-python", "resolution-markers", "manifest"):
         if key in data:
             shape.add(("top", key, json.dumps(data[key], sort_keys=True)))
     return frozenset(shape)
 
 
+NPM_MARKER = "node_modules/"
 NPM_FLAGS = ("dev", "optional", "devOptional", "peer", "license", "bundled", "inBundle")
 NPM_EDGES = ("dependencies", "optionalDependencies", "peerDependencies", "devDependencies")
 
@@ -150,6 +143,17 @@ def npm_lock_structure(text: str) -> frozenset[tuple[Any, ...]]:
         for kind in NPM_EDGES:
             for dep in package.get(kind, {}):
                 shape.add(("edge", path, kind, dep))
+    # The SBOM merges copies of one package at one version into one component
+    # (scripts/sbom/npm_lock.py), so which copies share a version is structure:
+    # a bump that brings two copies to the same version changes the count.
+    copies: dict[str, dict[Any, set[str]]] = {}
+    for path, package in data.get("packages", {}).items():
+        if NPM_MARKER in path:
+            name = path.rsplit(NPM_MARKER, 1)[1]
+            copies.setdefault(name, {}).setdefault(package.get("version"), set()).add(path)
+    for name, by_version in copies.items():
+        groups = frozenset(frozenset(paths) for paths in by_version.values())
+        shape.add(("copies", name, groups))
     return frozenset(shape)
 
 
@@ -159,12 +163,12 @@ LOCKFILE_STRUCTURE = {
 }
 
 
-def is_cosmetic_change(path: str, base_text: str | None, head_text: str | None, diff: str) -> bool:
+def is_cosmetic_change(path: str, base_text: str | None, head_text: str | None) -> bool:
     """True when a change to ``path`` cannot bear on any doc (see module docstring)."""
     if base_text is None or head_text is None:
         return False  # added or deleted
     if matches_any(path, WORKFLOW_GLOBS):
-        return is_pin_only_diff(diff)
+        return is_pin_only_change(base_text, head_text)
     structure = LOCKFILE_STRUCTURE.get(Path(path).name)
     if structure is None:
         return False
@@ -188,14 +192,7 @@ def find_cosmetic_changes(base: str, changed_paths: list[str]) -> list[str]:
     for path in changed_paths:
         if not (matches_any(path, WORKFLOW_GLOBS) or Path(path).name in LOCKFILE_STRUCTURE):
             continue
-        diff = subprocess.run(
-            ["git", "diff", "-U0", f"{merge_base}..HEAD", "--", path],
-            cwd=REPO_ROOT,
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout
-        if is_cosmetic_change(path, _git_show(merge_base, path), _git_show("HEAD", path), diff):
+        if is_cosmetic_change(path, _git_show(merge_base, path), _git_show("HEAD", path)):
             cosmetic.append(path)
     return cosmetic
 
