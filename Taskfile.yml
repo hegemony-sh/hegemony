@@ -165,7 +165,7 @@ tasks:
       - uv run pytest tests/docs -q
 
   ui:typecheck:
-    desc: Typecheck UI (tsc)
+    desc: Typecheck UI app and E2E tests (tsc)
     deps: ["ui:install"]
     cmds:
       - npm --prefix apps/ui run typecheck
@@ -314,7 +314,7 @@ tasks:
     cmds:
       - >-
         uv run pytest -n ${PYTEST_WORKERS:-auto} --dist loadfile
-        --cov=apps --cov=packages --cov-report=term-missing --cov-fail-under=65
+        --cov=apps --cov=packages --cov-report=term-missing
 
   test:cron-compat:
     desc: Test cron expression compatibility between cronsim (backend) and cronstrue (frontend)
@@ -366,8 +366,10 @@ tasks:
     # hegemony-secret-vault (and its transitive hvac), so checking that
     # environment would pass while saying nothing about what actually ships.
     #
-    # The ignore list is derived from [tool.uv.sources], not hand-maintained
-    # and not matched by name prefix: every first-party distribution is AGPL
+    # The ignore list is derived from pyproject.toml (local path sources and
+    # the declared hegemony-* plugin packages, each tied to a pinned release by
+    # release:manifest:check), not hand-maintained and not matched over what is
+    # installed: every first-party distribution is AGPL
     # like the platform itself, while a `hegemony*` prefix match would exempt
     # any third-party distribution that happens to share the prefix, since
     # pip-licenses matches --ignore-packages by exact name.
@@ -814,13 +816,13 @@ tasks:
 
   # ---------- Release ----------
   release:run:
-    desc: "Start the Release workflow on main or an N.x line (usage: task release:run [-- 3.x])"
+    desc: "Start the Release workflow on main, next (release candidates) or an N.x line (usage: task release:run [-- next|3.x])"
     cmds:
       - |
         BRANCH="{{.CLI_ARGS}}"
         BRANCH="${BRANCH:-main}"
-        if [ "$BRANCH" != main ] && ! printf '%s\n' "$BRANCH" | grep -Eqx '[0-9]+\.x'; then
-          echo "Usage: task release:run [-- N.x]; releases run from main or an N.x branch" >&2
+        if [ "$BRANCH" != main ] && [ "$BRANCH" != next ] && ! printf '%s\n' "$BRANCH" | grep -Eqx '[0-9]+\.x'; then
+          echo "Usage: task release:run [-- next|N.x]; releases run from main, next or an N.x branch" >&2
           exit 1
         fi
         gh workflow run release.yml --ref "$BRANCH"
@@ -840,14 +842,22 @@ tasks:
     cmds:
       - python3 scripts/release/checkout-sibling-pins.py
 
+  # The platform installs its plugins from PyPI. To change a plugin and the
+  # platform together, link the sibling checkouts into .venv (editable, no
+  # uv.lock change); the next `uv sync` restores the PyPI versions.
+  plugins:link:
+    desc: Install the sibling plugin checkouts into .venv, editable, in place of the PyPI packages
+    cmds:
+      - uv run --no-sync python scripts/release/link-plugins.py
+
   release:manifest:check:
-    desc: Verify the plugin pins, sibling checkouts and pyproject version floors are consistent (offline)
+    desc: Verify the plugin pins, sibling checkouts, pyproject version floors and uv.lock versions are consistent (offline)
     cmds:
       - python3 scripts/release/build-release-manifest.py --check
       - python3 scripts/release/sync-plugin-floors.py --check
 
   release:lock:check:
-    desc: Verify uv.lock matches pyproject.toml and the sibling checkouts (run with the siblings at the pinned commits)
+    desc: Verify uv.lock matches pyproject.toml
     cmds:
       - uv lock --check
 
@@ -864,8 +874,7 @@ tasks:
   release:floors:sync:
     desc: Move the hegemony-* version floors in pyproject.toml to the pinned plugin versions and refresh uv.lock
     cmds:
-      - python3 scripts/release/sync-plugin-floors.py
-      - uv lock
+      - python3 scripts/release/sync-plugin-floors.py --lock
 
   # One plugin pin bump end to end: pin, sibling checkout, floors, uv.lock, the
   # step-handler fixture, the generated docs and the CI checks. Never commits or

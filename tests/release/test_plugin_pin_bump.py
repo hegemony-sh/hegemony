@@ -29,7 +29,6 @@ from scripts.release.bump import (
     FIXTURE_COMMAND,
     FIXTURE_RELATIVE_PATH,
     INSTALL_COMMAND,
-    LOCK_COMMAND,
     CommandResult,
     Tools,
     bump,
@@ -37,12 +36,14 @@ from scripts.release.bump import (
     handler_test_notes,
     wheel_notes,
 )
+from scripts.release.floors import LOCK_COMMAND
 from scripts.release.manifest import _parse_release_tags
 from scripts.release.pins import Pin, read_sibling
 from tests.release.conftest import _GIT_IDENTITY, Workspace, _git
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 STEP = "hegemony-step-plugins"
+INVENTORY = "hegemony-inventory-plugins"
 
 
 @dataclass
@@ -63,6 +64,15 @@ class FakeTags:
         )
 
 
+def _step(command: tuple[str, ...]) -> tuple[str, ...]:
+    """The pipeline step ``command`` is: the lock, whatever versions it holds."""
+    if command[: len(LOCK_COMMAND)] == LOCK_COMMAND and (
+        len(command) == len(LOCK_COMMAND) or command[len(LOCK_COMMAND)] == "--upgrade-package"
+    ):
+        return LOCK_COMMAND
+    return command
+
+
 @dataclass
 class FakeRunner:
     """Records every command; can fail one and can act like the fixture generator."""
@@ -70,9 +80,12 @@ class FakeRunner:
     fail: tuple[str, ...] | None = None
     on_fixture: Callable[[Path], None] | None = None
     calls: list[tuple[str, ...]] = field(default_factory=list)
+    #: Every command exactly as run; ``calls`` records the lock as ``LOCK_COMMAND``.
+    raw_calls: list[tuple[str, ...]] = field(default_factory=list)
 
     def __call__(self, argv: Sequence[str], cwd: Path) -> CommandResult:
-        command = tuple(argv)
+        self.raw_calls.append(tuple(argv))
+        command = _step(tuple(argv))
         self.calls.append(command)
         if command == self.fail:
             return CommandResult(1, "something went wrong\nlast line of output")
@@ -330,7 +343,8 @@ def test_the_first_failing_command_stops_the_bump(
 
     assert runner.calls == [LOCK_COMMAND]
     captured = capsys.readouterr()
-    assert "`uv lock` failed (exit status 1)" in captured.err
+    assert "`uv lock --upgrade-package " in captured.err
+    assert "` failed (exit status 1)" in captured.err
     assert "last line of output" in captured.err
     assert "What was done before the failure" in captured.out
     assert "run the same command again" in captured.out
@@ -370,11 +384,6 @@ def test_a_missing_sibling_is_cloned_from_the_remote(workspace: Workspace, tmp_p
 def test_a_new_wheel_is_listed_with_the_wiring_it_lacks(
     workspace: Workspace, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    (workspace.root / "deploy" / "compose").mkdir(parents=True)
-    for name in ("Dockerfile.api", "Dockerfile.worker"):
-        (workspace.root / "deploy" / "compose" / name).write_text(
-            "COPY --from=step_plugins plugins/steps_general/ /x/\n", encoding="utf-8"
-        )
     commit = _release(
         workspace, STEP, "0.4.0", **{"plugins/steps_netconf": "hegemony-steps-netconf"}
     )
@@ -385,35 +394,64 @@ def test_a_new_wheel_is_listed_with_the_wiring_it_lacks(
     out = capsys.readouterr().out
     assert "Needs a human:" in out
     assert "new wheel hegemony-steps-netconf 0.4.0" in out
-    assert "no requirement in pyproject.toml" in out
-    assert (
-        "no [tool.uv.sources] path source (../hegemony-step-plugins/plugins/steps_netconf)" in out
-    )
-    assert "no COPY line for plugins/steps_netconf/ in deploy/compose/Dockerfile.api" in out
-    assert "no COPY line for plugins/steps_netconf/ in deploy/compose/Dockerfile.worker" in out
+    assert "add its requirement to pyproject.toml" in out
+    assert "`task licenses:python`" in out
+    # The images install from PyPI now: there is no path source or COPY line to ask for.
+    assert "[tool.uv.sources]" not in out
+    assert "COPY" not in out
 
 
 def test_a_wired_new_wheel_is_only_information(workspace: Workspace, tmp_path: Path) -> None:
     sibling_root = workspace.root.parent / STEP
     before = {"packages/step_sdk", "plugins/steps_general"}
-    workspace.pyproject.write_text(
-        workspace.pyproject.read_text(encoding="utf-8")
-        + '\n[tool.uv.sources]\nhegemony-probe-net = { path = "../x/probes/probe_net" }\n',
-        encoding="utf-8",
-    )
-    (workspace.root / "deploy" / "compose").mkdir(parents=True)
-    (workspace.root / "deploy" / "compose" / "Dockerfile.api").write_text(
-        "COPY probes/probe_net/ /x/\n", encoding="utf-8"
-    )
     pin = Pin(STEP, "v0.3.1", workspace.commits[STEP])
     manual, info = wheel_notes(workspace.root, read_sibling(pin, sibling_root), before)
 
-    # probe_net is wired in; transport_netmiko is not (no path source, no COPY).
-    assert info == [
-        "new wheel hegemony-probe-net 0.3.1 is already wired in "
-        "(requirement, path source and COPY lines found)"
+    # conftest declares both new packages in pyproject.toml, so neither needs a human.
+    assert sorted(info) == [
+        "new wheel hegemony-probe-net 0.3.1 is already declared in pyproject.toml",
+        "new wheel hegemony-transport-netmiko 0.3.1 is already declared in pyproject.toml",
     ]
-    assert len(manual) == 1 and "hegemony-transport-netmiko" in manual[0]
+    assert manual == []
+
+
+def test_the_lock_holds_every_pinned_release_to_its_version(workspace: Workspace) -> None:
+    """Exact versions for every package of every pinned sibling, locked or not yet.
+
+    A Renovate branch moves several pins at once and the floor sync refreshes
+    every pin's floors, so naming only the bumped repository would let uv move
+    another one past its pin. A wheel the release just added is not in the old
+    lock, and must be held to its version all the same.
+    """
+    siblings = [
+        read_sibling(Pin(repo, "", workspace.commits[repo]), workspace.root.parent / repo)
+        for repo in (INVENTORY, STEP)
+    ]
+    command = bump_module.lock_command(siblings)
+    assert command[: len(LOCK_COMMAND)] == LOCK_COMMAND
+    held = {command[i + 1] for i, arg in enumerate(command) if arg == "--upgrade-package"}
+    assert held == {
+        "hegemony-inventory-sdk==0.4.0",
+        "hegemony-inventory-netbox==0.4.0",
+        "hegemony-step-sdk==0.3.1",
+        "hegemony-steps-general==0.3.1",
+        "hegemony-transport-netmiko==0.3.1",
+        "hegemony-probe-net==0.3.1",
+    }
+
+
+def test_the_bump_locks_with_the_exact_versions(workspace: Workspace) -> None:
+    """The lock the bump runs is the one :func:`lock_command` builds, not a bare ``uv lock``."""
+    commit = _release(workspace, STEP, "0.4.0")
+    _back_to(workspace, STEP)
+    runner = FakeRunner()
+
+    assert bump(workspace.root, STEP, "v0.4.0", _tools({"v0.4.0": commit}, runner)) == 0
+
+    locks = [call for call in runner.raw_calls if _step(call) == LOCK_COMMAND]
+    assert len(locks) == 1
+    assert "hegemony-steps-general==0.4.0" in locks[0]
+    assert "hegemony-inventory-sdk==0.4.0" in locks[0]
 
 
 def test_a_removed_package_is_listed(workspace: Workspace) -> None:
@@ -426,8 +464,7 @@ def test_a_removed_package_is_listed(workspace: Workspace) -> None:
     manual, info = wheel_notes(workspace.root, read_sibling(pin, sibling_root), before)
     assert info == []
     assert manual == [
-        "hegemony-step-plugins/plugins/steps_gone is gone in v0.3.1: remove its requirement "
-        "lines, its [tool.uv.sources] entry and its Dockerfile COPY lines"
+        "hegemony-step-plugins/plugins/steps_gone is gone in v0.3.1: remove its requirement lines"
     ]
 
 
@@ -467,8 +504,6 @@ def test_handler_list_notes_name_a_removed_handler_still_listed(tmp_path: Path) 
 def test_the_handler_list_tests_named_exist() -> None:
     for test in bump_module.HANDLER_LIST_TESTS:
         assert (REPO_ROOT / test.path).is_file(), test.path
-    for dockerfile in bump_module.IMAGE_DOCKERFILES.values():
-        assert (REPO_ROOT / dockerfile).is_file(), dockerfile
 
 
 # --- wiring ---------------------------------------------------------------------------------

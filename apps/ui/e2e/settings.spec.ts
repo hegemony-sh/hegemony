@@ -118,6 +118,7 @@ async function mockActionOverrideState(
       assignable_policies: ROUTE_POLICIES,
       routes: ['GET /api/v1/devices'],
       route_override_count: options.routeOverrideCount ?? 0,
+      step_up_editable: false,
       ...overrideMeta(),
     },
     {
@@ -133,6 +134,7 @@ async function mockActionOverrideState(
       assignable_policies: ROUTE_POLICIES,
       routes: ['POST /api/v1/devices'],
       route_override_count: 0,
+      step_up_editable: false,
       override_id: null,
       updated_at: null,
       updated_by: null,

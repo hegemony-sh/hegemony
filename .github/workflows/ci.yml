@@ -10,9 +10,9 @@ on:
   # requests that each passed alone can still conflict once both are merged
   # (two Alembic heads, say), and the push run reports that on main itself.
   push:
-    branches: [main]
+    branches: [main, next] # next: release candidates are cut from it
   pull_request:
-    branches: [main, "[0-9]+.x"] # N.x: LTS lines take backports by PR
+    branches: [main, next, "[0-9]+.x"] # N.x: LTS lines take backports by PR
     # labeled/unlabeled re-deliver a fresh event payload so label-gated jobs
     # (docs-freshness override, coverage E2E) see label changes without a push.
     types: [opened, synchronize, reopened, labeled, unlabeled]
@@ -293,14 +293,10 @@ jobs:
               - '.github/plugin-pins.json'
               - 'scripts/check-plugin-licenses.py'
               - 'scripts/license_policy.py'
-              # The gate scans what `uv sync --all-extras` installs, and
-              # those extras resolve to path dependencies in the sibling
-              # plugin checkouts. The composite action decides which siblings are
-              # checked out and the pins file decides at which commit, so
-              # either one can change the licence set the gate sees -- while
-              # touching neither pyproject.toml nor uv.lock.
+              # The plugin repositories' own licence check reads them through
+              # the composite action at the pinned commits, so the action can
+              # change what that check sees.
               - '.github/actions/checkout-siblings/**'
-              - '.github/plugin-pins.json'
               # These four decide what actually gets installed into a published
               # image -- three `uv sync` extras and an `npm ci`. Editing one to
               # install something different is a dependency change, but it
@@ -487,16 +483,13 @@ jobs:
           python3 scripts/release/build-release-manifest.py --check
           python3 scripts/release/sync-plugin-floors.py --check
 
-      # uv.lock records the version of every sibling plugin package. The steps
-      # above compare the pins with the checkouts and with pyproject.toml, and
-      # `uv sync --frozen` installs an editable package without comparing its
-      # version with the lock -- so a lock written against sibling clones
-      # newer than the pins passed every check. With the siblings at the pinned
-      # commits, as they are here, `uv lock --check` fails when the lock would
-      # change. It runs before the first `uv run`, which would otherwise rewrite
-      # a stale lock and leave nothing to catch. Same command as
-      # `task release:lock:check`.
-      - name: Verify uv.lock matches pyproject.toml and the pinned siblings
+      # uv.lock records the PyPI release, with hashes, of every plugin package
+      # the images install; sync-plugin-floors.py --check above holds those
+      # versions to the pins. `uv lock --check` holds the lock to
+      # pyproject.toml. It runs before the first `uv run`, which would
+      # otherwise rewrite a stale lock and leave nothing to catch. Same command
+      # as `task release:lock:check`.
+      - name: Verify uv.lock matches pyproject.toml
         run: uv lock --check
 
       - name: Export OpenAPI spec
@@ -598,8 +591,10 @@ jobs:
 
       # First-party distributions are AGPL like the platform itself, so they
       # would fail the allowlist and are excluded. The exclusion list comes
-      # from [tool.uv.sources] in pyproject.toml, NOT from a `hegemony*` name
-      # match: pip-licenses matches --ignore-packages by exact name, so a
+      # from pyproject.toml (its local path sources and the hegemony-* plugin
+      # packages it declares, each tied to a pinned plugin release by the
+      # release-train check), NOT from a name match over what is installed:
+      # pip-licenses matches --ignore-packages by exact name, so a
       # prefix match would hand any third-party distribution that happens to
       # start with `hegemony` a permanent exemption from this gate. Their
       # third-party dependencies are not excluded either way — pip-licenses
@@ -647,13 +642,6 @@ jobs:
           # gitleaks reads the commits the pull request or push adds.
           fetch-depth: 0
           persist-credentials: false
-
-      - name: Checkout pinned sibling repos
-        uses: ./.github/actions/checkout-siblings
-        with:
-          repos: >-
-            hegemony-inventory-plugins hegemony-notification-plugins
-            hegemony-secret-plugins hegemony-step-plugins
 
       - name: Set up Python
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
@@ -780,13 +768,28 @@ jobs:
       # privileged daemon. Left in, a dind that failed to come up would fail
       # the job every other test reports through, and its minutes would land on
       # the coverage run's clock. They get their own step below.
+      #
+      # The coverage floor is `fail_under` in pyproject.toml; pytest-cov reads it
+      # from there, so this step and `task test:cov` cannot disagree.
+      #
+      # -q -rfE, not -v: -v printed a line per test, some twenty thousand, and
+      # buried the failure. The JUnit report (xunit1, which records each test's
+      # file and line) feeds the summary step below.
       - name: Run tests with coverage
+        id: tests
         run: |
-          uv run pytest tests/ -v --tb=short -n auto --dist loadfile \
+          uv run pytest tests/ -q -rfE --tb=short -n auto --dist loadfile \
             --ignore=tests/worker/test_egress_docker_integration.py \
-            --cov=apps --cov=packages --cov-fail-under=65
+            -o junit_family=xunit1 --junitxml="$RUNNER_TEMP/pytest-junit.xml" \
+            --cov=apps --cov=packages
         env:
           HEGEMONY_AUTH_DISABLED: "true"
+
+      # Only when the test step itself failed: names each failing test as an
+      # annotation and in the job summary. It never changes the job's result.
+      - name: Summarize failed tests
+        if: failure() && steps.tests.outcome == 'failure'
+        run: python3 scripts/pytest-failure-summary.py "$RUNNER_TEMP/pytest-junit.xml"
 
       # The egress kernel tests skip themselves without NET_ADMIN (and the
       # forged-packet ones without iproute2), so the run above cannot vouch
@@ -885,13 +888,6 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-
-      - name: Checkout pinned sibling repos
-        uses: ./.github/actions/checkout-siblings
-        with:
-          repos: >-
-            hegemony-inventory-plugins hegemony-notification-plugins
-            hegemony-secret-plugins hegemony-step-plugins
 
       - name: Set up Python
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
@@ -1006,13 +1002,6 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-
-      - name: Checkout pinned sibling repos
-        uses: ./.github/actions/checkout-siblings
-        with:
-          repos: >-
-            hegemony-inventory-plugins hegemony-notification-plugins
-            hegemony-secret-plugins hegemony-step-plugins
 
       - name: Set up Python
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
@@ -1321,13 +1310,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Checkout pinned sibling repos
-        uses: ./.github/actions/checkout-siblings
-        with:
-          repos: >-
-            hegemony-inventory-plugins hegemony-notification-plugins
-            hegemony-secret-plugins hegemony-step-plugins
-
       - name: Set up Python
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
         with:
@@ -1486,8 +1468,8 @@ jobs:
         run: npm run build
 
   # Split out of typecheck-ui deliberately. It was that job's last step, and
-  # e2e-ui waits on the whole job -- so a ~4.5 minute `npm audit` sat on the
-  # critical path of every UI pull request while having nothing to do with
+  # e2e-ui then waited on the whole job -- so a ~4.5 minute `npm audit` sat on
+  # the critical path of every UI pull request while having nothing to do with
   # whether the E2E suite can run. As its own job it runs alongside them
   # instead.
   #
@@ -1587,6 +1569,17 @@ jobs:
       - name: Check the key exchange
         run: python3 scripts/check-pq-tls.py --proxy
 
+  # The longest job by far and the end of the pipeline's critical path, so it
+  # starts as soon as the changes gate allows. It used to wait for
+  # typecheck-ui, whose build it does not use: that put 3-6 minutes of
+  # typecheck and build in front of a 16-19 minute suite on every UI pull
+  # request. A red typecheck still fails the CI gate below; it just no longer
+  # holds this job back.
+  #
+  # Not sharded: three Playwright shards finished in about 10 minutes but
+  # tripled the browser load on the shared self-hosted host, and the
+  # load-sensitive specs then ran out of retries. Shard again once the host
+  # has cores to spare (docs/development/release-process.md, "CI Runners").
   e2e-ui:
     name: E2E Tests (Playwright)
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
@@ -1594,12 +1587,8 @@ jobs:
     # host is busy it has run past 37, and a 40-minute limit cancelled runs
     # that were passing.
     timeout-minutes: 60
-    needs: [changes, typecheck-ui]
-    # typecheck-ui really must have succeeded (its build feeds nothing here,
-    # but a red typecheck makes an E2E run meaningless), so its result is
-    # checked explicitly — !cancelled() alone would run this job even when
-    # typecheck-ui failed.
-    if: ${{ !cancelled() && needs.typecheck-ui.result == 'success' && (github.event_name == 'push' || needs.changes.outputs.ui_e2e == 'true') }}
+    needs: [changes]
+    if: ${{ !cancelled() && (github.event_name == 'push' || needs.changes.outputs.ui_e2e == 'true') }}
     defaults:
       run:
         working-directory: apps/ui

@@ -31,18 +31,24 @@ decisions are made by maintainers and settled before significant implementation 
 The repository configures its AI tooling explicitly, in version control,
 where you can audit it:
 
-- **[.github/copilot-instructions.md](../../.github/copilot-instructions.md)**
-  — the contract every agent session works under: search for existing code
-  before writing new code, prefer reuse over parallel implementations, ship
-  the full slice (API + worker + UI + tests + docs), and end with concrete
+- **[AGENTS.md](../../AGENTS.md)** — the contract every agent session works
+  under, whichever tool runs it (Copilot and Codex read it directly, Claude
+  Code through [CLAUDE.md](../../CLAUDE.md)): search for existing code before
+  writing new code, prefer reuse over parallel implementations, ship the full
+  slice (API + worker + UI + tests + docs), and end with concrete
   verification steps.
 - **[.github/instructions/](../../.github/instructions/)** — scoped
   conventions per area (backend, worker, UI, deploy, flow patterns), so
   generated code follows the same architecture the existing code does.
+  Copilot loads them by `applyTo`, Claude Code by `paths` through the links
+  in `.claude/rules/`.
 - **[.github/hooks/](../../.github/hooks/)** — runtime guardrails for agent
-  sessions: dangerous shell commands are blocked before execution, edits to
-  sensitive files (auth, permissions, deploy credentials) require explicit
-  human confirmation, and every edit is auto-formatted on write.
+  sessions, wired for Copilot by the JSON files beside them and for Claude
+  Code by [.claude/settings.json](../../.claude/settings.json): dangerous
+  shell commands are blocked before execution, edits to sensitive files
+  (credentials, core settings, existing migrations, the hooks themselves)
+  require explicit human confirmation, and each edited file is formatted
+  on write.
 
 ## The enforced gates and assurance checks
 
@@ -52,7 +58,7 @@ These checks are provenance-blind; where they run depends on the gate:
 | --- | --- |
 | Lint, formatting, strict type checking (`ruff`, `ty`) | pre-commit + CI |
 | Dead-code detection (`vulture`, curated whitelist) | pre-commit + CI |
-| Test suite with coverage floor (`pytest`) | CI |
+| Test suite with coverage floor (`pytest`; the floor is `fail_under` in `pyproject.toml`) | CI |
 | Every API route must be covered by the centralized RBAC registry (`RBACMiddleware` + `apps/api/auth/routes.yaml`, grouped into actions in `apps/api/auth/actions.yaml`) | pre-commit + CI |
 | Every mutating API route must carry an audit decision in `apps/api/audit_coverage.yaml` (audited, or exempt with a reason; the known-gaps list is ratcheted and currently empty), and every audited route must statically reach an audit emitter | pre-commit + CI |
 | Committed OpenAPI schema must match the code, byte for byte | CI |

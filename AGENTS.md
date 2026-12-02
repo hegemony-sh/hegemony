@@ -5,22 +5,37 @@ SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
 SPDX-License-Identifier: AGPL-3.0-or-later
 -->
 
-# Hegemony AI Coding Instructions
+# Hegemony Agent Instructions
+
+This file is the one set of instructions for every coding agent: GitHub Copilot, Codex and other tools read `AGENTS.md` directly, and Claude Code reads it through `CLAUDE.md`. Change the rules here, not in a tool-specific copy.
+
+## Area rules
+
+Rules for one part of the tree live in `.github/instructions/`. Copilot loads them through `applyTo`, and Claude Code through the `.claude/rules/` links and their `paths`. If your tool loads neither, read the matching file before you edit that area:
+
+| Area | Rules |
+| --- | --- |
+| Python in `apps/`, `packages/`, `tests/` | [backend](.github/instructions/backend.instructions.md) |
+| Worker (`apps/worker/`) | [worker](.github/instructions/worker.instructions.md) |
+| Flow graph and execution engine | [flow patterns](.github/instructions/flow-patterns.instructions.md) |
+| UI (`apps/ui/`) | [UI](.github/instructions/ui.instructions.md), and for components and pages [design system](.github/instructions/ui-design-system.instructions.md) |
+| Compose, Dockerfiles, env files, settings | [deploy and 12-Factor](.github/instructions/deploy.instructions.md) |
+| Reviewing code, designs or specs | [review voice](.github/instructions/voice.instructions.md) |
 
 ## Non-negotiables (every change)
 
 - Start with a short plan listing files to touch in: API + Worker + UI + Tests/Docs.
-- Before creating anything new, search the repo for overlap and list 3 relevant files.
+- Before creating anything new, search the repo for overlap and name the existing code you reuse or extend.
 - Prefer reuse/refactor over creating parallel implementations. If new code is needed, explain why reuse is not possible.
 - End with verification steps (commands + what success looks like).
-- A new file starts with an SPDX header. Only work done for Rexonix s.r.o. uses the first-party header shown in [CONTRIBUTING.md](../CONTRIBUTING.md#spdx-and-source-headers), which names Rexonix s.r.o. as the copyright holder and Jakub Trávník as the author. Other work names the person who holds its copyright, as that section explains.
+- A new file starts with an SPDX header. Only work done for Rexonix s.r.o. uses the first-party header shown in [CONTRIBUTING.md](CONTRIBUTING.md#spdx-and-source-headers), which names Rexonix s.r.o. as the copyright holder and Jakub Trávník as the author. Other work names the person who holds its copyright, as that section explains.
 
 ## Definition of Done (feature complete means ALL that apply)
 
 - API: route + schema + error shape + persistence (if any)
 - Worker: handler/activity + idempotency + retry policy
 - UI: page/component wiring + loading/error/empty states + client/types updated
-- Tests: at least 1 happy-path + 1 failure-path test (unit or API)
+- Tests: a change with logic carries a test that fails without it (the happy path, and the failure path it handles); a declarative change needs none of its own. Read "When to add a test" in `CONTRIBUTING.md` before writing one.
 - Docs: any env/config additions + migration note if DB changed
 - Observability: structured logs include run_id/step_id/device_id when applicable
 
@@ -73,11 +88,11 @@ Scheduler (Python) → API (/internal/schedules/due, /internal/schedules/{id}/tr
 
 ## Key Patterns
 
-> **Detailed patterns** (handler registration, flow graph model, token-based scheduler, fork/join, failure policies, trigger limits) are in the `.github/instructions/flow-patterns.instructions.md` file — loaded automatically when editing workflow/flow files.
+> **Detailed patterns** (where handlers live, flow graph model, token-based scheduler, fork/join, failure policies, trigger limits) are in the `.github/instructions/flow-patterns.instructions.md` file.
 
 ### Database Migrations
 
-> ⚠️ **MUST READ [`migrations.md`](../docs/development/migrations.md) before creating any migration.**
+> ⚠️ **MUST READ [`migrations.md`](docs/development/migrations.md) before creating any migration.**
 
 Alembic migrations live in `apps/api/alembic/versions/`. Quick reference:
 
@@ -155,11 +170,13 @@ task compose:dev:logs -- scheduler
 
 7. **Audit coverage is enforced**: every mutating route (POST/PUT/PATCH/DELETE) must emit an audit entry via `emit_audit_log` with before/after state and be registered in `apps/api/audit_coverage.yaml` (or be `exempt` with a reason). `task test:audit:coverage` fails otherwise; see `docs/development/audit-logging.md`.
 
+8. **Regenerate the API contract with the change**: after any change to an API route or schema, run `task api:regenerate` and commit `apps/api/openapi.json` and `apps/ui/src/api/generated/` in the same change. CI fails when they drift.
+
 ## 12-Factor App Principles
 
 Hegemony follows [12-Factor App](https://12factor.net/) methodology. **Non-negotiable.**
 
-> Full 12-Factor details are in the `.github/instructions/deploy.instructions.md` file — loaded automatically when editing compose, deploy, Dockerfile, .env, or settings files.
+> Full 12-Factor details are in the `.github/instructions/deploy.instructions.md` file.
 
 Key rules: all config from `HEGEMONY_*` env vars, stateless processes, logs to stdout (JSON), no hardcoded hostnames, migrations via `task db:migrate` (never on startup). See `packages/core/settings.py` for the settings module.
 
@@ -185,7 +202,7 @@ Key rules: all config from `HEGEMONY_*` env vars, stateless processes, logs to s
 
 Hegemony UI follows a strict design system to prevent drift and ensure consistency. **All UI changes must comply.**
 
-> Full UI design system rules are in `.github/instructions/ui-design-system.instructions.md` — loaded automatically when editing components or pages. Canonical spec: `docs/development/ui-design-system.md`.
+> Full UI design system rules are in `.github/instructions/ui-design-system.instructions.md`. Canonical spec: `docs/development/ui-design-system.md`.
 
 **Non-negotiable summary:** Tailwind v4 + shadcn/ui only. No page-level CSS files. Semantic color tokens only. Compose shared primitives from `components/ui/`. Update E2E when navigation changes.
 
@@ -209,7 +226,7 @@ type(scope): description
 
 ### DCO sign-off
 
-Every commit needs a `Signed-off-by:` trailer under the Developer Certificate of Origin; the DCO app rejects a pull request with an unsigned commit. An agent never signs off in its own name: the person directing the session certifies the commit. Commit with `git commit -s` while `GIT_AUTHOR_NAME`/`GIT_AUTHOR_EMAIL` and `GIT_COMMITTER_NAME`/`GIT_COMMITTER_EMAIL` name that person, so the sign-off matches the author, and credit the agent in a `Co-authored-by:` trailer. See [CONTRIBUTING.md](../CONTRIBUTING.md#licensing-and-dco).
+Every commit needs a `Signed-off-by:` trailer under the Developer Certificate of Origin; the DCO app rejects a pull request with an unsigned commit. An agent never signs off in its own name: the person directing the session certifies the commit. Commit with `git commit -s` while `GIT_AUTHOR_NAME`/`GIT_AUTHOR_EMAIL` and `GIT_COMMITTER_NAME`/`GIT_COMMITTER_EMAIL` name that person, so the sign-off matches the author, and credit the agent in a `Co-authored-by:` trailer. See [CONTRIBUTING.md](CONTRIBUTING.md#licensing-and-dco).
 
 ### Version Bumps
 

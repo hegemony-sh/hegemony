@@ -107,7 +107,10 @@ Getting a real instance up, and what to change before it serves anyone.
 
 Runbooks and operational guidance for a running deployment.
 
+- [Compatibility and Deprecation Policy](operations/compatibility-policy.md)
 - [IdP → Organization Mapping](operations/idp-org-mapping.md)
+- [Intended Use and Limitations](operations/intended-use.md)
+- [Product Information Template](operations/product-information-template.md)
 - [Temporal Admin Access](operations/temporal-admin-access.md)
 - [Temporal Retention & History Limits](operations/temporal-history-limits.md)
 

@@ -18,8 +18,12 @@ SPDX-License-Identifier: AGPL-3.0-or-later
            └── 3.x ──●──●───────── (LTS line: security fixes only)
 ```
 
-- **`main`** — the default branch and the only long-lived one. Every feature
-  and fix pull request targets `main`, and releases are cut from it.
+- **`main`** — the default branch. Feature and fix pull requests target
+  `main`, and stable releases are cut from it; during a candidate round, the
+  pull requests for that release target `next` instead.
+- **`next`** — the release-candidate branch, used for a candidate round and
+  idle in between. A release dispatched on it makes a pre-release,
+  `X.Y.Z-rc.N`. See [The `next` lifecycle](#the-next-lifecycle).
 - **`N.x`** — a long-term-support (LTS) line for major version `N`, cut from
   its last release tag. Receives cherry-picked security fixes only. See
   [Long-Term Support Lines](#long-term-support-lines).
@@ -33,11 +37,12 @@ Release → Run workflow), or from a checkout:
 
 ```bash
 task release:run          # main
+task release:run -- next  # a release candidate
 task release:run -- 3.x   # an LTS line
 ```
 
 The workflow releases the branch it is dispatched on, and stops with an error
-on any branch other than `main` or an `N.x` line. On `main`, start it once the
+on any branch other than `main`, `next` or an `N.x` line. On `main`, start it once the
 CI push run on the latest commit is green: it covers more than the pull
 request checks do (the UI dependency audit, for one).
 
@@ -80,7 +85,10 @@ On dispatch:
    request.
 5. **docker-publish** workflow publishes each of the 5 Docker images (api, ui,
    worker, scheduler, egress-nflog) in three steps, so that what Trivy clears
-   is by construction what gets a release tag:
+   is by construction what gets a release tag. The release tag's push starts
+   it once. Only when semantic-release pushed with the `GITHUB_TOKEN`
+   fallback, whose pushes start no workflow, does `release.yml` dispatch it
+   instead:
 
    1. **Build and push by digest.** The image is uploaded with *no tag*, so it
       is reachable only as `name@sha256:...`. Nothing resolvable by tag exists
@@ -120,9 +128,15 @@ On dispatch:
    [Dispatch to the demo](#dispatch-to-the-demo).
 
 semantic-release pushes the release commit
-(`chore(release): X.Y.Z [skip ci]`, carrying `CHANGELOG.md` and the version
+(`chore(release): X.Y.Z`, carrying `CHANGELOG.md` and the version
 bumps) and the tag straight to the branch it released, so nothing has to be
-merged back afterwards.
+merged back afterwards. The release commit carries no `[skip ci]`: its push
+runs CI and the Semgrep scan like any other, and so does a pull request that
+ends on it, such as the promotion of `next` into `main`. GitHub skips the
+`pull_request` workflows of a pull request whose newest commit says
+`[skip ci]`, which would leave the required `CI` check pending for good.
+It does not start another release, which only `workflow_dispatch` does.
+(Release commits up to `1.0.0-rc.25` still carry the marker.)
 
 The release commit carries no `Signed-off-by:` line. Its push is not a pull
 request, so the DCO app does not check it. Should a pull request ever carry
@@ -195,10 +209,13 @@ handler catalog is generated from the pinned wheels), the two release-train
 scripts below, and Renovate. `tests/deploy/test_ci_plugin_pins.py` fails a
 workflow that hardcodes a sibling SHA.
 
-Locally, keep the sibling checkouts (`../hegemony-*-plugins`, the layout
-`CONTRIBUTING.md` prescribes) at the pinned commits; both scripts below refuse
-to reason about a checkout that is somewhere else, since the versions it reports
-would not be the pinned ones.
+The platform installs the plugin packages from PyPI: `uv.lock` records each
+version and its hashes, and the images install exactly those files. The sibling
+checkouts are for the release-train checks and for working on a plugin
+(`task plugins:link`, see `CONTRIBUTING.md`). Locally, keep them
+(`../hegemony-*-plugins`) at the pinned commits (`task siblings:checkout`);
+both scripts below refuse to reason about a checkout that is somewhere else,
+since the versions it reports would not be the pinned ones.
 
 ### The release gate and `hegemony-release.json`
 
@@ -313,10 +330,11 @@ Vulnerability-alert fixes skip the wait, and so do the plugin pins: the
 organisation's own releases and the gate, not their age, vouches for them.
 
 The `hegemony-*` requirements in `pyproject.toml` are one-minor windows,
-`hegemony-<pkg>>=X.Y.Z,<X.(Y+1).0`. `[tool.uv.sources]` overrides every one of
-them with the editable sibling checkout, so uv never enforces the range — it is
-the declared compatible range for an install without the override, so a
-separate check has to notice a pin moving past it. A `hegemony-*`
+`hegemony-<pkg>>=X.Y.Z,<X.(Y+1).0`. uv resolves them from PyPI, and
+`uv.lock` records the version it chose; a separate check has to notice a pin
+moving past the range, and that the lock took each package at exactly the
+pinned version (a re-lock could otherwise pick a newer patch than the pinned
+release names). A `hegemony-*`
 package whose source is a path inside this repository (the registry extension,
 `extensions/registry`) has no pin: its range is checked against the version in
 its own `pyproject.toml` instead, and a name that neither a pinned sibling nor
@@ -329,8 +347,9 @@ this repository ships is an error.
   green; a Renovate bump onto a new minor lands red, visibly, with the fix
   named in the failure and in the pull request body.
 - `task release:floors:sync` moves every floor to the pinned version, sets the
-  window above it, and runs `uv lock` (the lockfile records the requirement
-  strings too). Commit `pyproject.toml` and `uv.lock` on the Renovate branch.
+  window above it, and runs `uv lock` holding each plugin package to its pinned
+  version (the lockfile records the requirement strings too, and a plain
+  `uv lock` would keep a newer patch release the window still admits). Commit `pyproject.toml` and `uv.lock` on the Renovate branch.
 
 ### Bumping a plugin pin in one command
 
@@ -355,8 +374,15 @@ In order, it:
    branch moves several pins at once).
 4. Moves the version floors in `pyproject.toml`
    (`scripts/release/sync-plugin-floors.py`).
-5. Refreshes `uv.lock` and installs from it (`uv lock`, then
-   `uv sync --frozen --all-extras`).
+5. Refreshes `uv.lock` to exactly the released versions on PyPI and installs
+   from it (`uv lock --upgrade-package <name>==<version>` for every package of
+   every pinned release, then `uv sync --frozen --all-extras`). Every pin, not
+   only the bumped one, because the floor sync refreshes them all and a
+   Renovate branch moves several at once; a wheel the release just added is
+   held to its version too. A plain
+   `uv lock` would keep, or pick, whatever patch release fits the floor, and
+   `release:manifest:check` accepts only the pinned one. The plugin release
+   must already be on PyPI; its release workflow publishes it there.
 6. Regenerates the step-handler fixture and the generated docs
    (`scripts/dump-step-handler-types.py`, `scripts/generate-docs.py`).
 7. Runs the checks CI runs: `release:manifest:check`, `release:lock:check`,
@@ -379,10 +405,10 @@ the handlers the release added or removed, and the changed files. Under
 *Needs a human* it lists what it cannot decide:
 
 - **A new wheel.** Whether the images install it is a decision. The summary
-  names what is missing for it: the requirement lines in `pyproject.toml`, the
-  `[tool.uv.sources]` path source, and the `COPY` lines in
-  `deploy/compose/Dockerfile.api` and `Dockerfile.worker`. Add them and run
-  the command again. A package the release removed is listed the same way.
+  says when its requirement lines in `pyproject.toml` are missing; declaring
+  it is all the wiring there is, since the images install it from PyPI. Add
+  them, run the command again, then `task licenses:python` to add the wheel to
+  the licence map. A package the release removed is listed the same way.
   Wheels are counted against the pin as it was before the bump. On a Renovate
   branch, or on a re-run after a failed step, the pins file already holds the
   new commit, so the command looks further back: the pin at `HEAD`, the commit
@@ -402,6 +428,77 @@ change, for example `build(deps): pin step plugins 0.56.0`. On a Renovate
 The tag lookup uses `SIBLING_REPOS_TOKEN` or `GITHUB_TOKEN` when one is set,
 like `release:manifest:build`. The plugin repositories are public, so no token
 is needed.
+
+## Release Candidates
+
+`.releaserc.json` lists `next` as a pre-release branch (`prerelease: "rc"`). A
+release dispatched on it publishes `X.Y.Z-rc.N`: a GitHub pre-release, never
+marked Latest, with images tagged `:X.Y.Z-rc.N` and `:<sha>` (never `:X.Y` or
+`:latest`).
+The demo is not notified; only a release from `main` notifies it.
+
+The `repo-next` ruleset ([`next.json`](../../.github/rulesets/next.json))
+protects `next` like `main`: pull requests only, merged as merge commits, with
+`CI` and `DCO` required. CI and the Semgrep scan run on pull requests into
+`next` and on every push to it, as on `main`.
+
+### The `next` lifecycle
+
+`next` is long-lived but used only for a candidate round: most of the time it
+sits idle, and everyday work goes into `main`. Its ruleset forbids deleting
+it, so it is not recreated for each round; it is brought up to date instead.
+Every move between the two branches is a pull request merged as a **merge
+commit** (the only method both rulesets allow), so each branch holds the
+other's commits and tags.
+
+1. **Start a round: bring `next` up to `main`.** Open a pull request from
+   `main` into `next` and merge it. Do this before every round, even when you
+   think nothing changed on `main`.
+2. **Work in the round:** the pull requests meant for that release (features
+   and the fixes the candidates turn up) target `next`. Changes that should not
+   wait for the round, urgent fixes above all, still go to `main` and can be
+   released from it at any time; step 1 of the next round brings them over.
+3. **Cut candidates:** `task release:run -- next` publishes `X.Y.Z-rc.N`, and
+   each fix merged into `next` plus another run gives the next `N`.
+4. **Promote:** when a candidate is good, open a pull request from `next`
+   into `main`, merge it, and run `task release:run` on `main`. It publishes
+   `X.Y.Z` from the same commits.
+5. **End the round: bring `next` up to `main` again.** Merge `main` into
+   `next`, so `next` holds the `vX.Y.Z` tag and the release commit. Then leave
+   it until the next round.
+
+Why steps 1 and 5 matter: semantic-release takes the next version from the
+release tags it can reach from the branch it releases. A `next` that has not
+seen a release made on `main` (a `1.0.1` hotfix, say) either repeats a
+number already used or makes semantic-release refuse to release, so always
+bring `next` up to `main` before releasing from it.
+
+Renovate and Dependabot open their pull requests against `main`, the default
+branch; updates merged during a round reach `next` at its next sync.
+
+The first public release, 1.0.0, follows this path: `1.0.0-rc.N` from `next`,
+then `1.0.0` from `main`. Until then `main` holds only the first commit, so
+every change for 1.0.0 targets `next`.
+
+### Reserved tag names and the `v1.0.0-rc.23` marker
+
+The organisation requires release immutability. GitHub then reserves the tag
+of every immutable release for good, even after the release or its repository
+is gone, and the reservation goes with the repository's name: the private
+predecessor of this repository published `v1.0.0-rc.1` to `v1.0.0-rc.22` as
+`hegemony-sh/hegemony`, so those tags cannot be created here. A push of one is
+refused with "Cannot create ref due to creations being restricted", whatever
+the rulesets say.
+
+So the candidates of this repository start at `1.0.0-rc.24`. semantic-release
+continues from the highest candidate it finds on `next`, and counts a
+candidate tag only when a git note says which channel it was released on. The
+tag `v1.0.0-rc.23` on the first commit, with the note
+`refs/notes/semantic-release-v1.0.0-rc.23` reading `{"channels":["next"]}`,
+is that starting point. It has no GitHub release and no images. Do not delete
+the tag or the note: without them the next candidate would be `1.0.0-rc.1`
+again, and its push would fail. The final `v1.0.0` was never used, and nor was
+any version after it.
 
 ## Urgent Fixes
 
@@ -516,8 +613,11 @@ alone is what belongs to the newest release:
 
 ### Before naming the first LTS line
 
-No LTS line is named yet. What has to hold first is tracked in
-[`TODO.md`](../../TODO.md#releases).
+No LTS line is named yet. `1.x` is the intended first one: it is confirmed,
+and its dates are added to [`SECURITY.md`](../../SECURITY.md#long-term-support-lines),
+once the conditions tracked in [`TODO.md`](../../TODO.md#releases) hold, at the
+latest before 2.0.0. Its `1.x` branch is cut from the last 1.y tag when 2.0.0
+is released (see [Create the maintenance branch](#create-the-maintenance-branch)).
 
 Whether the support period meets the Cyber Resilience Act is a separate
 question from these mechanics.
@@ -531,6 +631,10 @@ semantic-release uses [Conventional Commits](https://www.conventionalcommits.org
 | `fix(...)` | PATCH (1.0.1 → 1.0.2) | `fix(api): handle null device` |
 | `feat(...)` | MINOR (1.0.1 → 1.1.0) | `feat(ui): add device filter` |
 | `feat(...)!` or `BREAKING CHANGE:` | MAJOR (1.0.1 → 2.0.0) | `feat(api)!: rename endpoint` |
+
+A change that breaks an interface the [Compatibility and Deprecation
+Policy](../operations/compatibility-policy.md) covers needs a major version,
+and must have been deprecated first, as that page describes.
 
 ## Docker Images (GHCR)
 
@@ -552,6 +656,8 @@ ghcr.io/hegemony-sh/hegemony/egress-nflog
   after a newer one was tagged moves it. If the newer release's images fail
   to publish, `:latest` stays on the older one until they do.
 - `:X.Y.Z` — specific release version (e.g., `:1.0.1`)
+- `:X.Y.Z-rc.N` — a release candidate from `next` (e.g., `:1.0.0-rc.1`); it
+  never gets `:X.Y` or `:latest`
 - `:X.Y` — latest patch within minor (e.g., `:1.0`)
 - `:<sha>` — specific commit SHA
 
@@ -651,9 +757,11 @@ table below is a reference, checked against the live rulesets on 2026-11-06.
 | Ruleset | Targets | Enforces |
 | --- | --- | --- |
 | `protect-main` (ID 21484617) | `main` | Pull requests only; one approving review, given after the last push; code-owner review; every review thread resolved; stale approvals dismissed on push; merge commits only; no deletion; no force pushes |
-| `protect-release-tags` (ID 21485846) | `refs/tags/v*` | No updates, deletion or force pushes to a release tag once it exists |
+| `protect-release-tags` (ID 21485846) | `refs/tags/v*` | No updates, deletion or force pushes to a release tag once it exists (creating one is not restricted; see [Reserved tag names](#reserved-tag-names-and-the-v100-rc23-marker) for the tags GitHub refuses) |
 
-Each of them lets only organisation administrators bypass it ("always").
+Both let organisation administrators bypass them ("always");
+`protect-main` also lets the `hegemony-release` App through (see
+[Release pushes and bypass](#release-pushes-and-bypass)).
 None of them requires a status check, and none covers the `N.x` LTS
 branches.
 
@@ -667,8 +775,10 @@ cannot be mistaken for the inherited ones.
 
 | File | Ruleset | Adds |
 | --- | --- | --- |
-| [`main.json`](../../.github/rulesets/main.json) | `repo-main-checks` (ID 25547476) | Required checks `CI` and `DCO`, on a branch up to date with `main`; one approving review, given after the last push; bypass for organisation administrators (the release push) |
-| [`lts.json`](../../.github/rulesets/lts.json) | `repo-lts` (ID 25547507) | The full policy for the `N.x` lines, bypass included, mirroring the combined policy of `main` below, because no organisation ruleset covers them |
+| [`main.json`](../../.github/rulesets/main.json) | `repo-main-checks` (ID 28357453) | Required checks `CI` and `DCO`, on a branch up to date with `main`; one approving review, given after the last push; bypass for organisation administrators and the `hegemony-release` App (the release push) |
+| [`lts.json`](../../.github/rulesets/lts.json) | `repo-lts` (ID 28357468) | The full policy for the `N.x` lines, bypass included, mirroring the combined policy of `main` below, because no organisation ruleset covers them |
+| [`next.json`](../../.github/rulesets/next.json) | `repo-next` (ID 28357812) | The same full policy for `next`, the release-candidate branch, which no organisation ruleset covers either: pull requests with one approving review and code-owner review, merge commits only, `CI` and `DCO` required, no deletion or force pushes, and bypass for organisation administrators and the `hegemony-release` App, which the release push to `next` needs |
+| [`history.json`](../../.github/rulesets/history.json) | `repo-history-guard` (ID 28516404) | No deletion and no force pushes on `main`, `next` and `N.x`, with **no** bypass for the `hegemony-release` App, only for organisation administrators. Bypass covers every rule of a ruleset, so the App, which must bypass the review and check rules above to push a release commit, would otherwise also be able to force-push or delete these branches. A release never needs either |
 
 The files record the live rulesets in full: the id GitHub assigned at
 import and the settings it filled in where the import left them out
@@ -748,29 +858,40 @@ rotated. No credential reaches a pull request job.
 
 ### Release pushes and bypass
 
-semantic-release pushes the release commit and tag straight to `main`, and
-to an `N.x` branch for a maintenance release, with `RELEASE_TOKEN`. That
-push must clear **every** ruleset on the branch, and bypass is granted per
-ruleset:
+semantic-release pushes the release commit and tag straight to `main`, to
+`next` for a release candidate, and to an `N.x` branch for a maintenance
+release. It pushes as the organisation's release GitHub App,
+`hegemony-release` (App ID 6012869), with a short-lived installation token
+that `release.yml` mints for each run. The App has two identifiers, used in
+different places: the rulesets name it by its **App ID** (6012869, as
+`actor_type: Integration`), and `release.yml` mints its token with its
+**Client ID** (it starts with `Iv`; the App's settings page shows both),
+stored in the `RELEASE_APP_CLIENT_ID` variable. That push must clear
+**every** ruleset on the branch, and bypass is granted per ruleset:
 
-- The organisation rulesets let only organisation administrators through.
-  `RELEASE_TOKEN` therefore has to be a personal access token of an
-  organisation administrator. A GitHub App installation token, or a token of
-  a member who is not an organisation administrator, is stopped by
-  `protect-main` whatever the repository rulesets say; if the token ever
-  moves to a GitHub App, add the App to the bypass list of the organisation
-  rulesets first.
-- Both repository rulesets let organisation administrators through
-  ("Organization admin", always), recorded in their files: the same actors
-  the organisation rulesets let through, so an administrator the
-  organisation already trusts is never stopped by a repository ruleset
-  alone, and `RELEASE_TOKEN` belongs to one of them, so nothing is added by
-  hand after an import. A ruleset cannot name an individual user as a
-  bypass actor, only organisation administrators, repository roles, teams,
-  GitHub Apps and deploy keys. A ruleset imported before the bypass was in
-  its file lacks it until the ruleset is edited (its page → Bypass list →
-  add "Organization admin" → Always allow); the drift check reports the
-  difference until then.
+- The organisation ruleset `protect-main` lets organisation administrators
+  and the release App through. The App must be on that list as well: an App
+  token is stopped by `protect-main` whatever the repository rulesets say.
+  The organisation rulesets are recorded, and changed, in the organisation's
+  `.github` repository.
+- The repository rulesets (`repo-main-checks`, `repo-next`, `repo-lts`) let
+  the same two actors through, "Organization admin" and the `hegemony-release`
+  App, both "Always", recorded in their files. A ruleset cannot name an
+  individual user as a bypass actor, only organisation administrators,
+  repository roles, teams, GitHub Apps and deploy keys. A ruleset imported
+  before a bypass was in its file lacks it until the ruleset is edited (its
+  page → Bypass list → add the actor → Always allow); the drift check
+  reports the difference until then.
+- Bypass covers every rule in a ruleset, including "no force pushes" and
+  "no deletion". `repo-history-guard` repeats those two rules for `main`,
+  `next` and `N.x` without the App on its bypass list, so the App can add a
+  release commit but cannot rewrite or delete a release branch. If the App is
+  ever installed on another repository, give that repository the same guard.
+- While the move to the App is under way, `release.yml` falls back to
+  `RELEASE_TOKEN`, an organisation administrator's personal access token,
+  when the `RELEASE_APP_CLIENT_ID` variable is unset. Retire it once a
+  release has gone through with the App: delete the secret and revoke the
+  token.
 - `protect-release-tags` allows creating the release tag; it blocks only
   updates and deletion of a `v*` tag that already exists.
 
@@ -779,25 +900,38 @@ per branch. Change them together with the files.
 
 ### `main`
 
-Combined policy: `protect-main` (organisation) plus `repo-main-checks`.
+Combined policy: `protect-main` (organisation) plus `repo-main-checks` and
+`repo-history-guard`.
 
 - Pull requests only, merged as merge commits; no force pushes, no deletion
 - Code-owner review (`CODEOWNERS`), one approving review, every review
   thread resolved, stale approvals dismissed on push
 - Required status checks: `CI`, `DCO`
-- **Bypass:** organisation administrators, on both rulesets, so that
-  semantic-release can push the release commit and tag with
-  `RELEASE_TOKEN`, an organisation administrator's token
+- **Bypass:** organisation administrators and the `hegemony-release` App on
+  `protect-main` and `repo-main-checks`, so that semantic-release can push the
+  release commit and tag with the App's token. `repo-history-guard` admits
+  only organisation administrators: the App's pushes are ordinary
+  fast-forwards, so it never needs to force-push or delete a branch
 
-### Required Secrets
+### Release credentials
+
+The release job reads the `RELEASE_APP_CLIENT_ID` **variable** (the App's
+Client ID, not its App ID) and the secrets below. `RELEASE_APP_CLIENT_ID` and
+`RELEASE_APP_PRIVATE_KEY` are organisation-level, set once and shared with
+the repositories that release as the App: this one and the plugin
+repositories, whose shared release workflow reads the same two. With the
+variable set, `RELEASE_APP_PRIVATE_KEY` is required and the job fails early
+without it; with the variable unset, the job falls back to `RELEASE_TOKEN`
+for as long as that secret exists.
 
 | Secret | Purpose | Scope |
 |---|---|---|
-| `RELEASE_TOKEN` | PAT of an organisation administrator for semantic-release to push to `main` past branch protection | `contents: read+write` |
+| `RELEASE_APP_PRIVATE_KEY` | Private key of the `hegemony-release` GitHub App; `release.yml` mints a short-lived token from it for semantic-release to push past the rulesets. Organisation-level secret; its client ID is the organisation **variable** `RELEASE_APP_CLIENT_ID` | App installed only on the repositories that release with it, with `contents`, `issues` and `pull-requests: read+write`. `release.yml` requests each installation token for the releasing repository only (`repositories:` set to it), not for every repository the App is installed on |
+| `RELEASE_TOKEN` | Being retired: PAT of an organisation administrator, used only while `RELEASE_APP_CLIENT_ID` is unset | `contents: read+write` |
 | `DEMO_DISPATCH_TOKEN` | Token that may send `repository_dispatch` to `hegemony-demo`; absent, the dispatch is skipped with a notice | `contents: write` on the demo repo |
 | `REPO_RULESETS_TOKEN` | Fine-grained PAT the [drift check](#drift-check) reads the live repository rulesets with, bypass actors included (GitHub shows them only to a writer of the ruleset) | `administration: read+write` on this repo |
 
-> **Why not `GITHUB_TOKEN`?** GitHub Actions' built-in `GITHUB_TOKEN` cannot bypass rulesets, even with `contents: write` permission. A token whose owner is on the bypass list of every ruleset on the branch is required, and every ruleset on `main` and the `N.x` lines lets organisation administrators through and nobody else.
+> **Why not `GITHUB_TOKEN`?** GitHub Actions' built-in `GITHUB_TOKEN` cannot bypass rulesets, even with `contents: write` permission. A token whose owner is on the bypass list of the rulesets that gate a push to the branch is required. On `main`, `next` and the `N.x` lines those let through organisation administrators and the `hegemony-release` App, and nobody else. `repo-history-guard`, which only blocks force pushes and branch deletion, lets through organisation administrators alone.
 
 ### `N.x` (LTS lines)
 
@@ -812,9 +946,9 @@ workflows' `branches:` filters use would not match `3.x` here. `*.x` matches
   resolved, stale approvals dismissed on push, `CI` and `DCO`, no force
   pushes
 - No deletion: the branch holds the line's release history
-- **Bypass:** organisation administrators, recorded in the file, so that
-  semantic-release can push the maintenance release commit and tag with
-  `RELEASE_TOKEN`
+- **Bypass:** organisation administrators and the `hegemony-release` App,
+  recorded in the file, so that semantic-release can push the maintenance
+  release commit and tag with the App's token
 
 ## CI Runners
 
@@ -850,11 +984,11 @@ repository, so leaving the variable unset costs nothing.
 The `release` job and `scorecard.yml` are held back on purpose. Scorecard
 publishes its results only from a GitHub-hosted Ubuntu runner, so it never
 selects `CI_RUNNER`. While the repository is private its job is skipped:
-Scorecard cannot read a private repository with the workflow token. The `release` job's credential step writes
-`RELEASE_TOKEN` into the workspace's `.git/config`, which on a non-ephemeral
-runner outlives the job and is readable by every later job sharing that
-runner user. It runs a handful of times a month, so the minutes it would save
-do not pay for leaving a long-lived PAT on disk. The `notify-demo` job after
+Scorecard cannot read a private repository with the workflow token. The `release` job holds the release
+credential, and on a non-ephemeral runner anything a step leaves on disk
+outlives the job and is readable by every later job sharing that runner
+user. It runs a handful of times a month, so the minutes it would save do not
+pay for that risk. The `notify-demo` job after
 it checks nothing out and keeps its dispatch token in its environment, so it
 runs on `CI_RUNNER`.
 
@@ -882,14 +1016,24 @@ name: `ci.yml`'s object store gateway would clash with another, and its
 weekly image scan, names its containers and network at random for each run,
 for the same reason.
 
+The runners share the host's CPU as well, and that is what sets the pace of
+`ci.yml`'s Playwright job (`e2e-ui`). Its four browser workers finish the
+whole suite in about 10 minutes on four idle cores; on a busy host the same
+run takes 16-19 minutes, and the load-sensitive specs
+(`e2e/container-handler.spec.ts` above all) start needing their retries. The
+job is not sharded for that reason. Three `--shard` jobs did finish in about
+10 minutes, but they tripled the browser load on the host, and one shard ran
+out of retries. Give the host more cores or fewer runner services before
+sharding again.
+
 ## Taskfile Commands
 
 | Command | Description |
 |---|---|
 | `task release:run [-- N.x]` | Start the Release workflow on `main`, or on the named LTS line |
 | `task release:verify-version-sync` | Verify package, runtime, OpenAPI, and UI version metadata are in sync |
-| `task release:manifest:check` | Verify the plugin pins, sibling checkouts and `pyproject.toml` version floors are consistent (offline; what CI runs on every PR) |
-| `task release:lock:check` | Verify `uv.lock` matches `pyproject.toml` and the sibling checkouts: with the siblings at the pinned commits, a lock written against other sibling versions fails (what CI runs on every PR) |
+| `task release:manifest:check` | Verify the plugin pins, sibling checkouts and `pyproject.toml` version floors are consistent, and that `uv.lock` takes every plugin package from PyPI at its pinned version (what CI runs on every PR) |
+| `task release:lock:check` | Verify `uv.lock` matches `pyproject.toml` (what CI runs on every PR) |
 | `task release:manifest:build` | Build `hegemony-release.json` against the plugin release tags (strict; what the release runs) |
 | `task release:floors:sync` | Move the `hegemony-*` version floors to the pinned plugin versions and refresh `uv.lock` |
 | `task release:pins:bump -- <repo> [vX.Y.Z] [--dry-run]` | Move one plugin pin to a release tag and refresh everything derived from it: sibling checkout, floors, `uv.lock`, step-handler fixture, generated docs, then the CI checks (see [Bumping a plugin pin in one command](#bumping-a-plugin-pin-in-one-command)) |

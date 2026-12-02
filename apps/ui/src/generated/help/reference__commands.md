@@ -40,7 +40,7 @@ Hegemony uses [Task](https://taskfile.dev/) as the canonical command runner: if 
 | `task docs:fixtures:refresh` | Refresh the step-handler catalog fixture from the installed plugin wheels |
 | `task docs:verify-fixtures` | Verify the step-handler fixture matches the installed plugin wheels |
 | `task docs:all` | Run every documentation check (lint, links, sync, claims, fixtures, meta-tests) |
-| `task ui:typecheck` | Typecheck UI (tsc) |
+| `task ui:typecheck` | Typecheck UI app and E2E tests (tsc) |
 | `task ui:e2e:install` | Install Playwright browsers using the locked UI dependency |
 | `task ui:e2e:install:deps` | Install Playwright Chromium browser and Linux OS dependencies (may prompt for sudo) |
 | `task ui:e2e` | Run all UI E2E tests |
@@ -117,11 +117,12 @@ Hegemony uses [Task](https://taskfile.dev/) as the canonical command runner: if 
 | `task prod:down` | Stop production stack (shorthand for compose:prod:down) |
 | `task prod:ps` | Show production stack status |
 | `task prod:logs` | Follow production logs |
-| `task release:run` | Start the Release workflow on main or an N.x line (usage: task release:run [-- 3.x]) |
+| `task release:run` | Start the Release workflow on main, next (release candidates) or an N.x line (usage: task release:run [-- next\|3.x]) |
 | `task release:verify-version-sync` | Verify release/runtime/OpenAPI/UI version metadata are in sync |
 | `task siblings:checkout` | Clone or update the four plugin repositories beside this one and check out their pinned commits |
-| `task release:manifest:check` | Verify the plugin pins, sibling checkouts and pyproject version floors are consistent (offline) |
-| `task release:lock:check` | Verify uv.lock matches pyproject.toml and the sibling checkouts (run with the siblings at the pinned commits) |
+| `task plugins:link` | Install the sibling plugin checkouts into .venv, editable, in place of the PyPI packages |
+| `task release:manifest:check` | Verify the plugin pins, sibling checkouts, pyproject version floors and uv.lock versions are consistent (offline) |
+| `task release:lock:check` | Verify uv.lock matches pyproject.toml |
 | `task release:manifest:build` | Build hegemony-release.json from the pins and the plugin release tags (strict; needs the plugin repos) |
 | `task release:sdk:range` | Print the oldest and newest hegemony-step-sdk the platform supports (the floor and the pin) |
 | `task release:floors:sync` | Move the hegemony-* version floors in pyproject.toml to the pinned plugin versions and refresh uv.lock |

@@ -4,11 +4,9 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-name: "New Handler"
-description: "Add a new step handler — which lives in the hegemony-step-plugins repo, not here."
+name: new-handler
+description: "Add or change a flow step handler or probe. Handlers live in the hegemony-step-plugins repo, not here; this covers that repo's steps and then the pin, catalog and docs updates in this one. Use whenever a task asks for a new step type, handler or check."
 argument-hint: "Describe the handler (handler_id, what it does, target kind)"
-agent: "agent"
-tools: [read, search, edit, execute]
 ---
 Add a new step handler.
 
@@ -66,15 +64,19 @@ serves its schema to the flow editor.
    or a branch or SHA while integrating between releases) and the `commit` that ref
    resolves to. `task release:manifest:check` verifies the pin against the
    sibling checkout and the `pyproject.toml` version floors; see
-   `docs/development/release-process.md`. If the demo should ship the wheel,
-   also bump `HEGEMONY_PLUGIN_WHEELS` in `hegemony-demo/platform.env`.
+   `docs/development/release-process.md`. `task release:pins:bump` does the
+   whole bump (pin, version floors, `uv.lock` from PyPI) in one command. If the
+   demo should ship the new version, also bump `HEGEMONY_PLUGIN_WHEELS` in
+   `hegemony-demo/platform.env`.
+   <!-- claims-ignore: HEGEMONY_PLUGIN_WHEELS A variable of the hegemony-demo repository, not of this one. -->
 2. Refresh the catalog and the generated page together:
 
    ```bash
    task docs:fixtures:refresh
    ```
 
-   This requires the sibling checkout to sit at the new pin; CI enforces the
+   This requires the environment to hold the locked releases
+   (`uv sync --frozen --all-extras`, not `task plugins:link`); CI enforces the
    result either way (`task docs:verify-fixtures`).
 3. Commit the regenerated `apps/ui/e2e/fixtures/step-handler-types.json` and
    `docs/reference/step-handlers.md`.

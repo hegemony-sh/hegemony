@@ -177,6 +177,7 @@ test.describe('handler catalog targeting fields @smoke', () => {
       hidden: false,
       has_docs: false,
       container_backed: false,
+      run_timeout_margin_seconds: 60,
     };
   }
 

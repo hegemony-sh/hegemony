@@ -1,5 +1,9 @@
 {
-  "branches": [{ "name": "+([0-9]).x", "channel": false }, "main"],
+  "branches": [
+    { "name": "+([0-9]).x", "channel": false },
+    "main",
+    { "name": "next", "prerelease": "rc" }
+  ],
   "plugins": [
     "@semantic-release/commit-analyzer",
     [
@@ -34,7 +38,7 @@
           "apps/ui/package-lock.json",
           "apps/ui/src/api/generated/api-types.ts"
         ],
-        "message": "chore(release): ${nextRelease.version} [skip ci]\n\n${nextRelease.notes}"
+        "message": "chore(release): ${nextRelease.version}\n\n${nextRelease.notes}"
       }
     ],
     [

@@ -29,7 +29,10 @@ const SEMVER =
     .source;
 
 // The @semantic-release/git message template from .releaserc.json, exactly.
-const RELEASE_COMMIT = new RegExp(`^chore\\(release\\): ${SEMVER} \\[skip ci\\]$`);
+// Release commits up to 1.0.0-rc.25 also ended in ` [skip ci]`; the template
+// dropped it so that release commits, and the promotion pull requests that end
+// on one, run CI. Those older commits stay in history, so both forms match.
+const RELEASE_COMMIT = new RegExp(`^chore\\(release\\): ${SEMVER}(?: \\[skip ci\\])?$`);
 
 // Dependabot writes its own commit message and cannot be told to wrap it. Its
 // first body line links the package by name, so a long package name runs past

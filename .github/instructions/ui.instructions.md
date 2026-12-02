@@ -6,6 +6,10 @@
 
 description: "Use when writing React UI code: pages, components, hooks, API client wrappers, or TypeScript types for the frontend."
 applyTo: "apps/ui/**/*.ts,apps/ui/**/*.tsx"
+# Claude Code reads paths (through .claude/rules/); Copilot reads applyTo. Keep both in step.
+paths:
+  - "apps/ui/**/*.ts"
+  - "apps/ui/**/*.tsx"
 ---
 - Use Tailwind v4 + shadcn/ui only. No inline `<style>` tags or page-level CSS files.
 - Use semantic color tokens (`bg-background`, `text-foreground`, `border-border`) — never hardcode colors.

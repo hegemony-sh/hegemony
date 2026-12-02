@@ -157,15 +157,17 @@ the static-checks job) fails when a dependency bump leaves the map behind, and
 `test_every_python_licence_is_traceable_to_the_committed_map` fails if a licence
 ever appears that the map does not state.
 
-**Licences of the first-party plugin wheels.** The `hegemony-*` distributions
-resolve to sibling checkouts, and `hegemony-registry` (the registry extension the
-api image ships with) to `extensions/registry` in this repository. They are
-flagged `hegemony:first-party` -- derivable from `[tool.uv.sources]` -- but no
+**Licences of the first-party plugin wheels.** The `hegemony-*` plugin
+distributions come from PyPI at the pinned plugin releases, and
+`hegemony-registry` (the registry extension the api image ships with) from
+`extensions/registry` in this repository. They are flagged
+`hegemony:first-party` -- derivable from `pyproject.toml` -- but no
 licence is asserted, because each sibling's licence is a fact about another
 repository (the registry extension is headed for a repository of its own, under
-the platform's AGPL-3.0-or-later meanwhile). They carry no package URL either, for
-the same reason: a `pkg:pypi/...` would name a registry release that may not be
-these bytes. Those licences are checked where they are stated, by
+the platform's AGPL-3.0-or-later meanwhile). A plugin package from PyPI carries
+its `pkg:pypi/...` package URL and the hashes `uv.lock` verifies; the local
+registry extension carries none, since a `pkg:pypi/...` would name a registry
+release that may not be these bytes. Those licences are checked where they are stated, by
 `task licenses:plugins`, which also runs each plugin repository's own image
 licence gate at its pin; the images a plugin repository publishes (today
 `ghcr.io/hegemony-sh/ansible-runner`, `ghcr.io/hegemony-sh/opentofu-runner` and
@@ -252,7 +254,7 @@ Beyond the standard CycloneDX fields:
 | --- | --- |
 | `hegemony:sbom:input` | A file this document was derived from |
 | `hegemony:npm:integrity` | `absent` where the lockfile records no integrity hash |
-| `hegemony:first-party` | A distribution built from a sibling checkout, not a registry |
+| `hegemony:first-party` | Hegemony's own distribution: a pinned plugin package or a path source in this repository |
 | `hegemony:pypi:marker` | The environment marker under which a requirement applies |
 | `hegemony:pypi:wheels` | How many per-platform wheels exist, when no single hash is truthful |
 | `hegemony:pypi:sdist-sha256` | The source release's digest, named rather than left unlabelled in `hashes` |
@@ -309,7 +311,7 @@ The seven NTIA minimum elements, honestly:
 
 | Element | Status |
 | --- | --- |
-| Author of SBOM data | Present — `metadata.tools` names the generator, `metadata.supplier` names Rexonix s.r.o. |
+| Author of SBOM data | Present — `metadata.tools` names the generator, `metadata.supplier` names who produced the documents: "Hegemony project" by default, or the distributor named in `HEGEMONY_SBOM_SUPPLIER_NAME` (see [Supplier](#supplier)) |
 | Component name | Present for every component |
 | Version of the component | **Partial** — absent for the OS packages, which are installed unpinned, and for the image references whose tag an operator supplies, for the reasons under "What the documents do not know" |
 | Other unique identifiers | **Partial** — a `bom-ref` on every component; a package URL on every component except the first-party `hegemony-*` distributions, which have none to name (see "Licences of the first-party plugin wheels") |
@@ -330,6 +332,31 @@ Only CycloneDX is emitted. A second format would double what every release
 generates, in exchange for a translation of the same facts. If SPDX is ever required, convert rather than
 regenerate: `cyclonedx-cli convert --input-file sbom/hegemony-platform.cdx.json
 --output-format spdxjson`.
+
+### Supplier
+
+`metadata.supplier` names who produced the documents. Upstream does not name a
+company: several organisations may build and distribute Hegemony, and the
+project's own releases use the neutral default:
+
+```json
+"supplier": {"name": "Hegemony project", "url": ["https://hegemony.sh"]}
+```
+
+A distributor that places its own build on the market, and wants its SBOM to
+name it, sets two variables when it generates the documents:
+
+```sh
+HEGEMONY_SBOM_SUPPLIER_NAME="Example Distributor Ltd" \
+HEGEMONY_SBOM_SUPPLIER_URL="https://example.com" \
+python3 scripts/generate-sbom.py --timestamp "$SBOM_TIMESTAMP"
+```
+
+Both the CycloneDX documents and the cryptography bill of materials use the
+same value. The URL is optional: with a name and no URL the entry has no URL,
+because the project's address is never paired with another supplier's name. A
+URL without a name is ignored. Naming a supplier in an SBOM says who produced the document; it is
+not, by itself, a statement about anyone's regulatory role.
 
 ## Reading the documents against the licensing model
 

@@ -1,3 +1,61 @@
+# [1.0.0-rc.26](https://github.com/hegemony-sh/hegemony/compare/v1.0.0-rc.25...v1.0.0-rc.26) (2026-12-01)
+
+
+### Bug Fixes
+
+* **deploy:** keep the admin one-time code flow in order and in step with the audience ([ec16bfc](https://github.com/hegemony-sh/hegemony/commit/ec16bfc3adafeaa48622b4e834619632e9a5bb83))
+* **release:** make release:floors:sync lock the exact pinned versions ([f3419f4](https://github.com/hegemony-sh/hegemony/commit/f3419f432d9c71936cd630a8745738279a44a321))
+* **security:** close gaps in the agent guard hooks ([22a8f9c](https://github.com/hegemony-sh/hegemony/commit/22a8f9c7c7834267fdc68d058018594c30749505))
+* **security:** read target paths whole in the sensitive-file guard without jq ([1e8ecab](https://github.com/hegemony-sh/hegemony/commit/1e8ecab1adbe6e1c4a2ac0e8bdb89f9cad4261da))
+* **ui:** raise the minimatch override past GHSA-cf2h-pxjq-68xw ([8779ced](https://github.com/hegemony-sh/hegemony/commit/8779ced8c77cb205a5187460b51cbff16166cd8e))
+* **ui:** update minimatch to 11.0.9 for three advisories ([c3362da](https://github.com/hegemony-sh/hegemony/commit/c3362da5ed8fc593cfbc7f5e4442f3160d010f5c))
+
+
+### Features
+
+* **rulesets:** keep force-push and deletion blocked for the release App ([db7b64f](https://github.com/hegemony-sh/hegemony/commit/db7b64f5274c24fa424167a0e662338293bcb500))
+
+# [1.0.0-rc.25](https://github.com/hegemony-sh/hegemony/compare/v1.0.0-rc.24...v1.0.0-rc.25) (2026-12-01)
+
+
+### Bug Fixes
+
+* **agents:** block --force-with-lease with an explicit lease again ([1b4f540](https://github.com/hegemony-sh/hegemony/commit/1b4f540d470ba803a8e669d45ed82dfb9b7f6ce0))
+* **agents:** close three gaps the hook review found ([1090d5b](https://github.com/hegemony-sh/hegemony/commit/1090d5b80edc3399dc6feb98193e43f513c32f98))
+* **agents:** run the agent hooks in Claude Code and fix their false blocks ([d702b3a](https://github.com/hegemony-sh/hegemony/commit/d702b3ad2e4ea9eabee1dcaacef3394c8f302eba))
+* **api:** refuse an empty git path where one is required ([af87953](https://github.com/hegemony-sh/hegemony/commit/af879539f3d57ef96d796b5708d52d7455ff248e))
+* **ci:** report collection errors and broken reports cleanly ([d47e196](https://github.com/hegemony-sh/hegemony/commit/d47e1966225c345ae71036f022c1c9f719fabfd9))
+* **deploy:** keep keycloak-init's admin one-time code in line with the realm ([3a00b2c](https://github.com/hegemony-sh/hegemony/commit/3a00b2c26d42bae284075d85582677f64021e606))
+* **deploy:** stage keycloak-init's changes to a bound MFA flow ([52e43d0](https://github.com/hegemony-sh/hegemony/commit/52e43d0331346b04f7223f3acc3fbcf511c1a14c))
+* **docs:** stand the fixture check down when handler wheels are missing ([bc38e6d](https://github.com/hegemony-sh/hegemony/commit/bc38e6d679be1d00ca453417a4805523a7f29f8e))
+* **release:** accept a release candidate as the platform version ([2d5ab9f](https://github.com/hegemony-sh/hegemony/commit/2d5ab9f4824bb46a60f2f3d71efa9e71f85ee819))
+* **release:** hold every pinned release in the bump's lock ([c061b17](https://github.com/hegemony-sh/hegemony/commit/c061b17799696c46ecdf4f0b6f597aee92f66f91))
+* **release:** lock the pinned plugin release exactly and drop stale checkouts ([b2b93ef](https://github.com/hegemony-sh/hegemony/commit/b2b93ef11941441d571a899ed90f6734c4af8e35))
+* **sbom:** never pair the project URL with a distributor's name ([f50ecac](https://github.com/hegemony-sh/hegemony/commit/f50ecac29d63f53520a3e01f5640101c522ef629))
+* **ui:** update react-router and cross-spawn past published advisories ([bcb6529](https://github.com/hegemony-sh/hegemony/commit/bcb6529e724812c6a84cdd9b7232288b47f2be94))
+
+
+### Features
+
+* **sbom:** let distributors name the SBOM supplier ([be05c73](https://github.com/hegemony-sh/hegemony/commit/be05c738ba3a91a1fc0f96d9d50dbc0ed7a7e9e6))
+
+# [1.0.0-rc.24](https://github.com/hegemony-sh/hegemony/compare/v1.0.0-rc.23...v1.0.0-rc.24) (2026-11-30)
+
+
+### Bug Fixes
+
+* **release:** accept only PyPI in the lock check; keep plugin links ([0db40b1](https://github.com/hegemony-sh/hegemony/commit/0db40b187037481fa77ca7eb973a947ec4fcd07b))
+
+
+### Features
+
+* **policy:** name 1.x the intended first LTS line and adopt a compatibility policy ([fc604ca](https://github.com/hegemony-sh/hegemony/commit/fc604ca34ff400db2db18a423b8496d1e3709fa2))
+
+
+### Reverts
+
+* undo the two 1.0.0-rc.1 release commits that never released ([74cb6ee](https://github.com/hegemony-sh/hegemony/commit/74cb6ee645514bd1082678a73589692427be4aa5))
+
 <!--
 SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
 SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>

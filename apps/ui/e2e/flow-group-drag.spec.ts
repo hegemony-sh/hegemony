@@ -7,7 +7,7 @@ import { test, expect } from './fixtures/base';
 import type { Locator, Page } from '@playwright/test';
 import { setupApiMocks } from './mocks/api';
 import { createFlow, createFlowDefinitionJson } from './mocks/factories';
-import type { FlowGraphDefinition } from '../src/pages/FlowGraphEditor/types';
+import type { FlowGraphDefinition } from '../src/api/contract';
 
 const FLOW_ID = 'flow-group-drag';
 const graph = (page: Page) => page.getByLabel('Graph', { exact: true });
@@ -362,6 +362,7 @@ test('selected notes and groups stay below edges and nodes on canvas and inside 
         id: 'root-note',
         kind: 'text',
         text: 'Canvas note',
+        color: 'yellow',
         position_x: 500,
         position_y: 200,
         width: 300,
@@ -371,6 +372,7 @@ test('selected notes and groups stay below edges and nodes on canvas and inside 
         id: 'child-note',
         kind: 'text',
         text: 'Child note',
+        color: 'yellow',
         scope_id: 'inner',
         position_x: 30,
         position_y: 60,

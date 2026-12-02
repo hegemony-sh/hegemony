@@ -12,9 +12,12 @@ checkouts the workspace fixture builds.
 
 from __future__ import annotations
 
+import subprocess
+
 import pytest
 
-from scripts.release.floors import check_floors, main, rewrite_floors
+from scripts.release import floors as floors_module
+from scripts.release.floors import check_floors, lock_mismatches, main, rewrite_floors
 from scripts.release.pins import (
     ReleaseTrainError,
     Requirement,
@@ -245,6 +248,34 @@ def test_sync_rewrites_the_floors_from_the_pins(
     assert "already match" in capsys.readouterr().out
 
 
+def test_sync_with_lock_holds_the_lock_to_each_pinned_version(
+    workspace: Workspace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A plain `uv lock` keeps a newer patch (0.59.2 against a 0.59.1 pin); the
+    recovery the check names must move the lock to the pinned version."""
+    calls: list[tuple[list[str], object]] = []
+    real_run = subprocess.run
+
+    def fake_run(argv, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
+        # Reading the sibling checkouts runs git; anything else but the lock
+        # would leave the test's sandbox, so it fails the test.
+        if list(argv[:1]) == ["git"]:
+            return real_run(argv, *args, **kwargs)
+        assert list(argv[:2]) == ["uv", "lock"], f"unexpected command: {argv}"
+        calls.append((list(argv), kwargs.get("cwd")))
+        return subprocess.CompletedProcess(argv, 0)
+
+    monkeypatch.setattr(floors_module.subprocess, "run", fake_run)
+    assert main(["--lock", "--root", str(workspace.root)]) == 0
+    assert len(calls) == 1
+    argv, cwd = calls[0]
+    assert cwd == workspace.root.resolve()
+    assert argv[:2] == ["uv", "lock"]
+    held = {argv[i + 1] for i, arg in enumerate(argv) if arg == "--upgrade-package"}
+    assert "hegemony-step-sdk==0.3.1" in held
+    assert "hegemony-inventory-sdk==0.4.0" in held
+
+
 def test_sync_refuses_a_sibling_that_is_not_at_its_pin(
     workspace: Workspace, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -263,3 +294,57 @@ def test_requirement_dataclass_is_hashable_and_keyed() -> None:
     )
     assert requirement.key == "hegemony-step-sdk"
     assert hash(requirement)
+
+
+_PINNED = {"hegemony-step-sdk": ("1.1.1", "hegemony-step-plugins @ v0.59.1")}
+
+
+def _lock(tmp_path, body: str):
+    lock = tmp_path / "uv.lock"
+    lock.write_text("version = 1\n" + body, encoding="utf-8")
+    return lock
+
+
+def test_the_lock_takes_each_pinned_package_from_pypi_at_its_version(tmp_path) -> None:
+    lock = _lock(
+        tmp_path,
+        '[[package]]\nname = "hegemony-step-sdk"\nversion = "1.1.1"\n'
+        'source = { registry = "https://pypi.org/simple" }\n'
+        '[[package]]\nname = "httpx"\nversion = "0.28.1"\n'
+        'source = { registry = "https://pypi.org/simple" }\n',
+    )
+    assert lock_mismatches(lock, _PINNED) == []
+
+
+def test_a_newer_patch_in_the_lock_is_reported(tmp_path) -> None:
+    lock = _lock(
+        tmp_path,
+        '[[package]]\nname = "hegemony_step_sdk"\nversion = "1.1.2"\n'
+        'source = { registry = "https://pypi.org/simple" }\n',
+    )
+    (problem,) = lock_mismatches(lock, _PINNED)
+    assert "1.1.2 differs from the pinned 1.1.1" in problem
+
+
+def test_a_package_left_on_a_local_path_is_reported(tmp_path) -> None:
+    lock = _lock(
+        tmp_path,
+        '[[package]]\nname = "hegemony-step-sdk"\nversion = "1.1.1"\n'
+        'source = { editable = "../hegemony-step-plugins/packages/step_sdk" }\n',
+    )
+    (problem,) = lock_mismatches(lock, _PINNED)
+    assert "not taken from a package index" in problem
+
+
+def test_a_package_from_another_index_is_reported(tmp_path) -> None:
+    lock = _lock(
+        tmp_path,
+        '[[package]]\nname = "hegemony-step-sdk"\nversion = "1.1.1"\n'
+        'source = { registry = "https://mirror.example.invalid/simple" }\n',
+    )
+    (problem,) = lock_mismatches(lock, _PINNED)
+    assert "comes from https://mirror.example.invalid/simple, not from PyPI" in problem
+
+
+def test_no_lock_means_nothing_to_check(tmp_path) -> None:
+    assert lock_mismatches(tmp_path / "uv.lock", _PINNED) == []

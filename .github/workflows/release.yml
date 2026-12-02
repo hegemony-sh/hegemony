@@ -28,14 +28,15 @@ env:
 jobs:
   release:
     name: Semantic Release
-    # Deliberately NOT on the self-hosted runner: the credential step below
-    # writes RELEASE_TOKEN into the workspace's .git/config, which on a
-    # non-ephemeral runner outlives the job and is readable by every later job
-    # sharing that runner user. It runs a handful of times a month, so the
-    # minutes it would save are not worth leaving a long-lived PAT on disk.
+    # Deliberately NOT on the self-hosted runner: the release credential must
+    # never reach a non-ephemeral runner, where anything a step leaves on disk
+    # outlives the job and is readable by every later job sharing that runner
+    # user. It runs a handful of times a month, so the minutes it would save
+    # are not worth that risk.
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # The fallback GITHUB_TOKEN needs these when RELEASE_TOKEN is unset:
+    # The fallback GITHUB_TOKEN needs these when no release credential is
+    # configured:
     # semantic-release pushes the release commit and tag (contents), comments
     # on the released issues and pull requests, and a later step starts
     # docker-publish.yml (actions).
@@ -48,29 +49,63 @@ jobs:
       new_release: ${{ steps.outcome.outputs.new_release }}
       version: ${{ steps.outcome.outputs.version }}
     steps:
-      # .releaserc.json releases from these branches only; anything else
+      # .releaserc.json releases from these branches only (next makes release
+      # candidates, X.Y.Z-rc.N); anything else
       # (a tag, a feature branch) stops here, before a credential is used.
       - name: Check the release branch
         env:
           REF: ${{ github.ref }}
         run: |
-          if [[ "$REF" == refs/heads/main || "$REF" =~ ^refs/heads/[0-9]+\.x$ ]]; then
+          if [[ "$REF" == refs/heads/main || "$REF" == refs/heads/next || "$REF" =~ ^refs/heads/[0-9]+\.x$ ]]; then
             echo "Releasing from ${REF#refs/heads/}"
           else
-            echo "::error::Releases run from main or an N.x branch, not from ${REF}. Dispatch the workflow on one of those."
+            echo "::error::Releases run from main, next or an N.x branch, not from ${REF}. Dispatch the workflow on one of those."
             exit 1
           fi
+
+      # A short-lived installation token of the organisation's release GitHub
+      # App (docs/development/release-process.md, "Release pushes and
+      # bypass"). The App is a bypass actor on every ruleset the release push
+      # meets, so semantic-release can push the release commit to main, next
+      # or N.x. The token is limited to this repository and to the
+      # permissions the release needs, and the action revokes it when the
+      # job ends. Skipped while RELEASE_APP_CLIENT_ID is unset, and then
+      # RELEASE_TOKEN (a personal access token, being retired) or the
+      # GITHUB_TOKEN fallback is used instead.
+      # With the variable set, a missing key is a setup mistake: stop here
+      # with a clear message instead of failing inside the token action or
+      # silently pushing with the old token.
+      - name: Check the release App credentials
+        if: vars.RELEASE_APP_CLIENT_ID != ''
+        env:
+          PRIVATE_KEY: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+        run: |
+          if [ -z "$PRIVATE_KEY" ]; then
+            echo "::error::RELEASE_APP_CLIENT_ID is set but the RELEASE_APP_PRIVATE_KEY secret is missing or empty. Add the App's private key (Settings → Secrets and variables → Actions), or unset the variable to release with RELEASE_TOKEN."
+            exit 1
+          fi
+
+      - name: Mint the release App token
+        id: app-token
+        if: vars.RELEASE_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-issues: write
+          permission-pull-requests: write
 
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
           persist-credentials: false
-          token: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          token: ${{ steps.app-token.outputs.token || secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
 
-      # bump-version.sh runs `uv lock` / `uv run`, which must resolve the
-      # editable sibling path deps (../hegemony-*-plugins). Check them out at
-      # their pinned SHAs, exactly as CI does, or the prepare step fails with
-      # "Distribution not found at file://.../packages/inventory_sdk".
+      # The release gate in bump-version.sh (build-release-manifest.py) reads
+      # the plugin repositories at their pinned SHAs to name each plugin
+      # release and check its packages. Check them out exactly as CI does.
       - name: Checkout pinned sibling repos
         uses: ./.github/actions/checkout-siblings
         with:
@@ -78,13 +113,13 @@ jobs:
             hegemony-inventory-plugins hegemony-notification-plugins
             hegemony-secret-plugins hegemony-step-plugins
 
-      - name: Configure Git credentials
+      # No token in the remote URL: written there, it sits in .git/config for
+      # every later step to read. semantic-release authenticates its pushes
+      # itself, in memory, from GITHUB_TOKEN in its own step's environment.
+      - name: Configure Git identity
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
-          git remote set-url origin "https://x-access-token:${RELEASE_TOKEN}@github.com/${{ github.repository }}.git"
-        env:
-          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
 
       - name: Set up Python
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
@@ -113,13 +148,13 @@ jobs:
       - name: Install semantic-release
         run: |
           npm install --no-save \
-            semantic-release@24 \
-            @semantic-release/commit-analyzer@13 \
-            @semantic-release/release-notes-generator@14 \
-            @semantic-release/changelog@6 \
-            @semantic-release/exec@6 \
-            @semantic-release/git@10 \
-            "@semantic-release/github@^12.0.6"
+            semantic-release@24.2.9 \
+            @semantic-release/commit-analyzer@13.0.1 \
+            @semantic-release/release-notes-generator@14.1.1 \
+            @semantic-release/changelog@6.0.3 \
+            @semantic-release/exec@6.0.3 \
+            @semantic-release/git@10.0.1 \
+            @semantic-release/github@12.0.11
 
       # The prepare step (scripts/bump-version.sh) runs the release gate,
       # scripts/release/build-release-manifest.py, which lists each plugin
@@ -140,17 +175,29 @@ jobs:
       - name: Run semantic-release
         run: npx semantic-release
         env:
-          GITHUB_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token || secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
           GIT_AUTHOR_NAME: github-actions[bot]
           GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
           GIT_COMMITTER_NAME: github-actions[bot]
           GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
 
+      # A tag pushed with the release App token or RELEASE_TOKEN starts
+      # docker-publish.yml through its own push trigger. Only a tag pushed
+      # with the GITHUB_TOKEN fallback starts no workflow, so only then is
+      # the publish dispatched here. Dispatching it in both cases ran two
+      # publishes of the same tag, the second rebuilding and re-tagging the
+      # images the first had just published.
       - name: Trigger Docker Publish
         if: env.NEW_RELEASE == 'true'
-        run: gh workflow run docker-publish.yml --ref "v${NEW_RELEASE_VERSION}"
+        run: |
+          if [ "$PUSHED_WITH_RELEASE_CREDENTIAL" = "true" ]; then
+            echo "The tag push started docker-publish.yml for v${NEW_RELEASE_VERSION}; not dispatching it again."
+            exit 0
+          fi
+          gh workflow run docker-publish.yml --ref "v${NEW_RELEASE_VERSION}"
         env:
           GH_TOKEN: ${{ github.token }}
+          PUSHED_WITH_RELEASE_CREDENTIAL: ${{ steps.app-token.outputs.token != '' || secrets.RELEASE_TOKEN != '' }}
 
       # The successCmd in .releaserc.json exports these into $GITHUB_ENV, which
       # does not cross a job boundary; the notify-demo job below reads them as

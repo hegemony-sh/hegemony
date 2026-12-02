@@ -82,7 +82,7 @@ here, not in the docs.
 
 ## Releases
 
-- [ ] **Prerequisites for the first LTS line** - No LTS line is named yet. First: scheduled scans (`ci-heavy.yml`, Semgrep) for every supported `N.x` branch and the images its releases published, not only the default branch; a plan that keeps every supported line buildable for its whole support period, with plugin releases that match its SDK and base images that still get fixes; and one coordinated publication tried end to end (a draft advisory with its private fork, and a backport released through it)
+- [ ] **Prerequisites for the first LTS line** - No LTS line is named yet; `1.x` is the intended first one, to be confirmed at the latest before 2.0.0. First: scheduled scans (`ci-heavy.yml`, Semgrep) for every supported `N.x` branch and the images its releases published, not only the default branch; a plan that keeps every supported line buildable for its whole support period, with plugin releases that match its SDK and base images that still get fixes; and one coordinated publication tried end to end (a draft advisory with its private fork, and a backport released through it)
 
 ## Auth
 

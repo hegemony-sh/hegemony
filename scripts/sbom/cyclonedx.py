@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import uuid
 
 from scripts.sbom.model import Completeness, Component, Document, license_kind
@@ -168,6 +169,27 @@ def _dependencies(document: Document) -> list[dict[str, object]]:
     return sorted(edges, key=lambda edge: str(edge["ref"]))
 
 
+# Who produced the documents. Upstream stays vendor-neutral: the default names
+# the project, not a company, because several organisations may build and
+# distribute Hegemony. A distributor that places its own build on the market
+# names itself by setting HEGEMONY_SBOM_SUPPLIER_NAME (and optionally
+# HEGEMONY_SBOM_SUPPLIER_URL) when it generates the documents. The project's
+# URL is never paired with another supplier's name, and a URL without a name
+# is ignored: the entry is either wholly the project's or wholly the
+# distributor's.
+DEFAULT_SUPPLIER_NAME = "Hegemony project"
+DEFAULT_SUPPLIER_URL = "https://hegemony.sh"
+
+
+def supplier() -> dict[str, object]:
+    """The `metadata.supplier` entry, from the environment or the neutral default."""
+    name = os.environ.get("HEGEMONY_SBOM_SUPPLIER_NAME", "").strip()
+    if not name:
+        return {"name": DEFAULT_SUPPLIER_NAME, "url": [DEFAULT_SUPPLIER_URL]}
+    url = os.environ.get("HEGEMONY_SBOM_SUPPLIER_URL", "").strip()
+    return {"name": name, "url": [url]} if url else {"name": name}
+
+
 def _compositions(statements: tuple[Completeness, ...]) -> list[dict[str, object]]:
     """Completeness statements, sorted so the list is stable."""
     rendered: list[dict[str, object]] = []
@@ -190,7 +212,7 @@ def _metadata(document: Document, timestamp: str | None) -> dict[str, object]:
     metadata: dict[str, object] = {
         "lifecycles": [{"phase": "build"}],
         "component": _component(document.subject),
-        "supplier": {"name": "Rexonix s.r.o.", "url": ["https://hegemony.sh"]},
+        "supplier": supplier(),
         "tools": {
             "components": [
                 {

@@ -21,9 +21,9 @@ if [[ -z "$TOOL_NAME" ]]; then
   exit 0
 fi
 
-# Only guard terminal/command tools
+# Only guard terminal/command tools: Copilot's names, then Claude Code's.
 case "$TOOL_NAME" in
-  run_in_terminal|runCommand|execute_command)
+  run_in_terminal|runCommand|execute_command|Bash)
     ;; # proceed with checks
   *)
     echo '{"continue": true}'
@@ -31,8 +31,11 @@ case "$TOOL_NAME" in
     ;;
 esac
 
+# Without jq, the sed fallback reads the whole JSON string, escaped quotes
+# included (`echo \"ready\"; git push --force`); a value it cannot read whole
+# yields nothing, and the check below denies it.
 COMMAND=$(echo "$INPUT" | jq -r '.tool_input.command // empty' 2>/dev/null) \
-  || COMMAND=$(echo "$INPUT" | sed -n 's/.*"command"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)
+  || COMMAND=$(echo "$INPUT" | sed -nE 's/.*"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)".*/\1/p' | head -1)
 
 # Fail closed: if we couldn't extract a command, deny
 if [[ -z "$COMMAND" ]]; then
@@ -45,8 +48,15 @@ CMD_LOWER=$(echo "$COMMAND" | tr '[:upper:]' '[:lower:]' | tr -s ' ')
 
 REASON=""
 
-# git push --force / -f
-if echo "$CMD_LOWER" | grep -qE 'git\s+push\s+.*(-f|--force)'; then
+# git push --force / --force-with-lease[=<ref>:<expect>] / -f (alone or
+# combined, e.g. -uf) / +refspec. Each must be a whole argument, so a branch
+# named "my-feature" does not match; it ends at whitespace, the end of the
+# command, a shell separator (`--force; git status`, `-f&&git status`) or a
+# redirection (`--force>push.log`). In a combined short option an `f` after
+# `-o` is the push option's value (`-ofast`), not a force flag.
+# Quotes and backslashes are dropped first, so a quoted or escaped option
+# (`"--force"`, `\--force`) is still one.
+if echo "$CMD_LOWER" | tr -d "\"'\\\\" | grep -qE 'git\s+push\b.*(\s-[a-np-z]*f[a-z]*|\s--force[a-z-]*(=[^ ;&|)<>]*)?|\s\+[^ ;&|)<>]+)(\s|$|[;&|)<>])'; then
   REASON="git push --force is blocked — use regular push or request confirmation"
 fi
 

@@ -1,5 +1,5 @@
 {
-  "id": 25547507,
+  "id": 28357468,
   "name": "repo-lts",
   "target": "branch",
   "source_type": "Repository",
@@ -55,6 +55,11 @@
     {
       "actor_id": null,
       "actor_type": "OrganizationAdmin",
+      "bypass_mode": "always"
+    },
+    {
+      "actor_id": 6012869,
+      "actor_type": "Integration",
       "bypass_mode": "always"
     }
   ]

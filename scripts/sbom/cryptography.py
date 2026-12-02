@@ -831,7 +831,7 @@ def render(version: str, timestamp: str | None = None) -> str:
             "name": "hegemony",
             "version": version,
         },
-        "supplier": {"name": "Rexonix s.r.o.", "url": ["https://hegemony.sh"]},
+        "supplier": cyclonedx.supplier(),
         "tools": {
             "components": [
                 {

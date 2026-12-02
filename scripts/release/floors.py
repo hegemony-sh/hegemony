@@ -23,15 +23,19 @@ not a one-minor window. It does *not* fail merely because a floor sits below the
 pinned version -- a patch release of a plugin lands green, as it should.
 
 The rewrite raises (or lowers) every floor to the pinned version and sets the
-window above it. ``uv.lock`` records the requirement strings too, so run
-``uv lock`` afterwards; ``task release:floors:sync`` does both.
+window above it. ``uv.lock`` records the requirement strings too, so it has to
+be refreshed afterwards, at the pinned versions: ``--lock`` (what
+``task release:floors:sync`` runs) does both.
 """
 
 from __future__ import annotations
 
 import argparse
 import re
+import subprocess
 import sys
+import tomllib
+from collections.abc import Sequence
 from pathlib import Path
 
 from scripts.release.pins import (
@@ -55,6 +59,9 @@ _FLOOR_LINE_RE = re.compile(
     r'^(?P<lead>\s*")(?P<name>hegemony-[A-Za-z0-9._-]+)(?P<extras>\[[^\]]*\])?'
     r'(?P<spec>\s*>=[^"]*)(?P<tail>".*)$'
 )
+
+
+LOCK_COMMAND = ("uv", "lock")
 
 
 def load_siblings(root: Path) -> tuple[list[Sibling], list[str]]:
@@ -122,6 +129,65 @@ def check_floors(pyproject: Path, pinned: dict[str, tuple[str, str]]) -> list[st
     return problems
 
 
+#: The one package index the pinned plugin packages may come from. uv records a
+#: package from PyPI as ``source = { registry = "https://pypi.org/simple" }``.
+PYPI_INDEX = "https://pypi.org/simple"
+
+
+def lock_mismatches(lock: Path, pinned: dict[str, tuple[str, str]]) -> list[str]:
+    """Every pinned package ``uv.lock`` does not take from PyPI at the pinned version.
+
+    The images install what ``uv.lock`` records, so the lock is what a release
+    ships: a re-lock that picked a newer patch from PyPI than the pinned plugin
+    release, or a package left on a local path, would ship something other than
+    what ``hegemony-release.json`` names. So would a package from another index,
+    which the threat model (TB8) does not cover. Packages the lock does not
+    contain are not checked here (an optional plugin is not a platform dependency).
+    """
+    if not lock.is_file():
+        return []
+    packages = tomllib.loads(lock.read_text(encoding="utf-8")).get("package", [])
+    problems: list[str] = []
+    for package in packages:
+        key = normalize_name(str(package.get("name", "")))
+        if key not in pinned:
+            continue
+        version, source = pinned[key]
+        registry = package.get("source", {}).get("registry")
+        if registry is None:
+            problems.append(f"{lock.name}: {key} is not taken from a package index ({source})")
+        elif str(registry).rstrip("/") != PYPI_INDEX:
+            problems.append(
+                f"{lock.name}: {key} comes from {registry}, not from PyPI ({PYPI_INDEX}) ({source})"
+            )
+        elif package.get("version") != version:
+            problems.append(
+                f"{lock.name}: {key} {package.get('version')} differs from the pinned {version} "
+                f"({source})"
+            )
+    return problems
+
+
+def lock_command(siblings: Sequence[Sibling]) -> tuple[str, ...]:
+    """``uv lock``, holding every package of every pinned release to its version.
+
+    A floor admits every patch release in its window, and ``uv lock`` alone
+    keeps whatever the lock already holds while it still fits, or takes the
+    newest release once it does not. Naming the exact version moves the lock to
+    the release the pin describes, no older and no newer, which is what
+    ``release:manifest:check`` then requires. All pinned siblings are named,
+    not only the one being bumped: the floor sync refreshes every pin's floors,
+    and a Renovate branch moves several pins at once. A package the lock did not
+    hold yet (a wheel just declared) is held the same way, and uv ignores a
+    named package that nothing requires.
+    """
+    upgrades: list[str] = []
+    for sibling in siblings:
+        for package in sibling.all_packages:
+            upgrades += ["--upgrade-package", f"{package.name}=={package.version}"]
+    return (*LOCK_COMMAND, *upgrades)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Rewrite the floors, or with ``--check`` report the pins that cross one."""
     parser = argparse.ArgumentParser(
@@ -129,6 +195,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--check", action="store_true", help="report, change nothing")
     parser.add_argument("--root", type=Path, default=REPO_ROOT, help="platform repository root")
+    parser.add_argument(
+        "--lock",
+        action="store_true",
+        help="after the rewrite, refresh uv.lock to the pinned versions",
+    )
     args = parser.parse_args(argv)
     root = args.root.resolve()
     pyproject = root / "pyproject.toml"
@@ -138,6 +209,7 @@ def main(argv: list[str] | None = None) -> int:
         pinned = pinned_versions(siblings)
         if args.check:
             problems.extend(check_floors(pyproject, pinned))
+            problems.extend(lock_mismatches(root / "uv.lock", pinned))
     except ReleaseTrainError as exc:
         problems = [str(exc)]
     if problems:
@@ -154,8 +226,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if args.check:
         print(
-            "✓ pyproject.toml version floors admit every pinned plugin version "
-            f"({len(pinned)} packages)"
+            "✓ pyproject.toml version floors admit every pinned plugin version, and "
+            f"uv.lock takes each from PyPI at that version ({len(pinned)} packages)"
         )
         return 0
 
@@ -164,7 +236,8 @@ def main(argv: list[str] | None = None) -> int:
         pyproject.write_text(rewritten, encoding="utf-8")
         for change in changes:
             print(change)
-        print(f"rewrote {len(changes)} floor(s) in {pyproject}; run `uv lock` to refresh uv.lock")
+        refresh = "refreshing uv.lock" if args.lock else "run `uv lock` to refresh uv.lock"
+        print(f"rewrote {len(changes)} floor(s) in {pyproject}; {refresh}")
     else:
         print("pyproject.toml version floors already match the pinned versions")
     # Whatever is still wrong is a requirement the rewrite cannot touch: a
@@ -172,4 +245,10 @@ def main(argv: list[str] | None = None) -> int:
     leftovers = check_floors(pyproject, pinned)
     for problem in leftovers:
         print(f"error: {problem}", file=sys.stderr)
-    return 1 if leftovers else 0
+    if leftovers:
+        return 1
+    if args.lock:
+        # Plain `uv lock` keeps a newer patch the window still admits, which
+        # `--check` then reports; the lock is held to each pinned version.
+        return subprocess.run(lock_command(siblings), cwd=root, check=False).returncode
+    return 0

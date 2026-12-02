@@ -45,6 +45,7 @@ import argparse
 import base64
 import json
 import os
+import re
 import subprocess
 import sys
 import tomllib
@@ -335,6 +336,13 @@ class Report:
         return not self.errors
 
 
+#: The platform's own version: ``X.Y.Z``, or a release candidate ``X.Y.Z-rc.N``
+#: as semantic-release writes it on ``next``. Plugin versions stay plain
+#: ``X.Y.Z`` (``parse_version``): their one-minor windows only mean something
+#: for those.
+PLATFORM_VERSION_RE = re.compile(r"^\d+\.\d+\.\d+(?:-rc\.\d+)?$")
+
+
 def platform_version(root: Path) -> str:
     """The version ``pyproject.toml`` declares for the platform."""
     pyproject = root / "pyproject.toml"
@@ -342,7 +350,10 @@ def platform_version(root: Path) -> str:
         version = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]["version"]
     except (FileNotFoundError, KeyError, tomllib.TOMLDecodeError) as exc:
         raise ReleaseTrainError(f"{pyproject}: cannot read [project] version ({exc})") from exc
-    parse_version(str(version))
+    if not PLATFORM_VERSION_RE.match(str(version)):
+        raise ReleaseTrainError(
+            f"{pyproject}: {str(version)!r} is not a platform version (X.Y.Z or X.Y.Z-rc.N)"
+        )
     return str(version)
 
 
