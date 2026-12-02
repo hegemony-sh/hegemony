@@ -20,7 +20,7 @@ from contextlib import contextmanager
 
 import pytest
 from jinja2 import StrictUndefined
-from jinja2.exceptions import SecurityError
+from jinja2.exceptions import SecurityError, TemplateSyntaxError
 from jinja2.sandbox import SandboxedEnvironment
 from markupsafe import Markup
 
@@ -220,6 +220,17 @@ def test_compiling_does_not_fold_an_oversized_constant() -> None:
         compiled = env.compile_expression("[0] * 10**10")
     with pytest.raises(SecurityError):
         compiled()
+
+
+def test_code_jinja_cannot_compile_is_a_template_syntax_error() -> None:
+    """``x[1, :]`` parses but compiles to invalid Python; it is reported on its template line."""
+    env = BoundedSandboxedEnvironment()
+    with pytest.raises(TemplateSyntaxError) as excinfo:
+        env.from_string("{{ a }}\n{{ x[1, :] }}")
+    assert excinfo.value.lineno == 2
+    assert isinstance(excinfo.value.__cause__, SyntaxError)
+    with pytest.raises(TemplateSyntaxError):
+        env.compile_expression("x[1, :]")
 
 
 def test_step_templates_use_the_bounded_environment() -> None:
