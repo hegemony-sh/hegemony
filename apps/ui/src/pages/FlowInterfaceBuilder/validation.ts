@@ -15,7 +15,7 @@
 import type { CompiledInterfaceContract } from '../../api/contract';
 import { isDeviceQueryValue } from '../../lib/deviceIdList';
 import { fileItemName, hasExtension, parseExtensions } from '../../lib/fileRefs';
-import { isSafeClientRegexPattern } from '../../lib/safeRegex';
+import { fitsClientRegexBudget, isSafeClientRegexPattern } from '../../lib/safeRegex';
 import {
   evaluateContractCondition,
   isContractValueEmpty,
@@ -393,11 +393,15 @@ function evalText(
     case 'regex': {
       const { regex, error } = buildClientRegex(os);
       if (!regex) return error ? { ok: false, message: error } : null;
+      // Too costly to match in the browser: the server checks it.
+      if (!fitsClientRegexBudget(os, s.length)) return null;
       return { ok: regex.test(s), message: `Must match /${os}/` };
     }
     case 'not_regex': {
       const { regex, error } = buildClientRegex(os);
       if (!regex) return error ? { ok: false, message: error } : null;
+      // Too costly to match in the browser: the server checks it.
+      if (!fitsClientRegexBudget(os, s.length)) return null;
       return { ok: !regex.test(s), message: `Must not match /${os}/` };
     }
     case 'starts_with':
@@ -771,6 +775,8 @@ function evalFile(
     const { regex, error } = buildClientRegex(pattern);
     if (error) return { ok: false, message: error };
     if (!regex) return null;
+    // Too costly to match in the browser: the server checks it.
+    if (names.some((name) => !fitsClientRegexBudget(pattern, name.length))) return null;
     return notMetBy(
       `Must have a file name matching /${pattern}/`,
       names.filter((name) => !regex.test(name)),

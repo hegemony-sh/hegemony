@@ -11,7 +11,7 @@
 
 import type { ConditionExpression } from '@/api/contract';
 import { conditionFileNames, hasExtension, parseExtensions } from '@/lib/fileRefs';
-import { isSafeClientRegexPattern } from '@/lib/safeRegex';
+import { fitsClientRegexBudget, isSafeClientRegexPattern } from '@/lib/safeRegex';
 
 // ===== Length Limits =====
 export const LIMITS = {
@@ -255,6 +255,8 @@ function fileNamesMatch(op: string, raw: unknown, compare: unknown): boolean {
   } catch {
     return false;
   }
+  // Too costly to match in the browser: treated like an unsafe pattern.
+  if (names.some((name) => !fitsClientRegexBudget(pattern, name.length))) return false;
   return names.some((name) => regex.test(name));
 }
 
