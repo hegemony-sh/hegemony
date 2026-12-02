@@ -145,16 +145,12 @@ jobs:
       # a repair step raced a release from main (concurrency is per branch),
       # and was skipped when a step before it failed, for good, because a
       # re-run finds the release made and reports no new release.
+      # The versions are pinned in .github/release-tools/package.json and,
+      # with every transitive package and its integrity hash, in the lockfile
+      # beside it; `npm ci` installs exactly that and fails if the two
+      # disagree. No install script runs: none of these packages needs one.
       - name: Install semantic-release
-        run: |
-          npm install --no-save \
-            semantic-release@24.2.9 \
-            @semantic-release/commit-analyzer@13.0.1 \
-            @semantic-release/release-notes-generator@14.1.1 \
-            @semantic-release/changelog@6.0.3 \
-            @semantic-release/exec@6.0.3 \
-            @semantic-release/git@10.0.1 \
-            @semantic-release/github@12.0.11
+        run: npm ci --prefix .github/release-tools --ignore-scripts --no-audit --no-fund
 
       # The prepare step (scripts/bump-version.sh) runs the release gate,
       # scripts/release/build-release-manifest.py, which lists each plugin
@@ -173,7 +169,7 @@ jobs:
       # noreply address is what ties the commit to the github-actions[bot] bot
       # account instead.
       - name: Run semantic-release
-        run: npx semantic-release
+        run: .github/release-tools/node_modules/.bin/semantic-release
         env:
           GITHUB_TOKEN: ${{ steps.app-token.outputs.token || secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
           GIT_AUTHOR_NAME: github-actions[bot]

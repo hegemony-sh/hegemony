@@ -28,6 +28,7 @@ path = [
     "apps/ui/.oxlintrc.json",
     "apps/ui/components.json",
     "apps/ui/package.json",
+    ".github/release-tools/package.json",
     "apps/ui/tsconfig.json",
     "apps/ui/e2e/tsconfig.json",
     "apps/ui/public/site.webmanifest",
@@ -48,6 +49,7 @@ SPDX-License-Identifier = "AGPL-3.0-or-later"
 path = [
     "uv.lock",
     "apps/ui/package-lock.json",
+    ".github/release-tools/package-lock.json",
 ]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2025-2026 Rexonix s.r.o."
