@@ -15,8 +15,9 @@
 import type { CompiledInterfaceContract } from '../../api/contract';
 import { isDeviceQueryValue } from '../../lib/deviceIdList';
 import { fileItemName, hasExtension, parseExtensions } from '../../lib/fileRefs';
-import { isSafeClientRegexPattern } from '../../lib/safeRegex';
+import { fitsClientRegexBudget, isSafeClientRegexPattern } from '../../lib/safeRegex';
 import {
+  contractConditionState,
   evaluateContractCondition,
   isContractValueEmpty,
   isValidCidr,
@@ -393,11 +394,15 @@ function evalText(
     case 'regex': {
       const { regex, error } = buildClientRegex(os);
       if (!regex) return error ? { ok: false, message: error } : null;
+      // Too costly to match in the browser: the server checks it.
+      if (!fitsClientRegexBudget(os, s.length)) return null;
       return { ok: regex.test(s), message: `Must match /${os}/` };
     }
     case 'not_regex': {
       const { regex, error } = buildClientRegex(os);
       if (!regex) return error ? { ok: false, message: error } : null;
+      // Too costly to match in the browser: the server checks it.
+      if (!fitsClientRegexBudget(os, s.length)) return null;
       return { ok: !regex.test(s), message: `Must not match /${os}/` };
     }
     case 'starts_with':
@@ -771,6 +776,8 @@ function evalFile(
     const { regex, error } = buildClientRegex(pattern);
     if (error) return { ok: false, message: error };
     if (!regex) return null;
+    // Too costly to match in the browser: the server checks it.
+    if (names.some((name) => !fitsClientRegexBudget(pattern, name.length))) return null;
     return notMetBy(
       `Must have a file name matching /${pattern}/`,
       names.filter((name) => !regex.test(name)),
@@ -842,15 +849,17 @@ export function collectContractIssues(
 ): ContractFieldIssue[] {
   const issues: ContractFieldIssue[] = [];
   for (const [fieldId, field] of Object.entries(contract.fields ?? {})) {
-    const visible = !field.visible_when || evaluateContractCondition(field.visible_when, values);
-    if (!visible) continue;
-    const enabled = !field.enabled_when || evaluateContractCondition(field.enabled_when, values);
-    if (!enabled) continue;
+    const visible = field.visible_when ? contractConditionState(field.visible_when, values) : true;
+    const enabled = field.enabled_when ? contractConditionState(field.enabled_when, values) : true;
+    // Hidden or disabled: skipped, as the resolver skips it. Undecided (a
+    // condition too costly for the browser to match): shown, but it blocks
+    // nothing here, because the server may find the field inactive.
+    if (visible !== true || enabled !== true) continue;
 
     const value = values[fieldId];
     const label = field.label || fieldId;
     const required = field.required_when
-      ? evaluateContractCondition(field.required_when, values)
+      ? evaluateContractCondition(field.required_when, values, false)
       : field.required;
 
     // A configured default satisfies a required field. The authoritative

@@ -218,6 +218,9 @@ def is_safe_regex_pattern(pattern: str) -> bool:
     group_has_alternation: list[bool] = []
     escaped = False
     in_char_class = False
+    # Where the last unescaped ``(`` stood: a ``?`` right after it opens a group
+    # (``(?:``), while a ``?`` after an escaped ``\(`` repeats it.
+    group_opened_at = -1
 
     index = 0
     length = len(pattern)
@@ -244,6 +247,7 @@ def is_safe_regex_pattern(pattern: str) -> bool:
         if ch == "(":
             group_has_inner_quantifier.append(False)
             group_has_alternation.append(False)
+            group_opened_at = index
             index += 1
             continue
         if ch == "|":
@@ -274,7 +278,7 @@ def is_safe_regex_pattern(pattern: str) -> bool:
 
         quantifier_len = _regex_quantifier_len(pattern, index)
         if quantifier_len > 0:
-            if ch == "?" and index > 0 and pattern[index - 1] == "(":
+            if ch == "?" and group_opened_at == index - 1:
                 index += 1
                 continue
             if group_has_inner_quantifier:

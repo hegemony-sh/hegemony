@@ -11,7 +11,7 @@
 
 import type { ConditionExpression } from '@/api/contract';
 import { conditionFileNames, hasExtension, parseExtensions } from '@/lib/fileRefs';
-import { isSafeClientRegexPattern } from '@/lib/safeRegex';
+import { fitsClientRegexBudget, isSafeClientRegexPattern } from '@/lib/safeRegex';
 
 // ===== Length Limits =====
 export const LIMITS = {
@@ -235,9 +235,11 @@ function asFiniteNumber(value: unknown): number | null {
 /**
  * `name_matches` / `ext_in`: whether any file the source holds matches. A
  * pattern that is not safe to run, or no file at all, does not match. Mirrors
- * `_file_names_match` in the backend resolver.
+ * `_file_names_match` in the backend resolver. `null` when the pattern is safe
+ * but too costly to match in the browser: the server, which matches with RE2,
+ * decides, and the browser cannot tell what it will say.
  */
-function fileNamesMatch(op: string, raw: unknown, compare: unknown): boolean {
+function fileNamesMatch(op: string, raw: unknown, compare: unknown): boolean | null {
   const names = conditionFileNames(raw);
   if (names.length === 0) return false;
   if (op === 'ext_in') {
@@ -255,6 +257,7 @@ function fileNamesMatch(op: string, raw: unknown, compare: unknown): boolean {
   } catch {
     return false;
   }
+  if (names.some((name) => !fitsClientRegexBudget(pattern, name.length))) return null;
   return names.some((name) => regex.test(name));
 }
 
@@ -268,17 +271,43 @@ export function conditionFieldIds(condition: ConditionExpression | null | undefi
   return condition.field_id ? [condition.field_id] : [];
 }
 
+/**
+ * Whether `condition` holds for `values`. A condition the browser cannot decide
+ * (a file-name pattern too costly to match here) takes `whenUnknown`, so the
+ * form leans the way the server cannot hold against it: the server ignores a
+ * field it finds hidden or disabled, but refuses a run that leaves out one it
+ * requires. Visibility and enabledness therefore default to `true`; pass
+ * `false` for `required_when`.
+ */
 export function evaluateContractCondition(
   condition: ConditionExpression,
   values: Record<string, unknown>,
+  whenUnknown = true,
 ): boolean {
+  return contractConditionState(condition, values) ?? whenUnknown;
+}
+
+/**
+ * {@link evaluateContractCondition}, with `null` for a condition the browser
+ * cannot decide. A field whose `visible_when` or `enabled_when` is `null` is
+ * shown and enabled, but nothing about it may block a run: the server decides
+ * whether it is active.
+ */
+export function contractConditionState(
+  condition: ConditionExpression,
+  values: Record<string, unknown>,
+): boolean | null {
   if (condition.conditions) {
     // A group: all must hold (AND) or any (OR). An empty group holds, like a
-    // field with no condition. Mirrors `_eval_condition` in the resolver.
-    const results = condition.conditions.map((child) => evaluateContractCondition(child, values));
-    return condition.combinator === 'OR' && results.length > 0
-      ? results.some(Boolean)
-      : results.every(Boolean);
+    // field with no condition. Mirrors `_eval_condition` in the resolver. An
+    // undecided member decides the group only when the others do not.
+    const results = condition.conditions.map((child) => contractConditionState(child, values));
+    if (condition.combinator === 'OR' && results.length > 0) {
+      if (results.some((result) => result === true)) return true;
+      return results.some((result) => result === null) ? null : false;
+    }
+    if (results.some((result) => result === false)) return false;
+    return results.some((result) => result === null) ? null : true;
   }
   // An absent value is null, as the server reads it (`values.get(...)` gives
   // None), so "equals null" holds for a field that was left empty.

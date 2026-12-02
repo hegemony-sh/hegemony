@@ -278,6 +278,15 @@ def test_expression_check_still_refuses_an_unknown_filter() -> None:
     assert "No filter named 'no_such_filter'" in error
 
 
+def test_expression_check_reports_a_tuple_slice_as_invalid_syntax() -> None:
+    """Jinja parses ``x[1, :]`` but cannot compile it; saving reports it as a syntax error."""
+    from apps.api.routers.flows.lifecycle import _branch_expression_error
+
+    error = _branch_expression_error("x[1, :]")
+    assert error is not None
+    assert error.startswith("invalid expression syntax")
+
+
 def test_quote_refuses_a_result_longer_than_the_template_limit() -> None:
     from packages.core.templates.filters import CUSTOM_FILTERS
     from packages.core.templates.sandbox import MAX_TEMPLATE_VALUE_LENGTH
