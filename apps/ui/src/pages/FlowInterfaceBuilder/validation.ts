@@ -17,6 +17,7 @@ import { isDeviceQueryValue } from '../../lib/deviceIdList';
 import { fileItemName, hasExtension, parseExtensions } from '../../lib/fileRefs';
 import { fitsClientRegexBudget, isSafeClientRegexPattern } from '../../lib/safeRegex';
 import {
+  contractConditionState,
   evaluateContractCondition,
   isContractValueEmpty,
   isValidCidr,
@@ -848,10 +849,12 @@ export function collectContractIssues(
 ): ContractFieldIssue[] {
   const issues: ContractFieldIssue[] = [];
   for (const [fieldId, field] of Object.entries(contract.fields ?? {})) {
-    const visible = !field.visible_when || evaluateContractCondition(field.visible_when, values);
-    if (!visible) continue;
-    const enabled = !field.enabled_when || evaluateContractCondition(field.enabled_when, values);
-    if (!enabled) continue;
+    const visible = field.visible_when ? contractConditionState(field.visible_when, values) : true;
+    const enabled = field.enabled_when ? contractConditionState(field.enabled_when, values) : true;
+    // Hidden or disabled: skipped, as the resolver skips it. Undecided (a
+    // condition too costly for the browser to match): shown, but it blocks
+    // nothing here, because the server may find the field inactive.
+    if (visible !== true || enabled !== true) continue;
 
     const value = values[fieldId];
     const label = field.label || fieldId;

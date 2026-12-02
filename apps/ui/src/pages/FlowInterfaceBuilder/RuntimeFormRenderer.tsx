@@ -54,7 +54,11 @@ import {
   normalizeDeviceIdList,
 } from '../../lib/deviceIdList';
 import { useDevicesByIds, useInterfaceOptions, usePreviewResolve } from '../../lib/queries';
-import { conditionFieldIds, evaluateContractCondition } from '../../lib/validation';
+import {
+  conditionFieldIds,
+  contractConditionState,
+  evaluateContractCondition,
+} from '../../lib/validation';
 import { collectContractIssues, isContractReady, type ContractFieldIssue } from './validation';
 
 // ── Public types ──────────────────────────────────────────────────────────────
@@ -694,9 +698,16 @@ function FieldRenderer({
   // Selection behavior). When an edge exists the condition decides requiredness
   // each render, so it can flip the field either way: required -> optional when
   // the condition is false, or optional -> required when it is true.
-  const isRequired = field.required_when
-    ? evaluateContractCondition(field.required_when, values, false)
-    : field.required;
+  // A field whose visibility or enabledness the browser cannot decide is shown
+  // and enabled, but not marked required: the server may find it inactive.
+  const activationUndecided =
+    (field.visible_when ? contractConditionState(field.visible_when, values) : true) === null ||
+    (field.enabled_when ? contractConditionState(field.enabled_when, values) : true) === null;
+  const isRequired =
+    !activationUndecided &&
+    (field.required_when
+      ? evaluateContractCondition(field.required_when, values, false)
+      : field.required);
   const helperText = buildHelperText(field, values, isEnabled, isRequired, fields, optionLabels);
 
   // Problems show as hints while the operator types and as errors once they

@@ -284,11 +284,16 @@ export function evaluateContractCondition(
   values: Record<string, unknown>,
   whenUnknown = true,
 ): boolean {
-  return conditionResult(condition, values) ?? whenUnknown;
+  return contractConditionState(condition, values) ?? whenUnknown;
 }
 
-/** {@link evaluateContractCondition}, with `null` for a condition the browser cannot decide. */
-function conditionResult(
+/**
+ * {@link evaluateContractCondition}, with `null` for a condition the browser
+ * cannot decide. A field whose `visible_when` or `enabled_when` is `null` is
+ * shown and enabled, but nothing about it may block a run: the server decides
+ * whether it is active.
+ */
+export function contractConditionState(
   condition: ConditionExpression,
   values: Record<string, unknown>,
 ): boolean | null {
@@ -296,7 +301,7 @@ function conditionResult(
     // A group: all must hold (AND) or any (OR). An empty group holds, like a
     // field with no condition. Mirrors `_eval_condition` in the resolver. An
     // undecided member decides the group only when the others do not.
-    const results = condition.conditions.map((child) => conditionResult(child, values));
+    const results = condition.conditions.map((child) => contractConditionState(child, values));
     if (condition.combinator === 'OR' && results.length > 0) {
       if (results.some((result) => result === true)) return true;
       return results.some((result) => result === null) ? null : false;
