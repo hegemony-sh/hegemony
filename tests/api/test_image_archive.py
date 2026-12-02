@@ -408,6 +408,29 @@ def test_layout_files_that_are_not_json_text_are_refused() -> None:
     assert "index.json is not a JSON manifest" in _refusal(_tar(too_deep))
 
 
+def test_an_oci_layout_nested_too_deeply_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 2048 levels fit the oci-layout's 4096 bytes. Python 3.11's decoder gives
+    # up on them with a RecursionError, later ones decode them; the stand-in
+    # decoder gives up the way 3.11's does, so every version checks the refusal.
+    def decoder_out_of_stack(_body: bytes) -> object:
+        raise RecursionError("maximum recursion depth exceeded while decoding a JSON array")
+
+    node, blobs = _image()
+    files = _layout_files(node, blobs)
+    files["oci-layout"] = b"[" * 2048 + b"]" * 2048
+    monkeypatch.setattr(oa.json, "loads", decoder_out_of_stack)
+    assert "oci-layout file is not JSON" in _refusal(_tar(files))
+
+
+def test_an_oversized_oci_layout_is_refused_for_its_size() -> None:
+    node, blobs = _image()
+    files = _layout_files(node, blobs)
+    files["oci-layout"] = b'{"imageLayoutVersion": "1.0.0"' + b" " * 5000 + b"}"
+    message = _refusal(_tar(files))
+    assert "oci-layout is 5031 bytes" in message
+    assert "not JSON" not in message
+
+
 def test_a_damaged_archive_is_refused() -> None:
     node, blobs = _image()
     files = _layout_files(node, blobs)
