@@ -20,17 +20,17 @@ tasks:
   py:format:
     desc: Format Python (ruff)
     cmds:
-      - uv run ruff format apps packages extensions scripts tests
+      - uv run ruff format apps packages extensions scripts tests fuzz
 
   py:lint:
     desc: Lint Python (ruff)
     cmds:
-      - uv run ruff check apps packages extensions scripts tests
+      - uv run ruff check apps packages extensions scripts tests fuzz
 
   py:lint:fix:
     desc: Lint+fix Python (ruff)
     cmds:
-      - uv run ruff check --fix apps packages extensions scripts tests
+      - uv run ruff check --fix apps packages extensions scripts tests fuzz
 
   py:typecheck:
     desc: Check Python types (ty)
@@ -315,6 +315,27 @@ tasks:
       - >-
         uv run pytest -n ${PYTEST_WORKERS:-auto} --dist loadfile
         --cov=apps --cov=packages --cov-report=term-missing
+
+  fuzz:replay:
+    desc: Replay every fuzz target's seed corpus once, no fuzzing (CI Lint & Test (Python))
+    cmds:
+      - uv run --frozen --all-extras --group fuzz python fuzz/run_campaign.py --seconds 0
+
+  fuzz:run:
+    desc: "Fuzz locally, then minimize and replay under coverage (usage: task fuzz:run TARGET=egress_rule_fuzzer FUZZ_SECONDS=60)"
+    # The nightly workflow (fuzz_nightly.yml) runs this per target with
+    # FUZZ_SECONDS=720. Without TARGET every fuzz/*_fuzzer.py runs in turn.
+    vars:
+      FUZZ_SECONDS: '{{.FUZZ_SECONDS | default "60"}}'
+    cmds:
+      - >-
+        uv run --frozen --all-extras --group fuzz python fuzz/run_campaign.py
+        --seconds {{.FUZZ_SECONDS}} {{if .TARGET}}--target {{.TARGET}}{{end}}
+
+  fuzz:typecheck:
+    desc: Type check the fuzz harnesses strictly (needs the fuzz group, which plain `ty check` leaves out)
+    cmds:
+      - uv run --frozen --all-extras --group fuzz ty check --error-on-warning fuzz/*.py
 
   test:cron-compat:
     desc: Test cron expression compatibility between cronsim (backend) and cronstrue (frontend)
