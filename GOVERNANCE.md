@@ -104,8 +104,10 @@ emeritus. Emeritus members can return through the normal nomination.
 If no maintainer remains, the reviewers choose a new one from among themselves
 or the emeritus maintainers, by a simple majority in a public pull request to
 [MAINTAINERS.md](MAINTAINERS.md). If there are no reviewers either, the owners
-of the `hegemony-sh` GitHub organisation appoint one the same way. The new
-maintainer then follows this document as written.
+of the `hegemony-sh` GitHub organisation appoint one the same way. That pull
+request needs no approving review, and an owner of the `hegemony-sh`
+organisation merges it. The new maintainer then follows this document as
+written.
 
 A maintainer or reviewer can be removed by the two-thirds vote, for example for
 a [Code of Conduct](CODE_OF_CONDUCT.md) violation; the person concerned does
