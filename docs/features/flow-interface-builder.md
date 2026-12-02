@@ -59,7 +59,9 @@ Open a flow in the editor and switch to the **Form** tab.
   be checked fails the whole validation, even inside a NOT or OR group.
   The run form also checks a regex rule as you type, but only when the
   pattern and the value are cheap to match in the browser; otherwise only
-  the server checks it.
+  the server checks it. A file-name condition the browser cannot match
+  cheaply leaves its field shown and enabled, and not required, until the
+  server decides.
 - **Notes** are instructions for the person filling in the form: an optional
   heading and Markdown text (up to 4,000 characters). Add one
   from **Add → Note**. A note shows in the run form at its place on the canvas,

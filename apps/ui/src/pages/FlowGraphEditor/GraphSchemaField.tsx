@@ -993,7 +993,7 @@ function resolveFieldRequired(
     field.required_when &&
     !conditionIsRuntimeEvaluated(field.required_when, fieldMappings, targetMappings, fields)
   ) {
-    return evaluateContractCondition(field.required_when, values);
+    return evaluateContractCondition(field.required_when, values, false);
   }
   return field.required || Boolean(field.required_when);
 }

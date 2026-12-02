@@ -856,7 +856,7 @@ export function collectContractIssues(
     const value = values[fieldId];
     const label = field.label || fieldId;
     const required = field.required_when
-      ? evaluateContractCondition(field.required_when, values)
+      ? evaluateContractCondition(field.required_when, values, false)
       : field.required;
 
     // A configured default satisfies a required field. The authoritative

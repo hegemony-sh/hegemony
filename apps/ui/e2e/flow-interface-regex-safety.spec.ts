@@ -124,6 +124,15 @@ test.describe('Flow interface regex safety guard @smoke', () => {
     expect(fitsClientRegexBudget(`${'\\(?'.repeat(28)}${'\\('.repeat(28)}`, 28)).toBe(false);
   });
 
+  test('alternations and long fixed repetitions count against the budget', () => {
+    // Thirty unquantified (a|aa) groups are 2^30 ways to split 60 a's.
+    expect(fitsClientRegexBudget(`^${'(a|aa)'.repeat(30)}b$`, 60)).toBe(false);
+    // Nothing to choose, but every start walks up to 32,000 characters.
+    expect(fitsClientRegexBudget(`${'a{1000}'.repeat(32)}b`, 65_536)).toBe(false);
+    // A short choice of words stays cheap.
+    expect(fitsClientRegexBudget('^(prod|stage|dev)-[a-z0-9-]+$', 65)).toBe(true);
+  });
+
   test('ordinary patterns stay within the browser budget', () => {
     expect(fitsClientRegexBudget('^[A-Za-z0-9_-]+$', 256)).toBe(true);
     expect(fitsClientRegexBudget('\\.txt$', 255)).toBe(true);

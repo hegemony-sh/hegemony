@@ -695,7 +695,7 @@ function FieldRenderer({
   // each render, so it can flip the field either way: required -> optional when
   // the condition is false, or optional -> required when it is true.
   const isRequired = field.required_when
-    ? evaluateContractCondition(field.required_when, values)
+    ? evaluateContractCondition(field.required_when, values, false)
     : field.required;
   const helperText = buildHelperText(field, values, isEnabled, isRequired, fields, optionLabels);
 
