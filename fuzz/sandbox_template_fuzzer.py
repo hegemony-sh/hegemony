@@ -27,8 +27,9 @@ Oracle:
   ``MAX_TEMPLATE_VALUE_LENGTH``: one operation may build at most that many
   characters or items, and printing a list of escaped strings is the only
   thing allowed to stretch it.
-* The value of the canary's underscore attribute never reaches the output:
-  the sandbox must keep private attributes out of reach. (Jinja reads an
+* The value of the canary's underscore attribute never reaches the output,
+  whole or printed in parts: the sandbox must keep private attributes out of
+  reach. (Jinja reads an
   attribute before it decides it is unsafe, so the check is on the value,
   a random token the input cannot know, not on the read.)
 * It finishes within the libFuzzer ``-timeout``.
@@ -121,9 +122,15 @@ ENVIRONMENTS = (
 def _render(env: BoundedSandboxedEnvironment, source: str) -> None:
     template = env.from_string(source)
     total = 0
+    # The end of the output so far, too short to hold the secret: a template
+    # can print it in parts ({{ x[:16] }}{{ x[16:] }}), so each piece is
+    # checked joined to what came before it.
+    tail = ""
     for piece in template.generate(CONTEXT):
         assert len(piece) <= MAX_PIECE_CHARS, f"one printed value has {len(piece)} characters"
-        assert SECRET not in piece, "a private attribute reached the output"
+        output = tail + str(piece)
+        assert SECRET not in output, "a private attribute reached the output"
+        tail = output[-(len(SECRET) - 1) :]
         total += len(piece)
         if total > MAX_TOTAL_CHARS:
             return
