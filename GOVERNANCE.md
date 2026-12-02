@@ -58,7 +58,10 @@ maintainers' objections carry a reason and, where possible, an alternative.
 If consensus fails, the maintainers **vote**. Each maintainer who may vote has
 one vote, and a simple majority of those votes decides. Maintainers employed by
 the same organisation hold together at most half of the votes; when they would
-hold more, their votes are scaled down so they hold exactly half. Every
+hold more, their votes are scaled down so they hold exactly half. A maintainer
+who works for no organisation counts on their own. The cap applies only while
+the maintainers who may vote on a question come from at least two
+organisations; when they all come from one, each holds one vote. Every
 threshold in this document is counted on these weighted votes, among the
 maintainers who may vote on the question: a maintainer a decision is about
 (their own removal, a report about them) does not vote and is not counted.
@@ -68,7 +71,8 @@ does not apply and every decision that would need a vote is taken unanimously
 by the maintainers. This lets the first maintainers from other organisations
 join; once there are three, the rules above apply in full.
 
-These need a vote, with two thirds of all maintainers in favour:
+These need a vote, with two thirds of the weighted votes of all maintainers
+who may vote in favour (not only of those who cast one):
 
 - adding or removing a maintainer;
 - changing this document;
@@ -79,8 +83,10 @@ These need a vote, with two thirds of all maintainers in favour:
 
 - **Reviewer:** a maintainer nominates someone who has made sustained, good
   contributions to an area (code, reviews, documentation). The nomination is
-  a pull request adding them to [MAINTAINERS.md](MAINTAINERS.md); it is
-  accepted by lazy consensus.
+  a pull request adding them to [MAINTAINERS.md](MAINTAINERS.md) and to the
+  `.github/CODEOWNERS` entries for their area; it is accepted by lazy
+  consensus. Once it is merged, a maintainer gives them the repository role
+  that area needs.
 - **Maintainer:** usually a reviewer with a track record across the project.
   Any maintainer can nominate them in a pull request to
   [MAINTAINERS.md](MAINTAINERS.md); it needs the two-thirds vote above.
@@ -94,6 +100,12 @@ that moves them to the emeritus list. Someone with no project activity
 (reviews, commits, issue or discussion replies) for twelve months is asked
 whether they want to stay; without an answer within a month they become
 emeritus. Emeritus members can return through the normal nomination.
+
+If no maintainer remains, the reviewers choose a new one from among themselves
+or the emeritus maintainers, by a simple majority in a public pull request to
+[MAINTAINERS.md](MAINTAINERS.md). If there are no reviewers either, the owners
+of the `hegemony-sh` GitHub organisation appoint one the same way. The new
+maintainer then follows this document as written.
 
 A maintainer or reviewer can be removed by the two-thirds vote, for example for
 a [Code of Conduct](CODE_OF_CONDUCT.md) violation; the person concerned does
