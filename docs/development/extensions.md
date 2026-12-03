@@ -21,6 +21,9 @@ Plugins and extensions differ in what they add:
 | Switched | by installing the wheel | by installing the package, then a platform admin enables it |
 | Entry-point group | one per subsystem (`hegemony.step_handlers`, …) | `hegemony.extensions` |
 
+The plugins and their SDKs are published on PyPI:
+[`hegemony-step-sdk`](https://pypi.org/project/hegemony-step-sdk/), [`hegemony-inventory-sdk`](https://pypi.org/project/hegemony-inventory-sdk/), [`hegemony-notification-sdk`](https://pypi.org/project/hegemony-notification-sdk/) and [`hegemony-secret-sdk`](https://pypi.org/project/hegemony-secret-sdk/).
+
 This page covers contract 1. An extension ships no front-end code: it
 describes its pages and sidebar entries as data, and the web app draws them
 (see [Pages and menu](#pages-and-menu)). What admins see is in
