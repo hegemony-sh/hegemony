@@ -196,8 +196,11 @@ def test_a_link_retargeted_between_locked_versions_is_not_cosmetic() -> None:
     before = TWO_LIBS.format(target="1.0.0", old="1.0.0", new="2.0.0")
     retargeted = TWO_LIBS.format(target="2.0.0", old="1.0.0", new="2.0.0")
     bumped = TWO_LIBS.format(target="1.0.1", old="1.0.1", new="2.0.0")
+    # A bump past the other locked version: uv now writes 2.0.0 first.
+    crossed = TWO_LIBS.format(target="3.0.0", old="2.0.0", new="3.0.0")
     assert not check_docs_freshness.is_cosmetic_change("uv.lock", before, retargeted)
     assert check_docs_freshness.is_cosmetic_change("uv.lock", before, bumped)
+    assert check_docs_freshness.is_cosmetic_change("uv.lock", before, crossed)
 
 
 def _npm(packages: dict[str, dict]) -> str:

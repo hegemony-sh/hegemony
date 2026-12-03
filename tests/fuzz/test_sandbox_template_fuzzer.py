@@ -62,9 +62,29 @@ def test_a_leaked_secret_fails_the_oracle(
         harness._render(_leaky(harness, autoescape=autoescape), source)
 
 
-def test_one_input_cannot_change_the_context_of_the_next(harness: ModuleType) -> None:
-    """A template may call ``list.append``; the next input still sees the seed values."""
-    harness.test_one_input(b"{{ items.append('x' * 1000) }}{{ mapping.update(b=None) }}")
-    env = harness.ENVIRONMENTS[0]
-    rendered = env.from_string("{{ items|length }} {{ mapping.b }}").render(harness._context())
-    assert rendered == "5 [1, 2]"
+def test_one_input_cannot_change_the_context_of_the_next(
+    harness: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A template may call ``list.append``; every execution still starts from the seed values."""
+    supplied: list[dict[str, Any]] = []
+
+    def recording_context() -> dict[str, Any]:
+        context = fresh()
+        supplied.append(context)
+        return context
+
+    fresh = harness._context
+    monkeypatch.setattr(harness, "_context", recording_context)
+    # test_one_input hands one source to both paths; each path gets the
+    # syntax it compiles, twice, so a context kept between calls would show.
+    for env in harness.ENVIRONMENTS:
+        for _ in range(2):
+            harness._render(env, "{{ items.append('x' * 1000) }}{{ mapping.update(b=None) }}")
+            harness._evaluate(env, "items.append('x' * 1000) or mapping.update(b=None)")
+
+    assert len(supplied) == 2 * 2 * len(harness.ENVIRONMENTS)
+    assert len({id(context) for context in supplied}) == len(supplied)
+    assert len({id(context["items"]) for context in supplied}) == len(supplied)
+    # Each execution appended to its own list, once, and changed its own mapping.
+    assert all(len(context["items"]) == 6 for context in supplied)
+    assert all(context["mapping"]["b"] is None for context in supplied)
