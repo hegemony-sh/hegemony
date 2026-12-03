@@ -269,6 +269,16 @@ def test_an_owner_version_bump_with_the_same_links_is_cosmetic() -> None:
     assert not check_docs_freshness.is_cosmetic_change("uv.lock", _two_apps(), retargeted)
 
 
+def test_owner_bumps_that_keep_their_links_are_cosmetic_however_they_cross() -> None:
+    crossed = _two_apps(app_one="2.0.0", app_two="3.0.0", one_target="2.0.0", two_target="1.0.0")
+    # The index URL is not structure: app 2.0.0 still pairs with itself.
+    moved_index = crossed.replace("https://pypi.org/simple", "https://mirror.example/simple")
+    # Both owners bumped, app 1 past app 2: each still keeps its own link.
+    both = _two_apps(app_one="2.1.0", app_two="3.0.0", one_target="2.0.0", two_target="1.0.0")
+    for after in (moved_index, both):
+        assert check_docs_freshness.is_cosmetic_change("uv.lock", _two_apps(), after)
+
+
 def _npm(packages: dict[str, dict]) -> str:
     return json.dumps({"lockfileVersion": 3, "packages": packages})
 
