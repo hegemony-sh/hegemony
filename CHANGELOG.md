@@ -1,3 +1,20 @@
+## [1.0.1](https://github.com/hegemony-sh/hegemony/compare/v1.0.0...v1.0.1) (2026-12-03)
+
+
+### Bug Fixes
+
+* **api:** place a refused YAML character on its line after any line break ([2156f79](https://github.com/hegemony-sh/hegemony/commit/2156f7980b48f236d648daf5d3ce6c57d0ce6fc4))
+* **api:** report bad characters and unreadable numbers in flow YAML ([54770d5](https://github.com/hegemony-sh/hegemony/commit/54770d59d5cf54562a0efedcd60d342347018602))
+* **core:** report templates Jinja cannot compile as syntax errors ([e010428](https://github.com/hegemony-sh/hegemony/commit/e010428d9cf326758619c159baa3f2ed0b7c90a0))
+* **registry:** refuse a deeply nested oci-layout and keep its size message ([48a7b78](https://github.com/hegemony-sh/hegemony/commit/48a7b78090bb9e4f17dcef104876572601809783))
+* **registry:** refuse image archives whose layout files are not JSON text ([3e7a7ce](https://github.com/hegemony-sh/hegemony/commit/3e7a7ced87332624219167447e7cdb934a56dc96))
+* **sync:** report a tagged date that matches no date pattern as a YAML error ([55667d2](https://github.com/hegemony-sh/hegemony/commit/55667d29a05217f7cc264fbe27def3474bdae052))
+* **sync:** report YAML scalars Python cannot convert as YAML errors ([a732eb5](https://github.com/hegemony-sh/hegemony/commit/a732eb5d748d1ee92f39fe6c51a0b52cdc4cff1a))
+* **ui,api:** read a ? after an escaped parenthesis as a quantifier ([1efbf3b](https://github.com/hegemony-sh/hegemony/commit/1efbf3b72833414b37a37844e31aae7572ee6401))
+* **ui:** count alternations and walked width, and leave undecided conditions open ([71d0a11](https://github.com/hegemony-sh/hegemony/commit/71d0a11465ee6e08e438596849c10b91d6e1e840))
+* **ui:** let a field with an undecided condition block nothing ([1a809db](https://github.com/hegemony-sh/hegemony/commit/1a809dbbe77379fa847d60412de6f16fc7a0e9d5))
+* **ui:** match a regex rule in the browser only when it is cheap ([3c00cda](https://github.com/hegemony-sh/hegemony/commit/3c00cda89c90745113199ad54706be67c22e09e7))
+
 # 1.0.0 (2026-12-02)
 
 
