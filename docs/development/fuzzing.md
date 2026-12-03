@@ -85,7 +85,7 @@ The corpus is in `build/fuzz-corpus/<target>/`, reproducers in
    anything else, and do not discuss it in a public issue.
 3. Reproduce it: run the harness on the file alone,
    `uv run python fuzz/<target>.py path/to/crash-<sha1>`, or put it in a
-   directory and run `python fuzz/replay_corpus.py fuzz/<target>.py <directory>`
+   directory and run `uv run python fuzz/replay_corpus.py fuzz/<target>.py <directory>`
    for a plain traceback.
 4. Decide whose bug it is. A broken oracle is a bug in the code under test,
    unless the harness asked for more than the code promises; then fix the
