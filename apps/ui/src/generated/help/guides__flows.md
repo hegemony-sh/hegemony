@@ -588,9 +588,9 @@ depending on the other. A field may depend on several fields at once: draw a
 connection from each, and the field's Properties then ask whether **all** of
 the conditions must hold or **any** of them. A Run Flow step that maps values
 onto such a child form follows the same joined condition. When a file-name
-condition is too costly for the browser to match, the form leaves the field
-shown and enabled, and not required, and the server decides when the run
-starts.
+condition is too costly for the browser to match, the run form leaves the
+field shown and enabled, and does not mark it required; the server decides
+when the run starts.
 
 ## Drafts, commits, and versions
 

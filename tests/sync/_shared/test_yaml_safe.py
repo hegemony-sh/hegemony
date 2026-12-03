@@ -62,6 +62,9 @@ def test_refuses_oversized_and_deeply_nested_input():
         "n: !!int abc\n",
         "n: !!float ''\n",
         "b: !!bool abc\n",
+        "d: !!timestamp abc\n",
+        "d: !!timestamp ''\n",
+        "d: !!timestamp 2026-01-01 99:99\n",
     ],
 )
 def test_a_scalar_python_cannot_convert_is_a_yaml_error(text: str):

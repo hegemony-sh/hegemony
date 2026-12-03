@@ -83,8 +83,9 @@ class CheckedSafeLoader(yaml.SafeLoader):
     PyYAML converts integers, floats, booleans and dates with Python's own
     conversions, which raise ``ValueError`` (an impossible date such as
     ``2026-02-30``, an integer longer than Python converts, ``!!int abc``),
-    ``KeyError`` (``!!bool abc``) or ``IndexError`` (``!!float ''``) rather
-    than a YAML error. Here each is a :class:`yaml.constructor.ConstructorError`
+    ``KeyError`` (``!!bool abc``), ``IndexError`` (``!!float ''``) or
+    ``AttributeError`` (``!!timestamp abc``, which matches no date pattern)
+    rather than a YAML error. Here each is a :class:`yaml.constructor.ConstructorError`
     on the value's line.
     """
 
@@ -103,7 +104,7 @@ def _checked_scalar(tag: str, kind: str) -> Any:
     def checked(loader: yaml.SafeLoader, node: Node) -> Any:
         try:
             return construct(loader, node)
-        except (ValueError, KeyError, IndexError) as exc:
+        except (ValueError, KeyError, IndexError, AttributeError) as exc:
             raise ConstructorError(
                 None, None, f"this value can't be read as {kind}", node.start_mark
             ) from exc

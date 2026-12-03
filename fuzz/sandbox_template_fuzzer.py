@@ -93,18 +93,25 @@ class Canary:
         return "called"
 
 
-CONTEXT = {
-    "name": "core-sw-01",
-    "n": 7,
-    "big": 2**60,
-    "ratio": 0.5,
-    "items": [1, "two", 3.0, None, [4, 5]],
-    "mapping": {"a": 1, "b": [1, 2], "c": {"d": "e"}},
-    "text": "a\tb\nc\r\nd",
-    "blob": b"bytes\tvalue",
-    "markup": Markup("<b>bold</b>"),
-    "canary": Canary(),
-}
+def _context() -> dict[str, object]:
+    """A fresh context for one execution.
+
+    A sandboxed template may call public methods such as ``list.append``, so
+    a shared context would carry one input's changes into the next, and a
+    saved input would not reproduce in a fresh process.
+    """
+    return {
+        "name": "core-sw-01",
+        "n": 7,
+        "big": 2**60,
+        "ratio": 0.5,
+        "items": [1, "two", 3.0, None, [4, 5]],
+        "mapping": {"a": 1, "b": [1, 2], "c": {"d": "e"}},
+        "text": "a\tb\nc\r\nd",
+        "blob": b"bytes\tvalue",
+        "markup": Markup("<b>bold</b>"),
+        "canary": Canary(),
+    }
 
 
 def _environment(**options: object) -> BoundedSandboxedEnvironment:
@@ -126,7 +133,7 @@ def _render(env: BoundedSandboxedEnvironment, source: str) -> None:
     # can print it in parts ({{ x[:16] }}{{ x[16:] }}), so each piece is
     # checked joined to what came before it.
     tail = ""
-    for piece in template.generate(CONTEXT):
+    for piece in template.generate(_context()):
         assert len(piece) <= MAX_PIECE_CHARS, f"one printed value has {len(piece)} characters"
         output = tail + str(piece)
         assert SECRET not in output, "a private attribute reached the output"
@@ -137,7 +144,7 @@ def _render(env: BoundedSandboxedEnvironment, source: str) -> None:
 
 
 def _evaluate(env: BoundedSandboxedEnvironment, source: str) -> None:
-    value = env.compile_expression(source, undefined_to_none=False)(**CONTEXT)
+    value = env.compile_expression(source, undefined_to_none=False)(**_context())
     text = str(value)
     assert len(text) <= MAX_PIECE_CHARS, f"an expression printed {len(text)} characters"
     assert SECRET not in text, "a private attribute reached the value"

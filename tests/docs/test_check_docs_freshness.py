@@ -127,6 +127,16 @@ def test_a_moved_step_another_action_or_any_other_line_is_not_pin_only() -> None
         assert not check_docs_freshness.is_pin_only_change(before, after)
 
 
+def test_a_quoted_pin_moved_to_another_sha_is_pin_only() -> None:
+    before = WORKFLOW.format(a=SHA_A, b=SHA_A).replace(
+        f"uses: org/act@{SHA_A}", f'uses: "org/act@{SHA_A}"'
+    )
+    after = before.replace(SHA_A, SHA_B)
+    assert check_docs_freshness.is_pin_only_change(before, after)
+    unbalanced = before.replace(f'"org/act@{SHA_A}"', f'"org/act@{SHA_B}')
+    assert not check_docs_freshness.is_pin_only_change(before, unbalanced)
+
+
 UV_LOCK = """version = 1
 requires-python = ">=3.12"
 
@@ -156,8 +166,41 @@ def test_a_uv_lock_version_bump_is_cosmetic() -> None:
 def test_a_uv_lock_with_a_new_link_or_marker_is_not_cosmetic() -> None:
     new_link = _uv(extra_dep=', { name = "other" }')
     new_marker = _uv(extra_dep=', { name = "lib", marker = "sys_platform == \'win32\'" }')
-    for after in (new_link, new_marker):
+    moved_source = _uv().replace('editable = "."', 'editable = "apps/app"')
+    for after in (new_link, new_marker, moved_source):
         assert not check_docs_freshness.is_cosmetic_change("uv.lock", _uv(), after)
+
+
+TWO_LIBS = """version = 1
+requires-python = ">=3.12"
+
+[[package]]
+name = "app"
+version = "1.0.0"
+source = {{ editable = "." }}
+dependencies = [{{ name = "lib", version = "{target}" }}]
+
+[[package]]
+name = "lib"
+version = "{old}"
+source = {{ registry = "https://pypi.org/simple" }}
+
+[[package]]
+name = "lib"
+version = "{new}"
+source = {{ registry = "https://pypi.org/simple" }}
+"""
+
+
+def test_a_link_retargeted_between_locked_versions_is_not_cosmetic() -> None:
+    before = TWO_LIBS.format(target="1.0.0", old="1.0.0", new="2.0.0")
+    retargeted = TWO_LIBS.format(target="2.0.0", old="1.0.0", new="2.0.0")
+    bumped = TWO_LIBS.format(target="1.0.1", old="1.0.1", new="2.0.0")
+    # A bump past the other locked version: uv now writes 2.0.0 first.
+    crossed = TWO_LIBS.format(target="3.0.0", old="2.0.0", new="3.0.0")
+    assert not check_docs_freshness.is_cosmetic_change("uv.lock", before, retargeted)
+    assert check_docs_freshness.is_cosmetic_change("uv.lock", before, bumped)
+    assert check_docs_freshness.is_cosmetic_change("uv.lock", before, crossed)
 
 
 def _npm(packages: dict[str, dict]) -> str:

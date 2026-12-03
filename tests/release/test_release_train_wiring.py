@@ -394,10 +394,17 @@ def test_sign_assets_fails_when_an_asset_is_missing(tmp_path: Path, missing: str
 
 def test_sign_assets_fails_without_cosign(tmp_path: Path) -> None:
     root = _release_tree(tmp_path)
+    # A PATH that holds only what the script runs besides cosign, so a cosign
+    # installed on this machine cannot stand in for the missing one.
+    bash, dirname = shutil.which("bash"), shutil.which("dirname")
+    assert bash and dirname
+    bin_dir = tmp_path / "bin-without-cosign"
+    bin_dir.mkdir()
+    (bin_dir / "dirname").symlink_to(dirname)
     result = subprocess.run(
-        ["bash", "scripts/release/sign-assets.sh"],
+        [bash, "scripts/release/sign-assets.sh"],
         cwd=root,
-        env={"PATH": "/usr/bin:/bin"},
+        env={"PATH": str(bin_dir)},
         capture_output=True,
         text=True,
     )

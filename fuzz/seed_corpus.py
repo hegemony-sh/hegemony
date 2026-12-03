@@ -245,6 +245,8 @@ SEEDS: dict[str, list[bytes]] = {
             "&a [*a]\n",
             "[" * 5000 + "]" * 5000,
             "!!binary aGVsbG8=\n",
+            # An explicit date tag on text that matches no date pattern.
+            "d: !!timestamp abc\n",
             # Safe tags whose values are lists of tuples.
             "!!omap [{a: 1}, {b: 2}]\n",
             "!!pairs [{a: 1}, {a: 2}]\n",

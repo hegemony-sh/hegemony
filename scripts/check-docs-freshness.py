@@ -56,7 +56,12 @@ TRAILER_RE = re.compile(r"^Docs-Not-Needed:\s*(?P<reason>\S.*)$", re.MULTILINE)
 MAX_LISTED_FILES = 5
 
 # A `uses:` line pinned to a full commit SHA, with an optional version comment.
-USES_PIN_RE = re.compile(r"^(?P<head>\s*(?:-\s*)?uses:\s*[^@\s]+)@[0-9a-f]{40}\s*(?:#.*)?$")
+USES_PIN_RE = re.compile(
+    r"^(?P<head>\s*(?:-\s*)?uses:\s*(?P<quote>[\"']?)[^@\s\"']+)@[0-9a-f]{40}(?P=quote)\s*(?:#.*)?$"
+)
+# Source keys that name where a local package lives. A registry URL or a git
+# revision moves with a version bump; a local path does not.
+LOCAL_SOURCE_KEYS = frozenset({"editable", "virtual", "path", "directory"})
 WORKFLOW_GLOBS = (".github/workflows/*.yml", ".github/workflows/*.yaml", ".github/actions/**")
 
 
@@ -105,7 +110,12 @@ def uv_lock_structure(text: str) -> frozenset[tuple[Any, ...]]:
     shape: set[tuple[Any, ...]] = set()
     for package in data.get("package", []):
         name = package.get("name")
-        source = tuple(sorted(package.get("source", {})))
+        source = tuple(
+            sorted(
+                (key, value if key in LOCAL_SOURCE_KEYS else None)
+                for key, value in package.get("source", {}).items()
+            )
+        )
         shape.add(("package", name, source, "version" in package))
         groups: list[tuple[str, list[dict[str, Any]]]] = [
             ("dependencies", package.get("dependencies", []))
@@ -117,7 +127,7 @@ def uv_lock_structure(text: str) -> frozenset[tuple[Any, ...]]:
             for dep in deps:
                 extras = tuple(sorted(dep.get("extra", [])))
                 shape.add(("edge", name, group, dep.get("name"), dep.get("marker"), extras))
-    versions: dict[str, list[Any]] = {}
+    versions: dict[Any, list[Any]] = {}
     for package in data.get("package", []):
         versions.setdefault(package.get("name"), []).append(package.get("version"))
     for name, seen in versions.items():
@@ -126,6 +136,49 @@ def uv_lock_structure(text: str) -> frozenset[tuple[Any, ...]]:
         if key in data:
             shape.add(("top", key, json.dumps(data[key], sort_keys=True)))
     return frozenset(shape)
+
+
+def _uv_lock_links(text: str) -> tuple[dict[Any, set[Any]], dict[tuple[Any, ...], set[Any]]]:
+    """The locked versions of each package, and the versions each link names.
+
+    uv names the version on a dependency link only when it locks several
+    versions of that package.
+    """
+    data = tomllib.loads(text)
+    locked: dict[Any, set[Any]] = {}
+    targets: dict[tuple[Any, ...], set[Any]] = {}
+    for package in data.get("package", []):
+        locked.setdefault(package.get("name"), set()).add(package.get("version"))
+        groups = [("dependencies", package.get("dependencies", []))]
+        for key in ("optional-dependencies", "dev-dependencies"):
+            groups.extend((f"{key}:{group}", deps) for group, deps in package.get(key, {}).items())
+        for group, deps in groups:
+            for dep in deps:
+                if "version" in dep:
+                    extras = tuple(sorted(dep.get("extra", [])))
+                    link = (package.get("name"), group, dep.get("name"), dep.get("marker"), extras)
+                    targets.setdefault(link, set()).add(dep["version"])
+    return locked, targets
+
+
+def uv_lock_retargeted(base_text: str, head_text: str) -> bool:
+    """True when a link moves between versions that stay locked.
+
+    A bump replaces the version a link names with one that was not locked
+    before, so the link follows its package. A link that moves onto a version
+    already locked, or off one that is still locked, now points at another
+    package.
+    """
+    base_locked, base_targets = _uv_lock_links(base_text)
+    head_locked, head_targets = _uv_lock_links(head_text)
+    for link in base_targets.keys() & head_targets.keys():
+        before, after = base_targets[link], head_targets[link]
+        dep = link[2]
+        if any(version in base_locked.get(dep, set()) for version in after - before):
+            return True
+        if any(version in head_locked.get(dep, set()) for version in before - after):
+            return True
+    return False
 
 
 NPM_MARKER = "node_modules/"
@@ -186,7 +239,9 @@ def is_cosmetic_change(path: str, base_text: str | None, head_text: str | None) 
     if structure is None:
         return False
     try:
-        return structure(base_text) == structure(head_text)
+        if structure(base_text) != structure(head_text):
+            return False
+        return not (structure is uv_lock_structure and uv_lock_retargeted(base_text, head_text))
     except (ValueError, tomllib.TOMLDecodeError):
         return False
 
