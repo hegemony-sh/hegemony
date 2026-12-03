@@ -56,7 +56,12 @@ TRAILER_RE = re.compile(r"^Docs-Not-Needed:\s*(?P<reason>\S.*)$", re.MULTILINE)
 MAX_LISTED_FILES = 5
 
 # A `uses:` line pinned to a full commit SHA, with an optional version comment.
-USES_PIN_RE = re.compile(r"^(?P<head>\s*(?:-\s*)?uses:\s*[^@\s]+)@[0-9a-f]{40}\s*(?:#.*)?$")
+USES_PIN_RE = re.compile(
+    r"^(?P<head>\s*(?:-\s*)?uses:\s*(?P<quote>[\"']?)[^@\s\"']+)@[0-9a-f]{40}(?P=quote)\s*(?:#.*)?$"
+)
+# Source keys that name where a local package lives. A registry URL or a git
+# revision moves with a version bump; a local path does not.
+LOCAL_SOURCE_KEYS = frozenset({"editable", "virtual", "path", "directory"})
 WORKFLOW_GLOBS = (".github/workflows/*.yml", ".github/workflows/*.yaml", ".github/actions/**")
 
 
@@ -103,9 +108,20 @@ def uv_lock_structure(text: str) -> frozenset[tuple[Any, ...]]:
     """Packages and dependency links of a uv.lock, without versions or hashes."""
     data = tomllib.loads(text)
     shape: set[tuple[Any, ...]] = set()
+    # uv writes the packages of one name in version order, and names the
+    # version on a dependency link only when it locks several. A link keeps
+    # its place in that order across a bump, but moves when it is retargeted.
+    versions: dict[Any, list[Any]] = {}
+    for package in data.get("package", []):
+        versions.setdefault(package.get("name"), []).append(package.get("version"))
     for package in data.get("package", []):
         name = package.get("name")
-        source = tuple(sorted(package.get("source", {})))
+        source = tuple(
+            sorted(
+                (key, value if key in LOCAL_SOURCE_KEYS else None)
+                for key, value in package.get("source", {}).items()
+            )
+        )
         shape.add(("package", name, source, "version" in package))
         groups: list[tuple[str, list[dict[str, Any]]]] = [
             ("dependencies", package.get("dependencies", []))
@@ -116,10 +132,12 @@ def uv_lock_structure(text: str) -> frozenset[tuple[Any, ...]]:
         for group, deps in groups:
             for dep in deps:
                 extras = tuple(sorted(dep.get("extra", [])))
-                shape.add(("edge", name, group, dep.get("name"), dep.get("marker"), extras))
-    versions: dict[str, list[Any]] = {}
-    for package in data.get("package", []):
-        versions.setdefault(package.get("name"), []).append(package.get("version"))
+                target = None
+                if "version" in dep:
+                    locked = versions.get(dep.get("name"), [])
+                    version = dep["version"]
+                    target = locked.index(version) if version in locked else version
+                shape.add(("edge", name, group, dep.get("name"), dep.get("marker"), extras, target))
     for name, seen in versions.items():
         shape.add(("versions", name, len(seen), len(set(seen))))
     for key in ("requires-python", "resolution-markers", "manifest"):
