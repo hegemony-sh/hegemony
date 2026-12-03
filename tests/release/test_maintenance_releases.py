@@ -196,11 +196,19 @@ def test_a_maintenance_release_is_published_without_the_latest_mark() -> None:
     """
     workflow = _workflow("release.yml")
     install = _step(workflow["jobs"]["release"]["steps"], "Install semantic-release")["run"]
-    # Pinned exactly (compliance REL-5), at a version that has the behaviour.
-    match = re.search(r"@semantic-release/github@(\d+)\.(\d+)\.(\d+)\b", install)
-    assert match, install
-    assert (12, 0, 6) <= tuple(int(part) for part in match.groups()) < (13, 0, 0), install
-    assert not re.search(r"semantic-release[^\s@]*@[\^~]", install), "versions must be exact"
+    # Installed from the lockfile only (Scorecard Pinned-Dependencies), with
+    # every version pinned exactly (compliance REL-5), at one that has the
+    # behaviour.
+    assert install.startswith("npm ci --prefix .github/release-tools "), install
+    tools = REPO_ROOT / ".github" / "release-tools"
+    dependencies = json.loads((tools / "package.json").read_text(encoding="utf-8"))["dependencies"]
+    assert all(re.fullmatch(r"\d+\.\d+\.\d+", v) for v in dependencies.values()), dependencies
+    locked = json.loads((tools / "package-lock.json").read_text(encoding="utf-8"))["packages"]
+    github = locked["node_modules/@semantic-release/github"]["version"]
+    assert github == dependencies["@semantic-release/github"]
+    assert (12, 0, 6) <= tuple(int(part) for part in github.split(".")) < (13, 0, 0), github
+    run = _step(workflow["jobs"]["release"]["steps"], "Run semantic-release")["run"]
+    assert run == ".github/release-tools/node_modules/.bin/semantic-release"
     # @semantic-release/github 12 requires Node ^22.14.0 or >= 24.10.0.
     assert workflow["env"]["NODE_VERSION"] == "24"
     text = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")

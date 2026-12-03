@@ -55,10 +55,11 @@ fi
 # Update UI package.json (anchored to match only the top-level version field)
 sed -i.bak 's/^  "version": ".*"/  "version": "'"${VERSION}"'"/' "$REPO_ROOT/apps/ui/package.json" && rm -f "$REPO_ROOT/apps/ui/package.json.bak"
 
-# Update package-lock.json to keep lockfile version in sync
+# Update package-lock.json to keep lockfile version in sync. Only the root
+# package's version changes, so the lockfile is edited in place rather than
+# re-resolved: `npm install --package-lock-only` could move any other entry,
+# and nothing else in the lockfile may change in a release commit.
 if [ -f "$REPO_ROOT/apps/ui/package-lock.json" ]; then
-  if ! (cd "$REPO_ROOT/apps/ui" && npm install --package-lock-only --ignore-scripts 2>/dev/null); then
-    # Fallback: update root lockfile metadata deterministically without fetching packages.
     REPO_ROOT="$REPO_ROOT" VERSION="$VERSION" node - <<'JS'
 const fs = require('fs');
 const path = require('path');
@@ -75,7 +76,6 @@ if (lock.packages && lock.packages['']) {
 
 fs.writeFileSync(lockPath, `${JSON.stringify(lock, null, 2)}\n`);
 JS
-  fi
 fi
 
 # The bills of materials record the version of the platform they describe, read

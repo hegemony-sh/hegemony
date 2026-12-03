@@ -226,6 +226,11 @@ dev = [
     "jsonschema>=4.23.0",
     "aiosqlite>=0.22.1",
 ]
+# Scheduled fuzzing (fuzz/, docs/development/fuzzing.md). Its own group, so a
+# plain `uv sync` and the images (`--no-dev --extra ...`) never install it:
+# `uv sync --frozen --all-extras --group fuzz`. Coverage, which the campaign
+# reports with, already comes with pytest-cov in the dev group.
+fuzz = ["atheris==3.0.0"]
 
 # Semgrep advisory: uv has no dependency-cooldown setting; security floors are pinned via constraint-dependencies below.
 [tool.uv]  # nosemgrep
@@ -310,6 +315,9 @@ exclude = [
 ]
 # Build, release and docs tooling is not the platform: it reads its own variables.
 "scripts/*" = ["TID251"]
+# Fuzz harnesses set the dummy settings a module needs to import, and the
+# campaign passes its environment on to them.
+"fuzz/*" = ["TID251"]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 # Every setting is a field of packages.core.settings.Settings, so that the

@@ -99,6 +99,7 @@ jobs:
               - 'extensions/**'
               - 'tests/**/*.py'
               - 'scripts/**/*.py'
+              - 'fuzz/**'
               - 'pyproject.toml'
               - 'uv.lock'
               # The two truth sources the SBOM catalogue-drift tests compare
@@ -743,10 +744,10 @@ jobs:
         run: uv sync --frozen --all-extras
 
       - name: Run linter (ruff)
-        run: uv run ruff check apps packages extensions scripts tests
+        run: uv run ruff check apps packages extensions scripts tests fuzz
 
       - name: Check formatting (ruff)
-        run: uv run ruff format --check apps packages extensions scripts tests
+        run: uv run ruff format --check apps packages extensions scripts tests fuzz
 
       - name: Type check (ty)
         run: uv run ty check
@@ -790,6 +791,18 @@ jobs:
       - name: Summarize failed tests
         if: failure() && steps.tests.outcome == 'failure'
         run: python3 scripts/pytest-failure-summary.py "$RUNNER_TEMP/pytest-junit.xml"
+
+      # Every fuzz target's seed corpus through its harness once, no fuzzing: the
+      # seeds are regression tests for the parsers and checks the nightly
+      # fuzzing (fuzz_nightly.yml) covers, and this keeps the harnesses working
+      # between nights. A few seconds; adds the fuzz group (Atheris) to the
+      # environment, so it runs after everything else that uses it.
+      - name: Replay the fuzz seed corpus
+        run: uv run --frozen --all-extras --group fuzz python fuzz/run_campaign.py --seconds 0
+
+      # Plain `ty check` leaves fuzz/ out: it needs the fuzz group to resolve.
+      - name: Type check the fuzz harnesses (ty)
+        run: uv run --frozen --all-extras --group fuzz ty check --error-on-warning fuzz/*.py
 
       # The egress kernel tests skip themselves without NET_ADMIN (and the
       # forged-packet ones without iproute2), so the run above cannot vouch

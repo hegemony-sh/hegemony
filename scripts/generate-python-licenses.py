@@ -149,6 +149,9 @@ _REVIEWED: dict[str, tuple[str, str]] = {
     # pyproject declares only "MIT License", but README.rst says "uvloop is
     # dual-licensed under MIT and Apache 2.0 licenses" and both texts ship.
     "uvloop==0.22.1": ("Apache-2.0 OR MIT", "ships LICENSE-APACHE and LICENSE-MIT"),
+    # No licence metadata at all; the wheel's licenses/LICENSE is the Apache 2.0
+    # text. Only the `fuzz` dependency group installs it, never an image.
+    "atheris==3.0.0": ("Apache-2.0", "licenses/LICENSE is the Apache 2.0 text"),
 }
 
 

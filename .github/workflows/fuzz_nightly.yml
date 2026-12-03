@@ -1,0 +1,105 @@
+# SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Nightly coverage-guided fuzzing of the parsers and checks that take
+# attacker-controlled input (fuzz/*_fuzzer.py; docs/development/fuzzing.md).
+# Not on pull requests: each target fuzzes for 12 minutes. Pull requests replay
+# the seed corpus instead, in ci.yml's Lint & Test (Python) job, in seconds.
+#
+# Nightly rather than weekly: the repository is public, so GitHub-hosted
+# minutes cost nothing, the targets run in parallel (about 17 minutes of wall
+# clock), and the corpus each night saves is where the next night starts.
+
+name: Scheduled fuzzing
+
+on:
+  schedule:
+    # Every night at 01:41 UTC. A schedule only runs from the default branch.
+    - cron: "41 1 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  fuzz:
+    name: Fuzz (${{ matrix.target }})
+    # GitHub-hosted, not CI_RUNNER: the repository is public, and a fuzzer runs
+    # whatever input it finds; it has no business on the self-hosted host.
+    runs-on: ubuntu-latest
+    # Install, 12 minutes of fuzzing, minimizing and the coverage replay.
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - sandbox_template_fuzzer
+          - oci_archive_fuzzer
+          - yaml_bounded_fuzzer
+          - flow_yaml_fuzzer
+          - regex_safety_fuzzer
+          - egress_rule_fuzzer
+          - path_safety_fuzzer
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
+        with:
+          python-version: "3.12"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@5a095e7a2014a4212f075830d4f7277575a9d098 # v7
+        with:
+          version: "0.9.28"
+
+      # The corpus the last successful run of this target saved. Any branch may
+      # read it; only the default branch writes it (below).
+      - name: Restore the corpus
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: build/fuzz-corpus/${{ matrix.target }}
+          key: fuzz-corpus-v1-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: fuzz-corpus-v1-${{ matrix.target }}-
+
+      # The extras the targets import (api: PyYAML, RE2, the registry
+      # extension) and the fuzz group (Atheris), which nothing else installs.
+      - name: Install dependencies
+        run: uv sync --frozen --all-extras --group fuzz
+
+      # -timeout=10 -rss_limit_mb=2048 -max_len=16384 (fuzz/run_campaign.py).
+      # A crash, a hang or a blow-up fails the job and leaves the reproducer in
+      # build/fuzz-crashes; the corpus is then not saved.
+      - name: Fuzz for 12 minutes, minimize and replay the corpus
+        env:
+          TARGET: ${{ matrix.target }}
+        run: uv run --no-sync python fuzz/run_campaign.py --target "$TARGET" --seconds 720
+
+      - name: Save the corpus
+        if: success() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: build/fuzz-corpus/${{ matrix.target }}
+          key: fuzz-corpus-v1-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      # The repository is public, and so are its artifacts: a crash in a
+      # security check is a vulnerability report (SECURITY.md); triage it the
+      # day it appears, as docs/development/fuzzing.md describes.
+      - name: Upload crash reproducers and coverage
+        if: always()
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7
+        with:
+          name: fuzz-${{ matrix.target }}
+          path: |
+            build/fuzz-crashes/${{ matrix.target }}
+            build/fuzz-coverage
+          retention-days: 14
+          if-no-files-found: ignore

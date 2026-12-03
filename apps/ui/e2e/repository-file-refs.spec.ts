@@ -23,7 +23,11 @@ import {
   readFileRefs,
 } from '../src/lib/fileRefs';
 import { conditionFieldIds, evaluateContractCondition } from '../src/lib/validation';
-import { validateFieldValue } from '../src/pages/FlowInterfaceBuilder/validation';
+import type { CompiledInterfaceContract } from '../src/api/contract';
+import {
+  collectContractIssues,
+  validateFieldValue,
+} from '../src/pages/FlowInterfaceBuilder/validation';
 import { formatInputValue } from '../src/lib/maintenanceWindow';
 import stepHandlerTypesFixture from './fixtures/step-handler-types.json' with { type: 'json' };
 import { getGraphEditorRegion, openStepHandlerTab } from './helpers/graph-editor';
@@ -212,6 +216,61 @@ test.describe('file field limits, rules and conditions', () => {
     expect(holds('name_matches', '^cat9k_', ref('cat9k_dir/isr.bin'))).toBe(false);
     // A pattern that is not safe to run never matches.
     expect(holds('name_matches', '(a+)+$', ref('aaaa'))).toBe(false);
+  });
+
+  test('a field shown only because its condition is undecided does not block the run', () => {
+    // Required, and visible only when the picked file's name matches a pattern
+    // too costly for the browser. The browser shows it but cannot tell whether
+    // the server will find it active, so leaving it empty must not disable
+    // Start Run.
+    const contractFor = (pattern: string) =>
+      ({
+        sections: [],
+        fields: {
+          fw: { type: 'repository.file', label: 'Firmware', required: false },
+          notes: {
+            type: 'core.text',
+            label: 'Notes',
+            required: true,
+            visible_when: { field_id: 'fw', operator: 'name_matches', value: pattern },
+          },
+        },
+      }) as unknown as CompiledInterfaceContract;
+    const values = { fw: ref(`x/${'b'.repeat(64)}`) };
+    expect(collectContractIssues(contractFor('^a+a+a+a+a+$'), values)).toEqual([]);
+    // A condition the browser can decide still applies both ways.
+    expect(collectContractIssues(contractFor('^a'), values)).toEqual([]);
+    expect(collectContractIssues(contractFor('^b'), values)).toEqual([
+      { fieldId: 'notes', label: 'Notes', messages: ['Notes is required.'], kind: 'required' },
+    ]);
+  });
+
+  test('a file-name condition too costly to match in the browser does not hide a field', () => {
+    // Safe in shape, but each a+ tries every split of the name: the browser
+    // cannot decide it, while the server (RE2) can. A hidden field the server
+    // requires would block the run, so an undecided condition shows and
+    // enables the field, and does not make it required.
+    const costly = { field_id: 'fw', operator: 'name_matches', value: '^a+a+a+a+a+$' };
+    const values = { fw: ref(`x/${'a'.repeat(64)}`) };
+    expect(evaluateContractCondition(costly, values)).toBe(true);
+    expect(evaluateContractCondition(costly, values, false)).toBe(false);
+    // In a group, a decided member still decides: AND with a false member is
+    // false, OR with a true member is true.
+    const no = { field_id: 'fw', operator: 'ext_in', value: ['pkg'] };
+    const yes = { field_id: 'fw', operator: 'truthy' };
+    expect(
+      evaluateContractCondition(
+        { field_id: 'fw', operator: 'truthy', combinator: 'AND', conditions: [costly, no] },
+        values,
+      ),
+    ).toBe(false);
+    expect(
+      evaluateContractCondition(
+        { field_id: 'fw', operator: 'truthy', combinator: 'OR', conditions: [costly, yes] },
+        values,
+        false,
+      ),
+    ).toBe(true);
   });
 
   test('the run form checks count, name and extension rules and leaves the rest to the server', () => {

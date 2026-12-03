@@ -502,8 +502,9 @@ an upload through the platform's address can be.
 The archive is checked before the answer, and anything that is not an OCI
 image layout is refused with the reason: a compressed archive (decompress it
 first), a `docker save` archive from Docker before 25 (convert it with
-`skopeo copy docker-archive:<file> oci-archive:<new file>`), or another file.
-The import then runs in the background: every blob is checked against its
+`skopeo copy docker-archive:<file> oci-archive:<new file>`), or another file,
+including a layout whose `oci-layout`, `index.json` or manifests are not JSON
+text. The import then runs in the background: every blob is checked against its
 digest and size, also the ones the repository already holds (those are not
 uploaded again), and the manifests follow, an index's platforms before the
 index. An archive with several images is imported by the tag its index names.
