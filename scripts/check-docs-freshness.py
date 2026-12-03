@@ -138,27 +138,55 @@ def uv_lock_structure(text: str) -> frozenset[tuple[Any, ...]]:
     return frozenset(shape)
 
 
-def _uv_lock_links(text: str) -> tuple[dict[Any, set[Any]], dict[tuple[Any, ...], set[Any]]]:
-    """The locked versions of each package, and the versions each link names.
+UvLinks = dict[tuple[Any, ...], set[Any]]
 
-    uv names the version on a dependency link only when it locks several
-    versions of that package.
+
+def _uv_lock_links(
+    text: str,
+) -> tuple[dict[Any, set[Any]], dict[Any, dict[tuple[Any, ...], UvLinks]]]:
+    """The locked versions of each package, and each package's links.
+
+    Links are kept per locked package (name, then version and source), so two
+    versions of one package keep their own links. Each link (group, dependency,
+    marker, extras) maps to the versions it names: uv names one only when it
+    locks several versions of that package.
     """
     data = tomllib.loads(text)
     locked: dict[Any, set[Any]] = {}
-    targets: dict[tuple[Any, ...], set[Any]] = {}
+    owners: dict[Any, dict[tuple[Any, ...], UvLinks]] = {}
     for package in data.get("package", []):
-        locked.setdefault(package.get("name"), set()).add(package.get("version"))
+        name, version = package.get("name"), package.get("version")
+        locked.setdefault(name, set()).add(version)
+        owner = (version, json.dumps(package.get("source"), sort_keys=True))
+        links = owners.setdefault(name, {}).setdefault(owner, {})
         groups = [("dependencies", package.get("dependencies", []))]
         for key in ("optional-dependencies", "dev-dependencies"):
             groups.extend((f"{key}:{group}", deps) for group, deps in package.get(key, {}).items())
         for group, deps in groups:
             for dep in deps:
+                extras = tuple(sorted(dep.get("extra", [])))
+                link = (group, dep.get("name"), dep.get("marker"), extras)
+                targets = links.setdefault(link, set())
                 if "version" in dep:
-                    extras = tuple(sorted(dep.get("extra", [])))
-                    link = (package.get("name"), group, dep.get("name"), dep.get("marker"), extras)
-                    targets.setdefault(link, set()).add(dep["version"])
-    return locked, targets
+                    targets.add(dep["version"])
+    return locked, owners
+
+
+def _paired_owners(
+    before: dict[tuple[Any, ...], UvLinks], after: dict[tuple[Any, ...], UvLinks]
+) -> list[tuple[UvLinks, UvLinks]] | None:
+    """Pair the locked versions of one package across a change.
+
+    A version kept in both pairs with itself; the versions left over were
+    bumped and pair in lockfile order, which uv sorts by version. None when
+    the counts differ.
+    """
+    pairs = [(before[owner], after[owner]) for owner in before.keys() & after.keys()]
+    gone = [links for owner, links in before.items() if owner not in after]
+    new = [links for owner, links in after.items() if owner not in before]
+    if len(gone) != len(new):
+        return None
+    return pairs + list(zip(gone, new, strict=True))
 
 
 def uv_lock_retargeted(base_text: str, head_text: str) -> bool:
@@ -167,17 +195,24 @@ def uv_lock_retargeted(base_text: str, head_text: str) -> bool:
     A bump replaces the version a link names with one that was not locked
     before, so the link follows its package. A link that moves onto a version
     already locked, or off one that is still locked, now points at another
-    package.
+    package. Links are compared per locked version of their owner, so links
+    swapped or moved between two versions of one package count too.
     """
-    base_locked, base_targets = _uv_lock_links(base_text)
-    head_locked, head_targets = _uv_lock_links(head_text)
-    for link in base_targets.keys() & head_targets.keys():
-        before, after = base_targets[link], head_targets[link]
-        dep = link[2]
-        if any(version in base_locked.get(dep, set()) for version in after - before):
+    base_locked, base_owners = _uv_lock_links(base_text)
+    head_locked, head_owners = _uv_lock_links(head_text)
+    for name in base_owners.keys() | head_owners.keys():
+        pairs = _paired_owners(base_owners.get(name, {}), head_owners.get(name, {}))
+        if pairs is None:
             return True
-        if any(version in head_locked.get(dep, set()) for version in before - after):
-            return True
+        for base_links, head_links in pairs:
+            if base_links.keys() != head_links.keys():
+                return True
+            for link, before in base_links.items():
+                after, dep = head_links[link], link[1]
+                if any(version in base_locked.get(dep, set()) for version in after - before):
+                    return True
+                if any(version in head_locked.get(dep, set()) for version in before - after):
+                    return True
     return False
 
 

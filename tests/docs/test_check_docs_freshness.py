@@ -203,6 +203,72 @@ def test_a_link_retargeted_between_locked_versions_is_not_cosmetic() -> None:
     assert check_docs_freshness.is_cosmetic_change("uv.lock", before, crossed)
 
 
+TWO_APPS = """version = 1
+requires-python = ">=3.12"
+
+[[package]]
+name = "app"
+version = "{app_one}"
+source = {{ registry = "https://pypi.org/simple" }}
+dependencies = [{{ name = "lib", version = "{one_target}" }}{one_extra}]
+
+[[package]]
+name = "app"
+version = "{app_two}"
+source = {{ registry = "https://pypi.org/simple" }}
+dependencies = [{{ name = "lib", version = "{two_target}" }}{two_extra}]
+
+[[package]]
+name = "lib"
+version = "1.0.0"
+source = {{ registry = "https://pypi.org/simple" }}
+
+[[package]]
+name = "lib"
+version = "2.0.0"
+source = {{ registry = "https://pypi.org/simple" }}
+
+[[package]]
+name = "other"
+version = "1.0.0"
+source = {{ registry = "https://pypi.org/simple" }}
+"""
+
+
+def _two_apps(**fields: str) -> str:
+    values = {
+        "app_one": "1.0.0",
+        "app_two": "2.0.0",
+        "one_target": "1.0.0",
+        "two_target": "2.0.0",
+        "one_extra": "",
+        "two_extra": "",
+    }
+    values.update(fields)
+    return TWO_APPS.format(**values)
+
+
+def test_links_swapped_between_versions_of_one_owner_are_not_cosmetic() -> None:
+    swapped = _two_apps(one_target="2.0.0", two_target="1.0.0")
+    assert not check_docs_freshness.is_cosmetic_change("uv.lock", _two_apps(), swapped)
+
+
+def test_a_link_moved_between_versions_of_one_owner_is_not_cosmetic() -> None:
+    other = ', { name = "other" }'
+    before, moved = _two_apps(one_extra=other), _two_apps(two_extra=other)
+    assert not check_docs_freshness.is_cosmetic_change("uv.lock", before, moved)
+
+
+def test_an_owner_version_bump_with_the_same_links_is_cosmetic() -> None:
+    bumped = _two_apps(app_one="1.1.0")
+    # A bump past the other locked version: uv now writes 2.0.0 first.
+    crossed = _two_apps(app_one="2.0.0", app_two="3.0.0", one_target="2.0.0", two_target="1.0.0")
+    assert check_docs_freshness.is_cosmetic_change("uv.lock", _two_apps(), bumped)
+    assert check_docs_freshness.is_cosmetic_change("uv.lock", _two_apps(), crossed)
+    retargeted = _two_apps(app_one="1.1.0", one_target="2.0.0")
+    assert not check_docs_freshness.is_cosmetic_change("uv.lock", _two_apps(), retargeted)
+
+
 def _npm(packages: dict[str, dict]) -> str:
     return json.dumps({"lockfileVersion": 3, "packages": packages})
 
