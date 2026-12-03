@@ -60,3 +60,11 @@ def test_a_leaked_secret_fails_the_oracle(
 ) -> None:
     with pytest.raises(AssertionError, match="private attribute reached the output"):
         harness._render(_leaky(harness, autoescape=autoescape), source)
+
+
+def test_one_input_cannot_change_the_context_of_the_next(harness: ModuleType) -> None:
+    """A template may call ``list.append``; the next input still sees the seed values."""
+    harness.test_one_input(b"{{ items.append('x' * 1000) }}{{ mapping.update(b=None) }}")
+    env = harness.ENVIRONMENTS[0]
+    rendered = env.from_string("{{ items|length }} {{ mapping.b }}").render(harness._context())
+    assert rendered == "5 [1, 2]"
