@@ -222,6 +222,12 @@ this repository, and with no automated digest-bumping they would rot silently.
 The document records the tag and says the version is a tag, not a digest, which
 is the honest claim.
 
+The one exception is `docker-compose.temporal-upgrade.yml`: the Temporal
+releases between 1.24 and the current server, which
+[the stepped upgrade](../operations/temporal-upgrade.md) runs once each. They
+are pinned by digest, because they are old releases that are never bumped,
+and the upgrade must run exactly the images it was tested with.
+
 **Which tag an operator will deploy.** The compose files name Hegemony's own
 images as `ghcr.io/.../api:${HEGEMONY_IMAGE_TAG:?...}`, and the operator's Docker
 resolves that. Those components carry no version at all and say

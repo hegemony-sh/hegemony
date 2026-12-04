@@ -13,8 +13,9 @@
 # limits are defense in depth so a slow event leak degrades gracefully into
 # warnings instead of killing multi-day runs outright.
 #
-# Key names verified against Temporal server v1.24.2
-# (common/dynamicconfig/constants.go).
+# Key names verified against Temporal server v1.32.2 with
+# `temporal-server validate-dynamic-config` (see
+# docs/operations/temporal-history-limits.md).
 
 # Warn at the old default error threshold so leaks surface in server logs
 # long before they become fatal.

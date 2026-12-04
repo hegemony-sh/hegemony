@@ -55,7 +55,16 @@ OVERLAY_ONLY_FILES = ("docker-compose.prod-local.yml",)
 
 # Services that run to completion and must never be restarted. openbao-init is
 # NOT in this set — see the tests below that say why it has to stay alive.
-ONE_SHOTS = frozenset({"migrate", "keycloak-init", "dind-init", "openbao-prep"})
+ONE_SHOTS = frozenset(
+    {
+        "migrate",
+        "keycloak-init",
+        "dind-init",
+        "openbao-prep",
+        "temporal-schema",
+        "temporal-namespace",
+    }
+)
 
 # Services that are long-running but must NOT come back on their own. These are
 # not one-shots — they run until someone closes them — so they need their own

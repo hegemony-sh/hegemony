@@ -285,7 +285,7 @@ properties make it unlike anything else in the stack:
 - **It authenticates nobody.** The `temporalio/ui` image ships no login, so
   anything that can reach its port is an administrator.
 - **It is scoped to no organization.** The platform runs a single Temporal
-  namespace and `temporalio/auto-setup` ships no authorizer plugin, so whoever
+  namespace and the Temporal server runs with no authorizer plugin, so whoever
   reaches the console reads every organization's workflow inputs and outputs and
   can terminate, signal or reset their runs. There is no per-tenant view of it.
 

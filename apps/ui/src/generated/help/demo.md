@@ -65,7 +65,7 @@ run from the demo directory. For example:
 
 ```bash
 deploy/compose/compose.sh ps
-deploy/compose/compose.sh exec temporal tctl --address temporal:7233 --ns default workflow list
+deploy/compose/compose.sh run --rm --no-deps --entrypoint temporal temporal-namespace workflow list -n default
 deploy/compose/compose.sh run --rm --service-ports temporal-ui    # Temporal console on 127.0.0.1:8088
 ```
 

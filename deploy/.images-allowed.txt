@@ -78,7 +78,8 @@ ghcr.io/astral-sh/uv | Apache-2.0 OR MIT | base-image | Astral uv, copied in as 
 
 # ----------------------------------------------------------- external services
 postgres | PostgreSQL | external-service | The PostgreSQL Licence is permissive (BSD-style). Separate server over the wire protocol.
-temporalio/auto-setup | MIT | external-service | Temporal Server. MIT, verified against the upstream LICENSE at the pinned tag.
+temporalio/server | MIT | external-service | Temporal Server. MIT, verified against the upstream LICENSE at the pinned tag.
+temporalio/admin-tools | MIT | external-service | Temporal's schema tool (temporal-sql-tool) and CLI, from the same MIT repository as the server. Runs the temporal-schema and temporal-namespace one-shots, and the stepped upgrade in docker-compose.temporal-upgrade.yml.
 temporalio/ui | MIT | external-service | Temporal Web UI (ui-server). MIT. Profile-gated: not started by a normal deployment, opened on demand by a platform admin (docs/operations/temporal-admin-access.md).
 keycloak/keycloak | Apache-2.0 | external-service | Reached as a generic OIDC provider, not through Keycloak-specific APIs.
 caddy | Apache-2.0 | external-service | HTTPS reverse proxy overlay.

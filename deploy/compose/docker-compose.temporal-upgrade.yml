@@ -1,0 +1,125 @@
+# SPDX-FileCopyrightText: 2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# docker-compose.temporal-upgrade.yml
+# The Temporal releases between 1.24 (what temporalio/auto-setup ran) and the
+# release the base compose files run, one schema job and one server per minor
+# release. Temporal supports upgrading one minor release at a time, because a
+# release can run one-off data migrations at startup that a jump would skip.
+#
+# Never used by `up`: every service sits behind the "temporal-upgrade" profile,
+# and only deploy/compose/temporal/upgrade.sh adds this file, so a routine
+# deployment neither pulls nor runs these images. The script runs, for each
+# release from the one the databases are at: the schema job, then the server
+# until it is healthy and has settled, then stops it. See
+# docs/operations/temporal-upgrade.md.
+#
+# Each release is pinned by digest, as tested. Keep the list in step with
+# STEPS in temporal/upgrade.sh. The last entry is the minor release before the
+# base files' server; a later server bump adds the release it leaves behind.
+
+x-step-schema: &step-schema
+  profiles: ["temporal-upgrade"]
+  restart: "no"
+  depends_on:
+    postgres-temporal:
+      condition: service_healthy
+  environment:
+    - SQL_PLUGIN=postgres12
+    - SQL_HOST=postgres-temporal
+    - SQL_PORT=5432
+    - SQL_USER=${TEMPORAL_DB_USER}
+    - SQL_PASSWORD=${TEMPORAL_DB_PASSWORD}
+  entrypoint: ["/bin/sh", "-euc"]
+  command:
+    - |
+      schema=/etc/temporal/schema/postgresql/v12
+      temporal-sql-tool --db temporal update-schema -d "$$schema/temporal/versioned"
+      temporal-sql-tool --db temporal_visibility update-schema -d "$$schema/visibility/versioned"
+
+x-step-server: &step-server
+  profiles: ["temporal-upgrade"]
+  restart: "no"
+  init: true
+  depends_on:
+    postgres-temporal:
+      condition: service_healthy
+  environment:
+    - DB=postgres12
+    - DB_PORT=5432
+    - POSTGRES_USER=${TEMPORAL_DB_USER}
+    - POSTGRES_PWD=${TEMPORAL_DB_PASSWORD}
+    - POSTGRES_SEEDS=postgres-temporal
+    # The same limits the stack runs with; the 1.30+ images also ship no
+    # default file, and refuse to start without one.
+    - DYNAMIC_CONFIG_FILE_PATH=/etc/temporal/config/dynamicconfig/custom.yaml
+  volumes:
+    - ./temporal/dynamicconfig.yaml:/etc/temporal/config/dynamicconfig/custom.yaml:ro
+  expose:
+    - "7233"
+  # Temporal's own namespace, which every server creates: the application's
+  # may not exist yet, or may be about to change name.
+  healthcheck:
+    test:
+      [
+        "CMD-SHELL",
+        'wget -q -O /dev/null "http://$$(hostname):7243/api/v1/namespaces/temporal-system"',
+      ]
+    interval: 5s
+    timeout: 5s
+    retries: 60
+    start_period: 30s
+
+services:
+  temporal-upgrade-1-25-schema:
+    <<: *step-schema
+    image: temporalio/admin-tools:1.25@sha256:f048113e98748c6b902e1962e3225082f42a4760467aaeda139e67c4aa692231
+  temporal-upgrade-1-25-server:
+    <<: *step-server
+    image: temporalio/server:1.25.2@sha256:94dcdf51920fe894acff78694ad84e2ec3611ae5852f936fcccc1b67ce44dff0
+
+  temporal-upgrade-1-26-schema:
+    <<: *step-schema
+    image: temporalio/admin-tools:1.26@sha256:b00974aa99793833194d5098dd31f00f2291aac954cea533bedec43b1eea1df9
+  temporal-upgrade-1-26-server:
+    <<: *step-server
+    image: temporalio/server:1.26.3@sha256:78b6f98ce0a8f0bc131f0a2dd29785bd94d0a4e3023457bbe8a9f07c12ebf738
+
+  # Not 1.27.0: its release notes rule it out for SQL persistence.
+  temporal-upgrade-1-27-schema:
+    <<: *step-schema
+    image: temporalio/admin-tools:1.27@sha256:b5ae59dae6ea00c22fc2bdf04a2cfaf59e3e036b8b09ca777f99e2c871396fa2
+  temporal-upgrade-1-27-server:
+    <<: *step-server
+    image: temporalio/server:1.27.4@sha256:4cf4366ff5f127558161e9d071892519a87681a8df494f03fb228f585a75a782
+
+  temporal-upgrade-1-28-schema:
+    <<: *step-schema
+    image: temporalio/admin-tools:1.28@sha256:cfde8170c92f7a7c3f3438e795eda83ae2f0956c5f01f4716934d1afc75f65a7
+  temporal-upgrade-1-28-server:
+    <<: *step-server
+    image: temporalio/server:1.28.4@sha256:465833b37daee69d90cbff8f855e8f3c96e342087405e61131d4930213feceb4
+
+  # 1.30 requires 1.29.3 or later before it.
+  temporal-upgrade-1-29-schema:
+    <<: *step-schema
+    image: temporalio/admin-tools:1.29@sha256:4a17b5be706c56a9238fb7b5b32a36966cee14939658b20597837b2443b277c8
+  temporal-upgrade-1-29-server:
+    <<: *step-server
+    image: temporalio/server:1.29.7@sha256:688da708d0daca6ff8083334a4a7fbbdbc7e70d1cca8e2eda8c05b21fdbd601e
+
+  temporal-upgrade-1-30-schema:
+    <<: *step-schema
+    image: temporalio/admin-tools:1.30@sha256:19fed4b5dd3f7897940ccd7fdbbf2a7ea807e0e0e2314eb8d7825a9f71aed789
+  temporal-upgrade-1-30-server:
+    <<: *step-server
+    image: temporalio/server:1.30.9@sha256:2ea06d2c97f1381820fa4c5ce535cac9b599831106cefc4f3cc1434ee5661e1b
+
+  temporal-upgrade-1-31-schema:
+    <<: *step-schema
+    image: temporalio/admin-tools:1.31@sha256:c48b48626c503660ef2b82811c702d24f17ba6f11a7d8e613ac7bcbfd9111fde
+  temporal-upgrade-1-31-server:
+    <<: *step-server
+    image: temporalio/server:1.31.5@sha256:2796f5d67fb5632771afe1fd13ae14d8ad1dddb2e56c8dedc6bf128b85cd448d
