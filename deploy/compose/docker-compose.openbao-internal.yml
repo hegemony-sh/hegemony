@@ -46,7 +46,7 @@ services:
   openbao-prep:
     # A one-shot, and genuinely one: unlike openbao-init below, nothing here needs to
     # keep running. It exits, and the daemon never restarts it.
-    image: alpine/openssl:3.5.8
+    image: alpine/openssl:3.5.9
     restart: "no"
     user: root
     entrypoint: ["/bin/sh", "-ec", "/openbao/prep.sh"]
