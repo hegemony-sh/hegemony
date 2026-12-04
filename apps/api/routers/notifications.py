@@ -25,7 +25,7 @@ from packages.core.enums import NotificationDestinationType
 from packages.core.templates import contains_jinja
 
 from ..audit import emit_audit_log, entity_to_dict, get_actor_info
-from ..auth import CurrentPrincipal
+from ..auth import CurrentOrg, CurrentPrincipal
 from ..db import get_db
 from ..models import NotificationDestination as NotificationDestinationModel
 from ..schemas import (
@@ -984,6 +984,8 @@ async def duplicate_destination(
 )
 async def test_destination_config(
     request: NotificationDestinationCreate,
+    org: CurrentOrg,
+    db: AsyncSession = Depends(get_db),
 ) -> NotificationTestResult:
     """Test a notification destination configuration without saving it.
 
@@ -994,13 +996,18 @@ async def test_destination_config(
     # Validate config based on type
     _validate_destination_config(request.type, request.config_json)
 
-    from ..services.notifications import test_notification_via_worker
+    from ..services.notifications import notification_org_scope, test_notification_via_worker
 
+    # Resolve vars/secret() in the org the destination is being created in.
+    org_slug, shared_org_slug = await notification_org_scope(db, org.org_id)
     try:
         result = await test_notification_via_worker(
             destination_type=request.type,
             destination_name=request.name,
             destination_config=request.config_json,
+            org_id=org.org_id,
+            org_slug=org_slug,
+            shared_org_slug=shared_org_slug,
         )
         if result.get("failed", 0) > 0:
             error = result["failures"][0]["error"] if result.get("failures") else "Unknown error"
@@ -1067,9 +1074,13 @@ async def test_destination(
     if not destination:
         raise HTTPException(status_code=404, detail="Destination not found")
 
-    from ..services.notifications import test_notification_via_worker
+    from ..services.notifications import notification_org_scope, test_notification_via_worker
 
     actor_sub, actor_username = get_actor_info(principal)
+    # Resolve vars/secret() in the destination's own org, as a real dispatch does.
+    org_slug, shared_org_slug = await notification_org_scope(
+        db, destination.org_id, destination_ids=[destination.id]
+    )
 
     dest_type: str = str(
         destination.type.value if hasattr(destination.type, "value") else destination.type
@@ -1080,6 +1091,9 @@ async def test_destination(
             destination_type=dest_type,
             destination_name=destination.name,
             destination_config=destination.config_json,
+            org_id=destination.org_id,
+            org_slug=org_slug,
+            shared_org_slug=shared_org_slug,
         )
 
         if wf_result.get("failed", 0) > 0:

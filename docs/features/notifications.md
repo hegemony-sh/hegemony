@@ -178,6 +178,12 @@ Temporal workflow used for production dispatch. This ensures real end-to-end
 validation of the provider configuration. The workflow runs with
 `skip_recording=True` so no run-timeline event is created.
 
+A test resolves `{{ vars[...] }}` and `{{ secret(...) }}` references in the
+same organization a real dispatch would: a saved destination's own
+organization, or for `test-config` the organization the request acts in. The
+API sends `org_id`, `org_slug` and `shared_org_slug` with the test, so a
+destination that works in a run also passes its test.
+
 ```mermaid
 sequenceDiagram
     participant User as User
