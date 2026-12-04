@@ -317,15 +317,25 @@ def test_each_release_is_recorded_until_its_server_has_run(tmp_path: Path) -> No
     assert _marks(lines) == ["mark 1.30", "mark 1.31", "unmark"]
     # Each record comes before that release's schema job, and the last one is
     # cleared only after the last server has run.
-    order = [
-        i
-        for i, line in enumerate(lines)
-        if "TEMPORAL_SCHEMA_PENDING=1.31" in line
-        or "temporal-upgrade-1-31-schema" in line.split(" --profile temporal-upgrade ")[-1]
-        or line.endswith(" rm -s -f temporal-upgrade-1-31-server")
-        or "TEMPORAL_SCHEMA_MODE=unmark" in line
-    ]
-    assert order == sorted(order) and len(order) == 4, lines
+
+    def at(*, contains: str = "", ends: str = "") -> int:
+        found = [
+            i
+            for i, line in enumerate(lines)
+            if (contains and contains in line) or (ends and line.endswith(ends))
+        ]
+        assert len(found) == 1, lines
+        return found[0]
+
+    server = -1
+    for release in ("1.30", "1.31"):
+        step = release.replace(".", "-")
+        mark = at(contains=f"TEMPORAL_SCHEMA_PENDING={release}")
+        schema = at(ends=f" run --rm --no-deps -T temporal-upgrade-{step}-schema")
+        assert server < mark < schema, lines
+        server = at(ends=f" rm -s -f temporal-upgrade-{step}-server")
+        assert schema < server, lines
+    assert at(contains="TEMPORAL_SCHEMA_MODE=unmark") > server, lines
 
 
 @pytest.mark.parametrize(
