@@ -53,11 +53,14 @@ services:
       - "127.0.0.1:${POSTGRES_TEMPORAL_PORT:-5433}:5432"
     volumes:
       - postgres-temporal-data:/var/lib/postgresql/data
+    # Over TCP: on a new volume the image first runs a socket-only server to
+    # initialise it, and a socket check would pass before temporal-schema can
+    # connect.
     healthcheck:
       test:
         [
           "CMD-SHELL",
-          "pg_isready -U ${TEMPORAL_DB_USER} -d ${TEMPORAL_DB_NAME}",
+          "pg_isready -h 127.0.0.1 -U ${TEMPORAL_DB_USER} -d ${TEMPORAL_DB_NAME}",
         ]
       interval: 5s
       timeout: 5s
@@ -81,6 +84,11 @@ services:
   # one the previous minor release (1.31) ships. A release that leaves that
   # history schema also leaves its visibility schema, so history alone tells an
   # older release's databases from a first run that stopped part way.
+  #
+  # temporal/upgrade.sh records the release it is in on temporal-upgrade-state
+  # (TEMPORAL_SCHEMA_MODE=mark/unmark): a release's schema update can finish
+  # before its server has run, and the schema then looks done. While a release
+  # is recorded, this job refuses to start Temporal.
   temporal-schema:
     image: temporalio/admin-tools:1.32.2
     depends_on:
@@ -94,18 +102,45 @@ services:
       - SQL_USER=${TEMPORAL_DB_USER}
       - SQL_PASSWORD=${TEMPORAL_DB_PASSWORD}
       - TEMPORAL_SCHEMA_MIN_HISTORY=1.19
+      - TEMPORAL_UPGRADE_STATE=/home/temporal
+    # The image's own user's home: a new volume takes that directory's owner,
+    # so the job (not root) can write the record.
+    volumes:
+      - temporal-upgrade-state:/home/temporal
     entrypoint: ["/bin/sh", "-euc"]
     command:
       - |
         schema=/etc/temporal/schema/postgresql/v12
-        # current <db>: the schema version <db> holds, or nothing when it has none.
+        pending_file="$$TEMPORAL_UPGRADE_STATE/pending"
+        case "$${TEMPORAL_SCHEMA_MODE:-}" in
+        mark)
+          printf '%s\n' "$$TEMPORAL_SCHEMA_PENDING" >"$$pending_file"
+          exit 0
+          ;;
+        unmark)
+          rm -f "$$pending_file"
+          exit 0
+          ;;
+        esac
+        # current <db> <dir>: the schema version <db> holds, or nothing when it
+        # has none yet. Read-only: update-schema reads the version first and,
+        # aimed at 0.0, has nothing to apply. (setup-schema writes 0.0 over a
+        # version it fails to read.)
         current() {
-          out="$$(temporal-sql-tool --db "$$1" setup-schema -v 0.0 2>&1)" || {
-            printf '%s\n' "$$out" >&2
-            return 1
-          }
-          printf '%s\n' "$$out" |
-            sed -n 's/.*Current database schema version \([0-9][0-9.]*\) is greater.*/\1/p'
+          if out="$$(temporal-sql-tool --db "$$1" update-schema -d "$$schema/$$2/versioned" -v 0.0 2>&1)"; then
+            return 0
+          fi
+          version="$$(printf '%s\n' "$$out" |
+            sed -n "s/.*start version '\([0-9][0-9.]*\)' must be less than.*/\1/p" | head -n 1)"
+          if [ -n "$$version" ]; then
+            printf '%s\n' "$$version"
+            return 0
+          fi
+          case "$$out" in
+          *schema_version*'does not exist'* | *'no rows in result set'*) return 0 ;;
+          esac
+          printf '%s\n' "$$out" >&2
+          return 1
         }
         # older <a> <b>: whether schema version <a> is older than <b>.
         older() {
@@ -118,11 +153,22 @@ services:
             exit 1
           }
         done
-        history="$$(current temporal)"
-        visibility="$$(current temporal_visibility)"
-        echo "temporal-schema: history=$${history:-none} visibility=$${visibility:-none}"
+        history="$$(current temporal temporal)"
+        visibility="$$(current temporal_visibility visibility)"
+        pending=''
+        if [ -f "$$pending_file" ]; then
+          pending="$$(cat "$$pending_file")"
+        fi
+        echo "temporal-schema: history=$${history:-none} visibility=$${visibility:-none} pending=$${pending:-none}"
         if [ "$${TEMPORAL_SCHEMA_MODE:-}" = probe ]; then
           exit 0
+        fi
+        if [ -n "$$pending" ]; then
+          echo "temporal-schema: a stepped Temporal upgrade stopped during Temporal $$pending," >&2
+          echo "  so the databases are between releases. Finish it; it resumes there:" >&2
+          echo "    task compose:temporal:upgrade:dev   (or deploy/compose/temporal/upgrade.sh)" >&2
+          echo "  See docs/operations/temporal-upgrade.md." >&2
+          exit 1
         fi
         # Refuse only what an older release left: both schemas set, history
         # below this release's floor. A first run that stopped part way leaves
@@ -137,6 +183,9 @@ services:
           echo "  See docs/operations/temporal-upgrade.md." >&2
           exit 1
         fi
+        # Set up only a database that has no schema yet.
+        [ -n "$$history" ] || temporal-sql-tool --db temporal setup-schema -v 0.0
+        [ -n "$$visibility" ] || temporal-sql-tool --db temporal_visibility setup-schema -v 0.0
         temporal-sql-tool --db temporal update-schema -d "$$schema/temporal/versioned"
         temporal-sql-tool --db temporal_visibility update-schema -d "$$schema/visibility/versioned"
 
@@ -452,6 +501,9 @@ services:
 volumes:
   postgres-app-data:
   postgres-temporal-data:
+  # The release a stepped Temporal upgrade is in, while it is in one: see
+  # temporal-schema.
+  temporal-upgrade-state:
   ui-node-modules:
   # Mounted read-only into api/worker. Written by the openbao-internal overlay,
   # which also declares it; empty and harmless without that overlay.

@@ -59,11 +59,13 @@ x-step-server: &step-server
     - ./temporal/dynamicconfig.yaml:/etc/temporal/config/dynamicconfig/custom.yaml:ro
   expose:
     - "7233"
+  # Temporal's own namespace, which every server creates: the application's
+  # may not exist yet, or may be about to change name.
   healthcheck:
     test:
       [
         "CMD-SHELL",
-        'wget -q -O /dev/null "http://$$(hostname):7243/api/v1/namespaces/${HEGEMONY_TEMPORAL_NAMESPACE:-default}"',
+        'wget -q -O /dev/null "http://$$(hostname):7243/api/v1/namespaces/temporal-system"',
       ]
     interval: 5s
     timeout: 5s

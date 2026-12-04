@@ -25,13 +25,16 @@
 # The Taskfile wraps it too: task compose:temporal:upgrade:prod
 #
 # --from MINOR  start at this release (1.25 ... 1.31) instead of the one the
-#               schema versions point to. Use it to resume a run that stopped
-#               after a release's schema step but before its server ran.
+#               databases point to. It cannot skip a release they still need.
 # --settle N    seconds to keep each server running once it is healthy
 #               (default 60, or TEMPORAL_UPGRADE_SETTLE).
 #
 # It is safe to run again: a release whose schema the databases already hold
 # is run again rather than skipped, and running a release twice is harmless.
+# While it is in a release, it keeps that release on the temporal-upgrade-state
+# volume (through temporal-schema): a release's schema update can finish before
+# its server has run, and the schema then looks done. A run that stops resumes
+# there, and temporal-schema refuses to start Temporal until one finishes.
 # See docs/operations/temporal-upgrade.md.
 
 set -euo pipefail
@@ -115,7 +118,7 @@ on_exit() {
 		local server="temporal-upgrade-${current//./-}-server"
 		"${compose[@]}" logs --tail 50 "${server}" >&2 || true
 		"${compose[@]}" rm -s -f "${server}" >/dev/null 2>&1 || true
-		echo "temporal-upgrade: stopped during Temporal ${current}. Fix the cause, then run again with --from ${current}." >&2
+		echo "temporal-upgrade: stopped during Temporal ${current}. Fix the cause, then run again; it resumes there." >&2
 	fi
 	exit "${status}"
 }
@@ -130,38 +133,75 @@ trap 'exit 143' TERM
 echo 'temporal-upgrade: reading the schema versions ...'
 probe="$("${compose[@]}" run --rm --no-deps -T -e TEMPORAL_SCHEMA_MODE=probe temporal-schema)" ||
 	die 'could not read the schema versions; see the output above'
-read -r history visibility < <(printf '%s\n' "${probe}" |
-	sed -n 's/^temporal-schema: history=\([^ ]*\) visibility=\([^ ]*\).*$/\1 \2/p' | tail -n 1)
-[ -n "${history:-}" ] || die "could not read the schema versions from: ${probe}"
+read -r history visibility pending < <(printf '%s\n' "${probe}" |
+	sed -n 's/^temporal-schema: history=\([^ ]*\) visibility=\([^ ]*\) pending=\([^ ]*\).*$/\1 \2 \3/p' |
+	tail -n 1)
+[ -n "${pending:-}" ] || die "could not read the schema versions from: ${probe}"
 echo "temporal-upgrade: history schema ${history}, visibility schema ${visibility}"
 
-if [ -n "${from}" ]; then
-	start="$(step_index "${from}")" || die "--from must be one of ${STEPS[*]}, not '${from}'"
-elif [ "${history}" = none ] || [ "${visibility}" = none ]; then
-	# No schema, or a first run of temporal-schema that stopped part way
-	# (it updates history first): temporal-schema finishes it on its own.
-	echo 'temporal-upgrade: no older release left these databases; there is nothing to step through.'
-	exit 0
-else
+# mark <release> | unmark: record, or clear, the release this run is in.
+mark() {
+	"${compose[@]}" run --rm --no-deps -T -e TEMPORAL_SCHEMA_MODE=mark \
+		-e "TEMPORAL_SCHEMA_PENDING=$1" temporal-schema >/dev/null
+}
+unmark() {
+	"${compose[@]}" run --rm --no-deps -T -e TEMPORAL_SCHEMA_MODE=unmark temporal-schema >/dev/null
+}
+
+# Where a run starts: the last release whose schema the databases already hold
+# - run it again, it may not have finished - or the first. None when no older
+# release left them: no schema, or a first run of temporal-schema that stopped
+# part way (it updates history first), which temporal-schema finishes itself.
+earliest=''
+if [ "${history}" != none ] && [ "${visibility}" != none ]; then
+	earliest=0
+	for i in "${!STEPS[@]}"; do
+		read -r h v <<<"${LEAVES[$i]}"
+		if le "${h}" "${history}" && le "${v}" "${visibility}"; then
+			earliest="$i"
+		fi
+	done
+fi
+
+# Where this run would start by itself, or nothing to step through.
+auto=''
+if [ -n "${earliest}" ]; then
 	last=$((${#STEPS[@]} - 1))
 	read -r last_history _ <<<"${LEAVES[$last]}"
 	# The same test as temporal-schema's guard: history alone, because a first
 	# run that stopped part way can leave visibility at any version below.
-	if le "${last_history}" "${history}"; then
-		echo "temporal-upgrade: the databases are at Temporal ${STEPS[$last]}'s schema or later; there is nothing to step through."
-		echo "  If an earlier run stopped after the ${STEPS[$last]} schema step but before its server ran,"
-		echo "  run again with --from ${STEPS[$last]}."
-		exit 0
+	if ! le "${last_history}" "${history}"; then
+		auto="${earliest}"
 	fi
-	# Start at the last release whose schema the databases already hold - run it
-	# again, it may not have started - or at the first release when they hold none.
-	start=0
-	for i in "${!STEPS[@]}"; do
-		read -r h v <<<"${LEAVES[$i]}"
-		if le "${h}" "${history}" && le "${v}" "${visibility}"; then
-			start="$i"
-		fi
-	done
+	# A run that stopped part way: resume in its release, unless the databases
+	# are older than that (they were replaced since), then where they point.
+	if [ "${pending}" != none ]; then
+		p="$(step_index "${pending}")" ||
+			die "an earlier run recorded Temporal ${pending}, which this script does not step; use --from"
+		auto=$((p < earliest ? p : earliest))
+		echo "temporal-upgrade: an earlier run stopped during Temporal ${pending}."
+	fi
+fi
+
+if [ -n "${from}" ]; then
+	start="$(step_index "${from}")" || die "--from must be one of ${STEPS[*]}, not '${from}'"
+	[ -n "${earliest}" ] ||
+		die "--from ${from}: no older release left these databases; there is nothing to step through."
+	limit="${auto:-${earliest}}"
+	[ "${start}" -le "${limit}" ] ||
+		die "--from ${from} would skip Temporal ${STEPS[$limit]}, which these databases still need. Start at ${STEPS[$limit]} or earlier."
+elif [ -n "${auto}" ]; then
+	start="${auto}"
+else
+	if [ "${pending}" != none ]; then
+		unmark
+	fi
+	if [ -n "${earliest}" ]; then
+		echo "temporal-upgrade: the databases are at Temporal ${STEPS[${#STEPS[@]} - 1]}'s schema or later; there is nothing to step through."
+	else
+		echo 'temporal-upgrade: no older release left these databases; there is nothing to step through.'
+	fi
+	exit 0
 fi
 
 # The steps share the databases with whatever server is there (the old
@@ -172,6 +212,7 @@ echo 'temporal-upgrade: stopping the Temporal server ...'
 for ((i = start; i < ${#STEPS[@]}; i++)); do
 	current="${STEPS[$i]}"
 	service="temporal-upgrade-${current//./-}"
+	mark "${current}"
 	echo "temporal-upgrade: Temporal ${current} - updating the schema ..."
 	"${compose[@]}" run --rm --no-deps -T "${service}-schema"
 	echo "temporal-upgrade: Temporal ${current} - starting the server ..."
@@ -180,6 +221,7 @@ for ((i = start; i < ${#STEPS[@]}; i++)); do
 	sleep "${settle}"
 	"${compose[@]}" rm -s -f "${service}-server"
 done
+unmark
 current=''
 
 echo "temporal-upgrade: done. Start the stack as usual; temporal-schema then updates the"

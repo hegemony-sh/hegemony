@@ -16,7 +16,7 @@ what runs at each start, and the one-time step that deployments started on
 
 | Service | Image | What it does |
 | --- | --- | --- |
-| `temporal-schema` | `temporalio/admin-tools:1.32.2` | Creates the `temporal` and `temporal_visibility` databases on `postgres-temporal` if they are missing, and updates both schemas to the version the server needs. Then it exits. |
+| `temporal-schema` | `temporalio/admin-tools:1.32.2` | Creates the `temporal` and `temporal_visibility` databases on `postgres-temporal` if they are missing, sets up a schema where there is none, and updates both schemas to the version the server needs. Then it exits. It reads the schema versions without writing them, and stops if it cannot read one. |
 | `temporal` | `temporalio/server:1.32.2` | The server. It starts only after `temporal-schema` exits successfully. |
 | `temporal-namespace` | `temporalio/admin-tools:1.32.2` | Waits for the server, and creates the namespace Hegemony runs in (`HEGEMONY_TEMPORAL_NAMESPACE`, default `default`) with 168 hours of retention if it does not exist. Then it exits. |
 
@@ -54,6 +54,9 @@ Docker Compose then does not start `temporal`, and the services that need it
 wait. The old auto-setup container has already been replaced by then, so
 Temporal stays down until you run the step below.
 
+It also stops while a run of the step has not finished (see below), with a
+message that names the release the run stopped in.
+
 ## Running the step
 
 Back up first. Then, from the repository root:
@@ -74,11 +77,12 @@ The script:
 
 1. Reads the schema versions, and works out which release left them.
 2. Stops the `temporal` server.
-3. For each release from that one to 1.31: updates the schema with that
-   release's admin-tools, starts that release's server, waits until it is
-   healthy, lets it run for 60 seconds, and stops it.
-4. Tells you to start the stack as usual. `temporal-schema` then updates the
-   schema to 1.32, and the 1.32 server starts.
+3. For each release from that one to 1.31: records that release, updates the
+   schema with that release's admin-tools, starts that release's server, waits
+   until it is healthy, lets it run for 60 seconds, and stops it.
+4. Clears the record, and tells you to start the stack as usual.
+   `temporal-schema` then updates the schema to 1.32, and the 1.32 server
+   starts.
 
 It takes a few minutes and pulls 14 images, about 2 GB. The images are pinned
 by digest in `deploy/compose/docker-compose.temporal-upgrade.yml`, behind the
@@ -94,20 +98,31 @@ docker image ls 'temporalio/*' --format '{{.Repository}}:{{.Tag}}'
 Pass options after `--` with the Taskfile, or before the Compose command with
 the script:
 
-- `--from 1.27` starts at that release. Use it to resume a run that stopped
-  after a release's schema step but before its server ran. The script prints
-  the release to use when it stops.
+- `--from 1.27` starts at that release instead of the one the script would
+  choose. It can go back, but not past a release the databases still need: the
+  script refuses that, and names the latest release you can start at.
 - `--settle 120` keeps each server running for 120 seconds instead of 60.
 
-Running the script again is safe. It starts at the release its schema points
-to and runs that release again, which does no harm. When the databases are
-already at the 1.31 schema or later, it does nothing.
+### When a run stops part way
+
+Fix what it printed, and run the same command again. It resumes in the release
+it stopped in. Running a release again does no harm.
+
+A release's schema update can finish before its server has run, and the schema
+then looks as if that release were done. So the script records the release it
+is in on the `temporal-upgrade-state` volume, and clears it only when the last
+release has run. While a release is recorded, `temporal-schema` does not start
+Temporal, at a reboot or any other start, and says which release to finish.
+
+When the databases are already at the 1.31 schema or later and no release is
+recorded, the script does nothing.
 
 ### Restoring an older backup
 
 A backup taken before this change holds 1.24 data. Restore it as usual, then
 run the step before you start the stack. A backup taken on 1.31 or 1.32 needs
-nothing.
+nothing. If a run of the step had stopped before the restore, run it once more:
+it steps the restored databases from where they are, and clears the record.
 
 ## Upgrading Temporal later
 
