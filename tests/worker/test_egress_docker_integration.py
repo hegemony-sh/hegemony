@@ -73,7 +73,7 @@ from packages.core.egress import (
 # production default names the dind image too). Overridable because the
 # canonical ref is only reachable where Docker Hub is: a mirror works equally
 # well and CI-less environments often only have one.
-_DIND_IMAGE = os.environ.get("HEGEMONY_TEST_DIND_IMAGE", "docker:28-dind")
+_DIND_IMAGE = os.environ.get("HEGEMONY_TEST_DIND_IMAGE", "docker:29-dind")
 _HELPER_IMAGE = "hegemony-egress-itest-helper:local"
 _TOKEN = "itest-sandbox-token"
 _DAEMON_READY_TIMEOUT = 90.0
