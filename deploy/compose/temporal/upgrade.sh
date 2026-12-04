@@ -114,13 +114,17 @@ echo "temporal-upgrade: history schema ${history}, visibility schema ${visibilit
 
 if [ -n "${from}" ]; then
 	start="$(step_index "${from}")" || die "--from must be one of ${STEPS[*]}, not '${from}'"
-elif [ "${history}" = none ] && [ "${visibility}" = none ]; then
-	echo 'temporal-upgrade: the databases hold no schema yet; there is nothing to step through.'
+elif [ "${history}" = none ] || [ "${visibility}" = none ]; then
+	# No schema, or a first run of temporal-schema that stopped part way
+	# (it updates history first): temporal-schema finishes it on its own.
+	echo 'temporal-upgrade: no older release left these databases; there is nothing to step through.'
 	exit 0
 else
 	last=$((${#STEPS[@]} - 1))
-	read -r last_history last_visibility <<<"${LEAVES[$last]}"
-	if le "${last_history}" "${history}" && le "${last_visibility}" "${visibility}"; then
+	read -r last_history _ <<<"${LEAVES[$last]}"
+	# The same test as temporal-schema's guard: history alone, because a first
+	# run that stopped part way can leave visibility at any version below.
+	if le "${last_history}" "${history}"; then
 		echo "temporal-upgrade: the databases are at Temporal ${STEPS[$last]}'s schema or later; there is nothing to step through."
 		echo "  If an earlier run stopped after the ${STEPS[$last]} schema step but before its server ran,"
 		echo "  run again with --from ${STEPS[$last]}."

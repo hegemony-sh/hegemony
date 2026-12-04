@@ -122,9 +122,8 @@ def test_guard_accepts_exactly_the_previous_minor_release(compose_file: str) -> 
     """The guard's floor is the schema the last stepped release leaves."""
     services = _services(COMPOSE_DIR / compose_file)
     env = _env(services["temporal-schema"])
-    history, visibility = _script_array("LEAVES")[-1].split()
+    history = _script_array("LEAVES")[-1].split()[0]
     assert env["TEMPORAL_SCHEMA_MIN_HISTORY"] == history
-    assert env["TEMPORAL_SCHEMA_MIN_VISIBILITY"] == visibility
     server = _minor(_tag(services["temporal"]["image"]))
     assert _minor(_script_array("STEPS")[-1]) == (server[0], server[1] - 1)
 
@@ -215,7 +214,15 @@ def test_steps_from_the_release_that_left_the_databases(
     assert all(i > stop for i, line in enumerate(lines) if "temporal-upgrade-" in line)
 
 
-@pytest.mark.parametrize(("history", "visibility"), [("none", "none"), ("1.19", "1.14")])
+@pytest.mark.parametrize(
+    ("history", "visibility"),
+    [
+        ("none", "none"),
+        ("1.19", "1.14"),
+        ("1.10", "none"),  # a first run stopped while updating history
+        ("1.19", "1.3"),  # ... or visibility
+    ],
+)
 def test_nothing_to_step_through_leaves_the_server_alone(
     tmp_path: Path, history: str, visibility: str
 ) -> None:
@@ -237,3 +244,79 @@ def test_from_refuses_a_release_it_does_not_step(tmp_path: Path) -> None:
     assert code != 0
     assert started == []
     assert "--from must be one of" in output
+
+
+# --- the schema job's guard ------------------------------------------------------
+
+SQL_TOOL = """#!/bin/sh
+# Stand-in temporal-sql-tool: --db <name> <command> ...; versions from the env.
+db="$2"
+cmd="$3"
+echo "$db $cmd" >>"$CALLS"
+case "$db" in
+temporal) version="$HISTORY" ;;
+*) version="$VISIBILITY" ;;
+esac
+if [ "$cmd" = setup-schema ] && [ "$version" != none ]; then
+  echo "Current database schema version $version is greater than initial schema version 0.0"
+fi
+"""
+
+
+def _guard(tmp_path: Path, compose_file: str, history: str, visibility: str) -> tuple[int, str]:
+    service = _services(COMPOSE_DIR / compose_file)["temporal-schema"]
+    script = service["command"][0].replace("$$", "$")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    tool = bin_dir / "temporal-sql-tool"
+    tool.write_text(SQL_TOOL, encoding="utf-8")
+    tool.chmod(tool.stat().st_mode | stat.S_IXUSR)
+    calls = tmp_path / "calls"
+    calls.write_text("", encoding="utf-8")
+    env = dict(
+        os.environ,
+        PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        CALLS=str(calls),
+        HISTORY=history,
+        VISIBILITY=visibility,
+        **_env(service),
+    )
+    result = subprocess.run(
+        ["/bin/sh", "-euc", script], capture_output=True, text=True, env=env, check=False
+    )
+    updated = [
+        line for line in calls.read_text(encoding="utf-8").splitlines() if "update-schema" in line
+    ]
+    return result.returncode, result.stdout + result.stderr + "\n".join(updated)
+
+
+@pytest.mark.parametrize("compose_file", BASE_FILES)
+@pytest.mark.parametrize(
+    ("history", "visibility"),
+    [
+        ("none", "none"),  # a fresh volume
+        ("1.19", "1.14"),  # the previous minor release
+        ("1.10", "none"),  # a first run stopped while updating history
+        ("1.19", "1.3"),  # ... or visibility
+    ],
+)
+def test_guard_lets_a_first_run_finish(
+    tmp_path: Path, compose_file: str, history: str, visibility: str
+) -> None:
+    code, output = _guard(tmp_path, compose_file, history, visibility)
+    assert code == 0, output
+    assert "temporal update-schema" in output
+    assert "temporal_visibility update-schema" in output
+
+
+@pytest.mark.parametrize("compose_file", BASE_FILES)
+@pytest.mark.parametrize(
+    ("history", "visibility"), [("1.12", "1.6"), ("1.18", "1.13")]
+)  # temporalio/auto-setup:1.24, and 1.30
+def test_guard_refuses_an_older_release(
+    tmp_path: Path, compose_file: str, history: str, visibility: str
+) -> None:
+    code, output = _guard(tmp_path, compose_file, history, visibility)
+    assert code == 1, output
+    assert "temporal:upgrade" in output
+    assert "update-schema" not in output

@@ -77,8 +77,10 @@ services:
   # left by an older release (every deployment of temporalio/auto-setup:1.24)
   # is refused here with the command that steps it through the releases in
   # between: docs/operations/temporal-upgrade.md. The admin-tools tag must
-  # match the server tag, and the oldest schema accepted must be the one the
-  # previous minor release (1.31) ships.
+  # match the server tag, and the oldest history schema accepted must be the
+  # one the previous minor release (1.31) ships. A release that leaves that
+  # history schema also leaves its visibility schema, so history alone tells an
+  # older release's databases from a first run that stopped part way.
   temporal-schema:
     image: temporalio/admin-tools:1.32.2
     depends_on:
@@ -92,7 +94,6 @@ services:
       - SQL_USER=${TEMPORAL_DB_USER}
       - SQL_PASSWORD=${TEMPORAL_DB_PASSWORD}
       - TEMPORAL_SCHEMA_MIN_HISTORY=1.19
-      - TEMPORAL_SCHEMA_MIN_VISIBILITY=1.14
     entrypoint: ["/bin/sh", "-euc"]
     command:
       - |
@@ -120,9 +121,12 @@ services:
         if [ "$${TEMPORAL_SCHEMA_MODE:-}" = probe ]; then
           exit 0
         fi
-        if [ -n "$$history$$visibility" ] &&
-          { older "$${history:-0.0}" "$$TEMPORAL_SCHEMA_MIN_HISTORY" ||
-            older "$${visibility:-0.0}" "$$TEMPORAL_SCHEMA_MIN_VISIBILITY"; }; then
+        # Refuse only what an older release left: both schemas set, history
+        # below this release's floor. A first run that stopped part way leaves
+        # visibility unset (history is updated first) or history already at the
+        # floor, and a retry finishes it.
+        if [ -n "$$history" ] && [ -n "$$visibility" ] &&
+          older "$$history" "$$TEMPORAL_SCHEMA_MIN_HISTORY"; then
           echo "temporal-schema: these databases were left by a Temporal release more than" >&2
           echo "  one minor version older than this one, and Temporal must be upgraded one" >&2
           echo "  minor version at a time. Step them through the releases in between first:" >&2

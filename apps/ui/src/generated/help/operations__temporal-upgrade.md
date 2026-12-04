@@ -58,7 +58,7 @@ Temporal stays down until you run the step below.
 
 ## Running the step
 
-Back up first. Then, in `deploy/compose/`:
+Back up first. Then, from the repository root:
 
 ```bash
 task compose:temporal:upgrade:prod
@@ -66,7 +66,7 @@ task compose:temporal:upgrade:prod
 
 (`task compose:temporal:upgrade:dev` for the dev stack.) Without the Taskfile,
 give the script the Compose command your deployment uses, such as the
-launcher in `deploy/compose/`:
+launcher, from `deploy/compose/`:
 
 ```bash
 ENV=prod ./temporal/upgrade.sh ./dc.sh
@@ -115,8 +115,8 @@ nothing.
 
 A later Hegemony release that moves the server to the next minor release
 changes the server and admin-tools tags together in both compose files, sets
-`TEMPORAL_SCHEMA_MIN_HISTORY` and `TEMPORAL_SCHEMA_MIN_VISIBILITY` to the schema
-of the release before it, and adds the release it leaves behind to
+`TEMPORAL_SCHEMA_MIN_HISTORY` to the history schema of the release before it,
+and adds the release it leaves behind to
 `docker-compose.temporal-upgrade.yml` and to `STEPS` and `LEAVES` in
 `temporal/upgrade.sh`. A deployment that skips Hegemony releases then still
 reaches the new server by the same command.
