@@ -160,7 +160,7 @@ services:
   # from the same --env-file the worker's env_file supplies, so the two
   # cannot name different images.
   dind-init:
-    image: docker:28-cli
+    image: docker:29-cli
     # One-shot. It stays Exited(0) across a host reboot and is not re-run,
     # which is correct: the volume registrations it makes live on the sandbox
     # daemon inside the dind-data volume and survive a dind restart.
