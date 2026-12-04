@@ -104,6 +104,13 @@ def test_upgrade_task_addresses_the_same_project() -> None:
     assert "{{.PROJECT_NAME_FLAG}}" in task["cmds"][0]
 
 
+def test_upgrade_task_declares_the_stack_network() -> None:
+    """The dind overlay declares the default network's subnets. Without it the
+    step's project would not match the network the running stack created."""
+    tasks = yaml.safe_load((COMPOSE_DIR / "Taskfile.yml").read_text(encoding="utf-8"))["tasks"]
+    assert "-f {{.COMPOSE_DIR}}/docker-compose.dind.yml" in tasks["_temporal_upgrade"]["cmds"][0]
+
+
 def test_no_compose_file_runs_auto_setup() -> None:
     for path in sorted(COMPOSE_DIR.glob("docker-compose.*.yml")):
         for name, service in _services(path).items():

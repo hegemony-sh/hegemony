@@ -690,8 +690,10 @@ tasks:
 
   # Steps Temporal's databases through the minor releases between the one that
   # left them and the one the compose files run; temporal-schema refuses to
-  # skip them. Only the base file is needed: the step services reach nothing
-  # but postgres-temporal. Pass --from or --settle after `--`, for example
+  # skip them. The step services reach nothing but postgres-temporal, so no
+  # service overlay is needed. The dind overlay is: it declares the default
+  # network's subnets, and without it the project would not match the network
+  # the running stack created. Pass --from or --settle after `--`, for example
   # `task compose:temporal:upgrade:prod -- --from 1.29`. See
   # docs/operations/temporal-upgrade.md.
   _temporal_upgrade:
@@ -710,7 +712,8 @@ tasks:
       - >-
         bash {{.COMPOSE_DIR}}/temporal/upgrade.sh {{.CLI_ARGS}} --
         bash {{.COMPOSE_DIR}}/with-env-file.sh {{.ENV_FILE}}
-        docker compose -f {{.COMPOSE_DIR}}/docker-compose.{{.ENV}}.yml --env-file {{.ENV_FILE}}
+        docker compose -f {{.COMPOSE_DIR}}/docker-compose.{{.ENV}}.yml
+        -f {{.COMPOSE_DIR}}/docker-compose.dind.yml --env-file {{.ENV_FILE}}
         {{.PROJECT_NAME_FLAG}}
 
   temporal:upgrade:dev:
