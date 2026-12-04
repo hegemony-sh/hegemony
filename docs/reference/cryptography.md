@@ -82,7 +82,7 @@ and the bundled object store keep on disk.
 Keycloak signs each access token; the API accepts only RS256 and checks it against the keys the realm publishes.
 
 - **Algorithms:** RSA 2048 with SHA-256 (RS256) (quantum-vulnerable)
-- **Implemented by:** Keycloak 26.1.4 signs; PyJWT 2.15 verifies
+- **Implemented by:** Keycloak 26.8.2 signs; PyJWT 2.15 verifies
 - **Key:** An RSA 2048 key Keycloak generates for the realm (Realm settings → Keys)
 - **Where:** `apps/api/auth/jwt_validator.py`, `deploy/compose/keycloak/realm-export.json`
 
@@ -101,7 +101,7 @@ OpenID Connect with PKCE: the browser proves it started the sign-in with a SHA-2
 Keycloak stores a hash of each password, never the password.
 
 - **Algorithms:** Argon2id (quantum-resistant)
-- **Implemented by:** Keycloak 26.1.4 default: 5 passes, 7 MiB, 32-byte hash
+- **Implemented by:** Keycloak 26.8.2 default: 5 passes, 7 MiB, 32-byte hash
 - **Where:** `deploy/compose/keycloak/realm-export.json`
 
 ### One-time codes
@@ -109,7 +109,7 @@ Keycloak stores a hash of each password, never the password.
 Time-based one-time codes (TOTP, RFC 6238) for multi-factor authentication: 6 digits every 30 seconds.
 
 - **Algorithms:** HMAC-SHA1 (quantum-resistant)
-- **Implemented by:** Keycloak 26.1.4 default OTP policy
+- **Implemented by:** Keycloak 26.8.2 default OTP policy
 - **Key:** A secret per user, made when the user sets up the authenticator app
 - **Where:** `deploy/compose/keycloak/keycloak-init.sh`
 
@@ -135,7 +135,7 @@ Short-lived tokens a running step uses for state and registry access: 256 random
 
 The worker and the scheduler each log in to Keycloak with their own client secret (client credentials grant) and call the API's internal routes with the access token they get; the API tells them apart by the client.
 
-- **Implemented by:** Keycloak 26.1.4 checks the secret; httpx sends it to the token endpoint
+- **Implemented by:** Keycloak 26.8.2 checks the secret; httpx sends it to the token endpoint
 - **Key:** HEGEMONY_WORKER_CLIENT_SECRET and HEGEMONY_SCHEDULER_CLIENT_SECRET
 - **Where:** `packages/core/service_auth.py`, `apps/api/auth/service_identity.py`, `deploy/compose/keycloak/keycloak-init.sh`
 
@@ -217,7 +217,7 @@ Without Transit, each data key is wrapped with AES-256-GCM under one platform ke
 The bundled OpenBao encrypts its storage under a key it unseals with at start.
 
 - **Algorithms:** AES-256-GCM (quantum-resistant)
-- **Implemented by:** OpenBao 2.6.2 static seal
+- **Implemented by:** OpenBao 2.7.3 static seal
 - **Key:** A 256-bit key from openssl rand, in a file only OpenBao can read
 - **Where:** `deploy/openbao/config.hcl`, `deploy/openbao/prep.sh`
 
@@ -251,7 +251,7 @@ The API, worker and scheduler reach the bundled OpenBao over TLS 1.2 or later; i
 
 - **Protocol:** TLS 1.2, 1.3
 - **Algorithms:** X25519MLKEM768 (hybrid post-quantum), X25519 (quantum-vulnerable), RSA with SHA-256 or SHA-512 (quantum-vulnerable), AES-128-GCM (quantum-resistant), AES-256-GCM (quantum-resistant)
-- **Implemented by:** OpenBao 2.6.2 (Go crypto/tls)
+- **Implemented by:** OpenBao 2.7.3 (Go crypto/tls)
 - **Key:** A private certificate authority (RSA 4096) and server certificate (RSA 2048), both SHA-256, made by prep.sh and renewed 30 days before expiry
 - **Where:** `deploy/openbao/config.hcl`, `deploy/openbao/prep.sh`, `apps/api/routers/settings.py`
 
