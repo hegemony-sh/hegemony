@@ -113,6 +113,7 @@ Runbooks and operational guidance for a running deployment.
 - [Product Information Template](operations/product-information-template.md)
 - [Temporal Admin Access](operations/temporal-admin-access.md)
 - [Temporal Retention & History Limits](operations/temporal-history-limits.md)
+- [Upgrading Temporal](operations/temporal-upgrade.md)
 
 ## Development
 
