@@ -1411,7 +1411,9 @@ flowchart BT
 |---------|-------|-------|--------------|
 | postgres-app | postgres:15-alpine | 5432 | pg_isready |
 | postgres-temporal | postgres:15-alpine | 5433 | pg_isready |
-| temporal | temporalio/auto-setup:1.24.2 | 7233 | tctl cluster health |
+| temporal-schema | temporalio/admin-tools:1.32.2 | - | one-shot: creates and updates the schema |
+| temporal | temporalio/server:1.32.2 | 7233 | default namespace answers on the HTTP API |
+| temporal-namespace | temporalio/admin-tools:1.32.2 | - | one-shot: creates the namespace |
 | temporal-ui | temporalio/ui:2.26.2 | none (opt-in, 127.0.0.1 when opened) | - |
 | api | Dockerfile.api | 8000 | /ready |
 | worker | Dockerfile.worker | - | - |

@@ -688,6 +688,38 @@ tasks:
           ENV: prod
           SERVICES: "{{.SERVICES}}"
 
+  # Steps Temporal's databases through the minor releases between the one that
+  # left them and the one the compose files run; temporal-schema refuses to
+  # skip them. Only the base file is needed: the step services reach nothing
+  # but postgres-temporal. Pass --from or --settle after `--`, for example
+  # `task compose:temporal:upgrade:prod -- --from 1.29`. See
+  # docs/operations/temporal-upgrade.md.
+  _temporal_upgrade:
+    internal: true
+    vars:
+      ENV_FILE: '{{.ENV_FILE_OVERRIDE | default (printf "%s/.env.%s" .COMPOSE_DIR .ENV)}}'
+    cmds:
+      - >-
+        bash {{.COMPOSE_DIR}}/temporal/upgrade.sh {{.CLI_ARGS}} --
+        bash {{.COMPOSE_DIR}}/with-env-file.sh {{.ENV_FILE}}
+        docker compose -f {{.COMPOSE_DIR}}/docker-compose.{{.ENV}}.yml --env-file {{.ENV_FILE}}
+
+  temporal:upgrade:dev:
+    desc: "Step the dev Temporal databases through the releases in between (from 1.24)"
+    cmds:
+      - task: _temporal_upgrade
+        vars:
+          ENV: dev
+          ENV_FILE_OVERRIDE: "{{.ENV_FILE_OVERRIDE}}"
+
+  temporal:upgrade:prod:
+    desc: "Step the prod Temporal databases through the releases in between (from 1.24)"
+    cmds:
+      - task: _temporal_upgrade
+        vars:
+          ENV: prod
+          ENV_FILE_OVERRIDE: "{{.ENV_FILE_OVERRIDE}}"
+
   temporal:ui:dev:
     desc: "Open the dev Temporal console on 127.0.0.1 (unauthenticated, every org; Ctrl-C closes it)"
     cmds:

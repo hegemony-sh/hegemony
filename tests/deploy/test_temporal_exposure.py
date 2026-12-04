@@ -7,7 +7,7 @@
 
 The Temporal Web UI is a full admin console with no authentication and no
 per-organization scoping: the platform runs a single namespace and
-``temporalio/auto-setup`` ships no authorizer plugin, so whoever reaches it
+the Temporal server runs with no authorizer plugin, so whoever reaches it
 reads every organization's workflow payloads and can terminate, signal or reset
 their runs.
 

@@ -202,7 +202,7 @@ flowchart LR
 | `worker`, two replicas | `hegemony/worker` | Platform services | No |
 | `scheduler` | `hegemony/scheduler` | Platform services | No |
 | Keycloak, with its own PostgreSQL (`auth` overlay) | `keycloak/keycloak` | Identity | Its port, bound to `127.0.0.1` unless `KEYCLOAK_BIND_ADDRESS` widens it |
-| Temporal, with its own PostgreSQL | `temporalio/auto-setup` | Stores and orchestration | No; its console is opt-in and loopback-only ([Temporal console](../deployment/production-hardening.md#temporal-console)) |
+| Temporal, with its own PostgreSQL | `temporalio/server`, `temporalio/admin-tools` for its one-shots | Stores and orchestration | No; its console is opt-in and loopback-only ([Temporal console](../deployment/production-hardening.md#temporal-console)) |
 | PostgreSQL for the application | `postgres` | Stores and orchestration | No |
 | OpenBao (`openbao-internal` overlay) | `openbao/openbao` | Stores and orchestration | No |
 | Object store (`s3` overlay) | `versity/versitygw` | Stores and orchestration | Its S3 port, bound to `127.0.0.1` unless `HEGEMONY_S3_BIND_ADDRESS` widens it |
