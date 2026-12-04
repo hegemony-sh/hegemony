@@ -149,8 +149,9 @@ configs:
   # they lost their last tag (retention delay), and blobs no manifest uses (gc
   # delay). HEGEMONY_REGISTRY_S3_SECURE=true when the S3 endpoint is https. The compat entry makes zot accept Docker-format
   # (schema 2) manifests next to OCI ones: the sandbox daemon pushes those for
-  # the copies steps store (Docker 28's default image store converts on push),
-  # and zot answers 415 MANIFEST_INVALID to them otherwise.
+  # the copies steps store (a daemon on the classic image store converts on
+  # push: Docker 28, and Docker 29 when its data predates 29), and zot
+  # answers 415 MANIFEST_INVALID to them otherwise.
   #
   # Bearer authentication: the realm is where clients fetch tokens, as they
   # reach the API (the sandbox daemon and the worker on the compose network

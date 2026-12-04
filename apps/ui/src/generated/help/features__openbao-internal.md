@@ -393,7 +393,7 @@ deployment no longer has on OpenBao 2.6 or later (see
 - **OpenBao will not start.** Read its logs first. The three most likely causes
   are all pre-flight issues, each with a one-line fix:
   - *cannot read the seal key* — `OPENBAO_UID`/`OPENBAO_GID` do not match the uid
-    the image runs as. The defaults (100:1000) match `openbao/openbao:2.6.2`; re-check
+    the image runs as. The defaults (100:1000) match `openbao/openbao:2.7.3`; re-check
     after an image bump with
     `docker run --rm --entrypoint sh openbao/openbao:<tag> -c 'id openbao'` and set
     them in the environment if they differ.

@@ -28,7 +28,7 @@ SERVER_CERT_FILE="${TLS_DIR}/server.crt"
 # The uid/gid OpenBao runs as inside its image. OpenBao 2.6 runs as a non-root user by
 # default, and it must be able to read the seal key and the server key.
 #
-# Confirmed against openbao/openbao:2.6.2, which reports uid=100(openbao)
+# Confirmed against openbao/openbao:2.7.3, which reports uid=100(openbao)
 # gid=1000(openbao). Overridable because a future image could change it, and a wrong
 # value fails in a specific way: OpenBao starts, cannot read its seal key, and exits.
 # Re-check after an image bump with:

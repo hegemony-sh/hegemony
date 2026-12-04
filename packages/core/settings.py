@@ -262,7 +262,7 @@ class Settings(BaseSettings):
     )
 
     container_egress_helper_image: str = Field(
-        default="docker:28-dind",
+        default="docker:29-dind",
         description=(
             "Image for the short-lived helper container that programs "
             "DOCKER-USER egress rules inside the sandbox daemon's netns. "

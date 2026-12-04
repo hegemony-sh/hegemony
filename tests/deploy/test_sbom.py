@@ -1010,7 +1010,7 @@ def test_the_same_repository_at_two_references_stays_two_components(
 
     The silent-merge failure, and it is live in this tree today: the worker image
     pins ``python`` by digest while api and scheduler take the floating tag, and the
-    dind overlay names both ``docker:28-cli`` and ``docker:28-dind``. Keying a
+    dind overlay names both ``docker:29-cli`` and ``docker:29-dind``. Keying a
     component on the repository alone -- which the licence gate legitimately does,
     because a licence is a property of the repository -- would collapse each pair
     and lose the fact that one of them is pinned.

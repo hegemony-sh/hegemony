@@ -41,7 +41,7 @@ entry point that assembles a compose file list must add it too
 
 ## The dind Service
 
-- Image `docker:28-dind`, `privileged: true`, `init: true` (tini as PID 1),
+- Image `docker:29-dind`, `privileged: true`, `init: true` (tini as PID 1),
   `restart: unless-stopped`. The engine must be 26.1 or newer for the
   `volume-subpath` mounts that [shared workspaces](#shared-workspaces) use.
 - A named data volume `dind-data` at `/var/lib/docker`. Images, containers,
@@ -80,7 +80,7 @@ the host's uplink.
 
 ### dind-init
 
-A `docker:28-cli` one-shot (`restart: "no"`) that runs once `dind` is healthy,
+A `docker:29-cli` one-shot (`restart: "no"`) that runs once `dind` is healthy,
 with `DOCKER_HOST=tcp://dind:2375`. It:
 
 1. registers a bind-backed named volume over `/data/shared` named
@@ -89,7 +89,7 @@ with `DOCKER_HOST=tcp://dind:2375`. It:
    `hegemony.sandbox.token=${HEGEMONY_SANDBOX_TOKEN}` (see
    [Attestation](#attestation));
 3. pulls the egress helper image (`HEGEMONY_CONTAINER_EGRESS_HELPER_IMAGE`,
-   default `docker:28-dind`), best effort: a failed pull prints a warning and
+   default `docker:29-dind`), best effort: a failed pull prints a warning and
    the first policied step pulls it inline, reporting progress as run events.
 
 `docker volume create` is idempotent and every record lives in `dind-data`, so
