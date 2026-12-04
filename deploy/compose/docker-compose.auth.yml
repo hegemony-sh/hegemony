@@ -78,7 +78,7 @@ services:
 
   # Keycloak OIDC client configuration (post-import)
   keycloak-init:
-    image: curlimages/curl:8.12.1
+    image: curlimages/curl:8.23.0
     depends_on:
       keycloak:
         condition: service_healthy
