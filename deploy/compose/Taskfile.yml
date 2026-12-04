@@ -698,11 +698,20 @@ tasks:
     internal: true
     vars:
       ENV_FILE: '{{.ENV_FILE_OVERRIDE | default (printf "%s/.env.%s" .COMPOSE_DIR .ENV)}}'
+      # The same project the other compose tasks address, or the step would
+      # probe and upgrade a different stack.
+      PROJECT_NAME_FLAG:
+        sh: |
+          PROJECT_NAME='{{.PROJECT_NAME | default ""}}'
+          if [ -n "$PROJECT_NAME" ]; then
+            echo "--project-name $PROJECT_NAME"
+          fi
     cmds:
       - >-
         bash {{.COMPOSE_DIR}}/temporal/upgrade.sh {{.CLI_ARGS}} --
         bash {{.COMPOSE_DIR}}/with-env-file.sh {{.ENV_FILE}}
         docker compose -f {{.COMPOSE_DIR}}/docker-compose.{{.ENV}}.yml --env-file {{.ENV_FILE}}
+        {{.PROJECT_NAME_FLAG}}
 
   temporal:upgrade:dev:
     desc: "Step the dev Temporal databases through the releases in between (from 1.24)"

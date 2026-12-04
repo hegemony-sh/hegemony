@@ -81,6 +81,29 @@ def test_admin_tools_match_the_server(compose_file: str) -> None:
         assert _tag(image) == _tag(server), f"{compose_file}: {job} runs {image}, server {server}"
 
 
+@pytest.mark.parametrize("compose_file", BASE_FILES)
+def test_everything_waiting_on_temporal_starts_the_namespace_job(compose_file: str) -> None:
+    """Temporal is healthy only once the namespace exists, so whatever waits on
+    that health must pull temporal-namespace in too: a targeted ``up -d api``
+    on a fresh database would otherwise wait forever."""
+    for name, service in _services(COMPOSE_DIR / compose_file).items():
+        depends = service.get("depends_on") or {}
+        if not isinstance(depends, dict):  # the short list form has no conditions
+            continue
+        if depends.get("temporal", {}).get("condition") == "service_healthy":
+            assert depends.get("temporal-namespace") == {
+                "condition": "service_completed_successfully"
+            }, f"{compose_file}: {name}"
+
+
+def test_upgrade_task_addresses_the_same_project() -> None:
+    """``PROJECT_NAME=x`` must reach the step, or it probes another stack."""
+    tasks = yaml.safe_load((COMPOSE_DIR / "Taskfile.yml").read_text(encoding="utf-8"))["tasks"]
+    task = tasks["_temporal_upgrade"]
+    assert "PROJECT_NAME" in task["vars"]["PROJECT_NAME_FLAG"]["sh"]
+    assert "{{.PROJECT_NAME_FLAG}}" in task["cmds"][0]
+
+
 def test_no_compose_file_runs_auto_setup() -> None:
     for path in sorted(COMPOSE_DIR.glob("docker-compose.*.yml")):
         for name, service in _services(path).items():

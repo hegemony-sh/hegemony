@@ -161,8 +161,9 @@ services:
       - ./temporal/dynamicconfig.yaml:/etc/temporal/config/dynamicconfig/custom.yaml:ro
     expose:
       - "7233"
-    # Healthy once the frontend serves the namespace Hegemony runs in, so no
-    # dependent starts before temporal-namespace has created it. The server
+    # Healthy once the frontend serves the namespace Hegemony runs in. Every
+    # dependent also depends on temporal-namespace, so a targeted `up -d api`
+    # starts the job that creates it rather than waiting on it forever. The server
     # binds its container address rather than loopback, and the image carries
     # busybox wget but no Temporal CLI; 7243 is the frontend's HTTP API.
     healthcheck:
@@ -235,6 +236,8 @@ services:
     depends_on:
       temporal:
         condition: service_healthy
+      temporal-namespace:
+        condition: service_completed_successfully
     environment:
       - TEMPORAL_ADDRESS=temporal:7233
     ports:
@@ -258,6 +261,8 @@ services:
         condition: service_healthy
       temporal:
         condition: service_healthy
+      temporal-namespace:
+        condition: service_completed_successfully
     environment:
       # Each service gets only its own Keycloak client secret, though all
       # load the same env file (an empty value counts as unset).
@@ -296,6 +301,8 @@ services:
         condition: service_healthy
       temporal:
         condition: service_healthy
+      temporal-namespace:
+        condition: service_completed_successfully
       api:
         condition: service_healthy
     deploy:
