@@ -35,6 +35,7 @@ body,
 .login-pf-page,
 .pf-c-login,
 .pf-v5-c-login {
+  box-sizing: border-box;
   min-height: 100vh;
   background: var(--hegemony-login-background) !important;
 }
@@ -43,7 +44,8 @@ body,
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  /* "safe": a page taller than the window scrolls from the top, not clipped. */
+  justify-content: safe center;
   gap: 1.5rem;
   padding: 2.5rem 1rem;
 }
@@ -69,7 +71,9 @@ body,
 }
 
 #kc-header-wrapper {
-  width: min(24rem, calc(100vw - 2rem));
+  /* Never taller than a third of the window, so the form stays in view in a
+     short window such as the sign-in-again pop-up. */
+  width: min(24rem, calc(100vw - 2rem), calc(33vh * 320 / 251));
   aspect-ratio: 320 / 251;
   overflow: hidden;
   color: transparent;
@@ -253,6 +257,13 @@ body,
   }
 
   #kc-header-wrapper {
-    width: min(18rem, calc(100vw - 2rem));
+    width: min(18rem, calc(100vw - 2rem), calc(33vh * 320 / 251));
+  }
+}
+
+@media (max-height: 48rem) {
+  .login-pf-page {
+    gap: 0.75rem;
+    padding-block: 1.25rem;
   }
 }

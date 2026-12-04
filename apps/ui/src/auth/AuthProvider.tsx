@@ -771,6 +771,10 @@ function OidcAuthProvider({
         post_logout_redirect_uri: window.location.origin + '/',
         scope: 'openid profile email',
         automaticSilentRenew: true,
+        // The step-up sign-in window: narrow and tall like the sign-in page,
+        // not the library's wide 800x640 default that hides the password box
+        // under the logo. The browser shrinks it on a small screen.
+        popupWindowFeatures: { width: 520, height: 760 },
         userStore: new WebStorageStateStore({ store: window.sessionStorage }),
       }),
   );
