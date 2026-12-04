@@ -1346,6 +1346,8 @@ def test_a_part_staged_for_one_audience_is_turned_on_for_the_next() -> None:
 
 @needs_curl
 def test_an_operator_disabled_client_part_stays_off() -> None:
+    """And the run does not report the code required for the client role,
+    which the disabled part no longer asks."""
     server = _keycloak(browser_flow=MFA_FLOW)
     server.install(_legacy_mfa_flow(api_admin_role=True))
     _api_part_step(server)["requirement"] = "DISABLED"
@@ -1354,6 +1356,11 @@ def test_an_operator_disabled_client_part_stays_off() -> None:
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert _api_part_step(server)["requirement"] == "DISABLED"
+    assert server.otp_prompts({"hegemony-api.admin"}, enrolled=False) == 0
+    assert (
+        "admin one-time code: required for the 'admin' role; not for the "
+        f"'hegemony-api.admin' client role, as '{API_PART}' is disabled"
+    ) in result.stdout
 
 
 @needs_curl
@@ -1424,18 +1431,28 @@ def test_a_client_part_ahead_of_the_realm_role_part_is_reported() -> None:
 
 @needs_curl
 def test_a_client_part_is_never_staged_ahead_of_the_realm_role_part() -> None:
-    """With the optional part ahead of the realm-role part, no place fits."""
+    """With the optional part ahead of the realm-role part, no place fits: the
+    flow is left as the operator ordered it and reported, run after run,
+    rather than changed and then failed, which would keep the stack down."""
     legacy = _legacy_mfa_flow(api_admin_role=False)
     forms = legacy[MFA_FLOW][2][2]
     forms[1], forms[2] = forms[2], forms[1]
     server = _keycloak(browser_flow=MFA_FLOW)
     server.install(legacy)
+    before = server.mfa_flow()
 
-    result, server = _run_init_against(server)
+    for _ in range(2):
+        result, server = _run_init_against(server)
 
-    assert result.returncode != 0
-    assert "Failed to place" in result.stdout
-    assert server.otp_prompts({"admin", "hegemony-api.admin"}, enrolled=True) <= 1
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert _flow_writes(server) == []
+        assert server.mfa_flow() == before
+        assert "needs an operator" in result.stdout
+        assert (
+            "admin one-time code: required for the 'admin' role; not for the "
+            "'hegemony-api.admin' client role"
+        ) in result.stdout
+        server = _restart(server)
 
 
 @needs_curl
@@ -1449,6 +1466,43 @@ def test_keycloak_init_adds_no_second_client_role_part_beside_a_renamed_one() ->
     assert result.returncode == 0, result.stdout + result.stderr
     assert _flow_writes(server) == []
     assert "its conditions were not checked" in result.stdout
+
+
+@needs_curl
+def test_a_renamed_client_part_keeps_its_users_skipped_without_the_audience_role() -> None:
+    """The renamed part still asks the old role's holders; taking them out of
+    the optional part's exclusions would ask them twice."""
+    server = _keycloak(browser_flow=MFA_FLOW, other_clients={"plain-api": False})
+    server.install(_legacy_mfa_flow(api_admin_role=True))
+    server.flows["corporate admin code"] = server.flows.pop(API_PART)
+    assert server.otp_prompts({"hegemony-api.admin"}, enrolled=True) == 1
+
+    result, server = _run_init_against(server, HEGEMONY_KEYCLOAK_AUDIENCE="plain-api")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _flow_writes(server) == []
+    assert server.otp_prompts({"hegemony-api.admin"}, enrolled=True) == 1
+    assert "its conditions were not checked" in result.stdout
+
+
+@needs_curl
+def test_keycloak_init_leaves_the_steps_of_an_operators_nested_flow_alone() -> None:
+    """Keycloak lists a part's nested flows' steps with its own; a condition an
+    operator is still setting up there is theirs, not one a stopped run left."""
+    flow = _expected_mfa_flow(api_admin_role=True)
+    forms = flow[MFA_FLOW][2][2]
+    name, requirement, steps = forms[3]
+    assert name == OTHERS_PART
+    nested = ("operator checks", "DISABLED", [("conditional-user-role", "DISABLED", None)])
+    forms[3] = (name, requirement, [*steps[:-1], nested, steps[-1]])
+    server = _keycloak(browser_flow=MFA_FLOW)
+    server.install(flow)
+
+    result, server = _run_init_against(server)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _flow_writes(server) == []
+    assert server.mfa_flow() == flow
 
 
 @needs_curl
@@ -1718,6 +1772,8 @@ def test_keycloak_init_matches_a_dotted_audience_literally() -> None:
 
 @needs_curl
 def test_keycloak_init_refuses_one_client_for_the_workers_and_the_scheduler() -> None:
+    """Before step 1: refused later, the realm would be left half changed, its
+    browser flow among the changes."""
     result, server = _run_init_against(
         _keycloak(),
         HEGEMONY_WORKER_CLIENT_ID="hegemony-service",
@@ -1727,4 +1783,5 @@ def test_keycloak_init_refuses_one_client_for_the_workers_and_the_scheduler() ->
     assert result.returncode != 0
     assert "HEGEMONY_WORKER_CLIENT_ID and HEGEMONY_SCHEDULER_CLIENT_ID" in result.stdout
     assert "Init Complete" not in result.stdout
-    assert server.client_writes == []
+    assert server.calls == []
+    assert server.browser_flow == "browser"
