@@ -217,7 +217,12 @@ def test_steps_from_the_release_that_left_the_databases(
     stop = next(
         i for i, line in enumerate(lines) if line.endswith("stop temporal-namespace temporal")
     )
-    assert all(i > stop for i, line in enumerate(lines) if "temporal-upgrade-" in line)
+    assert all(
+        i > stop
+        for i, line in enumerate(lines)
+        if "temporal-upgrade-" in line.split(" --profile temporal-upgrade ")[-1]
+        and " rm -s -f " not in line
+    )
 
 
 @pytest.mark.parametrize(
@@ -255,9 +260,26 @@ def test_from_resumes_at_the_named_release(tmp_path: Path) -> None:
 def test_a_failed_step_stops_there_and_says_how_to_resume(tmp_path: Path, fail: str) -> None:
     code, output, (started, lines) = _run(tmp_path, "1.12", "1.6", fail=fail)
     assert code != 0
-    assert not any("temporal-upgrade-1-28" in line for line in lines), lines
+    # Nothing of a later release after the stack's server stopped (the
+    # up-front cleanup names every step server).
+    stop = next(
+        i for i, line in enumerate(lines) if line.endswith("stop temporal-namespace temporal")
+    )
+    assert not any("temporal-upgrade-1-28" in line for line in lines[stop:]), lines
     assert "--from 1.27" in output
     assert started == (["1.25", "1.26", "1.27"] if fail.startswith("up ") else ["1.25", "1.26"])
+    # The failed release's server runs detached; it is shown, then removed.
+    assert lines[-2].endswith(" logs --tail 50 temporal-upgrade-1-27-server"), lines
+    assert lines[-1].endswith(" rm -s -f temporal-upgrade-1-27-server"), lines
+
+
+def test_leftover_step_servers_are_removed_first(tmp_path: Path) -> None:
+    """A run killed outright leaves its server; the next run removes it, even
+    when there is nothing left to step through."""
+    code, output, (_, lines) = _run(tmp_path, "1.19", "1.14")
+    assert code == 0, output
+    servers = [f"temporal-upgrade-{s.replace('.', '-')}-server" for s in _script_array("STEPS")]
+    assert any(line.endswith(" rm -s -f " + " ".join(servers)) for line in lines), lines
 
 
 def test_from_refuses_a_release_it_does_not_step(tmp_path: Path) -> None:

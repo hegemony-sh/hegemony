@@ -99,10 +99,33 @@ step_index() {
 	return 1
 }
 
+# Every step server, for removing the ones a run left behind.
+step_servers=()
+for step in "${STEPS[@]}"; do
+	step_servers+=("temporal-upgrade-${step//./-}-server")
+done
+
+# On any exit part way through a release - a failure, Ctrl-C - show and remove
+# its server: it runs detached, and must not stay up beside the stack's own
+# server. Then say where to resume. The exit status is kept.
 current=''
-trap '[ -n "${current}" ] && echo "temporal-upgrade: stopped during Temporal ${current}. Fix the cause, then run again with --from ${current}." >&2' EXIT
+on_exit() {
+	local status=$?
+	if [ -n "${current}" ]; then
+		local server="temporal-upgrade-${current//./-}-server"
+		"${compose[@]}" logs --tail 50 "${server}" >&2 || true
+		"${compose[@]}" rm -s -f "${server}" >/dev/null 2>&1 || true
+		echo "temporal-upgrade: stopped during Temporal ${current}. Fix the cause, then run again with --from ${current}." >&2
+	fi
+	exit "${status}"
+}
+trap on_exit EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 "${compose[@]}" up -d --wait postgres-temporal
+# A run killed outright (SIGKILL, a reboot) cannot clean up after itself.
+"${compose[@]}" rm -s -f "${step_servers[@]}" >/dev/null 2>&1 || true
 
 echo 'temporal-upgrade: reading the schema versions ...'
 probe="$("${compose[@]}" run --rm --no-deps -T -e TEMPORAL_SCHEMA_MODE=probe temporal-schema)" ||
