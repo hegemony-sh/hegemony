@@ -161,19 +161,25 @@ def test_steps_stay_out_of_a_normal_up() -> None:
 
 STUB = """#!/usr/bin/env bash
 echo "$*" >>"${CALLS}"
+# FAIL names a call that exits 1: "<subcommand> <service>", e.g. "up temporal-upgrade-1-27-server".
+if [ -n "${FAIL:-}" ] && [[ " $* " == *" ${FAIL%% *} "*" ${FAIL#* } "* ]]; then
+  exit 1
+fi
 case " $* " in
 *" run "*"temporal-schema"*) echo "temporal-schema: history=${HISTORY} visibility=${VISIBILITY}" ;;
 esac
 """
 
 
-def _run(tmp_path: Path, history: str, visibility: str, *options: str) -> tuple[int, str, list]:
+def _run(
+    tmp_path: Path, history: str, visibility: str, *options: str, fail: str = ""
+) -> tuple[int, str, list]:
     stub = tmp_path / "compose"
     stub.write_text(STUB, encoding="utf-8")
     stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
     calls = tmp_path / "calls"
     calls.write_text("", encoding="utf-8")
-    env = dict(os.environ, CALLS=str(calls), HISTORY=history, VISIBILITY=visibility)
+    env = dict(os.environ, CALLS=str(calls), HISTORY=history, VISIBILITY=visibility, FAIL=fail)
     result = subprocess.run(
         ["bash", str(SCRIPT), "--settle", "0", *options, str(stub)],
         capture_output=True,
@@ -237,6 +243,21 @@ def test_from_resumes_at_the_named_release(tmp_path: Path) -> None:
     code, output, (started, _) = _run(tmp_path, "1.19", "1.14", "--from", "1.30")
     assert code == 0, output
     assert started == ["1.30", "1.31"]
+
+
+@pytest.mark.parametrize(
+    "fail",
+    [
+        "run temporal-upgrade-1-27-schema",
+        "up temporal-upgrade-1-27-server",  # its schema job succeeded first
+    ],
+)
+def test_a_failed_step_stops_there_and_says_how_to_resume(tmp_path: Path, fail: str) -> None:
+    code, output, (started, lines) = _run(tmp_path, "1.12", "1.6", fail=fail)
+    assert code != 0
+    assert not any("temporal-upgrade-1-28" in line for line in lines), lines
+    assert "--from 1.27" in output
+    assert started == (["1.25", "1.26", "1.27"] if fail.startswith("up ") else ["1.25", "1.26"])
 
 
 def test_from_refuses_a_release_it_does_not_step(tmp_path: Path) -> None:
