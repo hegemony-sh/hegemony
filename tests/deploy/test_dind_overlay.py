@@ -48,7 +48,7 @@ def test_dind_service_shape() -> None:
     compose = yaml.safe_load(DIND_COMPOSE_PATH.read_text(encoding="utf-8"))
     dind = compose["services"]["dind"]
 
-    assert dind["image"].startswith("docker:28-dind"), "pin the dind image tag"
+    assert dind["image"].startswith("docker:29-dind"), "pin the dind image tag"
     assert dind["privileged"] is True
     assert dind["restart"] == "unless-stopped"
     # Empty DOCKER_TLS_CERTDIR turns off TLS provisioning; the entrypoint then
@@ -152,7 +152,7 @@ def test_dind_init_registers_shared_workspace_volume() -> None:
     compose = yaml.safe_load(DIND_COMPOSE_PATH.read_text(encoding="utf-8"))
     init = compose["services"]["dind-init"]
 
-    assert init["image"].startswith("docker:28-cli")
+    assert init["image"].startswith("docker:29-cli")
     assert init["depends_on"] == {"dind": {"condition": "service_healthy"}}
     assert "DOCKER_HOST=tcp://dind:2375" in init["environment"]
 
@@ -177,7 +177,7 @@ def test_dind_init_prepulls_the_egress_helper_image() -> None:
     # Same expression as container_egress_helper_image's default, resolved
     # from the same --env-file the worker's env_file supplies, so the two
     # sides cannot name different images.
-    assert 'docker pull "${HEGEMONY_CONTAINER_EGRESS_HELPER_IMAGE:-docker:28-dind}"' in script
+    assert 'docker pull "${HEGEMONY_CONTAINER_EGRESS_HELPER_IMAGE:-docker:29-dind}"' in script
 
     # `sh -ec` aborts the script on any failure, so the pull needs its own
     # escape hatch — and it must come after the volume registration, which is

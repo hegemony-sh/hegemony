@@ -207,7 +207,7 @@ flowchart LR
 | OpenBao (`openbao-internal` overlay) | `openbao/openbao` | Stores and orchestration | No |
 | Object store (`s3` overlay) | `versity/versitygw` | Stores and orchestration | Its S3 port, bound to `127.0.0.1` unless `HEGEMONY_S3_BIND_ADDRESS` widens it |
 | zot (`registry` overlay) | `project-zot/zot` | Stores and orchestration | No |
-| `dind`, `dind-init` | `docker:28-dind` (privileged), `docker:28-cli` | Sandbox | No |
+| `dind`, `dind-init` | `docker:29-dind` (privileged), `docker:29-cli` | Sandbox | No |
 | `egress-nflog` | `hegemony/egress-nflog` | Sandbox, in `dind`'s network namespace | No |
 
 ### Data Flows

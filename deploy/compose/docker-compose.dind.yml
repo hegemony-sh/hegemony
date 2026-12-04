@@ -54,7 +54,7 @@ services:
     # holds PID 1 in the busiest process spawner in the estate, so anything
     # that detaches inside the sandbox has nowhere else to go.
     init: true
-    image: docker:28-dind
+    image: docker:29-dind
     privileged: true
     restart: unless-stopped
     environment:
@@ -149,7 +149,7 @@ services:
   # record lives in dind-data, so recreating the stack simply re-runs this.
   #
   # It also warms the egress helper image. The sandbox daemon starts with an
-  # empty image store — the `docker:28-dind` the dind *service* runs is on the
+  # empty image store — the `docker:29-dind` the dind *service* runs is on the
   # host daemon, not in here — so the first policied step's `docker run` pulls
   # a few hundred MB implicitly, stalling it for ~18s before it can emit
   # anything. Pulling here moves that onto stack startup, where waiting is
@@ -160,7 +160,7 @@ services:
   # from the same --env-file the worker's env_file supplies, so the two
   # cannot name different images.
   dind-init:
-    image: docker:28-cli
+    image: docker:29-cli
     # One-shot. It stays Exited(0) across a host reboot and is not re-run,
     # which is correct: the volume registrations it makes live on the sandbox
     # daemon inside the dind-data volume and survive a dind restart.
@@ -179,7 +179,7 @@ services:
         docker volume create \
           --label "hegemony.sandbox.token=${HEGEMONY_SANDBOX_TOKEN:?set HEGEMONY_SANDBOX_TOKEN (any random string, shared attestation between dind-init and worker)}" \
           hegemony-sandbox-marker
-        docker pull "${HEGEMONY_CONTAINER_EGRESS_HELPER_IMAGE:-docker:28-dind}" \
+        docker pull "${HEGEMONY_CONTAINER_EGRESS_HELPER_IMAGE:-docker:29-dind}" \
           || echo "warning: egress helper image pre-pull failed; the first policied step will pull it inline"
 
   # Reads the sandbox daemon's NFLOG group and writes each sampled egress

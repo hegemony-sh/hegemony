@@ -180,9 +180,9 @@ def test_the_api_and_the_worker_learn_the_same_registry() -> None:
 
 
 def test_zot_accepts_the_manifests_the_sandbox_daemon_pushes() -> None:
-    """Docker 28's default image store pushes Docker-format manifests; zot refuses
-    them with 415 unless its docker2s2 compatibility is on, and then no step
-    could store a copy."""
+    """The classic image store (Docker 28, or Docker 29 on data that predates 29)
+    pushes Docker-format manifests; zot refuses them with 415 unless its
+    docker2s2 compatibility is on, and then no step could store a copy."""
     assert _zot_config()["http"]["compat"] == ["docker2s2"]
 
 

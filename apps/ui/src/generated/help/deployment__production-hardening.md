@@ -198,10 +198,10 @@ deploying or upgrading:
 - **MTU.** The sandbox's inner networks use `HEGEMONY_DIND_MTU` (1500). On a VPN
   or overlay uplink with a smaller effective MTU, lower it to match, or flow
   containers' large transfers stall.
-- **Images.** Every stack runs `docker:28-dind`, `docker:28-cli` and the
+- **Images.** Every stack runs `docker:29-dind`, `docker:29-cli` and the
   `egress-nflog` image (`ghcr.io/hegemony-sh/hegemony/egress-nflog`, pulled for
   the release tag or built from `deploy/compose/Dockerfile.egress-nflog`), and
-  `dind-init` pulls the egress helper image (`docker:28-dind` by default) into
+  `dind-init` pulls the egress helper image (`docker:29-dind` by default) into
   the sandbox. An air-gapped mirror or a registry allow-list must carry them.
 - **Disk.** The sandbox keeps its own image store, containers, volumes and
   networks in the `dind-data` volume, and starts empty: the first run of a flow

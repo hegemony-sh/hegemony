@@ -1420,8 +1420,8 @@ flowchart BT
 | scheduler | Dockerfile.scheduler | - | pgrep apps.scheduler.run |
 | ui | Dockerfile.ui (dev), Dockerfile.ui.prod (prod) | 5173 (dev), 80 (prod) | HTTP GET / |
 | migrate | Dockerfile.api (`python -m apps.api.migrate`) | - (one-shot, `tools` profile) | - |
-| dind | docker:28-dind (privileged) | none (2375 on the stack network only) | docker info |
-| dind-init | docker:28-cli | - (one-shot) | - |
+| dind | docker:29-dind (privileged) | none (2375 on the stack network only) | docker info |
+| dind-init | docker:29-cli | - (one-shot) | - |
 | egress-nflog | Dockerfile.egress-nflog | - (shares dind's network namespace) | - |
 
 ### Optional Overlays
