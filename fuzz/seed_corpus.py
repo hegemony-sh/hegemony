@@ -228,6 +228,7 @@ SEEDS: dict[str, list[bytes]] = {
             "{{ range(99999) | join('x' * 1000) }}",
             "{{ 1 / 0 }}",
             "{{ undefined_name }}",
+            "{{ range(99e991, 40) }}{{ [1e999, -1e999, 1e999 - 1e999] | first }}{{ [1e999][n - 7] }}",
             "{% for %}",
             "n > 5 and name.startswith('core')",
         ]
