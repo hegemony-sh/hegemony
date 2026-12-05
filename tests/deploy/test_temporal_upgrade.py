@@ -590,3 +590,88 @@ def test_step_servers_wait_on_temporal_not_the_application_namespace() -> None:
     test = " ".join(_services(STEP_FILE)["temporal-upgrade-1-25-server"]["healthcheck"]["test"])
     assert "/api/v1/namespaces/temporal-system" in test
     assert "HEGEMONY_TEMPORAL_NAMESPACE" not in test
+
+
+# --- the address the server binds and the healthcheck probes -------------------
+
+# On the dind overlay's dual-stack network the container's hostname has an IPv4
+# and an IPv6 address. The image's entrypoint binds the first one `getent hosts`
+# gives, which is the IPv6 one, while busybox wget connects over IPv4: the
+# server then never turned healthy, and the stack never started. These stand-ins
+# answer the way that network does.
+DUAL_STACK_GETENT = """#!/bin/sh
+case "$1" in
+hosts) echo "fd00:28:100::1:2  temporalhost  temporalhost" ;;
+ahostsv4) printf '172.28.100.130  STREAM temporalhost\\n172.28.100.130  DGRAM  temporalhost\\n' ;;
+*) exit 2 ;;
+esac
+"""
+
+
+def _temporal_servers() -> list[tuple[str, dict]]:
+    servers = [(name, _services(COMPOSE_DIR / name)["temporal"]) for name in BASE_FILES]
+    servers += [
+        (name, service)
+        for name, service in _services(STEP_FILE).items()
+        if name.endswith("-server")
+    ]
+    return servers
+
+
+def _shell(command: str) -> str:
+    """A compose command as the container's shell runs it: $$ is a literal $."""
+    command = command.replace("${HEGEMONY_TEMPORAL_NAMESPACE:-default}", "default")
+    return command.replace("$$", "$")
+
+
+def _dual_stack_bin(tmp_path: Path) -> Path:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    stubs = {
+        "getent": DUAL_STACK_GETENT,
+        "hostname": "#!/bin/sh\necho temporalhost\n",
+        "wget": f'#!/bin/sh\nfor arg; do last="$arg"; done\necho "$last" >"{tmp_path}/probed"\n',
+        "entrypoint.sh": f'#!/bin/sh\necho "$BIND_ON_IP" >"{tmp_path}/bound"\n',
+    }
+    for name, body in stubs.items():
+        stub = bin_dir / name
+        stub.write_text(body, encoding="utf-8")
+        stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
+    return bin_dir
+
+
+@pytest.mark.parametrize("name", [name for name, _ in _temporal_servers()])
+def test_server_binds_the_ipv4_address_the_healthcheck_probes(tmp_path: Path, name: str) -> None:
+    service = dict(_temporal_servers())[name]
+    entrypoint = service.get("entrypoint")
+    assert entrypoint, f"{name} leaves the image to bind whatever address resolves first"
+    assert entrypoint[:2] == ["/bin/sh", "-c"]
+    script = _shell(entrypoint[2])
+    assert "exec /etc/temporal/entrypoint.sh" in script
+    bin_dir = _dual_stack_bin(tmp_path)
+    env = {key: value for key, value in os.environ.items() if key != "BIND_ON_IP"} | {
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"
+    }
+
+    script = script.replace("/etc/temporal/entrypoint.sh", str(bin_dir / "entrypoint.sh"))
+    subprocess.run(["/bin/sh", "-c", script], env=env, check=True)
+    check = service["healthcheck"]["test"]
+    assert check[0] == "CMD-SHELL"
+    subprocess.run(["/bin/sh", "-c", _shell(check[1])], env=env, check=True)
+
+    bound = (tmp_path / "bound").read_text(encoding="utf-8").strip()
+    probed = (tmp_path / "probed").read_text(encoding="utf-8").strip()
+    assert bound == "172.28.100.130"
+    assert probed.startswith(f"http://{bound}:7243/api/v1/namespaces/")
+
+
+def test_an_operator_bind_address_is_kept(tmp_path: Path) -> None:
+    script = _shell(_services(COMPOSE_DIR / "docker-compose.prod.yml")["temporal"]["entrypoint"][2])
+    bin_dir = _dual_stack_bin(tmp_path)
+    script = script.replace("/etc/temporal/entrypoint.sh", str(bin_dir / "entrypoint.sh"))
+    env = os.environ | {
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "BIND_ON_IP": "0.0.0.0",
+    }
+    subprocess.run(["/bin/sh", "-c", script], env=env, check=True)
+    assert (tmp_path / "bound").read_text(encoding="utf-8").strip() == "0.0.0.0"
