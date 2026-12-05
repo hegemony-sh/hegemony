@@ -28,7 +28,7 @@ import {
  *  or ``service:port``) — advisory only, the backend re-validates with the
  *  authoritative parser. */
 const EGRESS_RULE_RE =
-  /^(?:\d{1,3}(?:\.\d{1,3}){3}(?:\/\d{1,2})?(?::\d{1,5}(?:-\d{1,5})?)?(?:\/(?:tcp|udp))?|\[[0-9A-Fa-f:]+(?:\/\d{1,3})?\](?::\d{1,5}(?:-\d{1,5})?)?(?:\/(?:tcp|udp))?|[A-Za-z][A-Za-z0-9._-]{0,253}:\d{1,5})$/;
+  /^(?:\d{1,3}(?:\.\d{1,3}){3}(?:\/\d{1,2})?(?::\d{1,5}(?:-\d{1,5})?)?(?:\/(?:tcp|udp))?|\[[0-9A-Fa-f:.]+(?:\/\d{1,3})?\](?::\d{1,5}(?:-\d{1,5})?)?(?:\/(?:tcp|udp))?|[A-Za-z][A-Za-z0-9._-]{0,253}:\d{1,5})$/;
 
 /** One rule per non-empty line, trimmed. */
 export function parseEgressRules(text: string): string[] {

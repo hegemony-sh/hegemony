@@ -83,6 +83,8 @@ class TestIPv6Grammar:
             "[fd00::/8]:53/udp",
             "[2001:db8::1]",
             "[fe80::/10]:22-80",
+            "[::ffff:192.0.2.1]:443",  # IPv4-mapped, dotted tail
+            "[::ffff:0:0/96]",
         ):
             assert egress_rule_error(rule) is None, rule
 
@@ -92,6 +94,8 @@ class TestIPv6Grammar:
             "[2001:db8::/129]",  # prefix out of range
             "[2001:db8:::1]",  # malformed address
             "[gggg::]",  # non-hex
+            "[192.0.2.1]",  # IPv4 in brackets
+            "[::ffff:1.2.3]",  # incomplete dotted tail
             "[2001:db8::]:70000",  # port out of range
             "[2001:db8::/64]:100-50",  # inverted range
         ):
@@ -316,6 +320,8 @@ class TestRuleCanonicalisation:
             # IPv6 literals compress and lower-case.
             ("[2001:DB8:0:0::/64]", "[2001:db8::/64]"),
             ("[fd00::1/128]:53/udp", "[fd00::1]:53/udp"),
+            # ipaddress writes an IPv4-mapped address with a dotted tail.
+            ("[::ffff:10:1]:446", "[::ffff:0.16.0.1]:446"),
             # Already-canonical forms are untouched.
             ("0.0.0.0/0:443/tcp", "0.0.0.0/0:443/tcp"),
             ("10.0.0.0/8:1000-2000/udp", "10.0.0.0/8:1000-2000/udp"),
