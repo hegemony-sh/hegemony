@@ -319,6 +319,21 @@ async def _start(db_session, flow, run_org_id, related_targets=None, params=None
     )
 
 
+class TestRunPayload:
+    @pytest.mark.asyncio
+    async def test_payload_carries_the_flow_version(
+        self, db_session, default_org, fake_temporal, monkeypatch
+    ):
+        """Steps format notifications with the run's flow version, sent from here."""
+        _scope(monkeypatch, "shared_resources")
+        flow = await _make_committed_flow(db_session, default_org.id, "Versioned Flow")
+
+        await _start(db_session, flow, default_org.id)
+
+        (call,) = fake_temporal
+        assert call["payload"]["flow_version"] == flow.version
+
+
 class TestRunStamping:
     @pytest.mark.asyncio
     async def test_always_stamps_own_flow(

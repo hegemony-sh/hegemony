@@ -882,6 +882,9 @@ class StepInput:
     # Flow/run names for templating in handlers
     flow_name: str = ""
     run_name: str = ""
+    # The flow's version, for run notifications a handler formats (None in
+    # histories started before the API sent it)
+    flow_version: int | None = None
     # Organization the run belongs to; scopes template resolution (per-org
     # variables, org-confined secret paths). Empty only for steps replayed
     # from pre-tenancy workflow histories (default-org runs).
@@ -1964,6 +1967,7 @@ async def _execute_step_scoped(step_input: StepInput) -> StepOutput:
             attempt=ctx.attempt,
             step_id=step_input.step_id,
             handler=step_input.handler,
+            flow_version=step_input.flow_version,
         )
 
         heartbeat_task = asyncio.create_task(_heartbeat_loop())

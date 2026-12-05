@@ -641,13 +641,25 @@ class WorkerHandlerServices:
         without ``secret()``/``env()`` helper support. An override that fails
         to render is replaced by the default for that part alone, and the
         step's log says which one failed and why, so the notification still
-        goes out but the failure is not silent.
+        goes out but the failure is not silent. A ``run_context`` without
+        ``flow_version`` gets the version of the executing step's run.
         """
         from packages.core.notification_templates import notification_default_templates
 
         from ..notifications import format_notification_message
         from ..output_sink import get_step_emit_progress
+        from ..step_run_context import current_step_run
         from ..template_resolver import get_template_resolver
+
+        # A handler knows the run's name but not its flow version; take it from
+        # the step run, as the run's own notifications show it.
+        step_run = current_step_run()
+        if (
+            "flow_version" not in run_context
+            and step_run is not None
+            and step_run.flow_version is not None
+        ):
+            run_context = {**run_context, "flow_version": step_run.flow_version}
 
         try:
             resolver = await get_template_resolver()

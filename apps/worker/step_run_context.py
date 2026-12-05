@@ -30,6 +30,9 @@ class StepRunBinding:
     #: The step's node id and handler id (empty where a caller binds none).
     step_id: str = ""
     handler: str = ""
+    #: The run's flow version, for run notifications a handler formats
+    #: (None where a caller binds none).
+    flow_version: int | None = None
 
     @property
     def cancellation_key(self) -> str:
