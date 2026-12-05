@@ -1077,7 +1077,8 @@ async def test_destination(
     from ..services.notifications import notification_org_scope, test_notification_via_worker
 
     actor_sub, actor_username = get_actor_info(principal)
-    # Resolve vars/secret() in the destination's own org, as a real dispatch does.
+    # Resolve vars/secret() in the destination's own org. A run uses the run's org
+    # and flow instead, so a test can resolve differently (see the notifications doc).
     org_slug, shared_org_slug = await notification_org_scope(
         db, destination.org_id, destination_ids=[destination.id]
     )

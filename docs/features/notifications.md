@@ -178,11 +178,18 @@ Temporal workflow used for production dispatch. This ensures real end-to-end
 validation of the provider configuration. The workflow runs with
 `skip_recording=True` so no run-timeline event is created.
 
-A test resolves `{{ vars[...] }}` and `{{ secret(...) }}` references in the
-same organization a real dispatch would: a saved destination's own
-organization, or for `test-config` the organization the request acts in. The
-API sends `org_id`, `org_slug` and `shared_org_slug` with the test, so a
-destination that works in a run also passes its test.
+A test resolves `{{ vars[...] }}` and `{{ secret(...) }}` references in one
+organization: a saved destination's own organization, or for `test-config`
+the organization the request acts in. The API sends `org_id`, `org_slug` and
+`shared_org_slug` with the test. The shared organization's secrets are
+admitted under the same rule as for a run, but a test has no run or flow, so
+only the organization and the destination count.
+
+A run resolves in the run's organization instead, and also admits the shared
+namespace when its flow belongs to the shared organization. A destination can
+therefore resolve differently in a test than in a run: a shared destination
+that a tenant's run uses, or one that relies on a shared flow under
+`HEGEMONY_SHARED_ORG_SECRET_SCOPE=shared_resources`.
 
 ```mermaid
 sequenceDiagram
