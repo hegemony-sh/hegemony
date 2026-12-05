@@ -1,3 +1,12 @@
+## [1.0.3](https://github.com/hegemony-sh/hegemony/compare/v1.0.2...v1.0.3) (2026-12-05)
+
+
+### Bug Fixes
+
+* **deploy:** bind Temporal to the IPv4 address its healthcheck probes ([fe3be3b](https://github.com/hegemony-sh/hegemony/commit/fe3be3ba871031ea3b0d319bffbcb725ea9f2e29))
+* **deploy:** rerun the earlier Temporal release over its exact schema ([b66100f](https://github.com/hegemony-sh/hegemony/commit/b66100f54fb004535a0e362b3e8c4bd3e07e2aef))
+* **deploy:** resume a Temporal step whose schema update stopped part way ([37583d1](https://github.com/hegemony-sh/hegemony/commit/37583d15548e64b7b6713a5af2da7dd2be5658ea))
+
 ## [1.0.2](https://github.com/hegemony-sh/hegemony/compare/v1.0.1...v1.0.2) (2026-12-05)
 
 
