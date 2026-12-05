@@ -427,10 +427,16 @@ class Settings(BaseSettings):
         ),
     )
 
-    # UI base URL (for notification links back to the UI)
+    # UI base URL (for notification links back to the UI). Falls back to
+    # HEGEMONY_UI_PUBLIC_URL, the UI's public address the auth setup already
+    # needs, so a deployment that sets only that one gets working links.
     ui_base_url: str = Field(
         default="http://localhost:5173",
-        description="Base URL for Hegemony UI (used in notification messages for deep links)",
+        validation_alias=AliasChoices("HEGEMONY_UI_BASE_URL", "HEGEMONY_UI_PUBLIC_URL"),
+        description=(
+            "Base URL for Hegemony UI (used in notification messages for deep links). "
+            "Env: HEGEMONY_UI_BASE_URL (or HEGEMONY_UI_PUBLIC_URL when that is unset)"
+        ),
     )
 
     # Schedule poll interval (worker scheduler loop)

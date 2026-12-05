@@ -600,6 +600,7 @@ Worker containers must include:
 ```bash
 # UI Base URL - For notification links
 # Also available as pydantic setting: get_settings().ui_base_url
+# Unset, it falls back to HEGEMONY_UI_PUBLIC_URL, then to http://localhost:5173
 HEGEMONY_UI_BASE_URL=https://hegemony.example.com
 
 # Shoutrrr timeout

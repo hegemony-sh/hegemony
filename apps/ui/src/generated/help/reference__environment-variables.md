@@ -52,7 +52,7 @@ Example env files live in `deploy/compose/.env.dev.example` and `deploy/compose/
 | `HEGEMONY_EXTENSIONS_ENABLE` | str | (empty) | Installed extensions to switch on at API start, by id, comma-separated (registry). Only an extension never switched before: once a platform admin has switched it in Settings -&gt; Extensions, that switch wins. Each is switched on as the Settings switch does it, with its enable checks and an audit entry; one whose checks fail stays off, and the next start tries again. Env: HEGEMONY_EXTENSIONS_ENABLE |
 | `HEGEMONY_API_BASE_URL` | str | `http://api:8000` | Base URL workers use to call back into the internal API |
 | `HEGEMONY_DOCS_BASE_URL` | str | `https://hegemony.sh` | Base URL the UI's Help drawer links to for the full documentation site. Point at an internally hosted docs copy for air-gapped deployments, or set to an empty string to hide external documentation links entirely; page-level help is bundled into the UI and works offline regardless |
-| `HEGEMONY_UI_BASE_URL` | str | `http://localhost:5173` | Base URL for Hegemony UI (used in notification messages for deep links) |
+| `HEGEMONY_UI_BASE_URL` | str | `http://localhost:5173` | Base URL for Hegemony UI (used in notification messages for deep links). Env: HEGEMONY_UI_BASE_URL (or HEGEMONY_UI_PUBLIC_URL when that is unset) |
 | `HEGEMONY_SCHEDULE_POLL_INTERVAL_SECONDS` | int (≥ 1) | `15` | Polling interval for schedule execution loop |
 | `HEGEMONY_MAINTENANCE_ENABLED` | bool | `true` | Enable the scheduler maintenance loop. Env: HEGEMONY_MAINTENANCE_ENABLED |
 | `HEGEMONY_MAINTENANCE_TICK_INTERVAL_SECONDS` | int (≥ 1) | `30` | Polling interval for the scheduler maintenance loop in seconds. Env: HEGEMONY_MAINTENANCE_TICK_INTERVAL_SECONDS |

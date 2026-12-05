@@ -46,8 +46,8 @@ def _full_scope_env(resolver: TemplateResolver) -> BoundedSandboxedEnvironment:
 
 
 def _get_ui_base_url() -> str:
-    """Get UI base URL from settings."""
-    return get_settings().ui_base_url
+    """Get UI base URL from settings, without a trailing slash."""
+    return get_settings().ui_base_url.rstrip("/")
 
 
 _MESSAGE_TITLE_RE = re.compile(r"{{\s*title\s*}}")
