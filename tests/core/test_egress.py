@@ -83,6 +83,8 @@ class TestIPv6Grammar:
             "[fd00::/8]:53/udp",
             "[2001:db8::1]",
             "[fe80::/10]:22-80",
+            "[::ffff:192.0.2.1]:443",  # IPv4-mapped, dotted tail
+            "[::ffff:0:0/96]",
         ):
             assert egress_rule_error(rule) is None, rule
 
@@ -92,6 +94,8 @@ class TestIPv6Grammar:
             "[2001:db8::/129]",  # prefix out of range
             "[2001:db8:::1]",  # malformed address
             "[gggg::]",  # non-hex
+            "[192.0.2.1]",  # IPv4 in brackets
+            "[::ffff:1.2.3]",  # incomplete dotted tail
             "[2001:db8::]:70000",  # port out of range
             "[2001:db8::/64]:100-50",  # inverted range
         ):
@@ -326,6 +330,16 @@ class TestRuleCanonicalisation:
         assert canonical_egress_rule(written) == canonical
         # Canonical text must itself parse back to the same rule.
         assert parse_egress_rule(canonical) == parse_egress_rule(written)
+
+    @pytest.mark.parametrize("written", ["[::ffff:10:1]:446", "[::ffff:0.16.0.1]:446"])
+    def test_ipv4_mapped_canonical_form_parses_back(self, written: str) -> None:
+        # Newer Pythons write an IPv4-mapped address with a dotted tail
+        # (::ffff:0.16.0.1), older ones in hex (::ffff:10:1); the parser
+        # must read back whichever spelling this one produces.
+        canonical = canonical_egress_rule(written)
+        assert parse_egress_rule(canonical) == parse_egress_rule(written)
+        assert canonical_egress_rule(canonical) == canonical
+        assert canonical == canonical_egress_rule("[::ffff:10:1]:446")
 
     def test_unparsable_rules_pass_through_verbatim(self) -> None:
         # Normalisation reads unvalidated stored JSON; a broken rule has to
