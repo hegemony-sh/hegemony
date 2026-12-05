@@ -846,6 +846,7 @@ async def create_run_from_request(
                 "shared_org_slug": shared_org_slug,
                 "flow_id": str(flow.id),
                 "flow_name": flow.name,
+                "flow_version": flow.version,
                 "run_name": run_name,
                 "graph": graph_for_engine(graph),
                 "step_timeout_seconds": definition_to_execute.get("step_timeout_seconds"),
