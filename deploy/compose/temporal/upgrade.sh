@@ -179,13 +179,22 @@ if [ -n "${earliest}" ]; then
 	fi
 	# A run that stopped part way: resume in its release, unless the databases
 	# are older than that (they were replaced since), then where they point.
-	# A run records a release only once the one before it finished, so
-	# databases that hold that one but not the recorded release's schema are
-	# that release's schema update stopping part way: resume there too.
+	# A run records a release only once the one before it finished. So when
+	# the databases hold that one and have moved past its schema, but not to
+	# the recorded release's, the recorded release's schema update stopped
+	# part way: resume in it. Databases exactly at the earlier release's schema
+	# may also be a restore of a backup taken before that release's server ran
+	# (the record is on its own volume), so they run the earlier release again;
+	# --from the recorded release still skips it.
+	adjacent=''
 	if [ "${pending}" != none ]; then
 		p="$(step_index "${pending}")" ||
 			die "an earlier run recorded Temporal ${pending}, which this script does not step; use --from"
 		if [ -n "${held}" ] && [ "${p}" -eq $((earliest + 1)) ]; then
+			adjacent=1
+		fi
+		read -r h v <<<"${LEAVES[$earliest]}"
+		if [ -n "${adjacent}" ] && ! { le "${history}" "${h}" && le "${visibility}" "${v}"; }; then
 			auto="${p}"
 		else
 			auto=$((p < earliest ? p : earliest))
@@ -199,6 +208,10 @@ if [ -n "${from}" ]; then
 	[ -n "${earliest}" ] ||
 		die "--from ${from}: no older release left these databases; there is nothing to step through."
 	limit="${auto:-${earliest}}"
+	# The recorded release, when the databases hold the one before it.
+	if [ -n "${adjacent:-}" ]; then
+		limit="${p}"
+	fi
 	[ "${start}" -le "${limit}" ] ||
 		die "--from ${from} would skip Temporal ${STEPS[$limit]}, which these databases still need. Start at ${STEPS[$limit]} or earlier."
 elif [ -n "${auto}" ]; then
