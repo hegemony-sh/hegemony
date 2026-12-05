@@ -129,7 +129,7 @@
       "license": "MIT",
       "source": "expression"
     },
-    "filelock==4.2.4": {
+    "filelock==4.3.0": {
       "license": "MIT",
       "source": "expression"
     },
