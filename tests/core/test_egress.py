@@ -320,8 +320,6 @@ class TestRuleCanonicalisation:
             # IPv6 literals compress and lower-case.
             ("[2001:DB8:0:0::/64]", "[2001:db8::/64]"),
             ("[fd00::1/128]:53/udp", "[fd00::1]:53/udp"),
-            # ipaddress writes an IPv4-mapped address with a dotted tail.
-            ("[::ffff:10:1]:446", "[::ffff:0.16.0.1]:446"),
             # Already-canonical forms are untouched.
             ("0.0.0.0/0:443/tcp", "0.0.0.0/0:443/tcp"),
             ("10.0.0.0/8:1000-2000/udp", "10.0.0.0/8:1000-2000/udp"),
@@ -332,6 +330,16 @@ class TestRuleCanonicalisation:
         assert canonical_egress_rule(written) == canonical
         # Canonical text must itself parse back to the same rule.
         assert parse_egress_rule(canonical) == parse_egress_rule(written)
+
+    @pytest.mark.parametrize("written", ["[::ffff:10:1]:446", "[::ffff:0.16.0.1]:446"])
+    def test_ipv4_mapped_canonical_form_parses_back(self, written: str) -> None:
+        # Newer Pythons write an IPv4-mapped address with a dotted tail
+        # (::ffff:0.16.0.1), older ones in hex (::ffff:10:1); the parser
+        # must read back whichever spelling this one produces.
+        canonical = canonical_egress_rule(written)
+        assert parse_egress_rule(canonical) == parse_egress_rule(written)
+        assert canonical_egress_rule(canonical) == canonical
+        assert canonical == canonical_egress_rule("[::ffff:10:1]:446")
 
     def test_unparsable_rules_pass_through_verbatim(self) -> None:
         # Normalisation reads unvalidated stored JSON; a broken rule has to

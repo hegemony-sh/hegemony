@@ -353,7 +353,7 @@ and enforced inside the sandbox; worker-side steps get a
   admission and enforcement never import a plugin wheel. Each list holds at
   most `MAX_EGRESS_RULES` (128) rules.
   An IPv4-mapped IPv6 address may end in dotted IPv4
-  (`[::ffff:192.0.2.1]`); rules are stored in that spelling.
+  (`[::ffff:192.0.2.1]`), the spelling newer Python versions store it in.
 - **Resolution** (`resolve_effective_egress`): effective policy = flow ∩ step.
   A step may only narrow: the more restrictive mode wins, allow lists come
   from the step when it is `allow-listed`, and deny lists are unioned. An
