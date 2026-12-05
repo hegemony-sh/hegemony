@@ -826,6 +826,38 @@ class TestGraphExecutionEngineStepInput:
         assert step_input.step_target_ips == ["10.0.0.1", "10.0.0.2"]
         assert step_input.target_roles == []
 
+    def test_build_step_input_carries_the_flow_version(self) -> None:
+        """A step's notifications can show the flow version only if the step gets it."""
+        flow_input = FlowInput(
+            run_id="run-123",
+            flow_name="Tests",
+            flow_version=4,
+            target_devices_by_role={},
+            params={},
+            graph={"nodes": [], "edges": []},
+        )
+        engine = GraphExecutionEngine(
+            wf=SimpleNamespace(_run_vars={}),  # type: ignore[arg-type]
+            runtime=object(),  # type: ignore[arg-type]
+            flow_input=flow_input,
+        )
+
+        step_input = engine._build_step_input(
+            {
+                "id": "notify",
+                "step_run_id": "step-run-1",
+                "tags": {},
+                "handler": "flow.notify",
+                "config": {},
+                "params": {},
+                "target_selectors": [],
+            },
+            "notify",
+            "Notify",
+        )
+
+        assert step_input.flow_version == 4
+
     def test_build_step_input_carries_the_literal_inputs(self) -> None:
         """A webhook's values stay unrendered only if the step learns which they are."""
         flow_input = FlowInput(

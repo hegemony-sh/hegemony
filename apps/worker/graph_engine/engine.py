@@ -2578,6 +2578,7 @@ class GraphExecutionEngine:
             target_selectors=target_selectors,
             step_target_ips=step_target_ips,
             flow_name=flow_input.flow_name,
+            flow_version=flow_input.flow_version,
             run_name=flow_input.run_name,
             org_id=flow_input.org_id,
             org_slug=flow_input.org_slug,
