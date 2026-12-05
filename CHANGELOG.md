@@ -1,3 +1,25 @@
+## [1.0.2](https://github.com/hegemony-sh/hegemony/compare/v1.0.1...v1.0.2) (2026-12-05)
+
+
+### Bug Fixes
+
+* **auth:** keep keycloak-init from changing operator-edited MFA flows ([5c813a2](https://github.com/hegemony-sh/hegemony/commit/5c813a29c46a582645b292588b25df521e4ccb3f))
+* **auth:** keep the password box in view in the sign-in-again window ([f0678a1](https://github.com/hegemony-sh/hegemony/commit/f0678a1043ef3c32aa6df3d13567fe60fe2a7683))
+* **compose:** include the dind overlay in the Temporal upgrade task ([edaffff](https://github.com/hegemony-sh/hegemony/commit/edaffff1ac9086d597535751b23087e252f43c7f))
+* **compose:** let an interrupted first Temporal schema run finish ([397fe14](https://github.com/hegemony-sh/hegemony/commit/397fe14e1e8da0e568af4e9273a00a42758f3955))
+* **compose:** read Temporal schema versions safely and record step progress ([3d960ad](https://github.com/hegemony-sh/hegemony/commit/3d960ad41c4b0c76a7f5ad295dc4969e4dc420de))
+* **compose:** remove a failed Temporal step's server, and show schema job errors ([2ce5062](https://github.com/hegemony-sh/hegemony/commit/2ce50622ff027cdab5b71a13261a1c7fd0f096eb))
+* **compose:** start temporal-namespace for targeted ups and honour PROJECT_NAME ([33dd4f8](https://github.com/hegemony-sh/hegemony/commit/33dd4f8617d9833bd94c96c6818edce5dadec427))
+* **core:** accept IPv4-mapped IPv6 addresses in egress rules ([5bcd4b4](https://github.com/hegemony-sh/hegemony/commit/5bcd4b4023d5bcb33b987d589108a24997ffb5e3))
+* **core:** render non-finite float constants in templates ([c3d2f47](https://github.com/hegemony-sh/hegemony/commit/c3d2f4783c0e849eaa4c1b9cb3fefe25f4f050ca))
+* **core:** render non-finite floats inside folded containers ([7c5049c](https://github.com/hegemony-sh/hegemony/commit/7c5049c58a31a7084416150f4867e537e47a2c7b))
+* **deploy:** move keycloak-init to curlimages/curl 8.23.0 ([f35410a](https://github.com/hegemony-sh/hegemony/commit/f35410a1cfc3a78f11a422a2bcbaad9a44281e88))
+* **deploy:** run temporalio/server 1.32.2 behind an explicit schema job ([c3d0cfd](https://github.com/hegemony-sh/hegemony/commit/c3d0cfd4195fc3952c17c42150727a2380460054))
+* **deps:** update dompurify to 3.5.1 for two sanitizer advisories ([fd577ef](https://github.com/hegemony-sh/hegemony/commit/fd577ef009ff97ce5cfefeb071140191e23125d6))
+* **notifications:** fall back to the UI's public URL for links ([b8eff1b](https://github.com/hegemony-sh/hegemony/commit/b8eff1bd0e676703b6e8f00f845227bc2202a5c9))
+* **notifications:** resolve vars and secrets in test notifications ([debf91f](https://github.com/hegemony-sh/hegemony/commit/debf91f8626452932f4dbed872d92a636d1e9de6))
+* **notifications:** show the flow version in step notifications ([cded7ab](https://github.com/hegemony-sh/hegemony/commit/cded7ab67ef1328bec3b38ea033c3ff99bfa457c))
+
 ## [1.0.1](https://github.com/hegemony-sh/hegemony/compare/v1.0.0...v1.0.1) (2026-12-03)
 
 
