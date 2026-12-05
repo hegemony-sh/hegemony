@@ -246,6 +246,58 @@ def build_approval_context(
     return context
 
 
+async def notification_org_scope(
+    db: AsyncSession,
+    org_id: UUID | None,
+    *,
+    flow_id: UUID | None = None,
+    destination_ids: list[UUID] | None = None,
+) -> tuple[str, str]:
+    """Return ``(org_slug, shared_org_slug)`` for a notification dispatch.
+
+    The worker binds these as the run-org context, which scopes template
+    resolution (per-org variables, org-confined secret paths). The shared
+    org's slug is set only when ``shared_secret_namespace_admitted`` allows
+    it for this org, flow and destinations; otherwise it is empty. With no
+    ``org_id`` both are empty and the worker fails closed.
+    """
+    from .shared_org import resolve_shared_org, shared_secret_namespace_admitted
+
+    if org_id is None:
+        return "", ""
+    org_slug = await db.scalar(select(Organization.slug).where(Organization.id == org_id)) or ""
+    shared = await resolve_shared_org(db)
+    if shared is None:
+        return org_slug, ""
+    shared_id, shared_slug = shared
+    flow_org_id = (
+        await db.scalar(select(FlowDefinition.org_id).where(FlowDefinition.id == flow_id))
+        if flow_id is not None
+        else None
+    )
+    destination_org_ids = (
+        (
+            await db.execute(
+                select(NotificationDestination.org_id).where(
+                    NotificationDestination.id.in_(destination_ids)
+                )
+            )
+        )
+        .scalars()
+        .all()
+        if destination_ids
+        else []
+    )
+    admitted = shared_secret_namespace_admitted(
+        scope=get_settings().shared_org_secret_scope,
+        shared_org_id=shared_id,
+        run_org_id=org_id,
+        flow_org_id=flow_org_id,
+        resource_org_ids=destination_org_ids,
+    )
+    return org_slug, shared_slug if admitted else ""
+
+
 async def trigger_notification_workflow(
     run: Run,
     event: str,
@@ -299,42 +351,12 @@ async def trigger_notification_workflow(
     # org's namespace is additionally admitted when one is designated - under
     # HEGEMONY_SHARED_ORG_SECRET_SCOPE=shared_resources only when the flow or
     # one of the destinations belongs to the shared org.
-    from .shared_org import resolve_shared_org, shared_secret_namespace_admitted
-
-    org_slug = ""
-    if run.org_id is not None:
-        org_slug = (
-            await db.scalar(select(Organization.slug).where(Organization.id == run.org_id)) or ""
-        )
-    shared_org_slug = ""
-    shared = await resolve_shared_org(db)
-    if shared is not None and run.org_id is not None:
-        shared_id, shared_slug = shared
-        flow_org_id = await db.scalar(
-            select(FlowDefinition.org_id).where(FlowDefinition.id == run.flow_id)
-        )
-        destination_ids = [UUID(str(dest["id"])) for dest in destinations]
-        destination_org_ids = (
-            (
-                await db.execute(
-                    select(NotificationDestination.org_id).where(
-                        NotificationDestination.id.in_(destination_ids)
-                    )
-                )
-            )
-            .scalars()
-            .all()
-            if destination_ids
-            else []
-        )
-        if shared_secret_namespace_admitted(
-            scope=get_settings().shared_org_secret_scope,
-            shared_org_id=shared_id,
-            run_org_id=run.org_id,
-            flow_org_id=flow_org_id,
-            resource_org_ids=destination_org_ids,
-        ):
-            shared_org_slug = shared_slug
+    org_slug, shared_org_slug = await notification_org_scope(
+        db,
+        run.org_id,
+        flow_id=run.flow_id,
+        destination_ids=[UUID(str(dest["id"])) for dest in destinations],
+    )
 
     # Start notification workflow
     client = await get_temporal_client()
@@ -377,6 +399,10 @@ async def test_notification_via_worker(
     destination_type: str,
     destination_name: str,
     destination_config: dict[str, Any],
+    *,
+    org_id: UUID | None = None,
+    org_slug: str = "",
+    shared_org_slug: str = "",
 ) -> dict[str, Any]:
     """Test a notification destination by sending a test message via the worker.
 
@@ -390,6 +416,9 @@ async def test_notification_via_worker(
         destination_type: Destination type ("email", "shoutrrr", or "outgoing_webhook")
         destination_name: Human-readable destination name (for logging)
         destination_config: Provider-specific configuration dict
+        org_id: Organization the destination belongs to (or is being created in).
+        org_slug: That organization's slug; scopes ``vars`` and ``secret()``.
+        shared_org_slug: Shared org's slug when its secrets are admitted, else empty.
 
     Returns:
         Dict with ``sent``, ``failed``, ``failures`` keys
@@ -439,6 +468,9 @@ async def test_notification_via_worker(
             "custom_title": test_title,
             "custom_message": test_body,
             "skip_recording": True,
+            "org_id": str(org_id) if org_id is not None else "",
+            "org_slug": org_slug,
+            "shared_org_slug": shared_org_slug,
         },
         id=workflow_id,
         task_queue=TASK_QUEUE,
