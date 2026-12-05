@@ -195,6 +195,18 @@ services:
     # and anything it leaves behind is reaped.
     init: true
     image: temporalio/server:1.32.2
+    # The image binds the first address its hostname resolves to, which on
+    # the dind overlay's dual-stack network is the IPv6 one, while the
+    # healthcheck's busybox wget connects over IPv4, so the server never
+    # turned healthy. Bind the container's IPv4 address, unless BIND_ON_IP
+    # is set, and probe that same address below.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        BIND_ON_IP="$${BIND_ON_IP:-$$(getent ahostsv4 "$$(hostname)" | head -n 1 | cut -d " " -f 1)}"
+        export BIND_ON_IP
+        exec /etc/temporal/entrypoint.sh
     depends_on:
       temporal-schema:
         condition: service_completed_successfully
@@ -213,13 +225,14 @@ services:
     # Healthy once the frontend serves the namespace Hegemony runs in. Every
     # dependent also depends on temporal-namespace, so a targeted `up -d api`
     # starts the job that creates it rather than waiting on it forever. The server
-    # binds its container address rather than loopback, and the image carries
-    # busybox wget but no Temporal CLI; 7243 is the frontend's HTTP API.
+    # binds its container's IPv4 address (see entrypoint) rather than loopback,
+    # and the image carries busybox wget but no Temporal CLI; 7243 is the
+    # frontend's HTTP API.
     healthcheck:
       test:
         [
           "CMD-SHELL",
-          'wget -q -O /dev/null "http://$$(hostname):7243/api/v1/namespaces/${HEGEMONY_TEMPORAL_NAMESPACE:-default}"',
+          'wget -q -O /dev/null "http://$$(getent ahostsv4 "$$(hostname)" | head -n 1 | cut -d " " -f 1):7243/api/v1/namespaces/${HEGEMONY_TEMPORAL_NAMESPACE:-default}"',
         ]
       interval: 10s
       timeout: 5s

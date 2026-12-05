@@ -56,11 +56,12 @@ task compose:prod:exec -- temporal tctl --address temporal:7233 --ns default wor
 deploy/compose/compose.sh exec temporal tctl --address temporal:7233 --ns default workflow describe --workflow_id <workflow-id>
 ```
 
-The explicit `--address` is not optional: the compose files leave `BIND_ON_IP`
-unset, so the frontend binds the container's network address rather than
-`127.0.0.1`, which is where a bare `tctl` connects. `temporal:7233` is the
-Compose service address — the same one both healthchecks use — and it resolves
-from inside the container. Do **not** write `$(hostname -i)` here: your own
+The explicit `--address` is not optional: the compose files start the server
+bound to the container's IPv4 address rather than `127.0.0.1`, which is where a
+bare `tctl` connects. (IPv4, because the stack's network is dual-stack and the
+image would otherwise bind the IPv6 address its healthcheck cannot reach; set
+`BIND_ON_IP` on the service to choose another.) `temporal:7233` is the Compose
+service address, and it resolves from inside the container. Do **not** write `$(hostname -i)` here: your own
 shell expands it before `task` runs, so `tctl` would be handed the *host's*
 address. [Temporal Retention & History Limits](temporal-history-limits.md)
 carries the retention and dynamic-config recipes.
