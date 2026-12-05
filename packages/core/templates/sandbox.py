@@ -327,18 +327,45 @@ class _BoundedCodeGenerator(CodeGenerator):
         self.write("))")
 
     def visit_Const(self, node: Const, frame: Frame) -> None:
-        # Jinja writes a float constant as ``str(value)``, so one that
-        # overflows (``1e999``) or folds to NaN (``1e999 - 1e999``) becomes the
-        # bare name ``inf`` or ``nan`` in the generated module, and rendering
-        # it raises ``NameError``. Write a literal Python parses back instead.
+        # Jinja writes a float constant as ``str(value)`` and a folded list,
+        # tuple or dict as ``repr(value)``, so a float that overflows
+        # (``1e999``) or folds to NaN (``1e999 - 1e999``) becomes the bare
+        # name ``inf`` or ``nan`` in the generated module, and rendering it
+        # raises ``NameError``. Write a literal Python parses back instead.
         value = node.as_const(frame.eval_ctx)
-        if isinstance(value, float) and not math.isfinite(value):
-            if math.isnan(value):
-                self.write("(1e999 - 1e999)")
-            else:
-                self.write("(-1e999)" if value < 0 else "(1e999)")
-            return
-        super().visit_Const(node, frame)
+        if _holds_non_finite_float(value):
+            self.write(_python_literal(value))
+        else:
+            super().visit_Const(node, frame)
+
+
+def _holds_non_finite_float(value: Any) -> bool:
+    """Whether ``value`` is, or a folded list, tuple or dict holds, an infinite or NaN float."""
+    if isinstance(value, float):
+        return not math.isfinite(value)
+    if isinstance(value, (list, tuple)):
+        return any(_holds_non_finite_float(item) for item in value)
+    if isinstance(value, dict):
+        return any(
+            _holds_non_finite_float(k) or _holds_non_finite_float(v) for k, v in value.items()
+        )
+    return False
+
+
+def _python_literal(value: Any) -> str:
+    """Python source for a folded constant, with non-finite floats as parseable literals."""
+    if isinstance(value, float) and not math.isfinite(value):
+        if math.isnan(value):
+            return "(1e999 - 1e999)"
+        return "(-1e999)" if value < 0 else "(1e999)"
+    if isinstance(value, list):
+        return "[" + ", ".join(_python_literal(item) for item in value) + "]"
+    if isinstance(value, tuple):
+        return "(" + "".join(f"{_python_literal(item)}, " for item in value) + ")"
+    if isinstance(value, dict):
+        pairs = (f"{_python_literal(k)}: {_python_literal(v)}" for k, v in value.items())
+        return "{" + ", ".join(pairs) + "}"
+    return repr(value)
 
 
 def check_replace(text: Any, old: Any, new: Any, count: Any = None) -> None:
