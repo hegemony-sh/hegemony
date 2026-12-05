@@ -1271,6 +1271,7 @@ class TestGetUiBaseUrl:
 
         with patch.dict(os.environ, {}, clear=False):
             os.environ.pop("HEGEMONY_UI_BASE_URL", None)
+            os.environ.pop("HEGEMONY_UI_PUBLIC_URL", None)
             reset_settings()
             try:
                 url = _get_ui_base_url()
@@ -1290,3 +1291,36 @@ class TestGetUiBaseUrl:
             finally:
                 reset_settings()
             assert url == "https://prod.example.com"
+
+    def test_falls_back_to_ui_public_url(self):
+        """A deployment that sets only the UI's public address gets working links."""
+        from apps.worker.notifications.format import _get_ui_base_url
+        from packages.core.settings import reset_settings
+
+        with patch.dict(os.environ, {"HEGEMONY_UI_PUBLIC_URL": "https://hegemony.example.com/"}):
+            os.environ.pop("HEGEMONY_UI_BASE_URL", None)
+            reset_settings()
+            try:
+                url = _get_ui_base_url()
+            finally:
+                reset_settings()
+            assert url == "https://hegemony.example.com"
+
+    def test_ui_base_url_wins_over_ui_public_url(self):
+        """An explicit HEGEMONY_UI_BASE_URL is used even when the public URL is set."""
+        from apps.worker.notifications.format import _get_ui_base_url
+        from packages.core.settings import reset_settings
+
+        with patch.dict(
+            os.environ,
+            {
+                "HEGEMONY_UI_BASE_URL": "https://links.example.com",
+                "HEGEMONY_UI_PUBLIC_URL": "https://hegemony.example.com",
+            },
+        ):
+            reset_settings()
+            try:
+                url = _get_ui_base_url()
+            finally:
+                reset_settings()
+            assert url == "https://links.example.com"

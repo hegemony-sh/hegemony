@@ -1009,6 +1009,9 @@ Before going to production, confirm:
       flows that call `http.request` or `netbox.*` have an Egress Policy, and
       any step your deployment must not offer is left out of both images
 - [ ] `HEGEMONY_CORS_ORIGINS` lists only your UI origins
+- [ ] `HEGEMONY_UI_PUBLIC_URL` is the address users open the UI at. Links in
+      notifications use it too, unless `HEGEMONY_UI_BASE_URL` names another
+      address; with neither set they point at `http://localhost:5173`
 - [ ] [Security response headers](#security-response-headers) reviewed:
       HSTS set once browsers trust the certificate, and the Content Security
       Policy enforced once the browser console shows no reports
