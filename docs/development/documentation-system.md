@@ -232,7 +232,12 @@ is on the record:
   markers and package flags are the same before and after, so only versions,
   hashes and URLs moved, as Dependabot's and Renovate's version bumps do. The
   SBOM docs quote counts drawn from the lockfiles' structure, and such a
-  change cannot move them.
+  change cannot move them. In `uv.lock` the links are compared for each locked
+  version of a package, not for its name alone: links swapped or moved between
+  two locked versions of one package are checked. A version kept in both
+  (even from a moved index URL) is compared with itself, and a bumped version
+  with any new version that keeps its links, so a bump still passes however it
+  crosses the other locked versions.
 
 Anything else in those files (a new step, a changed input, a different action,
 an added or removed package or link) is checked as before. Bot pull requests
