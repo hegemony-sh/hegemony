@@ -106,7 +106,8 @@ the script:
 ### When a run stops part way
 
 Fix what it printed, and run the same command again. It resumes in the release
-it stopped in. Running a release again does no harm.
+it stopped in, even when that release's schema update stopped part way.
+Running a release again does no harm.
 
 A release's schema update can finish before its server has run, and the schema
 then looks as if that release were done. So the script records the release it

@@ -344,8 +344,12 @@ def test_each_release_is_recorded_until_its_server_has_run(tmp_path: Path) -> No
         # The 1.31 schema finished, its server did not: the schema looks done.
         ("1.19", "1.14", "1.31", "1.31"),
         ("1.16", "1.9", "1.27", "1.27"),
+        # The 1.27 schema update stopped part way: the databases hold 1.26.
+        ("1.15", "1.8", "1.27", "1.27"),
         # Databases older than the record (replaced since): where they point.
         ("1.12", "1.6", "1.31", "1.25"),
+        # Older than the first release too: 1.25 is not skipped.
+        ("1.12", "1.6", "1.26", "1.25"),
     ],
 )
 def test_a_recorded_release_is_resumed(
@@ -383,6 +387,13 @@ def test_from_cannot_skip_a_release_the_databases_need(
     assert f"would skip Temporal {limit}" in output
     assert started == []
     assert not any(" stop " in f" {line} " for line in lines)
+
+
+def test_from_may_name_a_release_whose_schema_update_stopped(tmp_path: Path) -> None:
+    # The appliance resumes with --from and the release it recorded.
+    code, output, (started, _) = _run(tmp_path, "1.15", "1.8", "--from", "1.27", pending="1.27")
+    assert code == 0, output
+    assert started == ["1.27", "1.28", "1.29", "1.30", "1.31"]
 
 
 def test_from_may_go_back(tmp_path: Path) -> None:

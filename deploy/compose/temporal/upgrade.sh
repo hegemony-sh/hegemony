@@ -152,13 +152,17 @@ unmark() {
 # - run it again, it may not have finished - or the first. None when no older
 # release left them: no schema, or a first run of temporal-schema that stopped
 # part way (it updates history first), which temporal-schema finishes itself.
+# held: the databases hold the schema of STEPS[earliest] itself, not only
+# something older than the first release.
 earliest=''
+held=''
 if [ "${history}" != none ] && [ "${visibility}" != none ]; then
 	earliest=0
 	for i in "${!STEPS[@]}"; do
 		read -r h v <<<"${LEAVES[$i]}"
 		if le "${h}" "${history}" && le "${v}" "${visibility}"; then
 			earliest="$i"
+			held=1
 		fi
 	done
 fi
@@ -175,10 +179,17 @@ if [ -n "${earliest}" ]; then
 	fi
 	# A run that stopped part way: resume in its release, unless the databases
 	# are older than that (they were replaced since), then where they point.
+	# A run records a release only once the one before it finished, so
+	# databases that hold that one but not the recorded release's schema are
+	# that release's schema update stopping part way: resume there too.
 	if [ "${pending}" != none ]; then
 		p="$(step_index "${pending}")" ||
 			die "an earlier run recorded Temporal ${pending}, which this script does not step; use --from"
-		auto=$((p < earliest ? p : earliest))
+		if [ -n "${held}" ] && [ "${p}" -eq $((earliest + 1)) ]; then
+			auto="${p}"
+		else
+			auto=$((p < earliest ? p : earliest))
+		fi
 		echo "temporal-upgrade: an earlier run stopped during Temporal ${pending}."
 	fi
 fi
