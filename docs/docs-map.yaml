@@ -844,3 +844,5 @@ unmapped_ok:
     reason: Operational guidance on Temporal limits; not bound to repo code.
   - path: docs/operations/temporal-admin-access.md
     reason: Operator runbook for opening the Temporal console on demand; host-side procedure, not bound to a UI route.
+  - path: docs/operations/temporal-upgrade.md
+    reason: Operator runbook for the Temporal schema jobs and the stepped upgrade from auto-setup 1.24; host-side procedure, not bound to repo code.

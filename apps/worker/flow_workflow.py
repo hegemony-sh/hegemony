@@ -84,6 +84,9 @@ class FlowInput:
 
     # Optional fields (with defaults)
     flow_id: str = ""
+    # The flow's version (the run's flow_version), for notification messages.
+    # None in workflow histories started before the API sent it.
+    flow_version: int | None = None
     run_name: str = ""  # User-facing run name for templating
     # Organization the run belongs to. Scopes worker-side template resolution
     # (per-org variables, org-confined secret paths). Empty only in workflow

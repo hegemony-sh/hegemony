@@ -82,7 +82,7 @@ def _fake_settings(**overrides):
         docker_bin="docker",
         container_docker_host="tcp://dind:2375",
         container_sandbox_token=_TOKEN,
-        container_egress_helper_image="docker:28-dind",
+        container_egress_helper_image="docker:29-dind",
         container_egress_nflog_group=0,
         container_egress_nflog_file="",
     )
@@ -607,7 +607,7 @@ async def test_cold_helper_image_pull_is_reported(fake_docker: _FakeDocker) -> N
     name = (await prepare_step_egress(_ALLOW_POLICY, emit)).network
     assert name == egress_network_name(egress_policy_digest(_ALLOW_POLICY, _TOKEN))
 
-    assert fake_docker.pull_argv == ["pull", "docker:28-dind"]
+    assert fake_docker.pull_argv == ["pull", "docker:29-dind"]
     # Pulled before the helper runs, not after it failed to start
     pull_index = next(i for i, c in enumerate(fake_docker.calls) if c[1] == "pull")
     run_index = next(i for i, c in enumerate(fake_docker.calls) if c[1] == "run")
@@ -616,8 +616,8 @@ async def test_cold_helper_image_pull_is_reported(fake_docker: _FakeDocker) -> N
     milestones = [attrs.get("milestone") for _msg, attrs in emit.calls]
     assert milestones == ["egress_image_pull_start", "egress_image_pull_complete"]
     start_msg, start_attrs = emit.calls[0]
-    assert "docker:28-dind" in start_msg
-    assert start_attrs["image"] == "docker:28-dind"
+    assert "docker:29-dind" in start_msg
+    assert start_attrs["image"] == "docker:29-dind"
     _done_msg, done_attrs = emit.calls[1]
     assert "egress_image_pull_duration_seconds" in done_attrs
 

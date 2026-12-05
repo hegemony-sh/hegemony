@@ -180,6 +180,19 @@ Temporal workflow used for production dispatch. This ensures real end-to-end
 validation of the provider configuration. The workflow runs with
 `skip_recording=True` so no run-timeline event is created.
 
+A test resolves `{{ vars[...] }}` and `{{ secret(...) }}` references in one
+organization: a saved destination's own organization, or for `test-config`
+the organization the request acts in. The API sends `org_id`, `org_slug` and
+`shared_org_slug` with the test. The shared organization's secrets are
+admitted under the same rule as for a run, but a test has no run or flow, so
+only the organization and the destination count.
+
+A run resolves in the run's organization instead, and also admits the shared
+namespace when its flow belongs to the shared organization. A destination can
+therefore resolve differently in a test than in a run: a shared destination
+that a tenant's run uses, or one that relies on a shared flow under
+`HEGEMONY_SHARED_ORG_SECRET_SCOPE=shared_resources`.
+
 ```mermaid
 sequenceDiagram
     participant User as User
@@ -587,6 +600,7 @@ Worker containers must include:
 ```bash
 # UI Base URL - For notification links
 # Also available as pydantic setting: get_settings().ui_base_url
+# Unset, it falls back to HEGEMONY_UI_PUBLIC_URL, then to http://localhost:5173
 HEGEMONY_UI_BASE_URL=https://hegemony.example.com
 
 # Shoutrrr timeout

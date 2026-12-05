@@ -222,6 +222,12 @@ this repository, and with no automated digest-bumping they would rot silently.
 The document records the tag and says the version is a tag, not a digest, which
 is the honest claim.
 
+The one exception is `docker-compose.temporal-upgrade.yml`: the Temporal
+releases between 1.24 and the current server, which
+[the stepped upgrade](../operations/temporal-upgrade.md) runs once each. They
+are pinned by digest, because they are old releases that are never bumped,
+and the upgrade must run exactly the images it was tested with.
+
 **Which tag an operator will deploy.** The compose files name Hegemony's own
 images as `ghcr.io/.../api:${HEGEMONY_IMAGE_TAG:?...}`, and the operator's Docker
 resolves that. Those components carry no version at all and say
@@ -424,8 +430,8 @@ to be read as linked.
 **An overlay every launcher applies is not optional.** `docker-compose.dind.yml`
 is an overlay in layout only: `dc.sh` and the compose tasks apply it to every
 stack, `SERVICES=core` included, because the Docker-in-Docker sandbox is the only
-daemon flow containers may run on. Its services — the `docker:28-dind` sandbox,
-the `docker:28-cli` one-shot that prepares it, and Hegemony's own `egress-nflog`
+daemon flow containers may run on. Its services — the `docker:29-dind` sandbox,
+the `docker:29-cli` one-shot that prepares it, and Hegemony's own `egress-nflog`
 image — are therefore `required` and name no overlay, exactly like a base
 file's. `optional` there would be the mirror of the error above: it would tell a
 reader the sandbox can be left out, and `egress-nflog` runs the GPL-2.0-only

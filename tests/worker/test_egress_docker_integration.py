@@ -73,7 +73,7 @@ from packages.core.egress import (
 # production default names the dind image too). Overridable because the
 # canonical ref is only reachable where Docker Hub is: a mirror works equally
 # well and CI-less environments often only have one.
-_DIND_IMAGE = os.environ.get("HEGEMONY_TEST_DIND_IMAGE", "docker:28-dind")
+_DIND_IMAGE = os.environ.get("HEGEMONY_TEST_DIND_IMAGE", "docker:29-dind")
 _HELPER_IMAGE = "hegemony-egress-itest-helper:local"
 _TOKEN = "itest-sandbox-token"
 _DAEMON_READY_TIMEOUT = 90.0
@@ -291,28 +291,51 @@ _STEP_B = "bbbbbbbb-2222-4b6d-9a55-000000000002"
 # ── The regression that shipped ───────────────────────────────────────────────
 
 
-def test_docker_refuses_a_fixed_address_on_an_auto_subnet_network(sandbox: _Sandbox) -> None:
-    """The break itself, held under a name so it cannot come back unnoticed.
+def test_docker_pins_a_fixed_address_only_inside_the_subnet_it_assigned(
+    sandbox: _Sandbox,
+) -> None:
+    """The constraint behind the design, held under a name so a change shows.
 
     Nothing in the worker is exercised here — this is a statement about
-    Docker, and it is why the accounting key is no longer an address. The
-    worker no longer asks for one, so nothing in the product depends on this
-    any more; it stays because the constraint is the reason for the design,
-    and a future Docker that lifted it would leave that reason unrecorded.
+    Docker, and it is why the accounting key is not an address. Docker 28
+    refused any fixed address on a network whose subnet it assigned itself.
+    Docker 29 accepts one inside that subnet and refuses one outside it. Either
+    way an address has to be chosen from a subnet the worker learns only after
+    the network exists, and kept from colliding with other steps; the MAC key
+    needs neither. Nothing in the product depends on Docker's answer, but the
+    answer is the reason for the design, so it stays recorded.
     """
     network = f"itest-auto-{uuid.uuid4().hex[:8]}"
     assert sandbox.docker("network", "create", network).returncode == 0
     try:
+        inspected = sandbox.docker(
+            "network", "inspect", "-f", "{{(index .IPAM.Config 0).Subnet}}", network
+        )
+        assert inspected.returncode == 0, inspected.stderr
+        subnet = ipaddress.ip_network(inspected.stdout.strip())
+        outside = (
+            "10.244.244.9"
+            if not subnet.overlaps(ipaddress.ip_network("10.244.244.0/24"))
+            else "10.245.245.9"
+        )
+
         refused = sandbox.docker(
-            "create", "--network", network, "--ip", "10.244.244.9", _HELPER_IMAGE, "true"
+            "create", "--network", network, "--ip", outside, _HELPER_IMAGE, "true"
         )
         assert refused.returncode != 0
-        assert "user specified IP address is supported only" in refused.stderr
+        assert "no configured subnet contains IP address" in refused.stderr
+
+        inside = str(subnet.network_address + 200)
+        accepted = sandbox.docker(
+            "create", "--network", network, "--ip", inside, _HELPER_IMAGE, "true"
+        )
+        assert accepted.returncode == 0, accepted.stderr
+        sandbox.docker("rm", "-f", accepted.stdout.strip())
     finally:
         sandbox.docker("network", "rm", network)
 
 
-def test_a_fixed_mac_is_accepted_where_a_fixed_address_is_not(sandbox: _Sandbox) -> None:
+def test_a_fixed_mac_is_accepted_on_an_auto_subnet_network(sandbox: _Sandbox) -> None:
     """The property the accounting key is being moved onto.
 
     A MAC needs no subnet pinning, no allocation and no cross-process
@@ -633,10 +656,11 @@ def _compose_dind_argv(network: str, address: str) -> list[str]:
 def _pinned_network(name: str) -> str:
     """Create network ``name`` on an explicit subnet; return the subnet.
 
-    Docker gives a container a fixed address only on a network created with
-    an explicit subnet (test_docker_refuses_a_fixed_address_on_an_auto_subnet_network),
-    as the stack's is. The subnet is the one the daemon picks for itself, so
-    it cannot overlap anything already on this host.
+    The host daemon may be older than Docker 29, which gives a container a
+    fixed address only on a network created with an explicit subnet
+    (test_docker_pins_a_fixed_address_only_inside_the_subnet_it_assigned), as
+    the stack's is. The subnet is the one the daemon picks for itself, so it
+    cannot overlap anything already on this host.
     """
     created = _host("network", "create", name)
     if created.returncode != 0:

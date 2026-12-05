@@ -254,6 +254,14 @@ echo "UI Origins:    ${UI_ORIGINS}"
 echo "Realm:         ${REALM}"
 echo "Client:        ${CLIENT_ID}"
 
+# One client for both would take whichever secret is set last, and the other
+# service could no longer log in. Checked before step 1, so a configuration
+# step 11 would refuse never leaves the realm half changed.
+if [ "${HEGEMONY_WORKER_CLIENT_ID:-hegemony-worker}" = "${HEGEMONY_SCHEDULER_CLIENT_ID:-hegemony-scheduler}" ]; then
+  echo "ERROR: HEGEMONY_WORKER_CLIENT_ID and HEGEMONY_SCHEDULER_CLIENT_ID are both '${HEGEMONY_WORKER_CLIENT_ID:-hegemony-worker}'; the workers and the scheduler need clients of their own"
+  exit 1
+fi
+
 # ---------- 1. Get admin access token ----------
 echo ""
 echo "Acquiring admin token..."
@@ -728,6 +736,12 @@ reconcile_part() {
     return 1
   fi
   PART_STEPS=$(while IFS= read -r STEP; do
+    # Keycloak lists the steps of nested flows too: those are an operator's,
+    # and a disabled condition there without settings is one being set up.
+    STEP_LEVEL=$(printf '%s\n' "$STEP" | grep -o '"level":[0-9]*' | head -1 | cut -d: -f2)
+    if [ -n "$STEP_LEVEL" ] && [ "$STEP_LEVEL" != 0 ]; then
+      continue
+    fi
     STEP_PROVIDER=$(json_field providerId "$STEP")
     case "$STEP_PROVIDER" in
       conditional-user-role | conditional-sub-flow-executed)
@@ -940,6 +954,7 @@ has_client_role_condition() {
 # is, with MFA_FLOW_UNKNOWN set.
 reconcile_mfa_flow() {
   CLIENT_PART=""
+  CLIENT_PART_ON=false
   if ! read_steps "$FORMS_FLOW" "${WORK_DIR}/kc-forms-steps.txt"; then
     if [ "$HTTP_CODE" = 404 ]; then
       MFA_FLOW_UNKNOWN=true
@@ -987,9 +1002,10 @@ reconcile_mfa_flow() {
     if [ "$(json_field requirement "$CLIENT_PART_LINE")" != DISABLED ]; then
       CLIENT_PART_ACTIVE=true
     fi
-  elif [ -n "$MFA_CLIENT_ROLE" ]; then
-    # Adding a second client part beside one an operator renamed would ask
-    # its users twice.
+  else
+    # A part an operator renamed still asks its users, whatever the current
+    # audience: adding a second beside it would ask them twice, and taking
+    # its users out of OTHERS_FLOW's exclusions would too.
     CLIENT_CHECK=0
     has_client_role_condition || CLIENT_CHECK=$?
     case "$CLIENT_CHECK" in
@@ -999,6 +1015,21 @@ reconcile_mfa_flow() {
         ;;
       2) return 1 ;;
     esac
+  fi
+  if [ -z "$CLIENT_PART" ] && [ -n "$MFA_CLIENT_ROLE" ]; then
+    # The part goes after ROLE_FLOW and before OTHERS_FLOW. With an
+    # operator's OTHERS_FLOW ahead of ROLE_FLOW no place fits: staging would
+    # change the flow and then fail on every run, keeping the stack down.
+    ROLE_INDEX=$(step_index "\"displayName\":\"${ROLE_FLOW}\"" "${WORK_DIR}/kc-forms-steps.txt")
+    OTHERS_INDEX=$(step_index "\"displayName\":\"${OTHERS_FLOW}\"" "${WORK_DIR}/kc-forms-steps.txt")
+    if [ -z "$ROLE_INDEX" ] || [ -z "$OTHERS_INDEX" ]; then
+      echo "ERROR: Failed to find the parts of '${FORMS_FLOW}'"
+      return 1
+    fi
+    if [ "$OTHERS_INDEX" -lt "$ROLE_INDEX" ]; then
+      MFA_CLIENT_PART_BLOCKED=true
+      return 0
+    fi
     stage_client_role_flow || return 1
     CLIENT_PART="$CLIENT_ROLE_FLOW"
     CLIENT_PART_STAGED=true
@@ -1033,7 +1064,9 @@ reconcile_mfa_flow() {
     fi
     echo "  added '${CLIENT_PART}'"
     MFA_FLOW_CHANGED=true
+    CLIENT_PART_ON=true
   elif [ "$CLIENT_PART_ACTIVE" = true ]; then
+    CLIENT_PART_ON=true
     ORDER=0
     client_part_in_order || ORDER=$?
     case "$ORDER" in
@@ -1102,7 +1135,11 @@ elif [ "$CURRENT_BROWSER_FLOW" = "$MFA_FLOW_ALIAS" ] \
   MFA_FLOW_CHANGED=false
   MFA_FLOW_UNKNOWN=false
   MFA_FLOW_OUT_OF_ORDER=false
+  MFA_CLIENT_PART_BLOCKED=false
   CLIENT_PART=""
+  # Whether the client part ends the run on, asking MFA_CLIENT_ROLE: an
+  # operator may keep it disabled.
+  CLIENT_PART_ON=false
   if [ "$MFA_FLOW_EXISTS" = true ]; then
     # Built by an earlier run, perhaps for another audience, or before parts
     # skipped users without negated role conditions: brought in line before
@@ -1114,6 +1151,9 @@ elif [ "$CURRENT_BROWSER_FLOW" = "$MFA_FLOW_ALIAS" ] \
     fi
     if [ "$MFA_FLOW_UNKNOWN" = true ]; then
       echo "WARNING: '${MFA_FLOW_ALIAS}' lacks the parts it was built with; its conditions were not checked"
+    fi
+    if [ "$MFA_CLIENT_PART_BLOCKED" = true ]; then
+      echo "WARNING: '${OTHERS_FLOW}' runs before '${ROLE_FLOW}', so no part asking '${MFA_CLIENT_ROLE}' can be added between them; '${MFA_FLOW_ALIAS}' was left as it is and needs an operator"
     fi
     if [ "$MFA_FLOW_OUT_OF_ORDER" = true ]; then
       echo "WARNING: '${CLIENT_PART}' does not run between '${ROLE_FLOW}' and '${OTHERS_FLOW}'; users with both roles may be asked for the code twice"
@@ -1146,16 +1186,21 @@ elif [ "$CURRENT_BROWSER_FLOW" = "$MFA_FLOW_ALIAS" ] \
     MFA_FLOW_CHANGED=true
     if [ -n "$MFA_CLIENT_ROLE" ]; then
       CLIENT_PART="$CLIENT_ROLE_FLOW"
+      CLIENT_PART_ON=true
     fi
   fi
 
   if [ "$MFA_FLOW_UNKNOWN" = true ]; then
     ADMIN_MFA_STATE="required by '${MFA_FLOW_ALIAS}' as changed in the realm; its conditions were not checked"
-  elif [ -n "$CLIENT_PART" ] && [ -n "$MFA_CLIENT_ROLE" ]; then
+  elif [ "$MFA_CLIENT_PART_BLOCKED" = true ]; then
+    ADMIN_MFA_STATE="required for the '${MFA_ROLE}' role; not for the '${MFA_CLIENT_ROLE}' client role, as '${OTHERS_FLOW}' runs before '${ROLE_FLOW}'"
+  elif [ "$CLIENT_PART_ON" = true ]; then
     ADMIN_MFA_STATE="required for the '${MFA_ROLE}' role and the '${MFA_CLIENT_ROLE}' client role"
     if [ "$MFA_FLOW_OUT_OF_ORDER" = true ]; then
       ADMIN_MFA_STATE="${ADMIN_MFA_STATE}; its parts are out of order, so users with both roles may be asked twice"
     fi
+  elif [ -n "$CLIENT_PART" ] && [ -n "$MFA_CLIENT_ROLE" ]; then
+    ADMIN_MFA_STATE="required for the '${MFA_ROLE}' role; not for the '${MFA_CLIENT_ROLE}' client role, as '${CLIENT_PART}' is disabled"
   else
     ADMIN_MFA_STATE="required for the '${MFA_ROLE}' role"
   fi
@@ -1363,13 +1408,6 @@ EOF
   rm -f "${WORK_DIR}/kc-svc-mappers.json" "${WORK_DIR}/kc-svc-response.txt"
   SVC_SECRET=""
 }
-
-# One client for both would take whichever secret is set last, and the other
-# service could no longer log in.
-if [ "${HEGEMONY_WORKER_CLIENT_ID:-hegemony-worker}" = "${HEGEMONY_SCHEDULER_CLIENT_ID:-hegemony-scheduler}" ]; then
-  echo "ERROR: HEGEMONY_WORKER_CLIENT_ID and HEGEMONY_SCHEDULER_CLIENT_ID are both '${HEGEMONY_WORKER_CLIENT_ID:-hegemony-worker}'; the workers and the scheduler need clients of their own"
-  exit 1
-fi
 
 ensure_service_client "${HEGEMONY_WORKER_CLIENT_ID:-hegemony-worker}" \
   "${HEGEMONY_WORKER_CLIENT_SECRET:-}" "HEGEMONY_WORKER_CLIENT_SECRET"

@@ -60,26 +60,151 @@ services:
       - "5432"
     volumes:
       - postgres-temporal-data:/var/lib/postgresql/data
+    # Over TCP: on a new volume the image first runs a socket-only server to
+    # initialise it, and a socket check would pass before temporal-schema can
+    # connect.
     healthcheck:
       test:
         [
           "CMD-SHELL",
-          "pg_isready -U ${TEMPORAL_DB_USER} -d ${TEMPORAL_DB_NAME}",
+          "pg_isready -h 127.0.0.1 -U ${TEMPORAL_DB_USER} -d ${TEMPORAL_DB_NAME}",
         ]
       interval: 5s
       timeout: 5s
       retries: 5
 
-  # Temporal server
-  temporal:
-    # tini as PID 1, with the server beneath it. Without it the server holds
-    # PID 1 and does not reap, so auto-setup's seeding script strands one
-    # [auto-setup.sh] <defunct> per boot.
-    init: true
-    image: temporalio/auto-setup:1.24.2
+  # Temporal schema - a one-shot that runs before every server start. It
+  # creates Temporal's two databases on postgres-temporal (`temporal` for
+  # history, `temporal_visibility` for visibility) and brings both schemas up
+  # to the version this server release needs. Every step is idempotent:
+  # create-database and setup-schema leave an existing database alone, and
+  # update-schema applies only the versions a database does not hold yet. So a
+  # fresh volume, a current one and a restored backup of the same or the
+  # previous minor release all end at the same schema.
+  #
+  # Temporal supports upgrading the server one minor release at a time,
+  # because a release can run one-off data migrations at startup. A database
+  # left by an older release (every deployment of temporalio/auto-setup:1.24)
+  # is refused here with the command that steps it through the releases in
+  # between: docs/operations/temporal-upgrade.md. The admin-tools tag must
+  # match the server tag, and the oldest history schema accepted must be the
+  # one the previous minor release (1.31) ships. A release that leaves that
+  # history schema also leaves its visibility schema, so history alone tells an
+  # older release's databases from a first run that stopped part way.
+  #
+  # temporal/upgrade.sh records the release it is in on temporal-upgrade-state
+  # (TEMPORAL_SCHEMA_MODE=mark/unmark): a release's schema update can finish
+  # before its server has run, and the schema then looks done. While a release
+  # is recorded, this job refuses to start Temporal.
+  temporal-schema:
+    image: temporalio/admin-tools:1.32.2
     depends_on:
       postgres-temporal:
         condition: service_healthy
+    restart: "no"
+    environment:
+      - SQL_PLUGIN=postgres12
+      - SQL_HOST=postgres-temporal
+      - SQL_PORT=5432
+      - SQL_USER=${TEMPORAL_DB_USER}
+      - SQL_PASSWORD=${TEMPORAL_DB_PASSWORD}
+      - TEMPORAL_SCHEMA_MIN_HISTORY=1.19
+      - TEMPORAL_UPGRADE_STATE=/home/temporal
+    # The image's own user's home: a new volume takes that directory's owner,
+    # so the job (not root) can write the record.
+    volumes:
+      - temporal-upgrade-state:/home/temporal
+    entrypoint: ["/bin/sh", "-euc"]
+    command:
+      - |
+        schema=/etc/temporal/schema/postgresql/v12
+        pending_file="$$TEMPORAL_UPGRADE_STATE/pending"
+        case "$${TEMPORAL_SCHEMA_MODE:-}" in
+        mark)
+          printf '%s\n' "$$TEMPORAL_SCHEMA_PENDING" >"$$pending_file"
+          exit 0
+          ;;
+        unmark)
+          rm -f "$$pending_file"
+          exit 0
+          ;;
+        esac
+        # current <db> <dir>: the schema version <db> holds, or nothing when it
+        # has none yet. Read-only: update-schema reads the version first and,
+        # aimed at 0.0, has nothing to apply. (setup-schema writes 0.0 over a
+        # version it fails to read.)
+        current() {
+          if out="$$(temporal-sql-tool --db "$$1" update-schema -d "$$schema/$$2/versioned" -v 0.0 2>&1)"; then
+            return 0
+          fi
+          version="$$(printf '%s\n' "$$out" |
+            sed -n "s/.*start version '\([0-9][0-9.]*\)' must be less than.*/\1/p" | head -n 1)"
+          if [ -n "$$version" ]; then
+            printf '%s\n' "$$version"
+            return 0
+          fi
+          case "$$out" in
+          *schema_version*'does not exist'* | *'no rows in result set'*) return 0 ;;
+          esac
+          printf '%s\n' "$$out" >&2
+          return 1
+        }
+        # older <a> <b>: whether schema version <a> is older than <b>.
+        older() {
+          awk -v a="$$1" -v b="$$2" 'BEGIN { split(a, x, "."); split(b, y, ".");
+            exit !(x[1] + 0 < y[1] + 0 || (x[1] + 0 == y[1] + 0 && x[2] + 0 < y[2] + 0)) }'
+        }
+        for db in temporal temporal_visibility; do
+          out="$$(temporal-sql-tool --db "$$db" create-database 2>&1)" || {
+            printf '%s\n' "$$out" >&2
+            exit 1
+          }
+        done
+        history="$$(current temporal temporal)"
+        visibility="$$(current temporal_visibility visibility)"
+        pending=''
+        if [ -f "$$pending_file" ]; then
+          pending="$$(cat "$$pending_file")"
+        fi
+        echo "temporal-schema: history=$${history:-none} visibility=$${visibility:-none} pending=$${pending:-none}"
+        if [ "$${TEMPORAL_SCHEMA_MODE:-}" = probe ]; then
+          exit 0
+        fi
+        if [ -n "$$pending" ]; then
+          echo "temporal-schema: a stepped Temporal upgrade stopped during Temporal $$pending," >&2
+          echo "  so the databases are between releases. Finish it; it resumes there:" >&2
+          echo "    task compose:temporal:upgrade:prod   (or deploy/compose/temporal/upgrade.sh)" >&2
+          echo "  See docs/operations/temporal-upgrade.md." >&2
+          exit 1
+        fi
+        # Refuse only what an older release left: both schemas set, history
+        # below this release's floor. A first run that stopped part way leaves
+        # visibility unset (history is updated first) or history already at the
+        # floor, and a retry finishes it.
+        if [ -n "$$history" ] && [ -n "$$visibility" ] &&
+          older "$$history" "$$TEMPORAL_SCHEMA_MIN_HISTORY"; then
+          echo "temporal-schema: these databases were left by a Temporal release more than" >&2
+          echo "  one minor version older than this one, and Temporal must be upgraded one" >&2
+          echo "  minor version at a time. Step them through the releases in between first:" >&2
+          echo "    task compose:temporal:upgrade:prod   (or deploy/compose/temporal/upgrade.sh)" >&2
+          echo "  See docs/operations/temporal-upgrade.md." >&2
+          exit 1
+        fi
+        # Set up only a database that has no schema yet.
+        [ -n "$$history" ] || temporal-sql-tool --db temporal setup-schema -v 0.0
+        [ -n "$$visibility" ] || temporal-sql-tool --db temporal_visibility setup-schema -v 0.0
+        temporal-sql-tool --db temporal update-schema -d "$$schema/temporal/versioned"
+        temporal-sql-tool --db temporal_visibility update-schema -d "$$schema/visibility/versioned"
+
+  # Temporal server
+  temporal:
+    # tini as PID 1, with the server beneath it, so signals reach the server
+    # and anything it leaves behind is reaped.
+    init: true
+    image: temporalio/server:1.32.2
+    depends_on:
+      temporal-schema:
+        condition: service_completed_successfully
     restart: unless-stopped
     environment:
       - DB=postgres12
@@ -87,21 +212,67 @@ services:
       - POSTGRES_USER=${TEMPORAL_DB_USER}
       - POSTGRES_PWD=${TEMPORAL_DB_PASSWORD}
       - POSTGRES_SEEDS=postgres-temporal
-      # Only applies when auto-setup creates the namespace on FIRST boot.
-      # Existing deployments must update retention by hand — see
-      # docs/operations/temporal-history-limits.md.
-      - DEFAULT_NAMESPACE_RETENTION=168h
-      - DYNAMIC_CONFIG_FILE_PATH=config/dynamicconfig/custom.yaml
+      - DYNAMIC_CONFIG_FILE_PATH=/etc/temporal/config/dynamicconfig/custom.yaml
     volumes:
       - ./temporal/dynamicconfig.yaml:/etc/temporal/config/dynamicconfig/custom.yaml:ro
     expose:
       - "7233"
+    # Healthy once the frontend serves the namespace Hegemony runs in. Every
+    # dependent also depends on temporal-namespace, so a targeted `up -d api`
+    # starts the job that creates it rather than waiting on it forever. The server
+    # binds its container address rather than loopback, and the image carries
+    # busybox wget but no Temporal CLI; 7243 is the frontend's HTTP API.
     healthcheck:
-      test: ["CMD", "tctl", "--address", "temporal:7233", "cluster", "health"]
+      test:
+        [
+          "CMD-SHELL",
+          'wget -q -O /dev/null "http://$$(hostname):7243/api/v1/namespaces/${HEGEMONY_TEMPORAL_NAMESPACE:-default}"',
+        ]
       interval: 10s
       timeout: 5s
       retries: 10
       start_period: 30s
+
+  # Temporal namespace - a one-shot that registers the namespace Hegemony runs
+  # in, which temporalio/auto-setup used to do in the background. It waits for
+  # the frontend and creates the namespace only when it is missing, so an
+  # existing or restored namespace keeps its settings. auto-setup also added
+  # seven sample Custom*Field search attributes; Hegemony uses none of them, so
+  # they are not added here (a deployment that has them keeps them).
+  #
+  # The retention applies only when the namespace is created here. Existing
+  # deployments must change it by hand - see
+  # docs/operations/temporal-history-limits.md.
+  temporal-namespace:
+    image: temporalio/admin-tools:1.32.2
+    depends_on:
+      temporal:
+        condition: service_started
+    restart: "no"
+    environment:
+      - TEMPORAL_ADDRESS=temporal:7233
+      - NAMESPACE=${HEGEMONY_TEMPORAL_NAMESPACE:-default}
+    entrypoint: ["/bin/sh", "-euc"]
+    command:
+      - |
+        tries=0
+        until temporal operator cluster health >/dev/null 2>&1; do
+          tries=$$((tries + 1))
+          if [ "$$tries" -ge 150 ]; then
+            echo "temporal-namespace: the Temporal frontend did not come up in five minutes" >&2
+            exit 1
+          fi
+          sleep 2
+        done
+        if temporal operator namespace describe -n "$$NAMESPACE" >/dev/null 2>&1; then
+          echo "temporal-namespace: $$NAMESPACE already exists"
+          exit 0
+        fi
+        # A failed create is fine when the namespace exists after all.
+        temporal operator namespace create -n "$$NAMESPACE" --retention 168h \
+          --description "Hegemony workflows" ||
+          temporal operator namespace describe -n "$$NAMESPACE" >/dev/null
+        echo "temporal-namespace: created $$NAMESPACE"
 
   # Temporal UI - a platform-admin troubleshooting console, off by default.
   #
@@ -121,6 +292,8 @@ services:
     depends_on:
       temporal:
         condition: service_healthy
+      temporal-namespace:
+        condition: service_completed_successfully
     environment:
       - TEMPORAL_ADDRESS=temporal:7233
     ports:
@@ -144,6 +317,8 @@ services:
         condition: service_healthy
       temporal:
         condition: service_healthy
+      temporal-namespace:
+        condition: service_completed_successfully
     environment:
       # Each service gets only its own Keycloak client secret, though all
       # load the same env file (an empty value counts as unset).
@@ -182,6 +357,8 @@ services:
         condition: service_healthy
       temporal:
         condition: service_healthy
+      temporal-namespace:
+        condition: service_completed_successfully
       api:
         condition: service_healthy
     deploy:
@@ -300,6 +477,9 @@ services:
 volumes:
   postgres-app-data:
   postgres-temporal-data:
+  # The release a stepped Temporal upgrade is in, while it is in one: see
+  # temporal-schema.
+  temporal-upgrade-state:
   # Mounted read-only into api/worker. Written by the openbao-internal overlay,
   # which also declares it; empty and harmless without that overlay.
   openbao-creds:

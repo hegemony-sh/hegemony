@@ -683,9 +683,11 @@ def container_mac(step_identity: str) -> str:
     its own chain and nobody else's; the abandoned chain is the sweep's to
     reclaim, like any other crash leftover.
 
-    Docker accepts a fixed MAC on a network whose subnet it assigned itself,
-    which it refuses to do for a fixed address, so nothing has to be pinned.
-    And unlike an address, a MAC is readable between ``create`` and ``start``.
+    Docker accepts a fixed MAC on a network whose subnet it assigned itself.
+    A fixed address it refused there outright before Docker 29, and since
+    accepts only from inside that subnet, which would still have to be chosen
+    and kept free; a MAC needs no pinning. And unlike an address, a MAC is
+    readable between ``create`` and ``start``.
 
     The first octet is forced to locally-administered (bit 1) and unicast (bit
     0 cleared), which is what ``02:`` means; the remaining 46 bits come from

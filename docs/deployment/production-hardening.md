@@ -196,10 +196,10 @@ deploying or upgrading:
 - **MTU.** The sandbox's inner networks use `HEGEMONY_DIND_MTU` (1500). On a VPN
   or overlay uplink with a smaller effective MTU, lower it to match, or flow
   containers' large transfers stall.
-- **Images.** Every stack runs `docker:28-dind`, `docker:28-cli` and the
+- **Images.** Every stack runs `docker:29-dind`, `docker:29-cli` and the
   `egress-nflog` image (`ghcr.io/hegemony-sh/hegemony/egress-nflog`, pulled for
   the release tag or built from `deploy/compose/Dockerfile.egress-nflog`), and
-  `dind-init` pulls the egress helper image (`docker:28-dind` by default) into
+  `dind-init` pulls the egress helper image (`docker:29-dind` by default) into
   the sandbox. An air-gapped mirror or a registry allow-list must carry them.
 - **Disk.** The sandbox keeps its own image store, containers, volumes and
   networks in the `dind-data` volume, and starts empty: the first run of a flow
@@ -283,7 +283,7 @@ properties make it unlike anything else in the stack:
 - **It authenticates nobody.** The `temporalio/ui` image ships no login, so
   anything that can reach its port is an administrator.
 - **It is scoped to no organization.** The platform runs a single Temporal
-  namespace and `temporalio/auto-setup` ships no authorizer plugin, so whoever
+  namespace and the Temporal server runs with no authorizer plugin, so whoever
   reaches the console reads every organization's workflow inputs and outputs and
   can terminate, signal or reset their runs. There is no per-tenant view of it.
 
@@ -1007,6 +1007,9 @@ Before going to production, confirm:
       flows that call `http.request` or `netbox.*` have an Egress Policy, and
       any step your deployment must not offer is left out of both images
 - [ ] `HEGEMONY_CORS_ORIGINS` lists only your UI origins
+- [ ] `HEGEMONY_UI_PUBLIC_URL` is the address users open the UI at. Links in
+      notifications use it too, unless `HEGEMONY_UI_BASE_URL` names another
+      address; with neither set they point at `http://localhost:5173`
 - [ ] [Security response headers](#security-response-headers) reviewed:
       HSTS set once browsers trust the certificate, and the Content Security
       Policy enforced once the browser console shows no reports

@@ -31,7 +31,7 @@ services:
 
   # Keycloak Identity Provider (OIDC)
   keycloak:
-    image: keycloak/keycloak:26.1.4
+    image: keycloak/keycloak:26.8.2
     restart: unless-stopped
     depends_on:
       postgres-keycloak:
@@ -78,7 +78,7 @@ services:
 
   # Keycloak OIDC client configuration (post-import)
   keycloak-init:
-    image: curlimages/curl:8.12.1
+    image: curlimages/curl:8.23.0
     depends_on:
       keycloak:
         condition: service_healthy
