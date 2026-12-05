@@ -90,9 +90,11 @@ _CIDR_RULE_RE = re.compile(
     r"(?:/(?P<proto>tcp|udp))?$"
 )
 # IPv6 rules bracket the address so the port colon is unambiguous. The address
-# body is matched loosely; ipaddress does the real validation.
+# body is matched loosely; ipaddress does the real validation. Dots are allowed
+# because an IPv4-mapped address ends in dotted IPv4 (``::ffff:192.0.2.1``),
+# which is also how ipaddress writes one back.
 _CIDR6_RULE_RE = re.compile(
-    r"^\[(?P<addr6>[0-9A-Fa-f:]+)(?:/(?P<prefix6>\d{1,3}))?\]"
+    r"^\[(?P<addr6>[0-9A-Fa-f:.]+)(?:/(?P<prefix6>\d{1,3}))?\]"
     r"(?::(?P<port>\d{1,5})(?:-(?P<port_end>\d{1,5}))?)?"
     r"(?:/(?P<proto>tcp|udp))?$"
 )

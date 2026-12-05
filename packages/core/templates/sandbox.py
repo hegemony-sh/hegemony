@@ -25,6 +25,7 @@ renders through this environment.
 
 from __future__ import annotations
 
+import math
 import re
 import types
 from collections.abc import Callable, Iterable, Mapping
@@ -33,7 +34,7 @@ from typing import Any
 from jinja2.compiler import CodeGenerator, Frame
 from jinja2.exceptions import SecurityError, TemplateSyntaxError
 from jinja2.filters import make_attrgetter, sync_do_join
-from jinja2.nodes import Concat
+from jinja2.nodes import Concat, Const
 from jinja2.runtime import Context, EvalContext
 from jinja2.sandbox import SandboxedEnvironment, SandboxedFormatter
 from jinja2.utils import pass_eval_context
@@ -308,7 +309,7 @@ def check_length(value: Any, what: str) -> Any:
 
 
 class _BoundedCodeGenerator(CodeGenerator):
-    """Route ``~`` concatenation, which is not an interceptable binop, through a check."""
+    """Route ``~`` concatenation through a check, and write non-finite floats as literals."""
 
     def visit_Concat(self, node: Concat, frame: Frame) -> None:
         # Same join function as Jinja's own code generator picks; the operands
@@ -324,6 +325,47 @@ class _BoundedCodeGenerator(CodeGenerator):
             self.visit(arg, frame)
             self.write(", ")
         self.write("))")
+
+    def visit_Const(self, node: Const, frame: Frame) -> None:
+        # Jinja writes a float constant as ``str(value)`` and a folded list,
+        # tuple or dict as ``repr(value)``, so a float that overflows
+        # (``1e999``) or folds to NaN (``1e999 - 1e999``) becomes the bare
+        # name ``inf`` or ``nan`` in the generated module, and rendering it
+        # raises ``NameError``. Write a literal Python parses back instead.
+        value = node.as_const(frame.eval_ctx)
+        if _holds_non_finite_float(value):
+            self.write(_python_literal(value))
+        else:
+            super().visit_Const(node, frame)
+
+
+def _holds_non_finite_float(value: Any) -> bool:
+    """Whether ``value`` is, or a folded list, tuple or dict holds, an infinite or NaN float."""
+    if isinstance(value, float):
+        return not math.isfinite(value)
+    if isinstance(value, (list, tuple)):
+        return any(_holds_non_finite_float(item) for item in value)
+    if isinstance(value, dict):
+        return any(
+            _holds_non_finite_float(k) or _holds_non_finite_float(v) for k, v in value.items()
+        )
+    return False
+
+
+def _python_literal(value: Any) -> str:
+    """Python source for a folded constant, with non-finite floats as parseable literals."""
+    if isinstance(value, float) and not math.isfinite(value):
+        if math.isnan(value):
+            return "(1e999 - 1e999)"
+        return "(-1e999)" if value < 0 else "(1e999)"
+    if isinstance(value, list):
+        return "[" + ", ".join(_python_literal(item) for item in value) + "]"
+    if isinstance(value, tuple):
+        return "(" + "".join(f"{_python_literal(item)}, " for item in value) + ")"
+    if isinstance(value, dict):
+        pairs = (f"{_python_literal(k)}: {_python_literal(v)}" for k, v in value.items())
+        return "{" + ", ".join(pairs) + "}"
+    return repr(value)
 
 
 def check_replace(text: Any, old: Any, new: Any, count: Any = None) -> None:

@@ -222,6 +222,27 @@ def test_compiling_does_not_fold_an_oversized_constant() -> None:
         compiled()
 
 
+@pytest.mark.parametrize(
+    ("template", "expected"),
+    [
+        ("{{ [1e999, -1e999, 1e999 - 1e999] }}", "[inf, -inf, nan]"),
+        ("{{ [99e991] | first > 5 }}", "True"),
+        ("{{ (-1e999) | string }}", "-inf"),
+        # A folded list, tuple or dict looked up with a runtime key.
+        ("{{ [0, 1e999][i] }}", "inf"),
+        ("{{ (1e999, [-1e999])[i] }}", "[-inf]"),
+        ("{{ {'a': 1e999 - 1e999}[k] }}", "nan"),
+    ],
+)
+def test_non_finite_float_constants_render(template: str, expected: str) -> None:
+    """Jinja writes an overflowing float as the bare name ``inf``; it must still render."""
+    env = BoundedSandboxedEnvironment()
+    assert env.from_string(template).render(i=1, k="a") == expected
+    assert env.compile_expression("1e999")() == float("inf")
+    with pytest.raises(TypeError):
+        env.from_string("{{ range(99e991, 40) }}").render()
+
+
 def test_code_jinja_cannot_compile_is_a_template_syntax_error() -> None:
     """``x[1, :]`` parses but compiles to invalid Python; it is reported on its template line."""
     env = BoundedSandboxedEnvironment()
