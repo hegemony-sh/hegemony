@@ -29,6 +29,7 @@ from apps.api.services import api_tokens as pat_svc
 from hegemony_registry.permissions import CONTAINER_IMAGE
 from hegemony_registry.routers import images as images_router
 from hegemony_registry.routers.images import origin_of, split_namespace
+from hegemony_registry.services import container_images
 from hegemony_registry.services.container_images import ZotClient, parse_time
 from hegemony_registry.services.registry_tokens import decode_token, signer_for
 from packages.core import get_settings
@@ -96,6 +97,10 @@ class FakeZot:
         }
         self.deleted: list[tuple[str, str]] = []
         self.search_status = 200
+        # The repositories each search request's token could see, in order.
+        self.search_grants: list[set[str]] = []
+        # Catalog page size, when a test wants to see the paging.
+        self.catalog_page: int | None = None
         # When set, every delete answers 404: another client got there first.
         self.vanished = False
 
@@ -104,17 +109,24 @@ class FakeZot:
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         # zot with bearer authentication: every request carries a token the
-        # API signed, and zot checks the path's name (empty for its extension
-        # paths) and the action its method maps to: POST is push, so the
-        # search extension needs push on the empty name; DELETE is delete.
-        # Anything else is zot's 401 with a fresh challenge.
+        # API signed, and zot checks the path's name (empty for the catalog
+        # and its extension paths) and the action its method maps to: GET is
+        # pull, POST is push, DELETE is delete. Anything else is zot's 401
+        # with a fresh challenge. The search answers only for the
+        # repositories the token grants pull on by name (zot 2.1.23 and on).
         access = _token_access(request)
+        if request.url.path == "/v2/_catalog" and request.method == "GET":
+            if "pull" not in access.get("", []):
+                return httpx.Response(401, headers={"WWW-Authenticate": 'Bearer realm="x"'})
+            return self._catalog(request)
         if request.url.path == "/v2/_zot/ext/search" and request.method == "POST":
             if "push" not in access.get("", []):
                 return httpx.Response(401, headers={"WWW-Authenticate": 'Bearer realm="x"'})
             if self.search_status != 200:
                 return httpx.Response(self.search_status, text="boom")
-            return self._graphql(json.loads(request.content))
+            visible = {name for name, actions in access.items() if name and "pull" in actions}
+            self.search_grants.append(visible)
+            return self._graphql(json.loads(request.content), visible)
         match = re.fullmatch(r"/v2/(.+)/manifests/([^/]+)", request.url.path)
         if match and request.method == "DELETE":
             if "delete" not in access.get(match.group(1), []):
@@ -122,10 +134,20 @@ class FakeZot:
             return self._delete(match.group(1), match.group(2))
         return httpx.Response(404)
 
-    def _graphql(self, body: dict) -> httpx.Response:
+    def _catalog(self, request: httpx.Request) -> httpx.Response:
+        names = sorted(self.repos)
+        last = request.url.params.get("last")
+        if last:
+            names = [name for name in names if name > last]
+        size = self.catalog_page or int(request.url.params.get("n", len(names)))
+        page, more = names[:size], len(names) > size
+        headers = {"Link": f'</v2/_catalog?n={size}&last={page[-1]}>; rel="next"'} if more else {}
+        return httpx.Response(200, json={"repositories": page}, headers=headers)
+
+    def _graphql(self, body: dict, visible: set[str]) -> httpx.Response:
         query, variables = body["query"], body.get("variables", {})
         if "RepoListWithNewestImage" in query:
-            names = sorted(self.repos)
+            names = sorted(name for name in self.repos if name in visible)
             page = names[variables["offset"] : variables["offset"] + variables["limit"]]
             results = [
                 {
@@ -152,7 +174,7 @@ class FakeZot:
             )
         if "ExpandedRepoInfo" in query:
             name = variables["repo"]
-            tags = self.repos.get(name) or {}
+            tags = (self.repos.get(name) if name in visible else None) or {}
             if not tags:
                 return httpx.Response(
                     200, json={"data": {"ExpandedRepoInfo": {"Summary": None, "Images": []}}}
@@ -181,7 +203,12 @@ class FakeZot:
             )
         if "ImageList" in query:
             data = {
-                alias: {"Results": [{"Tag": tag} for tag in self.repos.get(name, {})]}
+                alias: {
+                    "Results": [
+                        {"Tag": tag}
+                        for tag in (self.repos.get(name, {}) if name in visible else {})
+                    ]
+                }
                 for alias, name in variables.items()
             }
             return httpx.Response(200, json={"data": data})
@@ -321,6 +348,36 @@ async def test_namespaces_count_what_each_prefix_holds(api_client, zot, shared_o
     assert by_key["global"]["can_manage"] is True  # the dev principal is a platform admin
     assert by_key["orgs/default"]["can_manage"] is True
     assert "orgs/org-b" not in by_key
+
+
+@pytest.mark.asyncio
+async def test_the_listing_pages_the_catalog_and_signs_each_search_for_its_page(
+    monkeypatch,
+) -> None:
+    """zot's search sees only the repositories the token names, so the list
+    comes from the catalog, page by page, and each search token names its page."""
+    fake = FakeZot()
+    monkeypatch.setattr(container_images, "_PAGE_SIZE", 3)
+    client = ZotClient(BACKEND, signer=SIGNER, transport=httpx.MockTransport(fake.handler))
+    names = sorted(fake.repos)
+
+    listed = [repo.name for repo in await client.list_repositories()]
+
+    assert listed == names
+    assert fake.search_grants == [set(names[i : i + 3]) for i in range(0, len(names), 3)]
+    detail = await client.repository(TOOLS)
+    assert detail is not None and [tag.tag for tag in detail.tags] == ["1.0"]
+    assert fake.search_grants[-1] == {TOOLS}
+
+
+@pytest.mark.asyncio
+async def test_a_catalog_answer_without_repositories_is_a_backend_error() -> None:
+    def broken(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"errors": []})
+
+    client = ZotClient(BACKEND, signer=SIGNER, transport=httpx.MockTransport(broken))
+    with pytest.raises(container_images.RegistryBackendError):
+        await client.list_repositories()
 
 
 @pytest.mark.asyncio

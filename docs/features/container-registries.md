@@ -362,7 +362,11 @@ task compose:prod:exec -- api \
 
 `repository::pull` reads the catalog; `repository::push` the search
 extension, which is a POST (zot takes the action from the method);
-`repository:orgs/<slug>/<path>:pull,delete` reaches one repository. The token
+`repository:orgs/<slug>/<path>:pull,delete` reaches one repository. The
+search answers only for the repositories the token grants pull on, by exact
+name (zot takes no wildcard there): add a `repository:<name>:pull` scope for
+each repository a query should see. The Container Images pages do the same,
+listing the names from the catalog first. The token
 lasts five minutes (`--ttl` for another span) and is an admin's: whoever
 holds it reads or deletes whatever its scopes name. Images move in and out as
 archives through the pages ([below](#image-import-and-export)), and build steps

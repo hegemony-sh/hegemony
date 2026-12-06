@@ -14,6 +14,12 @@ for a delete, which steps are never granted either. Sizes, timestamps and
 pull counts come from zot's search extension (a GraphQL endpoint); deletes
 use the distribution API.
 
+zot's search answers only for the repositories the token grants pull on by
+exact name (a token with no repository grant sees none, and zot takes no
+wildcard), so the client first lists the names from the catalog
+(``/v2/_catalog``, which a token with the empty name reads in full) and
+signs each search request for the names it asks about, a page at a time.
+
 Image import and export (:mod:`hegemony_registry.services.image_transfers`) use the
 distribution API too, with a token per request for the one repository: pull
 to read manifests and stream blobs, push to upload blobs (one monolithic
@@ -41,9 +47,11 @@ from .registry_tokens import API_SUBJECT, CATALOG_ACCESS, Access, TokenSigner, r
 
 #: zot's search extension (GraphQL), relative to the registry base URL.
 SEARCH_PATH = "/v2/_zot/ext/search"
+#: The distribution API's repository list, relative to the registry base URL.
+CATALOG_PATH = "/v2/_catalog"
 
-#: Repositories per page when listing; zot caps nothing here, the pages are
-#: for memory and for one slow answer not blocking the rest.
+#: Repositories per page when listing: the catalog page, and the names one
+#: search token grants (each adds about a hundred bytes to its header).
 _PAGE_SIZE = 200
 #: Repositories whose tag lists are asked for in one GraphQL document.
 _TAG_BATCH = 50
@@ -238,13 +246,60 @@ class ZotClient:
             transport=self._transport,
         )
 
-    async def _graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
+    def _search_auth(self, repositories: list[str]) -> dict[str, str]:
+        """A token for the search extension that sees exactly ``repositories``.
+
+        The empty name with push is what the extension path itself needs (a
+        POST); pull on each name is what zot filters the answer by.
+        """
+        if self._signer is None:
+            return {}
+        access = [CATALOG_ACCESS, *(repository_access(name, "pull") for name in repositories)]
+        token, _issued, _expires = self._signer.issue(subject=API_SUBJECT, access=access)
+        return {"Authorization": f"Bearer {token}"}
+
+    async def catalog(self) -> list[str]:
+        """Every repository name zot holds, from the catalog, a page at a time."""
+        names: list[str] = []
+        params: dict[str, str | int] = {"n": _PAGE_SIZE}
+        try:
+            async with self._client() as client:
+                while True:
+                    response = await client.get(
+                        CATALOG_PATH,
+                        params=params,
+                        headers=self._auth(Access(name="", actions=("pull",))),
+                    )
+                    if response.status_code != 200:
+                        raise RegistryBackendError(
+                            f"{self._base_url}{CATALOG_PATH} answered HTTP {response.status_code}"
+                        )
+                    try:
+                        body = response.json()
+                    except json.JSONDecodeError as exc:
+                        raise RegistryBackendError("zot's catalog answer is not JSON") from exc
+                    page = body.get("repositories") if isinstance(body, dict) else None
+                    if not isinstance(page, list):
+                        raise RegistryBackendError("zot's catalog answer has no repositories")
+                    page_names = [name for name in page if isinstance(name, str) and name]
+                    names.extend(page_names)
+                    # zot links the next page while more remain; its last entry is the cursor.
+                    if "next" not in response.links or not page_names:
+                        break
+                    params = {"n": _PAGE_SIZE, "last": page_names[-1]}
+        except httpx.HTTPError as exc:
+            raise RegistryBackendUnavailable(f"{self._base_url}: {exc}"[:300]) from exc
+        return sorted(set(names))
+
+    async def _graphql(
+        self, query: str, variables: dict[str, Any], repositories: list[str]
+    ) -> dict[str, Any]:
         try:
             async with self._client() as client:
                 response = await client.post(
                     SEARCH_PATH,
                     json={"query": query, "variables": variables},
-                    headers=self._auth(CATALOG_ACCESS),
+                    headers=self._search_auth(repositories),
                 )
         except httpx.HTTPError as exc:
             raise RegistryBackendUnavailable(f"{self._base_url}: {exc}"[:300]) from exc
@@ -268,13 +323,14 @@ class ZotClient:
     async def list_repositories(self) -> list[RepositorySummary]:
         """Every repository zot knows, with its size, last update and pull count."""
         found: list[RepositorySummary] = []
-        offset = 0
-        while True:
-            data = await self._graphql(_REPO_LIST_QUERY, {"limit": _PAGE_SIZE, "offset": offset})
+        names = await self.catalog()
+        for start in range(0, len(names), _PAGE_SIZE):
+            batch = names[start : start + _PAGE_SIZE]
+            wanted = set(batch)
+            data = await self._graphql(_REPO_LIST_QUERY, {"limit": len(batch), "offset": 0}, batch)
             page = data.get("RepoListWithNewestImage") or {}
-            results = page.get("Results") or []
-            for entry in results:
-                if not isinstance(entry, dict) or not entry.get("Name"):
+            for entry in page.get("Results") or []:
+                if not isinstance(entry, dict) or entry.get("Name") not in wanted:
                     continue
                 found.append(
                     RepositorySummary(
@@ -285,10 +341,7 @@ class ZotClient:
                         has_images=bool(entry.get("NewestImage")),
                     )
                 )
-            total = _count((page.get("Page") or {}).get("TotalCount"))
-            offset += len(results)
-            if not results or len(results) < _PAGE_SIZE or (total and offset >= total):
-                return found
+        return found
 
     async def tag_counts(self, names: list[str]) -> dict[str, int]:
         """How many tags each named repository has, in a few batched queries."""
@@ -302,7 +355,7 @@ class ZotClient:
             )
             query = f"query ({declarations}) {{ {fields} }}"
             variables = {f"r{index}": name for index, name in enumerate(batch)}
-            data = await self._graphql(query, variables)
+            data = await self._graphql(query, variables, batch)
             for index, name in enumerate(batch):
                 results = (data.get(f"r{index}") or {}).get("Results") or []
                 counts[name] = len([entry for entry in results if isinstance(entry, dict)])
@@ -310,7 +363,7 @@ class ZotClient:
 
     async def repository(self, name: str) -> RepositoryDetail | None:
         """A repository with its tags, or None when zot has no such repository."""
-        data = await self._graphql(_REPO_INFO_QUERY, {"repo": name})
+        data = await self._graphql(_REPO_INFO_QUERY, {"repo": name}, [name])
         info = data.get("ExpandedRepoInfo") or {}
         summary = info.get("Summary") or {}
         images = info.get("Images") or []
