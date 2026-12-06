@@ -93,6 +93,7 @@ Hegemony uses [Task](https://taskfile.dev/) as the canonical command runner: if 
 | `task security:all` | Run all security checks (bandit + pip-audit + npm audit + trivy) |
 | `task security:trivy:iac` | Scan IaC (Dockerfiles, compose) for misconfigurations (trivy via Docker) |
 | `task security:trivy:images` | Scan Docker images for vulnerabilities (trivy via Docker, requires built images) |
+| `task security:stack-scan` | Scan the third-party images a deployment runs for fixable vulnerabilities (trivy via Docker; what stack-scan.yml runs daily) |
 | `task security:semgrep` | Run Semgrep security analysis (via Docker) |
 | `task api:export-openapi` | Export OpenAPI spec to deterministic JSON file (requires API container running on port 8000) |
 | `task api:export-openapi-local` | Export OpenAPI spec without running containers (uses uv, no DB/Temporal needed) |

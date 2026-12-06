@@ -1,0 +1,183 @@
+# SPDX-FileCopyrightText: 2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Daily vulnerability scan of the third-party images a deployment runs
+# (Postgres, Temporal, Caddy, OpenBao, Keycloak and the rest). Hegemony's own
+# images are scanned by docker-publish before release and by ci-heavy weekly;
+# nothing else watched the images we run but do not build.
+#
+# Each image's fixable findings go to code scanning (Security -> Code
+# scanning) under their own category, `stack-<image>`. So an alert opens when
+# a finding first appears, and closes by itself on the first scan after the
+# fix ships: a new tag merged here, or an upstream rebuild of the same tag.
+# Each tag is resolved to its linux/amd64 digest first, and that digest is
+# what gets scanned and listed in the step summary. Findings never fail the
+# job; an image that cannot be resolved or scanned does.
+#
+# See docs/development/release-process.md, "Third-party images".
+
+name: Stack Scan
+
+on:
+  schedule:
+    # Daily at 04:41 UTC, after the Trivy database's overnight refresh.
+    - cron: "41 4 * * *"
+  push:
+    # A merged image bump: rescan at once, so the alerts it fixes close today.
+    branches: [main]
+    paths:
+      - "deploy/compose/**"
+      - ".github/workflows/stack-scan.yml"
+      - "scripts/stack_scan_targets.py"
+      - "scripts/image_inventory.py"
+  pull_request:
+    # Only to prove a change to the scan itself still runs.
+    paths:
+      - ".github/workflows/stack-scan.yml"
+      - "scripts/stack_scan_targets.py"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: stack-scan-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    name: Scan third-party images
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      security-events: write
+      # upload-sarif reads the workflow run to key the analysis; GitHub
+      # requires this for that read on a private repository.
+      actions: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Install trivy (pinned, checksum-verified)
+        env:
+          TRIVY_VERSION: 0.69.3
+          TRIVY_SHA256_LINUX_64BIT: 1816b632dfe529869c740c0913e36bd1629cb7688bd5634f4a858c1d57c88b75
+          TRIVY_SHA256_LINUX_ARM64: 7e3924a974e912e57b4a99f65ece7931f8079584dae12eb7845024f97087bdfd
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) arch=64bit; sha256=$TRIVY_SHA256_LINUX_64BIT ;;
+            aarch64 | arm64) arch=ARM64; sha256=$TRIVY_SHA256_LINUX_ARM64 ;;
+            *) echo "::error::no pinned Trivy build for $(uname -m)"; exit 1 ;;
+          esac
+          dir="$RUNNER_TEMP/trivy-$TRIVY_VERSION"
+          if [[ ! -x "$dir/trivy" ]]; then
+            mkdir -p "$dir"
+            tarball="trivy_${TRIVY_VERSION}_Linux-${arch}.tar.gz"
+            curl -fsSL --retry 3 -o "$dir/$tarball" \
+              "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/${tarball}"
+            echo "$sha256  $dir/$tarball" | sha256sum -c -
+            tar -xzf "$dir/$tarball" -C "$dir" trivy
+            rm -f "$dir/$tarball"
+          fi
+          echo "$dir" >>"$GITHUB_PATH"
+          "$dir/trivy" --version
+
+      - name: Install crane (pinned, checksum-verified)
+        # The registry client that resolves each tag to the digest scanned.
+        env:
+          CRANE_VERSION: 0.22.1
+          CRANE_SHA256_LINUX_X86_64: 0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0
+          CRANE_SHA256_LINUX_ARM64: 898c0cff975f898a33e8c4580bdafb0e7c02c7faa33374e946762f97c4ab7110
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) arch=x86_64; sha256=$CRANE_SHA256_LINUX_X86_64 ;;
+            aarch64 | arm64) arch=arm64; sha256=$CRANE_SHA256_LINUX_ARM64 ;;
+            *) echo "::error::no pinned crane build for $(uname -m)"; exit 1 ;;
+          esac
+          dir="$RUNNER_TEMP/crane-$CRANE_VERSION"
+          if [[ ! -x "$dir/crane" ]]; then
+            mkdir -p "$dir"
+            tarball="go-containerregistry_Linux_${arch}.tar.gz"
+            curl -fsSL --retry 3 -o "$dir/$tarball" \
+              "https://github.com/google/go-containerregistry/releases/download/v${CRANE_VERSION}/${tarball}"
+            echo "$sha256  $dir/$tarball" | sha256sum -c -
+            tar -xzf "$dir/$tarball" -C "$dir" crane
+            rm -f "$dir/$tarball"
+          fi
+          echo "$dir" >>"$GITHUB_PATH"
+          "$dir/crane" version
+
+      - name: Scan each image
+        env:
+          # The platform deployments run. Each tag is resolved to this
+          # platform's manifest digest, and that digest is what Trivy scans.
+          SCAN_PLATFORM: linux/amd64
+          SARIF_DIR: ${{ runner.temp }}/stack-scan
+          TRIVY_CACHE_DIR: ${{ runner.temp }}/trivy-cache
+        run: |
+          set -euo pipefail
+          mkdir -p "$SARIF_DIR"
+          python3 scripts/stack_scan_targets.py >"$RUNNER_TEMP/targets.txt"
+          # One database download for every image, not one each.
+          trivy image --download-db-only --no-progress
+          failed=0
+          {
+            echo "## Third-party image scan"
+            echo
+            echo "Fixable CRITICAL, HIGH and MEDIUM findings. Alerts: Security -> Code scanning."
+            echo "Compare a digest here with the one you run before you count a closed alert"
+            echo "as a deployed fix: the tag may have moved since."
+            echo
+            echo "| Image | Platform | Digest | Findings |"
+            echo "| --- | --- | --- | ---: |"
+          } >>"$GITHUB_STEP_SUMMARY"
+          while read -r slug image repository; do
+            out="$SARIF_DIR/$slug.sarif"
+            # Resolve the tag once, then scan those exact bytes: a tag that
+            # moves mid-run cannot make the report describe other bytes.
+            if ! digest=$(crane digest --platform "$SCAN_PLATFORM" "$image" </dev/null) \
+                || [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "::error::could not resolve $image for $SCAN_PLATFORM"
+              echo "| \`$image\` | $SCAN_PLATFORM | resolution failed | - |" >>"$GITHUB_STEP_SUMMARY"
+              failed=1
+              continue
+            fi
+            if ! trivy image --image-src remote --skip-db-update --no-progress \
+                --platform "$SCAN_PLATFORM" \
+                --scanners vuln --ignore-unfixed --severity CRITICAL,HIGH,MEDIUM \
+                --timeout 15m --format sarif --output "$out" "$repository@$digest" </dev/null; then
+              echo "::error::could not scan $image ($repository@$digest)"
+              echo "| \`$image\` | $SCAN_PLATFORM | \`$digest\` | scan failed |" >>"$GITHUB_STEP_SUMMARY"
+              rm -f "$out"
+              failed=1
+              continue
+            fi
+            # The category keys the image's alert history: one per image, so
+            # results for one image never close another image's alerts.
+            jq --arg id "stack-$slug/" '.runs[].automationDetails = {id: $id}' \
+              "$out" >"$out.tmp"
+            mv "$out.tmp" "$out"
+            count=$(jq '[.runs[].results[]] | length' "$out")
+            echo "| \`$image\` | $SCAN_PLATFORM | \`$digest\` | $count |" >>"$GITHUB_STEP_SUMMARY"
+          done <"$RUNNER_TEMP/targets.txt"
+          echo "failed=$failed" >>"$GITHUB_ENV"
+
+      - name: Upload to code scanning
+        # A fork's pull request gets no security-events write token.
+        if: >-
+          always() && (github.event_name != 'pull_request'
+          || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: github/codeql-action/upload-sarif@ce5e7eeac396d720fe2d802714996c8ce561e311 # v3.39.0
+        with:
+          sarif_file: ${{ runner.temp }}/stack-scan
+
+      - name: Fail when an image could not be scanned
+        if: env.failed == '1'
+        run: |
+          echo "::error::at least one image could not be scanned; see the step summary"
+          exit 1
