@@ -416,7 +416,7 @@ jobs:
             -p "127.0.0.1:${zot_port}:5000" \
             -v "$RUNNER_TEMP/registry-zot-config.json:/etc/zot/config.json:ro" \
             -v "$RUNNER_TEMP/registry-token-public.pem:/etc/zot/token/public.pem:ro" \
-            ghcr.io/project-zot/zot:v2.1.23
+            ghcr.io/project-zot/zot:v2.1.21
           # Up means: anonymous requests get the bearer challenge. Then one
           # full round by hand, a token from the stub accepted by zot, so a
           # key or realm mix-up is told apart from a failing test.
@@ -468,7 +468,7 @@ jobs:
             -p "127.0.0.1:${REGISTRY_ZOT_PORT}:5000" \
             -v "$RUNNER_TEMP/registry-zot-config.json:/etc/zot/config.json:ro" \
             -v "$RUNNER_TEMP/registry-token-public.pem:/etc/zot/token/public.pem:ro" \
-            ghcr.io/project-zot/zot:v2.1.23
+            ghcr.io/project-zot/zot:v2.1.21
           for _ in $(seq 1 30); do
             if [ "$(curl -sS -o /dev/null -w '%{http_code}' "$HEGEMONY_TEST_REGISTRY_URL/v2/")" = "401" ]; then break; fi
             sleep 2

@@ -50,7 +50,7 @@
 
 services:
   registry:
-    image: ghcr.io/project-zot/zot:${HEGEMONY_REGISTRY_IMAGE_TAG:-v2.1.23}
+    image: ghcr.io/project-zot/zot:${HEGEMONY_REGISTRY_IMAGE_TAG:-v2.1.21}
     restart: unless-stopped
     # The image's own command is `serve /etc/zot/config.json`; the file is
     # supplied below.
