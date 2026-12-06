@@ -43,6 +43,16 @@ x-step-server: &step-server
   profiles: ["temporal-upgrade"]
   restart: "no"
   init: true
+  # As the base files' temporal service: bind the container's IPv4 address,
+  # not the IPv6 one a dual-stack network resolves first, and probe it below.
+  # Every pinned release starts through /etc/temporal/entrypoint.sh.
+  entrypoint:
+    - /bin/sh
+    - -c
+    - |
+      BIND_ON_IP="$${BIND_ON_IP:-$$(getent ahostsv4 "$$(hostname)" | head -n 1 | cut -d " " -f 1)}"
+      export BIND_ON_IP
+      exec /etc/temporal/entrypoint.sh
   depends_on:
     postgres-temporal:
       condition: service_healthy
@@ -65,7 +75,7 @@ x-step-server: &step-server
     test:
       [
         "CMD-SHELL",
-        'wget -q -O /dev/null "http://$$(hostname):7243/api/v1/namespaces/temporal-system"',
+        'wget -q -O /dev/null "http://$$(getent ahostsv4 "$$(hostname)" | head -n 1 | cut -d " " -f 1):7243/api/v1/namespaces/temporal-system"',
       ]
     interval: 5s
     timeout: 5s
