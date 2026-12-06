@@ -178,6 +178,17 @@ def _count(value: object) -> int:
     return value if isinstance(value, int) else 0
 
 
+def _summary(entry: dict[str, Any]) -> RepositorySummary:
+    """One ``RepoListWithNewestImage`` result as the pages show it."""
+    return RepositorySummary(
+        name=str(entry["Name"]),
+        size_bytes=_size(entry.get("Size")),
+        last_updated=parse_time(entry.get("LastUpdated")),
+        pull_count=_count(entry.get("DownloadCount")),
+        has_images=bool(entry.get("NewestImage")),
+    )
+
+
 _REPO_LIST_QUERY = """
 query ($limit: Int!, $offset: Int!) {
   RepoListWithNewestImage(
@@ -259,9 +270,14 @@ class ZotClient:
         return {"Authorization": f"Bearer {token}"}
 
     async def catalog(self) -> list[str]:
-        """Every repository name zot holds, from the catalog, a page at a time."""
+        """Every repository name zot holds, from the catalog.
+
+        One request without a page size: zot walks its storage from the root
+        for every catalog page, so asking page by page costs a walk per page.
+        A ``Link`` to a next page is still followed, should zot send one.
+        """
         names: list[str] = []
-        params: dict[str, str | int] = {"n": _PAGE_SIZE}
+        params: dict[str, str | int] = {}
         try:
             async with self._client() as client:
                 while True:
@@ -286,7 +302,7 @@ class ZotClient:
                     # zot links the next page while more remain; its last entry is the cursor.
                     if "next" not in response.links or not page_names:
                         break
-                    params = {"n": _PAGE_SIZE, "last": page_names[-1]}
+                    params = {"n": len(page_names), "last": page_names[-1]}
         except httpx.HTTPError as exc:
             raise RegistryBackendUnavailable(f"{self._base_url}: {exc}"[:300]) from exc
         return sorted(set(names))
@@ -322,6 +338,9 @@ class ZotClient:
 
     async def list_repositories(self) -> list[RepositorySummary]:
         """Every repository zot knows, with its size, last update and pull count."""
+        if self._signer is None:
+            # zot without authentication filters nothing: page the search itself.
+            return await self._list_repositories_unfiltered()
         found: list[RepositorySummary] = []
         names = await self.catalog()
         for start in range(0, len(names), _PAGE_SIZE):
@@ -329,19 +348,31 @@ class ZotClient:
             wanted = set(batch)
             data = await self._graphql(_REPO_LIST_QUERY, {"limit": len(batch), "offset": 0}, batch)
             page = data.get("RepoListWithNewestImage") or {}
-            for entry in page.get("Results") or []:
-                if not isinstance(entry, dict) or entry.get("Name") not in wanted:
-                    continue
-                found.append(
-                    RepositorySummary(
-                        name=str(entry["Name"]),
-                        size_bytes=_size(entry.get("Size")),
-                        last_updated=parse_time(entry.get("LastUpdated")),
-                        pull_count=_count(entry.get("DownloadCount")),
-                        has_images=bool(entry.get("NewestImage")),
-                    )
-                )
+            found.extend(
+                _summary(entry)
+                for entry in page.get("Results") or []
+                if isinstance(entry, dict) and entry.get("Name") in wanted
+            )
         return found
+
+    async def _list_repositories_unfiltered(self) -> list[RepositorySummary]:
+        found: list[RepositorySummary] = []
+        offset = 0
+        while True:
+            data = await self._graphql(
+                _REPO_LIST_QUERY, {"limit": _PAGE_SIZE, "offset": offset}, []
+            )
+            page = data.get("RepoListWithNewestImage") or {}
+            results = page.get("Results") or []
+            found.extend(
+                _summary(entry)
+                for entry in results
+                if isinstance(entry, dict) and entry.get("Name")
+            )
+            total = _count((page.get("Page") or {}).get("TotalCount"))
+            offset += len(results)
+            if not results or len(results) < _PAGE_SIZE or (total and offset >= total):
+                return found
 
     async def tag_counts(self, names: list[str]) -> dict[str, int]:
         """How many tags each named repository has, in a few batched queries."""

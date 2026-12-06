@@ -101,6 +101,10 @@ class FakeZot:
         self.search_grants: list[set[str]] = []
         # Catalog page size, when a test wants to see the paging.
         self.catalog_page: int | None = None
+        # The query parameters of each catalog request, in order.
+        self.catalog_requests: list[dict[str, str]] = []
+        # When set, zot runs without authentication.
+        self.open = False
         # When set, every delete answers 404: another client got there first.
         self.vanished = False
 
@@ -114,8 +118,14 @@ class FakeZot:
         # pull, POST is push, DELETE is delete. Anything else is zot's 401
         # with a fresh challenge. The search answers only for the
         # repositories the token grants pull on by name (zot 2.1.23 and on).
+        if self.open:
+            # zot without authentication: no token, and the search filters nothing.
+            if request.url.path == "/v2/_zot/ext/search" and request.method == "POST":
+                return self._graphql(json.loads(request.content), set(self.repos))
+            return httpx.Response(404)
         access = _token_access(request)
         if request.url.path == "/v2/_catalog" and request.method == "GET":
+            self.catalog_requests.append(dict(request.url.params))
             if "pull" not in access.get("", []):
                 return httpx.Response(401, headers={"WWW-Authenticate": 'Bearer realm="x"'})
             return self._catalog(request)
@@ -139,7 +149,7 @@ class FakeZot:
         last = request.url.params.get("last")
         if last:
             names = [name for name in names if name > last]
-        size = self.catalog_page or int(request.url.params.get("n", len(names)))
+        size = self.catalog_page or int(request.url.params.get("n", len(names) or 1))
         page, more = names[:size], len(names) > size
         headers = {"Link": f'</v2/_catalog?n={size}&last={page[-1]}>; rel="next"'} if more else {}
         return httpx.Response(200, json={"repositories": page}, headers=headers)
@@ -364,10 +374,36 @@ async def test_the_listing_pages_the_catalog_and_signs_each_search_for_its_page(
     listed = [repo.name for repo in await client.list_repositories()]
 
     assert listed == names
+    # One catalog request without a page size: zot walks its storage per page.
+    assert fake.catalog_requests == [{}]
     assert fake.search_grants == [set(names[i : i + 3]) for i in range(0, len(names), 3)]
     detail = await client.repository(TOOLS)
     assert detail is not None and [tag.tag for tag in detail.tags] == ["1.0"]
     assert fake.search_grants[-1] == {TOOLS}
+
+
+@pytest.mark.asyncio
+async def test_a_catalog_zot_pages_anyway_is_followed_to_the_end() -> None:
+    fake = FakeZot()
+    fake.catalog_page = 2
+    client = ZotClient(BACKEND, signer=SIGNER, transport=httpx.MockTransport(fake.handler))
+
+    assert await client.catalog() == sorted(fake.repos)
+    assert len(fake.catalog_requests) == 4
+    assert fake.catalog_requests[1]["last"] == sorted(fake.repos)[1]
+
+
+@pytest.mark.asyncio
+async def test_without_a_signer_the_listing_pages_the_unfiltered_search(monkeypatch) -> None:
+    """zot without authentication filters nothing, so the search is paged by offset."""
+    fake = FakeZot()
+    fake.open = True
+    monkeypatch.setattr(container_images, "_PAGE_SIZE", 3)
+    client = ZotClient(BACKEND, transport=httpx.MockTransport(fake.handler))
+
+    listed = [repo.name for repo in await client.list_repositories()]
+
+    assert listed == sorted(fake.repos)
 
 
 @pytest.mark.asyncio
