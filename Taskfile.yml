@@ -316,10 +316,14 @@ tasks:
         uv run pytest -n ${PYTEST_WORKERS:-auto} --dist loadfile
         --cov=apps --cov=packages --cov-report=term-missing
 
+  # The fuzz tasks run in .venv-fuzz on Python 3.12: atheris refuses any
+  # Python after 3.12, and the project's own environment is on a newer one.
   fuzz:replay:
     desc: Replay every fuzz target's seed corpus once, no fuzzing (CI Lint & Test (Python))
+    env:
+      UV_PROJECT_ENVIRONMENT: .venv-fuzz
     cmds:
-      - uv run --frozen --all-extras --group fuzz python fuzz/run_campaign.py --seconds 0
+      - uv run --python 3.12 --frozen --all-extras --group fuzz python fuzz/run_campaign.py --seconds 0
 
   fuzz:run:
     desc: "Fuzz locally, then minimize and replay under coverage (usage: task fuzz:run TARGET=egress_rule_fuzzer FUZZ_SECONDS=60)"
@@ -327,15 +331,19 @@ tasks:
     # FUZZ_SECONDS=720. Without TARGET every fuzz/*_fuzzer.py runs in turn.
     vars:
       FUZZ_SECONDS: '{{.FUZZ_SECONDS | default "60"}}'
+    env:
+      UV_PROJECT_ENVIRONMENT: .venv-fuzz
     cmds:
       - >-
-        uv run --frozen --all-extras --group fuzz python fuzz/run_campaign.py
+        uv run --python 3.12 --frozen --all-extras --group fuzz python fuzz/run_campaign.py
         --seconds {{.FUZZ_SECONDS}} {{if .TARGET}}--target {{.TARGET}}{{end}}
 
   fuzz:typecheck:
     desc: Type check the fuzz harnesses strictly (needs the fuzz group, which plain `ty check` leaves out)
+    env:
+      UV_PROJECT_ENVIRONMENT: .venv-fuzz
     cmds:
-      - uv run --frozen --all-extras --group fuzz ty check --error-on-warning fuzz/*.py
+      - uv run --python 3.12 --frozen --all-extras --group fuzz ty check --error-on-warning fuzz/*.py
 
   test:cron-compat:
     desc: Test cron expression compatibility between cronsim (backend) and cronstrue (frontend)
