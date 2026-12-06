@@ -618,10 +618,10 @@ tasks:
     cmds:
       - |
         set -euo pipefail
-        uv run python scripts/stack_scan_targets.py | while read -r slug image; do
-          echo "== $image"
+        uv run python scripts/stack_scan_targets.py | while read -r slug image repository; do
+          echo "== $image (linux/amd64)"
           docker run --rm -v hegemony-trivy-cache:/root/.cache/trivy aquasec/trivy:0.69.3 \
-            image --image-src remote --scanners vuln --ignore-unfixed \
+            image --image-src remote --platform linux/amd64 --scanners vuln --ignore-unfixed \
             --severity CRITICAL,HIGH,MEDIUM --no-progress "$image" </dev/null
         done
 

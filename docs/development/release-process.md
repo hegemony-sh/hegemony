@@ -989,9 +989,15 @@ Postgres, Temporal, Caddy, OpenBao and Keycloak, are scanned by
   `image:` that is not ours, read by the same parser as the licence gate and
   the bills of materials, so a new service is scanned without a workflow
   change. A `${VAR:-default}` or `${VAR-default}` tag is scanned at its
-  default. The digest-pinned
-  steps of the [Temporal upgrade](../operations/temporal-upgrade.md) are left
-  out: they run once and never change.
+  default. The digest-pinned steps of the
+  [Temporal upgrade](../operations/temporal-upgrade.md) are left out: they
+  run once and never change.
+- **Which bytes.** Each tag is resolved first, with a pinned `crane`, to the
+  manifest digest for `linux/amd64`, the platform deployments run. Trivy then
+  scans `<repository>@<digest>` for that platform, so a tag that moves during
+  the run cannot change what was scanned. The step summary lists the image,
+  platform, digest and number of findings for each. An image whose tag cannot
+  be resolved is reported as failed and uploads nothing.
 - **When.** Daily at 04:41 UTC (05:41 Prague time in winter), on every push to
   `main` that touches `deploy/compose/`, and by hand (`workflow_dispatch`).
 - **What it reports.** Fixable CRITICAL, HIGH and MEDIUM findings, to code
@@ -1000,9 +1006,9 @@ Postgres, Temporal, Caddy, OpenBao and Keycloak, are scanned by
   alert opens when a finding first appears and closes on the first scan whose
   results no longer contain it. That is usually a fix landing (a new tag
   merged here, or an upstream rebuild of the same tag), but a vulnerability
-  database update can also drop a finding. The step summary lists the count
-  per image. Findings never fail the job; an image that cannot be scanned
-  does.
+  database update can also drop a finding. The category does not include the
+  digest, so a rebuilt image keeps its alert history. Findings never fail the
+  job; an image that cannot be resolved or scanned does.
 - **When an image changes category.** A new version keeps the category
   (`caddy:2.11-alpine` to `caddy:2.12-alpine`), but a new variant or a
   removed service does not (`caddy:2.11-alpine` to `caddy:2.11`). No scan
@@ -1022,9 +1028,20 @@ Postgres, Temporal, Caddy, OpenBao and Keycloak, are scanned by
   reports no release time (ghcr.io) lets a tag through at once
   (`timestamp-optional`), and a vulnerability-alert update skips the wait.
   Compose images are tag-only, so Renovate cannot see an upstream rebuild of
-  the same tag. A closed alert is a hint that one landed; compare the image
-  digest (`docker buildx imagetools inspect <image>`) with the one you run
-  before you count on it, and a deployment picks it up on its next pull.
+  the same tag, and a deployment picks one up only on its next pull.
+- **Before you treat a closed alert as a deployed fix,** compare the digest
+  the scan that closed it lists in its step summary with the digest of the
+  image you run, for example for Postgres:
+
+  ```bash
+  docker image inspect --format '{{index .RepoDigests 0}}' postgres:15-alpine
+  ```
+
+  For a single-platform image that prints the same manifest digest the scan
+  lists. For a multi-platform image it prints the index digest; find the
+  `linux/amd64` entry under it with `docker buildx imagetools inspect`. Use
+  the digest from the job summary, not a fresh lookup of the tag: the tag may
+  have moved again since, to bytes nobody scanned.
 
 `task security:stack-scan` runs the same scan locally and prints the findings.
 

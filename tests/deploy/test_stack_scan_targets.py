@@ -162,10 +162,34 @@ def test_two_images_in_one_category_are_refused(
     assert "postgres-alpine" in captured.err
 
 
-def test_the_list_is_printed_one_category_and_image_per_line(
+def test_the_list_is_printed_one_category_image_and_repository_per_line(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     assert targets_module.main() == 0
     lines = capsys.readouterr().out.splitlines()
     assert lines
-    assert all(len(line.split(" ")) == 2 for line in lines)
+    rows = [line.split(" ") for line in lines]
+    assert all(len(row) == 3 for row in rows)
+    # The workflow scans <repository>@<digest>: the repository must be the
+    # image without its tag, never a reference that still carries one.
+    for _slug, image, repository in rows:
+        assert image.startswith(repository + ":")
+        assert ":" not in repository.rsplit("/", 1)[-1]
+
+
+def test_a_registry_port_stays_in_the_repository(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(
+        targets_module,
+        "targets",
+        lambda _root: [
+            ("caddy-alpine", "caddy:2.11-alpine"),
+            ("localhost-5000-team-image", "localhost:5000/team/image:1.2"),
+        ],
+    )
+    assert targets_module.main() == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "caddy-alpine caddy:2.11-alpine caddy",
+        "localhost-5000-team-image localhost:5000/team/image:1.2 localhost:5000/team/image",
+    ]

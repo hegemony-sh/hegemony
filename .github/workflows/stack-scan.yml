@@ -12,7 +12,9 @@
 # scanning) under their own category, `stack-<image>`. So an alert opens when
 # a finding first appears, and closes by itself on the first scan after the
 # fix ships: a new tag merged here, or an upstream rebuild of the same tag.
-# Findings never fail the job; a scan that cannot run does.
+# Each tag is resolved to its linux/amd64 digest first, and that digest is
+# what gets scanned and listed in the step summary. Findings never fail the
+# job; an image that cannot be resolved or scanned does.
 #
 # See docs/development/release-process.md, "Third-party images".
 
@@ -84,8 +86,37 @@ jobs:
           echo "$dir" >>"$GITHUB_PATH"
           "$dir/trivy" --version
 
+      - name: Install crane (pinned, checksum-verified)
+        # The registry client that resolves each tag to the digest scanned.
+        env:
+          CRANE_VERSION: 0.22.1
+          CRANE_SHA256_LINUX_X86_64: 0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0
+          CRANE_SHA256_LINUX_ARM64: 898c0cff975f898a33e8c4580bdafb0e7c02c7faa33374e946762f97c4ab7110
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64) arch=x86_64; sha256=$CRANE_SHA256_LINUX_X86_64 ;;
+            aarch64 | arm64) arch=arm64; sha256=$CRANE_SHA256_LINUX_ARM64 ;;
+            *) echo "::error::no pinned crane build for $(uname -m)"; exit 1 ;;
+          esac
+          dir="$RUNNER_TEMP/crane-$CRANE_VERSION"
+          if [[ ! -x "$dir/crane" ]]; then
+            mkdir -p "$dir"
+            tarball="go-containerregistry_Linux_${arch}.tar.gz"
+            curl -fsSL --retry 3 -o "$dir/$tarball" \
+              "https://github.com/google/go-containerregistry/releases/download/v${CRANE_VERSION}/${tarball}"
+            echo "$sha256  $dir/$tarball" | sha256sum -c -
+            tar -xzf "$dir/$tarball" -C "$dir" crane
+            rm -f "$dir/$tarball"
+          fi
+          echo "$dir" >>"$GITHUB_PATH"
+          "$dir/crane" version
+
       - name: Scan each image
         env:
+          # The platform deployments run. Each tag is resolved to this
+          # platform's manifest digest, and that digest is what Trivy scans.
+          SCAN_PLATFORM: linux/amd64
           SARIF_DIR: ${{ runner.temp }}/stack-scan
           TRIVY_CACHE_DIR: ${{ runner.temp }}/trivy-cache
         run: |
@@ -99,17 +130,29 @@ jobs:
             echo "## Third-party image scan"
             echo
             echo "Fixable CRITICAL, HIGH and MEDIUM findings. Alerts: Security -> Code scanning."
+            echo "Compare a digest here with the one you run before you count a closed alert"
+            echo "as a deployed fix: the tag may have moved since."
             echo
-            echo "| Image | Findings |"
-            echo "| --- | ---: |"
+            echo "| Image | Platform | Digest | Findings |"
+            echo "| --- | --- | --- | ---: |"
           } >>"$GITHUB_STEP_SUMMARY"
-          while read -r slug image; do
+          while read -r slug image repository; do
             out="$SARIF_DIR/$slug.sarif"
+            # Resolve the tag once, then scan those exact bytes: a tag that
+            # moves mid-run cannot make the report describe other bytes.
+            if ! digest=$(crane digest --platform "$SCAN_PLATFORM" "$image" </dev/null) \
+                || [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "::error::could not resolve $image for $SCAN_PLATFORM"
+              echo "| \`$image\` | $SCAN_PLATFORM | resolution failed | - |" >>"$GITHUB_STEP_SUMMARY"
+              failed=1
+              continue
+            fi
             if ! trivy image --image-src remote --skip-db-update --no-progress \
+                --platform "$SCAN_PLATFORM" \
                 --scanners vuln --ignore-unfixed --severity CRITICAL,HIGH,MEDIUM \
-                --timeout 15m --format sarif --output "$out" "$image"; then
-              echo "::error::could not scan $image"
-              echo "| \`$image\` | scan failed |" >>"$GITHUB_STEP_SUMMARY"
+                --timeout 15m --format sarif --output "$out" "$repository@$digest" </dev/null; then
+              echo "::error::could not scan $image ($repository@$digest)"
+              echo "| \`$image\` | $SCAN_PLATFORM | \`$digest\` | scan failed |" >>"$GITHUB_STEP_SUMMARY"
               rm -f "$out"
               failed=1
               continue
@@ -120,7 +163,7 @@ jobs:
               "$out" >"$out.tmp"
             mv "$out.tmp" "$out"
             count=$(jq '[.runs[].results[]] | length' "$out")
-            echo "| \`$image\` | $count |" >>"$GITHUB_STEP_SUMMARY"
+            echo "| \`$image\` | $SCAN_PLATFORM | \`$digest\` | $count |" >>"$GITHUB_STEP_SUMMARY"
           done <"$RUNNER_TEMP/targets.txt"
           echo "failed=$failed" >>"$GITHUB_ENV"
 

@@ -25,9 +25,11 @@ images they do. It keeps the compose ``image:`` references and leaves out:
 A ``${VAR:-default}`` or ``${VAR-default}`` tag is scanned at its default, the
 version a deployment gets unless it overrides it.
 
-Prints one ``<category> <image>`` line per image; the category is a stable slug
-of the image name without its version, so a version bump keeps the alert
-history of the image rather than starting a new one.
+Prints one ``<category> <image> <repository>`` line per image. The category is
+a stable slug of the image name without its version, so a version bump keeps
+the alert history of the image rather than starting a new one. The repository is
+the image without its tag: the workflow resolves the tag to a digest and scans
+``<repository>@<digest>``, so the bytes it reports on are the bytes it names.
 
     python scripts/stack_scan_targets.py
 """
@@ -41,7 +43,7 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from scripts.image_inventory import collect_references
+from scripts.image_inventory import collect_references, split_reference
 
 OWN_PREFIX = "ghcr.io/hegemony-sh/hegemony/"
 EXCLUDED_SOURCES = frozenset({"docker-compose.temporal-upgrade.yml"})
@@ -112,7 +114,7 @@ def main() -> int:
         )
         return 1
     for slug, image in rows:
-        print(slug, image)
+        print(slug, image, split_reference(image)[0])
     return 0
 
 
