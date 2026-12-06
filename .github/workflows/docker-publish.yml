@@ -22,7 +22,7 @@ env:
   IMAGE_PREFIX: ghcr.io/${{ github.repository_owner }}/hegemony
   # Only the attribution job runs Python or Node directly; the image builds get
   # their toolchains from their own base images.
-  PYTHON_VERSION: "3.12"
+  PYTHON_VERSION: "3.14"
   NODE_VERSION: "24"
 
 jobs:
