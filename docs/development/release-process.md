@@ -988,24 +988,43 @@ Postgres, Temporal, Caddy, OpenBao and Keycloak, are scanned by
 - **What it scans.** `scripts/stack_scan_targets.py` lists every compose
   `image:` that is not ours, read by the same parser as the licence gate and
   the bills of materials, so a new service is scanned without a workflow
-  change. A `${VAR:-default}` tag is scanned at its default. The digest-pinned
+  change. A `${VAR:-default}` or `${VAR-default}` tag is scanned at its
+  default. The digest-pinned
   steps of the [Temporal upgrade](../operations/temporal-upgrade.md) are left
   out: they run once and never change.
 - **When.** Daily at 04:41 UTC (05:41 Prague time in winter), on every push to
   `main` that touches `deploy/compose/`, and by hand (`workflow_dispatch`).
 - **What it reports.** Fixable CRITICAL, HIGH and MEDIUM findings, to code
   scanning (Security → Code scanning), one category per image
-  (`stack-<image>`). An alert opens when a finding first appears and closes
-  by itself on the first scan after the fix lands, whether that is a new tag
-  merged here or an upstream rebuild of the same tag. The step summary lists
-  the count per image. Findings never fail the job; an image that cannot be
-  scanned does.
+  (`stack-<image>`, the image name and tag variant without the version). An
+  alert opens when a finding first appears and closes on the first scan whose
+  results no longer contain it. That is usually a fix landing (a new tag
+  merged here, or an upstream rebuild of the same tag), but a vulnerability
+  database update can also drop a finding. The step summary lists the count
+  per image. Findings never fail the job; an image that cannot be scanned
+  does.
+- **When an image changes category.** A new version keeps the category
+  (`caddy:2.11-alpine` to `caddy:2.12-alpine`), but a new variant or a
+  removed service does not (`caddy:2.11-alpine` to `caddy:2.11`). No scan
+  uploads to the old category again, so its alerts stay open. Delete the old
+  category's analyses, newest first; once the last one is gone, its alerts
+  go with it:
+
+  ```bash
+  gh api "repos/hegemony-sh/hegemony/code-scanning/analyses?tool_name=Trivy&per_page=100" \
+    --jq '.[] | select(.category == "stack-caddy-alpine/") | .id'
+  gh api -X DELETE "repos/hegemony-sh/hegemony/code-scanning/analyses/<id>?confirm_delete=true"
+  ```
+
 - **How a fix arrives.** Renovate checks container images daily (the first
-  package rule in `.github/renovate.json`), so a new patch tag is proposed
-  once its one-week `minimumReleaseAge` is up. Compose images are tag-only,
-  so Renovate cannot see an upstream rebuild of the same tag; the scan's
-  alert closing is the signal that one landed, and a deployment picks it up
-  on its next pull.
+  package rule in `.github/renovate.json`). A new tag is proposed once its
+  one-week `minimumReleaseAge` is up, with two exceptions: a registry that
+  reports no release time (ghcr.io) lets a tag through at once
+  (`timestamp-optional`), and a vulnerability-alert update skips the wait.
+  Compose images are tag-only, so Renovate cannot see an upstream rebuild of
+  the same tag. A closed alert is a hint that one landed; compare the image
+  digest (`docker buildx imagetools inspect <image>`) with the one you run
+  before you count on it, and a deployment picks it up on its next pull.
 
 `task security:stack-scan` runs the same scan locally and prints the findings.
 
@@ -1035,8 +1054,8 @@ repository, so leaving the variable unset costs nothing.
 
 > **Fork pull requests.** The repository is public, so anyone can open a pull
 > request from a fork, and the workflows that start on a pull request —
-> `ci.yml`, `semgrep.yml` and, when it touches the ruleset files,
-> `ruleset-drift.yml` — run the version of the file the pull request carries.
+> `ci.yml`, `semgrep.yml` and, when they touch the files they watch,
+> `ruleset-drift.yml` and `stack-scan.yml` — run the version of the file the pull request carries.
 > On a self-hosted runner that is our own host. Either leave `CI_RUNNER`
 > unset, so every job runs on a GitHub-hosted runner, or keep the runners and
 > require approval for fork pull request workflows from all outside

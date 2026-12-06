@@ -13,6 +13,7 @@ code scanning, stay distinct and do not move with a version bump.
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -38,6 +39,15 @@ def test_every_third_party_service_image_is_scanned() -> None:
         if image is not None:
             expected.add(image)
     assert scanned == expected
+    # Independent of resolve(): the only reference it may drop is one whose tag
+    # is a required variable (${VAR:?...} or ${VAR?...}), which has no version
+    # to scan. Anything else dropped would go unscanned without a sound.
+    for reference in collect_references(REPO_ROOT):
+        if reference.role != "service" or reference.source.name in targets_module.EXCLUDED_SOURCES:
+            continue
+        raw = targets_module.bare(reference.raw)
+        if targets_module.resolve(raw) is None:
+            assert re.search(r"\$\{[A-Za-z_][A-Za-z0-9_]*:?\?", raw), raw
     # The images the stack cannot run without; a parser regression that drops
     # one of them must fail here, not leave it unscanned.
     names = {image.split(":", 1)[0] for image in scanned}
@@ -101,6 +111,20 @@ def test_a_quoted_own_image_is_still_left_out(tmp_path: Path) -> None:
     assert targets_module.targets(tmp_path) == [("caddy-alpine", "caddy:2.11-alpine")]
 
 
+def test_an_own_image_named_through_a_default_is_left_out(tmp_path: Path) -> None:
+    compose = tmp_path / "deploy" / "compose"
+    compose.mkdir(parents=True)
+    (compose / "docker-compose.yml").write_text(
+        "services:\n"
+        "  api:\n"
+        "    image: ${API_IMAGE:-ghcr.io/hegemony-sh/hegemony/api:dev}\n"
+        "  db:\n"
+        "    image: postgres:${POSTGRES_TAG-15-alpine}\n",
+        encoding="utf-8",
+    )
+    assert targets_module.targets(tmp_path) == [("postgres-alpine", "postgres:15-alpine")]
+
+
 @pytest.mark.parametrize(
     ("raw", "resolved"),
     [
@@ -108,6 +132,8 @@ def test_a_quoted_own_image_is_still_left_out(tmp_path: Path) -> None:
             "ghcr.io/project-zot/zot:${HEGEMONY_REGISTRY_IMAGE_TAG:-v2.1.21}",
             "ghcr.io/project-zot/zot:v2.1.21",
         ),
+        ("postgres:${POSTGRES_TAG-15-alpine}", "postgres:15-alpine"),
+        ("${PROXY_IMAGE:-caddy:2.11-alpine}", "caddy:2.11-alpine"),
         ("caddy:2.11-alpine", "caddy:2.11-alpine"),
         ("ghcr.io/hegemony-sh/hegemony/api:${HEGEMONY_IMAGE_TAG:?required}", None),
         ("image:${TAG}", None),

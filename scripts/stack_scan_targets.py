@@ -22,8 +22,8 @@ images they do. It keeps the compose ``image:`` references and leaves out:
 * References whose tag is a required variable (``${VAR:?...}``): there is no
   version to scan until an operator sets one.
 
-A ``${VAR:-default}`` tag is scanned at its default, the version a deployment
-gets unless it overrides it.
+A ``${VAR:-default}`` or ``${VAR-default}`` tag is scanned at its default, the
+version a deployment gets unless it overrides it.
 
 Prints one ``<category> <image>`` line per image; the category is a stable slug
 of the image name without its version, so a version bump keeps the alert
@@ -45,7 +45,9 @@ from scripts.image_inventory import collect_references
 
 OWN_PREFIX = "ghcr.io/hegemony-sh/hegemony/"
 EXCLUDED_SOURCES = frozenset({"docker-compose.temporal-upgrade.yml"})
-_DEFAULT = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*:-([^}]*)\}")
+# Compose accepts both default forms: ${VAR:-default} (unset or empty) and
+# ${VAR-default} (unset). Either way the default is what a deployment gets.
+_DEFAULT = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*:?-([^}]*)\}")
 _VARIABLE = re.compile(r"\$\{[^}]*\}|\$[A-Za-z_]")
 
 
@@ -86,11 +88,11 @@ def targets(repo_root: Path) -> list[tuple[str, str]]:
     for reference in collect_references(repo_root):
         if reference.role != "service" or reference.source.name in EXCLUDED_SOURCES:
             continue
-        raw = bare(reference.raw)
-        if raw.startswith(OWN_PREFIX):
-            continue
-        image = resolve(raw)
-        if image is None:
+        image = resolve(bare(reference.raw))
+        # Checked after resolution, so an own image named only through a
+        # variable's default (``${API_IMAGE:-ghcr.io/hegemony-sh/...}``) is
+        # still left out.
+        if image is None or image.startswith(OWN_PREFIX):
             continue
         found[image] = category(image)
     return sorted((slug, image) for image, slug in found.items())

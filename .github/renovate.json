@@ -41,7 +41,7 @@
   ],
   "packageRules": [
     {
-      "description": "Container images are checked daily, not weekly: an image's security fix usually ships as a new patch tag, and the daily stack scan (.github/workflows/stack-scan.yml) keeps an alert open until that tag is merged. The one-week minimumReleaseAge still applies, so daily means a fix is proposed the morning its week is up rather than on the next Monday. Same-tag rebuilds of the compose images stay invisible to Renovate (tag-only, see the docker-compose description); the stack scan's alerts close by themselves when one lands.",
+      "description": "Container images are checked daily, not weekly: an image's security fix usually ships as a new patch tag, and the daily stack scan (.github/workflows/stack-scan.yml) keeps an alert open until that tag is merged. The one-week minimumReleaseAge still applies where the registry reports a release time, so daily means a fix is proposed the morning its week is up rather than on the next Monday; a tag without a release time (ghcr.io, timestamp-optional) and a vulnerability-alert update do not wait. Same-tag rebuilds of the compose images stay invisible to Renovate (tag-only, see the docker-compose description); the stack scan's alerts close by themselves when one lands.",
       "matchManagers": ["dockerfile", "docker-compose"],
       "minimumReleaseAge": "7 days",
       "schedule": ["before 05:00"]
