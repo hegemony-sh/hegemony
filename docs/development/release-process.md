@@ -978,6 +978,37 @@ workflows' `branches:` filters use would not match `3.x` here. `*.x` matches
   recorded in the file, so that semantic-release can push the maintenance
   release commit and tag with the App's token
 
+## Third-party images
+
+Hegemony's own images are scanned before each release (docker-publish) and
+every week (ci-heavy). The images a deployment runs beside them, such as
+Postgres, Temporal, Caddy, OpenBao and Keycloak, are scanned by
+`stack-scan.yml`:
+
+- **What it scans.** `scripts/stack_scan_targets.py` lists every compose
+  `image:` that is not ours, read by the same parser as the licence gate and
+  the bills of materials, so a new service is scanned without a workflow
+  change. A `${VAR:-default}` tag is scanned at its default. The digest-pinned
+  steps of the [Temporal upgrade](../operations/temporal-upgrade.md) are left
+  out: they run once and never change.
+- **When.** Daily at 04:41 UTC (05:41 Prague time in winter), on every push to
+  `main` that touches `deploy/compose/`, and by hand (`workflow_dispatch`).
+- **What it reports.** Fixable CRITICAL, HIGH and MEDIUM findings, to code
+  scanning (Security → Code scanning), one category per image
+  (`stack-<image>`). An alert opens when a finding first appears and closes
+  by itself on the first scan after the fix lands, whether that is a new tag
+  merged here or an upstream rebuild of the same tag. The step summary lists
+  the count per image. Findings never fail the job; an image that cannot be
+  scanned does.
+- **How a fix arrives.** Renovate checks container images daily (the first
+  package rule in `.github/renovate.json`), so a new patch tag is proposed
+  once its one-week `minimumReleaseAge` is up. Compose images are tag-only,
+  so Renovate cannot see an upstream rebuild of the same tag; the scan's
+  alert closing is the signal that one landed, and a deployment picks it up
+  on its next pull.
+
+`task security:stack-scan` runs the same scan locally and prints the findings.
+
 ## CI Runners
 
 Every workflow that can run on our own hardware selects its runner through
@@ -995,6 +1026,7 @@ repository, so leaving the variable unset costs nothing.
 | `ci-heavy.yml` (all jobs, docs-screenshots included) | `CI_RUNNER` |
 | `semgrep.yml` | `CI_RUNNER` |
 | `ruleset-drift.yml` | `CI_RUNNER` |
+| `stack-scan.yml` | `CI_RUNNER` |
 | `docker-publish.yml` | `CI_RUNNER` |
 | `release.yml`, `notify-demo` job | `CI_RUNNER` |
 | `release.yml`, `release` job | GitHub-hosted, always |

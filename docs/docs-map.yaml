@@ -697,7 +697,9 @@ subsystems:
       - .github/workflows/ruleset-drift.yml
       - .github/workflows/scorecard.yml
       - .github/workflows/semgrep.yml
+      - .github/workflows/stack-scan.yml
       - scripts/bump-version.sh
+      - scripts/stack_scan_targets.py
       - scripts/check_ruleset_drift.py
       - scripts/release/*
   - id: ui-design-system
