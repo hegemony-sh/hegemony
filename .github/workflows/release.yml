@@ -20,7 +20,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  PYTHON_VERSION: "3.12"
+  PYTHON_VERSION: "3.14"
   # @semantic-release/github 12 requires Node ^22.14.0 or >= 24.10.0; 24 is
   # what ci.yml uses.
   NODE_VERSION: "24"

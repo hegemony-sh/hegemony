@@ -54,7 +54,7 @@ Use the same toolchain as CI whenever possible:
 
 | Tool | Expected version or note |
 | --- | --- |
-| Python | 3.12+ for local development and CI parity |
+| Python | 3.14 for local development and CI parity (3.11.5 or later is supported) |
 | uv | Python dependency management and command runner |
 | Node.js | 20+ |
 | npm | Use the lockfile in `apps/ui/package-lock.json` |
