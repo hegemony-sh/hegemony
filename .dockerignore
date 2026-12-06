@@ -14,6 +14,7 @@
 
 # Python cache and virtual env
 .venv
+.venv-fuzz
 .pytest_cache
 .ruff_cache
 **/__pycache__

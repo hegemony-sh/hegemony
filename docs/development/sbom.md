@@ -181,7 +181,7 @@ package URL is emitted without a version and the component says
 `hegemony:os:pinned: false`.
 
 **Contents of container images.** Nothing here enumerates what is inside
-`postgres:15-alpine`, or even `python:3.12-slim`. Every container component is
+`postgres:15-alpine`, or even `python:3.14-slim`. Every container component is
 covered by a `composition` with `aggregate: incomplete`, and their internal
 dependencies by one with `aggregate: unknown`.
 

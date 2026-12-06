@@ -25,7 +25,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  PYTHON_VERSION: "3.12"
+  PYTHON_VERSION: "3.14"
   NODE_VERSION: "24"
 
 # Runner selection: the CI_RUNNER repository/organization variable names the
@@ -797,12 +797,20 @@ jobs:
       # fuzzing (fuzz_nightly.yml) covers, and this keeps the harnesses working
       # between nights. A few seconds; adds the fuzz group (Atheris) to the
       # environment, so it runs after everything else that uses it.
+      #
+      # In an environment of its own on Python 3.12, as fuzz_nightly.yml runs:
+      # atheris refuses any Python after 3.12, and the job's own environment is
+      # on PYTHON_VERSION. The same commands as task fuzz:replay / fuzz:typecheck.
       - name: Replay the fuzz seed corpus
-        run: uv run --frozen --all-extras --group fuzz python fuzz/run_campaign.py --seconds 0
+        env:
+          UV_PROJECT_ENVIRONMENT: .venv-fuzz
+        run: uv run --python 3.12 --frozen --all-extras --group fuzz python fuzz/run_campaign.py --seconds 0
 
       # Plain `ty check` leaves fuzz/ out: it needs the fuzz group to resolve.
       - name: Type check the fuzz harnesses (ty)
-        run: uv run --frozen --all-extras --group fuzz ty check --error-on-warning fuzz/*.py
+        env:
+          UV_PROJECT_ENVIRONMENT: .venv-fuzz
+        run: uv run --python 3.12 --frozen --all-extras --group fuzz ty check --error-on-warning fuzz/*.py
 
       # The egress kernel tests skip themselves without NET_ADMIN (and the
       # forged-packet ones without iproute2), so the run above cannot vouch
