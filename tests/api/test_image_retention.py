@@ -315,6 +315,8 @@ class FakeZot:
     def handler(self, request: httpx.Request) -> httpx.Response:
         if self.unreachable:
             raise httpx.ConnectError("connection refused", request=request)
+        if request.url.path == "/v2/_catalog":
+            return httpx.Response(200, json={"repositories": sorted(self.repos)})
         if request.url.path == "/v2/_zot/ext/search":
             body = json.loads(request.content)
             return self._graphql(body["query"], body.get("variables", {}))
