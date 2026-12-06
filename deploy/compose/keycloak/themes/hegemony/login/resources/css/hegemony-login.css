@@ -122,90 +122,102 @@ body,
   color: var(--hegemony-login-muted) !important;
 }
 
-#kc-form-login label,
-#kc-form-login .pf-c-form__label,
-#kc-form-login .pf-v5-c-form__label {
+#kc-content-wrapper label,
+#kc-content-wrapper .pf-c-form__label,
+#kc-content-wrapper .pf-v5-c-form__label {
   color: var(--hegemony-login-foreground) !important;
 }
 
-#kc-form-login input,
-#kc-form-login input[type="password"],
-#kc-form-login .pf-c-form-control,
-#kc-form-login .pf-v5-c-form-control {
+#kc-content-wrapper input,
+#kc-content-wrapper input[type="password"],
+#kc-content-wrapper .pf-c-form-control,
+#kc-content-wrapper .pf-v5-c-form-control {
   color: var(--hegemony-login-foreground) !important;
   background-color: var(--hegemony-login-input) !important;
   border-color: var(--hegemony-login-border) !important;
   border-radius: 0.75rem;
 }
 
-#kc-form-login .input-group,
-#kc-form-login .pf-c-input-group,
-#kc-form-login .pf-v5-c-input-group {
+#kc-content-wrapper .input-group,
+#kc-content-wrapper .pf-c-input-group,
+#kc-content-wrapper .pf-v5-c-input-group {
   overflow: hidden;
   background-color: var(--hegemony-login-input) !important;
   border: 1px solid var(--hegemony-login-border) !important;
   border-radius: 0.75rem;
 }
 
-#kc-form-login .input-group-text,
-#kc-form-login .input-group-addon,
-#kc-form-login .pf-c-input-group__item,
-#kc-form-login .pf-v5-c-input-group__item {
+#kc-content-wrapper .input-group-text,
+#kc-content-wrapper .input-group-addon,
+#kc-content-wrapper .pf-c-input-group__item,
+#kc-content-wrapper .pf-v5-c-input-group__item {
   color: var(--hegemony-login-foreground) !important;
   background-color: var(--hegemony-login-input) !important;
   border-color: var(--hegemony-login-border) !important;
 }
 
-#kc-form-login .input-group input,
-#kc-form-login .pf-c-input-group input,
-#kc-form-login .pf-v5-c-input-group input,
-#kc-form-login .input-group .pf-c-form-control,
-#kc-form-login .pf-c-input-group .pf-c-form-control,
-#kc-form-login .pf-c-input-group__item .pf-c-form-control,
-#kc-form-login .pf-v5-c-input-group__item .pf-v5-c-form-control,
-#kc-form-login .pf-v5-c-input-group .pf-v5-c-form-control {
+#kc-content-wrapper .input-group input,
+#kc-content-wrapper .pf-c-input-group input,
+#kc-content-wrapper .pf-v5-c-input-group input,
+#kc-content-wrapper .input-group .pf-c-form-control,
+#kc-content-wrapper .pf-c-input-group .pf-c-form-control,
+#kc-content-wrapper .pf-c-input-group__item .pf-c-form-control,
+#kc-content-wrapper .pf-v5-c-input-group__item .pf-v5-c-form-control,
+#kc-content-wrapper .pf-v5-c-input-group .pf-v5-c-form-control {
   background-color: transparent !important;
   border: 0 !important;
   border-radius: 0;
   box-shadow: none !important;
 }
 
-#kc-form-login .input-group button,
-#kc-form-login .pf-c-input-group button,
-#kc-form-login .pf-v5-c-input-group button,
-#kc-form-login .pf-c-input-group__item button,
-#kc-form-login .pf-v5-c-input-group__item button,
-#kc-form-login .pf-c-button.pf-m-control,
-#kc-form-login .pf-v5-c-button.pf-m-control {
+#kc-content-wrapper .input-group button,
+#kc-content-wrapper .pf-c-input-group button,
+#kc-content-wrapper .pf-v5-c-input-group button,
+#kc-content-wrapper .pf-c-input-group__item button,
+#kc-content-wrapper .pf-v5-c-input-group__item button,
+#kc-content-wrapper .pf-c-button.pf-m-control,
+#kc-content-wrapper .pf-v5-c-button.pf-m-control {
   color: var(--hegemony-login-foreground) !important;
   background-color: var(--hegemony-login-input) !important;
   border-color: var(--hegemony-login-border) !important;
   border-radius: 0;
 }
 
-#kc-form-login .pf-c-button.pf-m-control::after,
-#kc-form-login .pf-v5-c-button.pf-m-control::after {
+#kc-content-wrapper .pf-c-button.pf-m-control::after,
+#kc-content-wrapper .pf-v5-c-button.pf-m-control::after {
   border-color: var(--hegemony-login-border) !important;
 }
 
-#kc-form-login input:focus,
-#kc-form-login .pf-c-form-control:focus,
-#kc-form-login .pf-v5-c-form-control:focus,
-#kc-form-login .input-group:focus-within,
-#kc-form-login .pf-c-input-group:focus-within,
-#kc-form-login .pf-v5-c-input-group:focus-within,
-#kc-form-login .pf-c-form-control:focus-within,
-#kc-form-login .pf-v5-c-form-control:focus-within {
+#kc-content-wrapper input:focus,
+#kc-content-wrapper .pf-c-form-control:focus,
+#kc-content-wrapper .pf-v5-c-form-control:focus,
+#kc-content-wrapper .input-group:focus-within,
+#kc-content-wrapper .pf-c-input-group:focus-within,
+#kc-content-wrapper .pf-v5-c-input-group:focus-within,
+#kc-content-wrapper .pf-c-form-control:focus-within,
+#kc-content-wrapper .pf-v5-c-form-control:focus-within {
   background-color: var(--hegemony-login-input-focus) !important;
   border-color: var(--hegemony-login-primary) !important;
   box-shadow: 0 0 0 0.2rem var(--hegemony-login-ring) !important;
+  outline: none;
 }
 
-#kc-form-login input::placeholder {
+/* Inside a group (password and its show button) the group carries the focus
+   ring; the field itself stays transparent. */
+#kc-content-wrapper .input-group input:focus,
+#kc-content-wrapper .pf-c-input-group .pf-c-form-control:focus,
+#kc-content-wrapper .pf-v5-c-input-group .pf-v5-c-form-control:focus {
+  background-color: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  outline: none;
+}
+
+#kc-content-wrapper input::placeholder {
   color: var(--hegemony-login-muted);
 }
 
-#kc-form-login input[type="submit"],
+#kc-content-wrapper input[type="submit"],
 #kc-login,
 .pf-c-button.pf-m-primary,
 .pf-v5-c-button.pf-m-primary {
@@ -218,7 +230,7 @@ body,
   box-shadow: 0 0.875rem 2rem rgb(34 211 238 / 18%);
 }
 
-#kc-form-login input[type="submit"]:hover,
+#kc-content-wrapper input[type="submit"]:hover,
 #kc-login:hover,
 .pf-c-button.pf-m-primary:hover,
 .pf-v5-c-button.pf-m-primary:hover {
@@ -251,14 +263,6 @@ body,
   border-color: var(--hegemony-login-border) !important;
 }
 
-/* Pages other than sign-in (one-time code setup, password update, profile)
-   use the same Keycloak classes outside #kc-form-login. */
-#kc-content-wrapper label,
-#kc-content-wrapper .pf-c-form__label,
-#kc-content-wrapper .pf-v5-c-form__label {
-  color: var(--hegemony-login-foreground) !important;
-}
-
 #kc-content-wrapper #kc-form-options label,
 #kc-content-wrapper .checkbox label {
   color: var(--hegemony-login-muted) !important;
@@ -267,22 +271,6 @@ body,
 #kc-content-wrapper input[type="checkbox"],
 #kc-content-wrapper input[type="radio"] {
   accent-color: var(--hegemony-login-primary);
-}
-
-#kc-content-wrapper .pf-c-form-control,
-#kc-content-wrapper .pf-v5-c-form-control {
-  color: var(--hegemony-login-foreground) !important;
-  background-color: var(--hegemony-login-input) !important;
-  border: 1px solid var(--hegemony-login-border) !important;
-  border-radius: 0.75rem;
-}
-
-#kc-content-wrapper .pf-c-form-control:focus,
-#kc-content-wrapper .pf-v5-c-form-control:focus {
-  background-color: var(--hegemony-login-input-focus) !important;
-  border-color: var(--hegemony-login-primary) !important;
-  box-shadow: 0 0 0 0.2rem var(--hegemony-login-ring) !important;
-  outline: none;
 }
 
 #kc-content-wrapper a {
