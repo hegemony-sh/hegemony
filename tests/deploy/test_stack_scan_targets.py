@@ -31,9 +31,10 @@ def test_every_third_party_service_image_is_scanned() -> None:
     for reference in collect_references(REPO_ROOT):
         if reference.role != "service" or reference.source.name in targets_module.EXCLUDED_SOURCES:
             continue
-        if reference.raw.startswith(targets_module.OWN_PREFIX):
+        raw = targets_module.bare(reference.raw)
+        if raw.startswith(targets_module.OWN_PREFIX):
             continue
-        image = targets_module.resolve(reference.raw)
+        image = targets_module.resolve(raw)
         if image is not None:
             expected.add(image)
     assert scanned == expected
@@ -70,6 +71,34 @@ def test_categories_are_distinct() -> None:
 )
 def test_a_category_keeps_the_variant_and_drops_the_version(image: str, slug: str) -> None:
     assert targets_module.category(image) == slug
+
+
+@pytest.mark.parametrize(
+    ("raw", "cleaned"),
+    [
+        ('"caddy:2.11-alpine"', "caddy:2.11-alpine"),
+        ("'caddy:2.11-alpine'", "caddy:2.11-alpine"),
+        ("caddy:2.11-alpine # the proxy", "caddy:2.11-alpine"),
+        ('"caddy:2.11-alpine" # the proxy', "caddy:2.11-alpine"),
+        ('"ghcr.io/hegemony-sh/hegemony/api:1.0.3"', "ghcr.io/hegemony-sh/hegemony/api:1.0.3"),
+    ],
+)
+def test_yaml_quotes_and_comments_are_stripped(raw: str, cleaned: str) -> None:
+    assert targets_module.bare(raw) == cleaned
+
+
+def test_a_quoted_own_image_is_still_left_out(tmp_path: Path) -> None:
+    compose = tmp_path / "deploy" / "compose"
+    compose.mkdir(parents=True)
+    (compose / "docker-compose.yml").write_text(
+        "services:\n"
+        "  api:\n"
+        '    image: "ghcr.io/hegemony-sh/hegemony/api:1.0.3"\n'
+        "  proxy:\n"
+        '    image: "caddy:2.11-alpine" # the proxy\n',
+        encoding="utf-8",
+    )
+    assert targets_module.targets(tmp_path) == [("caddy-alpine", "caddy:2.11-alpine")]
 
 
 @pytest.mark.parametrize(

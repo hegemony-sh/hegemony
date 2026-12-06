@@ -51,6 +51,9 @@ jobs:
     permissions:
       contents: read
       security-events: write
+      # upload-sarif reads the workflow run to key the analysis; GitHub
+      # requires this for that read on a private repository.
+      actions: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:

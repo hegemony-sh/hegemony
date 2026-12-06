@@ -49,6 +49,13 @@ _DEFAULT = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*:-([^}]*)\}")
 _VARIABLE = re.compile(r"\$\{[^}]*\}|\$[A-Za-z_]")
 
 
+def bare(raw: str) -> str:
+    """The reference without the YAML decoration ``collect_references`` keeps:
+    surrounding quotes and a trailing ``# comment``, cleaned in the order
+    :func:`scripts.image_inventory.split_reference` uses."""
+    return raw.strip().strip("\"'").split(" #", 1)[0].strip().strip("\"'")
+
+
 def resolve(raw: str) -> str | None:
     """The reference with each ``${VAR:-default}`` at its default, or None when
     a variable is left that has no default."""
@@ -79,9 +86,10 @@ def targets(repo_root: Path) -> list[tuple[str, str]]:
     for reference in collect_references(repo_root):
         if reference.role != "service" or reference.source.name in EXCLUDED_SOURCES:
             continue
-        if reference.raw.startswith(OWN_PREFIX):
+        raw = bare(reference.raw)
+        if raw.startswith(OWN_PREFIX):
             continue
-        image = resolve(reference.raw)
+        image = resolve(raw)
         if image is None:
             continue
         found[image] = category(image)
