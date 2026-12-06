@@ -105,7 +105,7 @@ CATALOGUE: tuple[Artifact, ...] = (
         dockerfile=f"{COMPOSE}/Dockerfile.api",
         description=(
             "FastAPI control plane. Installs the base dependency set plus the 'api' "
-            "extra (uv sync --frozen --no-dev --extra api) onto python:3.12-slim."
+            "extra (uv sync --frozen --no-dev --extra api) onto python:3.14-slim."
         ),
         python=True,
         python_extras=("api",),
