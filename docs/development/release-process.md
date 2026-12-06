@@ -996,19 +996,22 @@ Postgres, Temporal, Caddy, OpenBao and Keycloak, are scanned by
   manifest digest for `linux/amd64`, the platform deployments run. Trivy then
   scans `<repository>@<digest>` for that platform, so a tag that moves during
   the run cannot change what was scanned. The step summary lists the image,
-  platform, digest and number of findings for each. An image whose tag cannot
+  platform, digest and the number of findings for each. An image whose tag cannot
   be resolved is reported as failed and uploads nothing.
 - **When.** Daily at 04:41 UTC (05:41 Prague time in winter), on every push to
   `main` that touches `deploy/compose/`, and by hand (`workflow_dispatch`).
-- **What it reports.** Fixable CRITICAL, HIGH and MEDIUM findings, to code
-  scanning (Security → Code scanning), one category per image
+- **What it reports.** Fixable CRITICAL and HIGH findings, the levels the
+  release gate blocks on, to code scanning (Security → Code scanning), one
+  category per image
   (`stack-<image>`, the image name and tag variant without the version). An
   alert opens when a finding first appears and closes on the first scan whose
   results no longer contain it. That is usually a fix landing (a new tag
   merged here, or an upstream rebuild of the same tag), but a vulnerability
   database update can also drop a finding. The category does not include the
-  digest, so a rebuilt image keeps its alert history. Findings never fail the
-  job; an image that cannot be resolved or scanned does.
+  digest, so a rebuilt image keeps its alert history. Fixable MEDIUM findings
+  open no alert; the step summary counts them per image, beside the CRITICAL
+  and HIGH count. Findings never fail the job; an image that cannot be
+  resolved or scanned does.
 - **When an image changes category.** A new version keeps the category
   (`caddy:2.11-alpine` to `caddy:2.12-alpine`), but a new variant or a
   removed service does not (`caddy:2.11-alpine` to `caddy:2.11`). No scan

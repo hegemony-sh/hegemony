@@ -8,10 +8,11 @@
 # images are scanned by docker-publish before release and by ci-heavy weekly;
 # nothing else watched the images we run but do not build.
 #
-# Each image's fixable findings go to code scanning (Security -> Code
-# scanning) under their own category, `stack-<image>`. So an alert opens when
-# a finding first appears, and closes by itself on the first scan after the
-# fix ships: a new tag merged here, or an upstream rebuild of the same tag.
+# Each image's fixable CRITICAL and HIGH findings go to code scanning
+# (Security -> Code scanning) under their own category, `stack-<image>`. So an
+# alert opens when a finding first appears, and closes on the first scan that
+# no longer finds it. Fixable MEDIUM findings are counted in the step summary
+# only, so the alert list holds what the release gate would block on.
 # Each tag is resolved to its linux/amd64 digest first, and that digest is
 # what gets scanned and listed in the step summary. Findings never fail the
 # job; an image that cannot be resolved or scanned does.
@@ -129,12 +130,13 @@ jobs:
           {
             echo "## Third-party image scan"
             echo
-            echo "Fixable CRITICAL, HIGH and MEDIUM findings. Alerts: Security -> Code scanning."
+            echo "Fixable findings. CRITICAL and HIGH open alerts (Security -> Code scanning);"
+            echo "MEDIUM is counted here only."
             echo "Compare a digest here with the one you run before you count a closed alert"
             echo "as a deployed fix: the tag may have moved since."
             echo
-            echo "| Image | Platform | Digest | Findings |"
-            echo "| --- | --- | --- | ---: |"
+            echo "| Image | Platform | Digest | Critical + High | Medium |"
+            echo "| --- | --- | --- | ---: | ---: |"
           } >>"$GITHUB_STEP_SUMMARY"
           while read -r slug image repository; do
             out="$SARIF_DIR/$slug.sarif"
@@ -143,16 +145,24 @@ jobs:
             if ! digest=$(crane digest --platform "$SCAN_PLATFORM" "$image" </dev/null) \
                 || [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
               echo "::error::could not resolve $image for $SCAN_PLATFORM"
-              echo "| \`$image\` | $SCAN_PLATFORM | resolution failed | - |" >>"$GITHUB_STEP_SUMMARY"
+              echo "| \`$image\` | $SCAN_PLATFORM | resolution failed | - | - |" >>"$GITHUB_STEP_SUMMARY"
               failed=1
               continue
             fi
+            # CRITICAL and HIGH, the levels the release gate blocks on, become
+            # alerts. MEDIUM is only counted: the second run reuses the layers
+            # the first one cached, so it costs little.
+            medium="$RUNNER_TEMP/$slug-medium.json"
             if ! trivy image --image-src remote --skip-db-update --no-progress \
                 --platform "$SCAN_PLATFORM" \
-                --scanners vuln --ignore-unfixed --severity CRITICAL,HIGH,MEDIUM \
-                --timeout 15m --format sarif --output "$out" "$repository@$digest" </dev/null; then
+                --scanners vuln --ignore-unfixed --severity CRITICAL,HIGH \
+                --timeout 15m --format sarif --output "$out" "$repository@$digest" </dev/null \
+              || ! trivy image --image-src remote --skip-db-update --no-progress \
+                --platform "$SCAN_PLATFORM" \
+                --scanners vuln --ignore-unfixed --severity MEDIUM \
+                --timeout 15m --format json --output "$medium" "$repository@$digest" </dev/null; then
               echo "::error::could not scan $image ($repository@$digest)"
-              echo "| \`$image\` | $SCAN_PLATFORM | \`$digest\` | scan failed |" >>"$GITHUB_STEP_SUMMARY"
+              echo "| \`$image\` | $SCAN_PLATFORM | \`$digest\` | scan failed | - |" >>"$GITHUB_STEP_SUMMARY"
               rm -f "$out"
               failed=1
               continue
@@ -163,7 +173,8 @@ jobs:
               "$out" >"$out.tmp"
             mv "$out.tmp" "$out"
             count=$(jq '[.runs[].results[]] | length' "$out")
-            echo "| \`$image\` | $SCAN_PLATFORM | \`$digest\` | $count |" >>"$GITHUB_STEP_SUMMARY"
+            medium_count=$(jq '[.Results[]?.Vulnerabilities[]?] | length' "$medium")
+            echo "| \`$image\` | $SCAN_PLATFORM | \`$digest\` | $count | $medium_count |" >>"$GITHUB_STEP_SUMMARY"
           done <"$RUNNER_TEMP/targets.txt"
           echo "failed=$failed" >>"$GITHUB_ENV"
 
