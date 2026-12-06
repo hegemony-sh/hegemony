@@ -613,6 +613,18 @@ tasks:
         docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.69.0
         image hegemony/ui:prod --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed
 
+  security:stack-scan:
+    desc: Scan the third-party images a deployment runs for fixable vulnerabilities (trivy via Docker; what stack-scan.yml runs daily)
+    cmds:
+      - |
+        set -euo pipefail
+        uv run python scripts/stack_scan_targets.py | while read -r slug image repository; do
+          echo "== $image (linux/amd64)"
+          docker run --rm -v hegemony-trivy-cache:/root/.cache/trivy aquasec/trivy:0.69.3 \
+            image --image-src remote --platform linux/amd64 --scanners vuln --ignore-unfixed \
+            --severity CRITICAL,HIGH,MEDIUM --no-progress "$image" </dev/null
+        done
+
   security:semgrep:
     desc: Run Semgrep security analysis (via Docker)
     cmds:
