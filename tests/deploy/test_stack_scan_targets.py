@@ -32,16 +32,15 @@ def test_every_third_party_service_image_is_scanned() -> None:
     for reference in collect_references(REPO_ROOT):
         if reference.role != "service" or reference.source.name in targets_module.EXCLUDED_SOURCES:
             continue
-        raw = targets_module.bare(reference.raw)
-        if raw.startswith(targets_module.OWN_PREFIX):
-            continue
-        image = targets_module.resolve(raw)
-        if image is not None:
+        image = targets_module.resolve(targets_module.bare(reference.raw))
+        if image is not None and not image.startswith(targets_module.OWN_PREFIX):
             expected.add(image)
     assert scanned == expected
     # Independent of resolve(): the only reference it may drop is one whose tag
     # is a required variable (${VAR:?...} or ${VAR?...}), which has no version
-    # to scan. Anything else dropped would go unscanned without a sound.
+    # to scan. Anything else dropped would go unscanned without a sound, so a
+    # plain ${VAR} with no default fails here on purpose: give it a default, or
+    # make it required, and the scan knows what to do with it.
     for reference in collect_references(REPO_ROOT):
         if reference.role != "service" or reference.source.name in targets_module.EXCLUDED_SOURCES:
             continue
