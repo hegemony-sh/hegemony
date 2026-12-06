@@ -41,7 +41,7 @@
   ],
   "packageRules": [
     {
-      "description": "The three published Python images are deliberately held at ONE digest of python:3.12-slim. A comment in Dockerfile.worker explains why: three images on one base that disagreed about which bytes would be three components in the bills of materials, and a reader could not tell whether that was intentional. Ungrouped, Renovate would break that invariant one PR at a time.",
+      "description": "The three published Python images are deliberately held at ONE digest of python:3.14-slim. A comment in Dockerfile.worker explains why: three images on one base that disagreed about which bytes would be three components in the bills of materials, and a reader could not tell whether that was intentional. Ungrouped, Renovate would break that invariant one PR at a time.",
       "matchManagers": ["dockerfile"],
       "matchPackageNames": ["python"],
       "matchFileNames": [
@@ -82,7 +82,7 @@
       "enabled": false
     },
     {
-      "description": "Digest-only refreshes of an unchanged tag are the routine case this config exists for -- an upstream security rebuild of python:3.12-slim or nginx:alpine. Grouped into one PR so they do not arrive as five.",
+      "description": "Digest-only refreshes of an unchanged tag are the routine case this config exists for -- an upstream security rebuild of python:3.14-slim or nginx:alpine. Grouped into one PR so they do not arrive as five.",
       "matchManagers": ["dockerfile"],
       "matchUpdateTypes": ["digest"],
       "groupName": "base image digests"

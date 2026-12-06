@@ -121,7 +121,7 @@ def purl_os_package(manager: str, name: str, version: str) -> str:
     """Package URL for a Debian or Alpine package.
 
     The distribution namespace follows from the package manager: every image here
-    that runs ``apt-get`` is Debian-based (``python:3.12-slim`` and
+    that runs ``apt-get`` is Debian-based (``python:3.14-slim`` and
     ``debian:bookworm-slim``) and every one that runs ``apk`` is Alpine-based.
     The version is omitted when the Dockerfile does not pin one, which is the
     normal case; see :class:`scripts.image_inventory.PackageInstall`.

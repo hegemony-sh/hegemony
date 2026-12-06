@@ -75,7 +75,7 @@ binaries" below and in `deploy/compose/Dockerfile.worker`:
 
 | Component | Corresponding Source |
 | --- | --- |
-| Debian packages (`gcc`, `git`, `procps`, `bash`, `coreutils`, and the rest of the `python:3.12-slim` and `debian:bookworm-slim` userland) | <https://sources.debian.org>, or `apt-get source <package>` on a matching Debian release |
+| Debian packages (`gcc`, `git`, `procps`, `bash`, `coreutils`, and the rest of the `python:3.14-slim` and `debian:bookworm-slim` userland) | <https://sources.debian.org>, or `apt-get source <package>` on a matching Debian release |
 | Alpine packages (`busybox`, `apk-tools`, `gettext-envsubst`, and the rest of the `nginx:alpine` userland) | <https://gitlab.alpinelinux.org/alpine/aports> |
 | `ulogd2`, `ulogd2-json` | <https://sources.debian.org/src/ulogd2/>, upstream at <https://git.netfilter.org/ulogd2/> |
 | `shoutrrr` | <https://github.com/nicholas-fedor/shoutrrr> |
@@ -128,7 +128,7 @@ Components written here from scratch (`error-banner`, `multi-select`,
 
 ### Operating-system userland
 
-Every published image is built on an unmodified upstream base — `python:3.12-slim`
+Every published image is built on an unmodified upstream base — `python:3.14-slim`
 and `debian:bookworm-slim` (Debian), `nginx:alpine` (Alpine). Those bases carry
 a large aggregate of licenses, including GPL-2.0-only (busybox, apk-tools),
 GPL-2.0-or-later and GPL-3.0-or-later (coreutils, bash, gettext), and
