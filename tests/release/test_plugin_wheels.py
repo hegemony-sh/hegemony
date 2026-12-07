@@ -89,6 +89,35 @@ def test_an_exception_that_is_no_longer_needed_fails(tmp_path: Path) -> None:
     assert "no such repository is pinned" in problem
 
 
+def test_every_conditional_pin_of_an_exception_is_checked(tmp_path: Path) -> None:
+    """uv picks the line whose marker applies; dropping one could hide the active pin."""
+    exceptions = {("hegemony-secret-plugins", "onepassword-sdk"): "documented way round"}
+    locked = [
+        "onepassword-sdk==0.5.0 ; python_full_version >= '3.12'",
+        "onepassword-sdk==0.4.0 ; python_full_version < '3.12'",
+    ]
+    uv = FakeUv(locked, {"onepassword-sdk"})
+    assert wheels.check([PIN], tmp_path, "3.14", uv, exceptions=exceptions) == []
+    (_, lines) = uv.compiles[-1]
+    assert lines == [part for line in locked for part in line.split()]
+
+
+def test_an_index_failure_does_not_keep_an_exception(tmp_path: Path) -> None:
+    """Only a confirmed missing wheel keeps an exception; any other uv failure is reported."""
+    exceptions = {("hegemony-secret-plugins", "onepassword-sdk"): "documented way round"}
+
+    class Unreachable(FakeUv):
+        def __call__(self, argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+            if "onepassword-sdk" in str(kwargs.get("input", "")):
+                return subprocess.CompletedProcess(argv, 2, "", "error: Failed to fetch: timed out")
+            return super().__call__(argv, **kwargs)
+
+    uv = Unreachable(["pydantic==2.13.4", "onepassword-sdk==0.5.0"], set())
+    (problem,) = wheels.check([PIN], tmp_path, "3.14", uv, exceptions=exceptions)
+    assert "could not check the exception for onepassword-sdk" in problem
+    assert "timed out" in problem
+
+
 def test_a_checkout_off_the_pin_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(wheels, "git_head", lambda root: "b" * 40)
     uv = FakeUv(["pydantic==2.13.4"], set())

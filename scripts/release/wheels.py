@@ -74,6 +74,11 @@ EXCEPTIONS: dict[tuple[str, str], str] = {
 
 _FROM_PYTHON = re.compile(r"^FROM\s+python:(\d+\.\d+)[-@:\s]", re.MULTILINE)
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*")
+#: How uv reports a distribution that has no wheel for the target, as opposed
+#: to a failure to reach or read the index.
+_NO_WHEEL = re.compile(
+    r"has no (?:usable )?wheels|has no wheels with a matching|Wheels are required for"
+)
 
 Runner = Callable[..., subprocess.CompletedProcess[str]]
 
@@ -208,18 +213,28 @@ def check(
                 f"{pin.repo} ({pin.ref}): a dependency has no wheel for Python {python} "
                 f"on {PLATFORM}, so operators cannot install it into the images:\n{gap}"
             )
-        names = {requirement_name(line): line for line in lines}
+        # A lock can pin one distribution more than once, each line under its
+        # own environment marker; uv picks the line that applies to the target.
+        pinned: dict[str, list[str]] = {}
+        for line in lines:
+            pinned.setdefault(requirement_name(line), []).append(line)
         for name in sorted(excepted):
-            line = names.get(name)
-            if line is None:
+            these = pinned.get(name)
+            if not these:
                 problems.append(
                     f"{pin.repo}: exception for {name}, which {pin.ref} no longer depends on; remove it"
                 )
-            elif wheel_gap([line], python, run) is None:
+                continue
+            reason = wheel_gap(these, python, run)
+            if reason is None:
                 problems.append(
-                    f"{pin.repo}: {line} now has a wheel for Python {python}; remove its exception "
-                    "and the workaround documented for it"
+                    f"{pin.repo}: {'; '.join(these)} now has a wheel for Python {python}; remove its "
+                    "exception and the workaround documented for it"
                 )
+            elif not _NO_WHEEL.search(reason):
+                # Only a confirmed missing wheel keeps an exception; a resolver or
+                # index failure proves nothing either way.
+                problems.append(f"{pin.repo}: could not check the exception for {name}:\n{reason}")
     return problems
 
 
