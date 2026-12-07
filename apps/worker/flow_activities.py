@@ -1596,6 +1596,132 @@ async def _render_step_templates(
     return resolved_config, resolved_params, step_outputs
 
 
+@dataclass
+class _StepTargets:
+    """The devices one run of a step targets, after ``role_member`` narrowing."""
+
+    by_role: dict[str, list[JsonDict]]
+    roles: list[str]
+    #: ``(role, device names)`` for each role a ``role_member`` selector narrowed.
+    narrowed: list[tuple[str, list[str]]]
+
+
+async def _narrow_role_member_targets(step_input: StepInput) -> _StepTargets | StepOutput:
+    """Narrow the step's ``role_member`` roles to the devices their values name.
+
+    Each ``role_member`` selector's ``device`` renders here, with the same
+    context as the step's settings (``{{ loop.item }}``, ``{{ run.vars.X }}``,
+    ``{{ steps.X.output.Y }}``), and picks devices out of the role's bound
+    devices only (:func:`packages.core.targeting.match_role_members`). A value
+    that names a device outside the role, or none at all, fails the step
+    before the handler runs: nothing is sent to a device the run form did not
+    allow. Other roles pass through unchanged. ``{{ targets.<role> }}`` in the
+    step's settings still lists the whole role.
+    """
+    import jinja2
+
+    from packages.core.targeting import match_role_members, role_member_selectors
+
+    from .template_resolver import resolve_step_templates
+
+    full = step_input.target_devices_by_role or {}
+    roles = list(step_input.target_roles or [])
+    members = role_member_selectors(list(step_input.target_selectors or []))
+    if not members:
+        return _StepTargets(by_role=full, roles=roles, narrowed=[])
+
+    expressions = {
+        f"target_{index}": str(sel.get("device", "")) for index, sel in enumerate(members)
+    }
+    step_outputs: dict[str, Any] = {}
+    combined = json.dumps(expressions)
+    if "steps." in combined or "steps[" in combined:
+        step_outputs = await _fetch_step_outputs(step_input.run_id)
+    try:
+        rendered, _ = await resolve_step_templates(
+            expressions,
+            {},
+            run_id=step_input.run_id,
+            step_id=step_input.step_id,
+            tags=step_input.tags,
+            flow_name=step_input.flow_name,
+            run_name=step_input.run_name,
+            org_id=step_input.org_id,
+            org_slug=step_input.org_slug,
+            step_outputs=step_outputs,
+            resolved_inputs=step_input.resolved_inputs,
+            literal_input_keys=frozenset(step_input.literal_input_keys),
+            target_devices_by_role=full or None,
+            native_config_keys=set(expressions),
+            run_vars=step_input.run_vars,
+            loop_frames=step_input.loop_frames,
+        )
+    except Exception as exc:
+        logger.exception(
+            "Target device resolution failed for step (run_id=%s, step_id=%s)",
+            step_input.run_id,
+            step_input.step_id,
+        )
+        summary, error = _reference_resolution_failure(exc)
+        return StepOutput(
+            success=False,
+            summary=f"Target devices could not be resolved: {summary}",
+            error=error,
+            metrics={},
+            evidence_count=0,
+        )
+
+    by_role = dict(full)
+    picked: dict[str, list[JsonDict]] = {}
+    for index, selector in enumerate(members):
+        role = str(selector.get("role", "")).strip()
+        value = rendered.get(f"target_{index}")
+        if isinstance(value, jinja2.Undefined):
+            return StepOutput(
+                success=False,
+                summary=f"Target role '{role}': the device value is undefined",
+                error=(
+                    f"The device value of target role '{role}' reads a name that is not "
+                    "defined when this step runs (for example loop.item outside a loop)."
+                ),
+                metrics={},
+                evidence_count=0,
+            )
+        match = match_role_members(full.get(role, []), value)
+        if match["unknown"]:
+            names = ", ".join(match["unknown"][:5])
+            return StepOutput(
+                success=False,
+                summary=f"Target role '{role}' has no device {names}",
+                error=(
+                    f"The device value of target role '{role}' names {names}, which the "
+                    "run form did not bind to that role. Only the role's own devices "
+                    "can be targeted."
+                ),
+                metrics={},
+                evidence_count=0,
+            )
+        if not match["devices"]:
+            return StepOutput(
+                success=False,
+                summary=f"Target role '{role}': the device value names no device",
+                error=f"The device value of target role '{role}' rendered to no device.",
+                metrics={},
+                evidence_count=0,
+            )
+        seen = {str(device.get("id")) for device in picked.get(role, [])}
+        picked.setdefault(role, []).extend(
+            device for device in match["devices"] if str(device.get("id")) not in seen
+        )
+        if role not in roles:
+            roles.append(role)
+    narrowed: list[tuple[str, list[str]]] = []
+    for role, devices in picked.items():
+        by_role[role] = devices
+        narrowed.append((role, [str(device.get("name") or device.get("id")) for device in devices]))
+    return _StepTargets(by_role=by_role, roles=roles, narrowed=narrowed)
+
+
 @activity.defn
 async def execute_step(step_input: StepInput) -> StepOutput:
     """Execute a single step using its handler.
@@ -1626,9 +1752,12 @@ async def execute_step(step_input: StepInput) -> StepOutput:
 
 async def _execute_step_scoped(step_input: StepInput) -> StepOutput:
     """Body of ``execute_step``, running under the run's org context."""
+    step_targets = await _narrow_role_member_targets(step_input)
+    if isinstance(step_targets, StepOutput):
+        return step_targets
     scoped_target_devices = resolve_target_devices_for_roles(
-        step_input.target_devices_by_role,
-        step_input.target_roles or [],
+        step_targets.by_role,
+        step_targets.roles,
     )
 
     # Get first device ID from role targets for logging context.
@@ -1724,6 +1853,15 @@ async def _execute_step_scoped(step_input: StepInput) -> StepOutput:
                 _record_http_metrics(endpoint, "POST", None, time.monotonic() - start_time, False)
                 logger.warning(f"Failed to emit progress event: {type(e).__name__}: {e!r}")
                 return False
+
+        # Say which devices this run of the step works on when a role_member
+        # selector chose them (one line per role, on the step's event log).
+        for role, names in step_targets.narrowed:
+            await emit_progress_callback(
+                f"Targets of role '{role}' for this run: {', '.join(names)}",
+                device_id=device_id if len(names) == 1 else None,
+                attrs={"target_role": role, "target_devices": names},
+            )
 
         # Collect all target devices for {{ device.* }} / {{ devices }} injection
         all_target_devices = scoped_target_devices
@@ -1904,8 +2042,8 @@ async def _execute_step_scoped(step_input: StepInput) -> StepOutput:
             "step_id": step_input.step_id,
             "flow_name": step_input.flow_name,
             "run_name": step_input.run_name,
-            "target_devices_by_role": step_input.target_devices_by_role,
-            "target_roles": step_input.target_roles or [],
+            "target_devices_by_role": step_targets.by_role,
+            "target_roles": step_targets.roles,
             "target_selectors": step_input.target_selectors or [],
             "step_target_ips": list(step_input.step_target_ips or []),
             "config": resolved_config,  # Use resolved config
@@ -1925,9 +2063,7 @@ async def _execute_step_scoped(step_input: StepInput) -> StepOutput:
 
         # Log target devices for debugging
         target_devices = ctx.get_target_devices()
-        logger.info(
-            f"Step targets {len(target_devices)} device(s) via roles {step_input.target_roles}"
-        )
+        logger.info(f"Step targets {len(target_devices)} device(s) via roles {step_targets.roles}")
 
         # Execute handler
         async def _heartbeat_loop():

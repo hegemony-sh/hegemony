@@ -756,7 +756,7 @@ function resolveArtifactTargetPreview(selectors: Array<Record<string, unknown>> 
       continue;
     }
 
-    if (selector.type === 'role') {
+    if (selector.type === 'role' || selector.type === 'role_member') {
       hasDynamicTargets = true;
     }
   }

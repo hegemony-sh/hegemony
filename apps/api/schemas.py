@@ -2425,8 +2425,43 @@ class IpTargetSelector(BaseModel):
         return normalized
 
 
+class RoleMemberTargetSelector(BaseModel):
+    """Selector for some devices of a role, chosen when the step runs.
+
+    ``device`` is rendered on the worker just before the step runs, with the
+    step's template context (``{{ loop.item }}``, ``{{ run.vars.X }}``,
+    ``{{ steps.X.output.Y }}``). It must name devices already bound to
+    ``role`` by the run form: a device id or name, a device record from
+    ``targets.<role>``, or a list of those. A value naming any other device
+    fails the step, so the selector can only narrow a role, never widen it.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["role_member"]
+    role: str = Field(..., description="Role whose devices the value picks from")
+    device: str = Field(
+        ...,
+        min_length=1,
+        max_length=1000,
+        description=(
+            "Device id or name, or a template such as '{{ loop.item }}' that "
+            "renders to one or a list of them"
+        ),
+    )
+
+    @field_validator("role", "device")
+    @classmethod
+    def strip_non_empty(cls, value: str) -> str:
+        """Strip surrounding whitespace and refuse a blank value."""
+        value = value.strip()
+        if not value:
+            raise ValueError("must not be blank")
+        return value
+
+
 # Union of supported selector types
-TargetSelector = RoleTargetSelector | IpTargetSelector
+TargetSelector = RoleTargetSelector | IpTargetSelector | RoleMemberTargetSelector
 
 
 # ----------------------
@@ -3190,7 +3225,11 @@ def _collect_role_names_from_target_selectors(selectors: list[Any]) -> set[str]:
             role_name = selector.get("role")
         else:
             continue
-        if selector_type == "role" and isinstance(role_name, str) and role_name.strip():
+        if (
+            selector_type in ("role", "role_member")
+            and isinstance(role_name, str)
+            and role_name.strip()
+        ):
             role_names.add(role_name.strip())
     return role_names
 

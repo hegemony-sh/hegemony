@@ -35,10 +35,67 @@ const EXTRA_ROLES_HELPER_TEXT =
 const UNUSED_ROLES_HELPER_TEXT =
   'This step type does not use targets, but they still fill {{ device }} and {{ devices }} in its settings.';
 
+/** Selector type that narrows a role to the devices a run-time value names. */
+export const ROLE_MEMBER_SELECTOR = 'role_member';
+
+/** Device value the editor suggests for a step inside a for-each loop. */
+export const LOOP_ITEM_DEVICE = '{{ loop.item }}';
+
+/** Whether a selector targets a role: all of it (`role`) or some devices (`role_member`). */
+export function isRoleSelector(selector: TargetSelector): boolean {
+  return selector.type === 'role' || selector.type === ROLE_MEMBER_SELECTOR;
+}
+
 function selectorRole(selector: TargetSelector): string | undefined {
-  if (selector.type !== 'role' || typeof selector.role !== 'string') return undefined;
+  if (!isRoleSelector(selector) || typeof selector.role !== 'string') return undefined;
   const role = selector.role.trim();
   return role || undefined;
+}
+
+/**
+ * The device value of each role a `role_member` selector narrows, by role.
+ * A role targeted whole has no entry.
+ */
+export function roleDeviceValues(selectors: TargetSelector[] | undefined): Record<string, string> {
+  const values: Record<string, string> = {};
+  for (const selector of selectors ?? []) {
+    const role = selectorRole(selector);
+    if (role && selector.type === ROLE_MEMBER_SELECTOR && typeof selector.device === 'string') {
+      values[role] = selector.device;
+    }
+  }
+  return values;
+}
+
+/**
+ * The selectors for `roles`, in order, each targeting its whole role or,
+ * when `devices` has a non-blank value for it, only the devices that value
+ * names when the step runs (`role_member`).
+ */
+export function roleSelectorsFor(
+  roles: string[],
+  devices: Record<string, string>,
+): TargetSelector[] {
+  return roles.map((role) => {
+    const device = devices[role]?.trim();
+    return device
+      ? { type: ROLE_MEMBER_SELECTOR, role, device: devices[role] }
+      : { type: 'role', role };
+  });
+}
+
+/**
+ * `selectors` with `role` set to target the devices `device` names (or the
+ * whole role when `device` is blank), keeping every other selector in place.
+ */
+export function withRoleDevice(
+  selectors: TargetSelector[] | undefined,
+  role: string,
+  device: string,
+): TargetSelector[] {
+  return (selectors ?? []).map((selector) =>
+    selectorRole(selector) === role ? roleSelectorsFor([role], { [role]: device })[0] : selector,
+  );
 }
 
 /** The distinct role names a step's selectors name, in order. */
@@ -68,7 +125,7 @@ export function selectorsForTargeting(
   let firstRole: string | undefined;
   const kept = (selectors ?? []).filter((selector) => {
     if (selector.type === 'ip') return takesIps;
-    if (selector.type !== 'role') return true;
+    if (!isRoleSelector(selector)) return true;
     if (!takesRoles) return false;
     if (multiRole) return true;
     const role = selectorRole(selector);

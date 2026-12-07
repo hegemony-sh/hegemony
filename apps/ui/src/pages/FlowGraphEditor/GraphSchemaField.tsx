@@ -56,7 +56,15 @@ import {
   renderReadOnlyValue,
   useReadOnlyMode,
 } from './NodeEditorPanel/readOnly';
-import { toggleRole } from './targetSelectors';
+import {
+  isRoleSelector,
+  LOOP_ITEM_DEVICE,
+  roleDeviceValues,
+  roleSelectorsFor,
+  selectedRoleNames,
+  toggleRole,
+  withRoleDevice,
+} from './targetSelectors';
 import type { StepNodeData, TargetRoleHint } from './types';
 import type {
   CompiledField,
@@ -547,6 +555,7 @@ function ReadOnlySchemaField({
 
   if (field.special === 'target-selectors-roles' || field.type === 'role-select') {
     const roles = getRoleTargets(data.target_selectors);
+    const devices = roleDeviceValues(data.target_selectors);
     return (
       <ReadOnlyField label={field.label} hint={roles.length > 0 ? field.helperText : undefined}>
         {roles.length > 0 ? (
@@ -554,6 +563,9 @@ function ReadOnlySchemaField({
             {roles.map((role) => (
               <Badge key={role} variant="secondary">
                 {role}
+                {devices[role] && (
+                  <span className="ml-1 font-mono text-muted-foreground">: {devices[role]}</span>
+                )}
               </Badge>
             ))}
           </div>
@@ -762,7 +774,7 @@ function getRoleTargets(selectors: Array<Record<string, unknown>> | undefined): 
   }
   const targets = selectors
     .map((selector) =>
-      selector.type === 'role' && typeof selector.role === 'string' ? selector.role.trim() : '',
+      isRoleSelector(selector) && typeof selector.role === 'string' ? selector.role.trim() : '',
     )
     .filter((role) => role.length > 0);
   return Array.from(new Set(targets));
@@ -820,13 +832,19 @@ interface RunFlowFieldGroup {
   fields: Array<[string, CompiledField]>;
 }
 
-const FIELD_MAPPING_MODE_OPTIONS: Array<{ value: RunFlowFieldMappingMode; label: string }> = [
+const FIELD_MAPPING_MODE_OPTIONS: Array<{
+  value: RunFlowFieldMappingMode;
+  label: string;
+}> = [
   { value: 'default', label: 'Use child default' },
   { value: 'literal', label: 'Literal' },
   { value: 'template', label: 'Template' },
 ];
 
-const TARGET_MAPPING_MODE_OPTIONS: Array<{ value: RunFlowTargetMappingMode; label: string }> = [
+const TARGET_MAPPING_MODE_OPTIONS: Array<{
+  value: RunFlowTargetMappingMode;
+  label: string;
+}> = [
   { value: 'child_default', label: 'Use child default' },
   { value: 'parent_role', label: 'Map from parent target' },
   { value: 'none', label: 'None' },
@@ -1232,7 +1250,9 @@ function RunFlowField({
 
     const parentRoles = new Set(flowTargetRoles.map((role) => role.role));
     const dismissedRoles = dismissedTargetMappingsRef.current.get(contractKey) ?? new Set<string>();
-    const nextMappings: Record<string, RunFlowTargetMapping> = { ...targetMappings };
+    const nextMappings: Record<string, RunFlowTargetMapping> = {
+      ...targetMappings,
+    };
     let changed = false;
     for (const [fieldId, field] of targetFields) {
       const childRole = field.role || fieldId;
@@ -1508,8 +1528,8 @@ function RunFlowField({
             <p className="text-xs text-muted-foreground italic">No committed flows available.</p>
           ) : unresolvedFlowName ? (
             <p className="text-xs text-amber-600 dark:text-amber-400">
-              Referenced by name — no committed flow named &ldquo;{unresolvedFlowName}&rdquo; is
-              visible here. The name is resolved when the step runs.
+              Referenced by name — no committed flow named &ldquo;
+              {unresolvedFlowName}&rdquo; is visible here. The name is resolved when the step runs.
             </p>
           ) : configuredFlowName ? (
             <p className="text-xs text-muted-foreground">
@@ -2307,7 +2327,10 @@ function MountedArtifactsField({
         upstream step artifact by default, or choose a subset.
       </p>
       <MountedArtifactsSelector
-        stepNodes={stepNodes.map((node) => ({ id: node.id, name: node.name || node.id }))}
+        stepNodes={stepNodes.map((node) => ({
+          id: node.id,
+          name: node.name || node.id,
+        }))}
         value={value}
         onChange={(next) => onChange(field.key, next)}
         readOnly={disabled}
@@ -2359,7 +2382,10 @@ function MountedStepOutputsField({
         upstream predecessor step output by default, or choose a subset.
       </p>
       <MountedArtifactsSelector
-        stepNodes={stepNodes.map((node) => ({ id: node.id, name: node.name || node.id }))}
+        stepNodes={stepNodes.map((node) => ({
+          id: node.id,
+          name: node.name || node.id,
+        }))}
         value={value}
         onChange={(next) => onChange(field.key, next)}
         readOnly={disabled}
@@ -2532,7 +2558,10 @@ function FileRepositoryFileSelectField({
 
 type FileRefMode = 'pick' | 'template';
 
-const FILE_REF_MODE_OPTIONS: ReadonlyArray<{ value: FileRefMode; label: string }> = [
+const FILE_REF_MODE_OPTIONS: ReadonlyArray<{
+  value: FileRefMode;
+  label: string;
+}> = [
   { value: 'pick', label: 'Pick file' },
   { value: 'template', label: 'Template' },
 ];
@@ -3537,30 +3566,32 @@ function RoleSelectField({
   );
 
   // Extract currently selected roles from target_selectors
-  const selectedRoles = useMemo(() => {
-    const selectors = data.target_selectors || [];
-    return Array.from(
-      new Set(
-        selectors
-          .filter((s) => (s as { type: string }).type === 'role')
-          .map((s) => (s as { role: string }).role?.trim())
-          .filter((role): role is string => Boolean(role && availableRoleSet.has(role))),
-      ),
-    );
-  }, [data.target_selectors, availableRoleSet]);
+  const selectedRoles = useMemo(
+    () => selectedRoleNames(data.target_selectors).filter((role) => availableRoleSet.has(role)),
+    [data.target_selectors, availableRoleSet],
+  );
+  // Roles narrowed to the devices a value names (role_member selectors).
+  const roleDevices = useMemo(
+    () => roleDeviceValues(data.target_selectors),
+    [data.target_selectors],
+  );
 
   const handleRoleToggle = (role: string) => {
     if (!onTargetingChange || disabled) return;
 
     const currentSelectors = data.target_selectors || [];
-    const otherSelectors = currentSelectors.filter((s) => (s as { type: string }).type !== 'role');
+    const otherSelectors = currentSelectors.filter((s) => !isRoleSelector(s));
 
     // A step that takes one target swaps its role instead of adding one.
     const newRoles = toggleRole(selectedRoles, role, field.multiple !== false);
 
-    // Build new selectors array
-    const roleSelectors = newRoles.map((r) => ({ type: 'role', role: r }));
-    onTargetingChange([...roleSelectors, ...otherSelectors]);
+    // Build new selectors array, keeping each kept role's device value.
+    onTargetingChange([...roleSelectorsFor(newRoles, roleDevices), ...otherSelectors]);
+  };
+
+  const handleRoleDeviceChange = (role: string, device: string) => {
+    if (!onTargetingChange || disabled) return;
+    onTargetingChange(withRoleDevice(data.target_selectors, role, device));
   };
 
   // If no flow targets are defined, show a message
@@ -3613,7 +3644,67 @@ function RoleSelectField({
           );
         })}
       </div>
+      {selectedRoles.map((role) => (
+        <RoleDeviceInput
+          key={role}
+          role={role}
+          value={roleDevices[role] ?? ''}
+          onChange={(device) => handleRoleDeviceChange(role, device)}
+          disabled={disabled}
+        />
+      ))}
       {field.helperText && <p className="text-xs text-muted-foreground">{field.helperText}</p>}
+    </div>
+  );
+}
+
+// Narrow one selected role to the devices a value names when the step runs:
+// a device name or id, or a template such as {{ loop.item }} in a for-each
+// loop. Blank targets every device of the role.
+function RoleDeviceInput({
+  role,
+  value,
+  onChange,
+  disabled,
+}: {
+  role: string;
+  value: string;
+  onChange: (device: string) => void;
+  disabled?: boolean;
+}) {
+  const inputId = `role-device-${role}`;
+  return (
+    <div className="space-y-1 rounded-md border border-border p-2">
+      <div className="flex items-center justify-between gap-2">
+        <Label htmlFor={inputId} className="text-xs">
+          Devices of {role}
+        </Label>
+        {value.trim() !== LOOP_ITEM_DEVICE && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-6 px-2 text-xs"
+            onClick={() => onChange(LOOP_ITEM_DEVICE)}
+            disabled={disabled}
+          >
+            Use loop item
+          </Button>
+        )}
+      </div>
+      <Input
+        id={inputId}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        placeholder="All devices of the role"
+        className="h-8 font-mono text-xs"
+        disabled={disabled}
+      />
+      <p className="text-xs text-muted-foreground">
+        {value.trim()
+          ? `Each run of this step targets only the ${role} devices this names. A device outside ${role} fails the step.`
+          : 'Leave empty for every device of the role, or name one: a device name, or a template such as {{ loop.item }} in a for-each loop.'}
+      </p>
     </div>
   );
 }
@@ -3638,7 +3729,7 @@ function RemovableRoleTargetsField({
     onTargetingChange(
       (data.target_selectors ?? []).filter(
         (selector) =>
-          selector.type !== 'role' ||
+          !isRoleSelector(selector) ||
           typeof selector.role !== 'string' ||
           selector.role.trim() !== role,
       ),

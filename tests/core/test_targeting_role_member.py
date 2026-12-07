@@ -1,0 +1,46 @@
+# SPDX-FileCopyrightText: 2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""Tests for picking a role's devices by a ``role_member`` value."""
+
+from packages.core.targeting import match_role_members, role_member_selectors, selector_roles
+
+ROLE = [
+    {"id": "id-1", "name": "nx-01"},
+    {"id": "id-2", "name": "nx-02"},
+    {"id": "id-3", "name": "nx-03"},
+]
+
+
+def test_a_name_an_id_or_a_record_picks_one_device():
+    assert match_role_members(ROLE, "nx-02")["devices"] == [ROLE[1]]
+    assert match_role_members(ROLE, "id-3")["devices"] == [ROLE[2]]
+    assert match_role_members(ROLE, {"id": "id-1", "name": "other"})["devices"] == [ROLE[0]]
+
+
+def test_a_list_keeps_role_order_and_drops_repeats():
+    match = match_role_members(ROLE, ["nx-03", "id-1", "nx-03"])
+    assert match["devices"] == [ROLE[0], ROLE[2]]
+    assert match["unknown"] == []
+
+
+def test_a_device_outside_the_role_is_reported_and_never_picked():
+    match = match_role_members(ROLE, ["nx-01", "core-01", {"name": "edge-9"}])
+    assert match["devices"] == [ROLE[0]]
+    assert match["unknown"] == ["core-01", "edge-9"]
+
+
+def test_an_empty_list_picks_nothing():
+    assert match_role_members(ROLE, []) == {"devices": [], "unknown": []}
+
+
+def test_selector_helpers():
+    selectors = [
+        {"type": "role_member", "role": "switches", "device": "{{ loop.item }}"},
+        {"type": "role", "role": "peers"},
+        {"type": "ip", "addresses": ["192.0.2.1"]},
+    ]
+    assert selector_roles(selectors) == ["switches", "peers"]
+    assert role_member_selectors(selectors) == [selectors[0]]
