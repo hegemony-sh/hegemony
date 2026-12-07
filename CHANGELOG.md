@@ -1,3 +1,10 @@
+## [1.0.4-rc.2](https://github.com/hegemony-sh/hegemony/compare/v1.0.4-rc.1...v1.0.4-rc.2) (2026-12-07)
+
+
+### Bug Fixes
+
+* **deploy:** remove the base image's pip from the python images ([2411702](https://github.com/hegemony-sh/hegemony/commit/241170275a351ddf2ea4ab135154c1c24808b900))
+
 ## [1.0.4-rc.1](https://github.com/hegemony-sh/hegemony/compare/v1.0.3...v1.0.4-rc.1) (2026-12-07)
 
 
