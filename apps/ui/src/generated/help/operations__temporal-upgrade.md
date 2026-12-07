@@ -105,8 +105,8 @@ the script:
   script refuses that, and names the latest release you can start at.
   One exception: it accepts the recorded release (see below) when the
   databases hold exactly the schema of the release before it, because a run
-  records a release only once the one before it has finished. The appliance
-  resumes this way. If you restored a backup taken before that earlier
+  records a release only once the one before it has finished. A resumed
+  upgrade relies on this. If you restored a backup taken before that earlier
   release's server ran, do not pass `--from`: the script then starts at the
   earlier release by itself.
 - `--settle 120` keeps each server running for 120 seconds instead of 60.

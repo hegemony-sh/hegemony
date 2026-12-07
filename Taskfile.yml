@@ -885,6 +885,15 @@ tasks:
       - python3 scripts/release/build-release-manifest.py --check
       - python3 scripts/release/sync-plugin-floors.py --check
 
+  release:plugins:wheels:
+    desc: Verify every pinned plugin dependency has a wheel for the images' Python (needs the sibling checkouts and the package index)
+    # Operators install plugins the images do not bundle, with their
+    # dependencies, as wheels: an offline install builds nothing. CI runs this
+    # in License Compliance and the release gate; see
+    # docs/development/release-process.md.
+    cmds:
+      - python3 scripts/release/check-plugin-wheels.py
+
   release:lock:check:
     desc: Verify uv.lock matches pyproject.toml
     cmds:

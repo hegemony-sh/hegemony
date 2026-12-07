@@ -707,6 +707,18 @@ Redirects are never followed, because the token travels in a header that HTTP
 clients replay across hosts. A Vault or OpenBao standby node with request
 forwarding disabled answers with a redirect; point the backend at the active node.
 
+### Option 3: 1Password (an optional plugin)
+
+The images do not bundle the 1Password backend. Install the
+`hegemony-secret-1password` wheel, with its dependencies, for both the api and
+the worker. See its
+[README](https://github.com/hegemony-sh/hegemony-secret-plugins/blob/main/plugins/secret_1password/README.md).
+
+The images run Python 3.14, and its `onepassword-sdk` dependency publishes no
+wheel for Python 3.14 yet. Until it does, install that SDK's wheel retagged for
+CPython 3.14. Its native library does not depend on the Python version, so this
+is safe. The README gives the steps.
+
 ## Security Notes
 
 ### What's Protected
