@@ -112,6 +112,9 @@ On dispatch:
 
    A green publish therefore means "nothing fixable outstanding", not "no
    CRITICAL/HIGH present" — the unfixable ones are in the non-blocking report.
+   So are the findings `.trivyignore.yaml` accepts: the report steps here and in
+   `ci-heavy.yml` set `TRIVY_SHOW_SUPPRESSED`, and `task security:trivy:images`
+   loads the same file, so a local scan and CI judge an image alike.
    If the gate fails, the untagged manifest is simply never promoted and is
    collected as an unreferenced blob.
 
