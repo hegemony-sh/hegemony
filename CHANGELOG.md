@@ -1,3 +1,13 @@
+## [1.0.4-rc.1](https://github.com/hegemony-sh/hegemony/compare/v1.0.3...v1.0.4-rc.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* **auth:** darken password field groups on every keycloak page ([1a66067](https://github.com/hegemony-sh/hegemony/commit/1a6606777067a91c40424f803dde94c7f53d49e4))
+* **auth:** style keycloak pages beyond sign-in in the dark theme ([02ec95c](https://github.com/hegemony-sh/hegemony/commit/02ec95cecb4fb79a9f46491af809361accdc6ea2))
+* **registry:** name each repository in the search token and bump zot to 2.1.23 ([fec60a7](https://github.com/hegemony-sh/hegemony/commit/fec60a7eb94f5c3e9d4ad2309cb01f51f474cd94))
+* **registry:** read the catalog in one request and page searches without a signer ([aed7ebf](https://github.com/hegemony-sh/hegemony/commit/aed7ebfbe3560fec7ecc7e828dcf0ef8fbe2876e))
+
 ## [1.0.3](https://github.com/hegemony-sh/hegemony/compare/v1.0.2...v1.0.3) (2026-12-05)
 
 
