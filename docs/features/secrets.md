@@ -713,9 +713,10 @@ the worker. See its
 [README](https://github.com/hegemony-sh/hegemony-secret-plugins/blob/main/plugins/secret_1password/README.md).
 
 The images run Python 3.14, and its `onepassword-sdk` dependency publishes no
-wheel for Python 3.14 yet. Until it does, install that SDK's wheel retagged for
-CPython 3.14. Its native library does not depend on the Python version, so this
-is safe. The README gives the steps.
+wheel for Python 3.14 yet. Its source archive holds the SDK's native library
+ready-built, so a wheel builds from it without a compiler. With access to PyPI,
+the install does this on its own. Without it, build the wheel on a connected host
+first. The README gives the steps.
 
 ## Security Notes
 
