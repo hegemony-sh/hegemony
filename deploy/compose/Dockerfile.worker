@@ -226,6 +226,12 @@ COPY --from=shoutrrr-builder /out/licenses/ /usr/share/doc/hegemony/third-party/
 #   docker buildx imagetools inspect ghcr.io/astral-sh/uv:<version>
 COPY --from=ghcr.io/astral-sh/uv:0.9.28@sha256:59240a65d6b57e6c507429b45f01b8f2c7c0bbeee0fb697c41a39c6a8e3a4cfb /uv /usr/local/bin/uv
 
+# The base image's own pip is never run: uv installs every package into
+# /opt/venv. It goes because pip bundles private copies of msgpack, urllib3
+# and setuptools that the release scan reports and only a pip release can
+# update; a scan finding in a tool nothing runs would still block the release.
+RUN python -m pip uninstall --yes --root-user-action=ignore pip
+
 # Create non-root user BEFORE copying files (avoids slow chown -R on venv)
 RUN useradd --create-home --shell /bin/bash appuser && \
     chown appuser:appuser /app && \
