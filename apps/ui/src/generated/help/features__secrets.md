@@ -716,7 +716,7 @@ the worker. See its
 
 The images run Python 3.14, and its `onepassword-sdk` dependency publishes no
 wheel for Python 3.14 yet. Until it does, install that SDK's wheel retagged for
-any Python. Its native library does not depend on the Python version, so this
+CPython 3.14. Its native library does not depend on the Python version, so this
 is safe. The README gives the steps.
 
 ## Security Notes

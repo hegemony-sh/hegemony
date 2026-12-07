@@ -66,7 +66,7 @@ EXCEPTIONS: dict[tuple[str, str], str] = {
     ("hegemony-secret-plugins", "onepassword-sdk"): (
         "onepassword-sdk publishes one wheel per CPython version and none yet for 3.14. "
         "Its native library is loaded with ctypes and does not depend on the Python version, "
-        "so a CPython wheel of it retagged py3-none works; plugins/secret_1password/README.md in "
+        "so a CPython wheel of it retagged cp314-none works; plugins/secret_1password/README.md in "
         "hegemony-secret-plugins gives the steps. Remove this entry once onepassword-sdk "
         "ships a wheel for the images' Python."
     ),
