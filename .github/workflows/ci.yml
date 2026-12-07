@@ -293,6 +293,8 @@ jobs:
               # reads the pins, re-runs it.
               - '.github/plugin-pins.json'
               - 'scripts/check-plugin-licenses.py'
+              - 'scripts/release/check-plugin-wheels.py'
+              - 'scripts/release/wheels.py'
               - 'scripts/license_policy.py'
               # The plugin repositories' own licence check reads them through
               # the composite action at the pinned commits, so the action can
@@ -618,6 +620,15 @@ jobs:
       # gate (every image a step builds, publishes or pulls by default).
       - name: Check the pinned plugin repositories
         run: python3 scripts/check-plugin-licenses.py
+
+      # Operators install plugins the images do not bundle (the 1Password
+      # secret backend, for one) with their dependencies, as wheels, and
+      # nothing builds a missing one. So a pin, or a move of the images'
+      # Python, that leaves a plugin dependency without a wheel for that
+      # Python fails here. It needs the package index, so it runs where the
+      # dependency set changes and on every push, not on every pull request.
+      - name: Check the pinned plugins have wheels for the images' Python
+        run: python3 scripts/release/check-plugin-wheels.py
 
   # The security scanners on the way in. Bandit
   # and pip-audit used to run only in ci-heavy, gitleaks and zizmor only as

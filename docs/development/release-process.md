@@ -296,6 +296,33 @@ semantic-release step of `release.yml`; the token travels as a git config
 environment variable and an `Authorization` header — never on a command
 line — and is scrubbed from every message the script prints.
 
+### Plugin wheels for the images' Python
+
+An operator installs a plugin the images do not bundle, such as the 1Password
+secret backend, together with its dependencies, as wheels. An offline install
+builds nothing, and the images carry no compiler. So
+every dependency of a pinned plugin needs a wheel for the Python the api,
+worker and scheduler images run.
+
+`scripts/release/check-plugin-wheels.py` (`task release:plugins:wheels`) checks
+that. For each pinned plugin repository it takes the locked runtime
+dependencies of all its packages from its `uv.lock`, and resolves them with
+wheels only for the images' Python (read from their `FROM python:X.Y-slim`
+lines) on `x86_64-manylinux_2_40`. It runs in CI's *License Compliance* job,
+which runs when a pin, the image Dockerfiles or the dependency set change and
+on every push, and in the release gate, before anything is committed or
+tagged.
+
+Before moving the images to another Python, run it against the new version
+first: `python3 scripts/release/check-plugin-wheels.py --python 3.15`.
+
+A dependency without such a wheel fails the check. When it has a documented
+way round, list it in `EXCEPTIONS` in `scripts/release/wheels.py`, with the
+reason and a pointer to that workaround. An exception that is no longer needed
+fails the check too, so it goes once the wheel exists. The one today:
+`onepassword-sdk` publishes no wheel for Python 3.14 yet. The secret plugins'
+1Password README gives the workaround.
+
 ### Dispatch to the demo
 
 After semantic-release succeeds with a new version, the `notify-demo` job in
@@ -1066,6 +1093,7 @@ sharding again.
 | `task release:verify-version-sync` | Verify package, runtime, OpenAPI, and UI version metadata are in sync |
 | `task release:manifest:check` | Verify the plugin pins, sibling checkouts and `pyproject.toml` version floors are consistent, and that `uv.lock` takes every plugin package from PyPI at its pinned version (what CI runs on every PR) |
 | `task release:lock:check` | Verify `uv.lock` matches `pyproject.toml` (what CI runs on every PR) |
+| `task release:plugins:wheels` | Verify every pinned plugin dependency has a wheel for the images' Python (needs the sibling checkouts and the package index; what CI's License Compliance job and the release gate run) |
 | `task release:manifest:build` | Build `hegemony-release.json` against the plugin release tags (strict; what the release runs) |
 | `task release:floors:sync` | Move the `hegemony-*` version floors to the pinned plugin versions and refresh `uv.lock` |
 | `task release:pins:bump -- <repo> [vX.Y.Z] [--dry-run]` | Move one plugin pin to a release tag and refresh everything derived from it: sibling checkout, floors, `uv.lock`, step-handler fixture, generated docs, then the CI checks (see [Bumping a plugin pin in one command](#bumping-a-plugin-pin-in-one-command)) |

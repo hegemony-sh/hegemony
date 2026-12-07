@@ -125,6 +125,7 @@ Hegemony uses [Task](https://taskfile.dev/) as the canonical command runner: if 
 | `task siblings:checkout` | Clone or update the four plugin repositories beside this one and check out their pinned commits |
 | `task plugins:link` | Install the sibling plugin checkouts into .venv, editable, in place of the PyPI packages |
 | `task release:manifest:check` | Verify the plugin pins, sibling checkouts, pyproject version floors and uv.lock versions are consistent (offline) |
+| `task release:plugins:wheels` | Verify every pinned plugin dependency has a wheel for the images' Python (needs the sibling checkouts and the package index) |
 | `task release:lock:check` | Verify uv.lock matches pyproject.toml |
 | `task release:manifest:build` | Build hegemony-release.json from the pins and the plugin release tags (strict; needs the plugin repos) |
 | `task release:sdk:range` | Print the oldest and newest hegemony-step-sdk the platform supports (the floor and the pin) |
