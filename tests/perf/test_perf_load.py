@@ -77,6 +77,7 @@ def _step(statuses: dict[str, int], finish_rate: float, start_p95: float) -> dic
         "statuses": statuses,
         "finish_rate": finish_rate,
         "start_delay_s": {"p95": start_p95},
+        "overhead_s": {"p95": 1.0},
     }
 
 
@@ -254,13 +255,28 @@ def test_limit_cause_tells_a_full_machine_from_one_busy_part() -> None:
     assert "limit is elsewhere" in report.limit_cause(_at_limit(40, 0.3))
 
 
-def test_a_phase_with_runs_the_api_never_created_fails() -> None:
+def test_a_phase_is_judged_on_its_own_refused_starts_and_missing_runs() -> None:
     # Refused starts leave no run behind, and reads can dilute the HTTP errors.
-    results = _results(steady={**_phase({"SUCCESS": 228}), "count": 228, "expected": 240})
+    refused = {**_phase({"SUCCESS": 228}), "count": 228, "attempted": 240, "accepted": 228}
+    assert load.check_limits(_results(steady=refused), load.PROFILES["smoke"]) == [
+        "steady: 12 of 240 run starts failed"
+    ]
 
-    problems = load.check_limits(results, load.PROFILES["smoke"])
+    # One refused start in 240 is within the 1% budget, and is not waited for.
+    one = {**_phase({"SUCCESS": 239}), "count": 239, "attempted": 240, "accepted": 239}
+    assert load.check_limits(_results(steady=one), load.PROFILES["smoke"]) == []
 
-    assert problems == ["steady: only 228 of 240 runs were created"]
+    lost = {**_phase({"SUCCESS": 230}), "count": 230, "attempted": 240, "accepted": 240}
+    assert load.check_limits(_results(steady=lost), load.PROFILES["smoke"]) == [
+        "steady: only 230 of 240 accepted runs were found"
+    ]
+
+
+def test_runs_that_start_on_time_but_finish_late_are_a_backlog() -> None:
+    # 120 runs started at 2/s that all finish together much later.
+    late = {**_step({"SUCCESS": 120}, finish_rate=23.8, start_p95=0.5), "overhead_s": {"p95": 60.0}}
+    reasons = stats.saturation_reasons(2, late, 120, None, stats.Saturation())
+    assert reasons == ["p95 overhead 60.0 s: runs finished late"]
 
 
 def test_peak_in_flight_counts_runs_open_at_the_same_moment() -> None:
@@ -290,11 +306,11 @@ class _FakeSession:
     async def new_flow(self, phase: str) -> tuple[str, str]:
         return phase, phase
 
-    async def open_loop(self, flow_id: str, rate: float, seconds: float, *_: str) -> int:
-        return int(rate * seconds)
+    async def open_loop(self, flow_id: str, rate: float, seconds: float, *_: str) -> load.Starts:
+        return load.Starts(int(rate * seconds), int(rate * seconds))
 
-    async def at_once(self, flow_id: str, count: int, *_: str) -> int:
-        return count
+    async def at_once(self, flow_id: str, count: int, *_: str) -> load.Starts:
+        return load.Starts(count, count)
 
     async def wait_finished(self, name: str, expected: int, timeout: float) -> list[dict]:
         self.waits[name] = self.waits.get(name, 0) + 1

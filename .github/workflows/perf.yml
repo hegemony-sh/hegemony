@@ -175,9 +175,17 @@ jobs:
           RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
-          url="$(gh api "repos/$REPO/actions/artifacts?name=$NAME&per_page=30" --jq \
-            "[.artifacts[] | select(.expired == false and .workflow_run.head_branch == \"main\" \
-              and .workflow_run.id != $RUN_ID)][0].archive_download_url // empty")"
+          # Only this repository's own main: a fork's branch may be named main
+          # too. Newest first; page on so an older kept baseline is not missed.
+          url=""
+          for page in 1 2 3 4 5; do
+            url="$(gh api "repos/$REPO/actions/artifacts?name=$NAME&per_page=100&page=$page" \
+              --jq "[.artifacts[] | select(.expired == false
+                and .workflow_run.head_branch == \"main\"
+                and .workflow_run.head_repository_id == .workflow_run.repository_id
+                and .workflow_run.id != $RUN_ID)][0].archive_download_url // empty")"
+            [ -z "$url" ] || break
+          done
           if [ -z "$url" ]; then
             echo "no baseline from main yet"
             exit 0

@@ -148,6 +148,9 @@ class Saturation:
     min_finish_ratio: float = 0.85  # finished per second / started per second
     max_start_delay_p95_s: float = 10.0
     max_error_rate: float = 0.02
+    # Runs that start on time but finish late are a backlog too, which the
+    # finish rate can miss when the late runs finish close together.
+    max_overhead_p95_s: float = 20.0
 
 
 def saturation_reasons(
@@ -160,7 +163,9 @@ def saturation_reasons(
     """Why a ramp step or burst overloaded the stack; empty when it kept up.
 
     ``rate`` is the step's start rate, or None for a burst, which has no rate
-    to keep up with. ``http`` is the step's own run-start route summary.
+    to keep up with and is judged only on finishing. ``expected`` counts the
+    runs the API accepted; refused starts show in ``http``, the step's own
+    run-start route summary.
     """
     reasons: list[str] = []
     done = sum(v for k, v in summary["statuses"].items() if k in ("SUCCESS", "FAILED", "CANCELLED"))
@@ -181,6 +186,9 @@ def saturation_reasons(
     p95 = summary["start_delay_s"]["p95"]
     if rate is not None and p95 is not None and p95 > limits.max_start_delay_p95_s:
         reasons.append(f"p95 start delay {p95:.1f} s")
+    overhead = summary["overhead_s"]["p95"]
+    if rate is not None and overhead is not None and overhead > limits.max_overhead_p95_s:
+        reasons.append(f"p95 overhead {overhead:.1f} s: runs finished late")
     return reasons
 
 

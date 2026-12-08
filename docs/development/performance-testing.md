@@ -74,8 +74,8 @@ The phases, each run when the profile sizes it:
 Each run is 5 steps of 6 s, 30 s in all (1 step of 1 s in `tiny`), so many
 runs are in flight at once, as on a busy installation. The profiles and their
 limits are in `scripts/perf/load.py`. The fixed-load profiles fail when a limit
-breaks: an HTTP error rate above 1-2%, fewer runs than were started, a run
-that did not succeed, or a p95
+breaks: an HTTP error rate above 1-2% overall or among one phase's run
+starts, fewer runs than the API accepted, a run that did not succeed, or a p95
 start delay, overhead or steady-phase run-start latency above the profile's
 ceiling. The ceilings are wide on purpose, because a shared runner is noisy.
 
@@ -86,8 +86,11 @@ A ramp step counts as more than the stack can take when any of these holds
 
 - fewer than 85% of the started runs per second finish per second;
 - the p95 start delay is above 10 s;
+- the p95 overhead is above 20 s: runs started on time but finished late,
+  which a burst of late finishes can hide from the finish rate;
 - more than 2% of run starts fail;
-- a run fails, or runs are still unfinished 3 minutes after the step.
+- a run fails, or runs the API accepted are still unfinished 3 minutes after
+  the step. A refused start counts as a failed start, not as a run to wait for.
 
 The ramp stops at the first such step, and the report leads with the highest
 rate it kept up with, why the next rate failed, how busy the machine was at
@@ -135,7 +138,7 @@ Actions → **Perf** → **Run workflow**. The inputs:
 
 The report is in the run's summary. The results, with every CPU and memory
 sample, are kept as an artifact (`perf-<profile>-w<workers>`, `results.json`)
-for 90 days; the next run uses the newest one from `main` as its baseline.
+for 90 days; the next run uses the newest one from this repository's `main` (not a fork's) as its baseline.
 
 ### What a hosted runner can tell you
 

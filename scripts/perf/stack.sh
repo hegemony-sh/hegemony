@@ -89,6 +89,9 @@ cmd="${1:-}"
 case "$cmd" in
   up)
     [ -f "$ENV_FILE" ] || write_env
+    # The tag may differ from the one the env file was written with; keep
+    # its secrets (the database already uses them) and refresh only the tag.
+    sed -i "s|^HEGEMONY_IMAGE_TAG=.*|HEGEMONY_IMAGE_TAG=${HEGEMONY_PERF_IMAGE_TAG:-perf-local}|" "$ENV_FILE"
     if [ -z "${HEGEMONY_PERF_IMAGE_TAG:-}" ]; then
       compose build "${SERVICES[@]}" egress-nflog
     else

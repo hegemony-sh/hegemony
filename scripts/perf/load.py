@@ -43,7 +43,7 @@ from collections import defaultdict
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import httpx
 
@@ -178,10 +178,15 @@ def check_limits(results: dict[str, Any], profile: Profile) -> list[str]:
             f"HTTP error rate {errors / total:.2%} is above {profile.max_http_error_rate:.2%}"
         )
     for phase, summary in (results.get("runs") or {}).items():
-        # A run the API refused never shows up, so its phase must be counted.
-        expected = summary.get("expected")
-        if expected is not None and summary["count"] < expected:
-            problems.append(f"{phase}: only {summary['count']} of {expected} runs were created")
+        # Judged per phase: reads elsewhere would dilute a phase's failed
+        # starts in the overall HTTP error rate.
+        attempted, accepted = summary.get("attempted"), summary.get("accepted")
+        if attempted and (attempted - accepted) / attempted > profile.max_http_error_rate:
+            problems.append(f"{phase}: {attempted - accepted} of {attempted} run starts failed")
+        if accepted is not None and summary["count"] < accepted:
+            problems.append(
+                f"{phase}: only {summary['count']} of {accepted} accepted runs were found"
+            )
         bad = {k: v for k, v in summary["statuses"].items() if k != "SUCCESS"}
         if bad:
             problems.append(f"{phase}: runs did not all succeed: {bad}")
@@ -258,6 +263,21 @@ def flow_body(name: str, profile: Profile) -> dict[str, Any]:
         "description": "Created by scripts/perf/load.py",
         "graph": {"nodes": nodes, "edges": edges},
     }
+
+
+class Starts(NamedTuple):
+    """Runs a phase tried to start, and how many the API accepted.
+
+    A refused start leaves no run, so phases wait for the accepted ones and
+    count the refused ones as start errors.
+    """
+
+    attempted: int
+    accepted: int
+
+
+def _phase_runs(summary: dict[str, Any], starts: Starts) -> dict[str, Any]:
+    return {**summary, "attempted": starts.attempted, "accepted": starts.accepted}
 
 
 @dataclass
@@ -341,16 +361,16 @@ class Session:
                 return runs
             await asyncio.sleep(2)
 
-    async def at_once(self, flow_id: str, count: int, route: str, tag: str) -> int:
+    async def at_once(self, flow_id: str, count: int, route: str, tag: str) -> Starts:
         """Start ``count`` runs together."""
-        await asyncio.gather(
+        ids = await asyncio.gather(
             *(self.start_run(flow_id, f"{tag}-{i:05d}", route) for i in range(count))
         )
-        return count
+        return Starts(count, sum(1 for i in ids if i))
 
     async def open_loop(
         self, flow_id: str, rate: float, seconds: float, route: str, tag: str
-    ) -> int:
+    ) -> Starts:
         """Start runs at a fixed rate, whatever the answers' latency."""
         total = int(rate * seconds)
         began = time.monotonic()
@@ -360,8 +380,8 @@ class Session:
             if delay > 0:
                 await asyncio.sleep(delay)
             tasks.append(asyncio.create_task(self.start_run(flow_id, f"{tag}-{i:05d}", route)))
-        await asyncio.gather(*tasks)
-        return total
+        ids = await asyncio.gather(*tasks)
+        return Starts(total, sum(1 for i in ids if i))
 
 
 async def reader(s: Session, stop: asyncio.Event) -> None:
@@ -397,13 +417,13 @@ async def ramp(s: Session, sleep_total: float) -> dict[str, Any]:
         route = f"create_run_ramp_{rate:g}"
         print(f"{phase} for {p.ramp_step_seconds} s", file=sys.stderr)
         s.sampler.phase = phase
-        expected = await s.open_loop(flow_id, rate, p.ramp_step_seconds, route, f"r{rate:g}")
+        starts = await s.open_loop(flow_id, rate, p.ramp_step_seconds, route, f"r{rate:g}")
         s.sampler.phase = f"draining {phase}"
-        runs = await s.wait_finished(name, expected, p.drain_timeout_seconds)
-        last = (name, expected)
+        runs = await s.wait_finished(name, starts.accepted, p.drain_timeout_seconds)
+        last = (name, starts.accepted)
         summary = summarize_runs(runs, sleep_total)
         http = _route_http(s, route)
-        reasons = saturation_reasons(rate, summary, expected, http, p.saturation)
+        reasons = saturation_reasons(rate, summary, starts.accepted, http, p.saturation)
         steps.append(
             {
                 "rate": rate,
@@ -445,13 +465,13 @@ async def ramp(s: Session, sleep_total: float) -> dict[str, Any]:
             route = f"create_run_burst_{size}"
             print(phase, file=sys.stderr)
             s.sampler.phase = phase
-            await s.at_once(flow_id, size, route, f"b{size}")
+            starts = await s.at_once(flow_id, size, route, f"b{size}")
             # Every run of a burst advances together, so they finish late and
             # close together: wait as long as clearing at 1 run/s would take.
-            runs = await s.wait_finished(name, size, max(p.drain_timeout_seconds, size))
+            runs = await s.wait_finished(name, starts.accepted, max(p.drain_timeout_seconds, size))
             summary = summarize_runs(runs, sleep_total)
             http = _route_http(s, route)
-            reasons = saturation_reasons(None, summary, size, http, p.saturation)
+            reasons = saturation_reasons(None, summary, starts.accepted, http, p.saturation)
             bursts.append(
                 {
                     "size": size,
@@ -484,7 +504,9 @@ async def run_test(base_url: str, profile_name: str, timeout: float) -> dict[str
     p = PROFILES[profile_name]
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     sleep_total = p.steps * p.step_seconds
-    limits = httpx.Limits(max_connections=200, max_keepalive_connections=50)
+    # No connection cap: a burst of 800 must reach the API at once, not queue
+    # in the driver, where the wait would count as API latency.
+    limits = httpx.Limits(max_connections=None, max_keepalive_connections=100)
     sampler = ResourceSampler()
     sampler_stop = asyncio.Event()
     sampler_task = asyncio.create_task(sampler.run(sampler_stop))
@@ -496,8 +518,8 @@ async def run_test(base_url: str, profile_name: str, timeout: float) -> dict[str
         print(f"warmup: {p.warmup_runs} runs", file=sys.stderr)
         sampler.phase = "warmup"
         flow_id, name = await s.new_flow("warmup")
-        await s.at_once(flow_id, p.warmup_runs, "create_run_warmup", "w")
-        await s.wait_finished(name, p.warmup_runs, p.drain_timeout_seconds)
+        warmup_starts = await s.at_once(flow_id, p.warmup_runs, "create_run_warmup", "w")
+        await s.wait_finished(name, warmup_starts.accepted, p.drain_timeout_seconds)
         warmup_name = name
 
         stop = asyncio.Event()
@@ -507,30 +529,22 @@ async def run_test(base_url: str, profile_name: str, timeout: float) -> dict[str
             print(f"steady: {p.steady_rate:g}/s for {p.steady_seconds} s", file=sys.stderr)
             sampler.phase = "steady"
             flow_id, name = await s.new_flow("steady")
-            expected = await s.open_loop(
+            starts = await s.open_loop(
                 flow_id, p.steady_rate, p.steady_seconds, "create_run_steady", "s"
             )
             # Drain first, so the burst starts on an idle stack and neither
             # phase's numbers carry the other's queue.
             sampler.phase = "draining steady"
-            runs["steady"] = {
-                **summarize_runs(
-                    await s.wait_finished(name, expected, p.drain_timeout_seconds), sleep_total
-                ),
-                "expected": expected,
-            }
+            finished = await s.wait_finished(name, starts.accepted, p.drain_timeout_seconds)
+            runs["steady"] = _phase_runs(summarize_runs(finished, sleep_total), starts)
 
         if p.burst_runs:
             print(f"burst: {p.burst_runs} runs at once", file=sys.stderr)
             sampler.phase = "burst"
             flow_id, name = await s.new_flow("burst")
-            await s.at_once(flow_id, p.burst_runs, "create_run_burst", "b")
-            runs["burst"] = {
-                **summarize_runs(
-                    await s.wait_finished(name, p.burst_runs, p.drain_timeout_seconds), sleep_total
-                ),
-                "expected": p.burst_runs,
-            }
+            starts = await s.at_once(flow_id, p.burst_runs, "create_run_burst", "b")
+            finished = await s.wait_finished(name, starts.accepted, p.drain_timeout_seconds)
+            runs["burst"] = _phase_runs(summarize_runs(finished, sleep_total), starts)
 
         if p.ramp_rates or p.ramp_bursts:
             ramp_results = await ramp(s, sleep_total)
@@ -539,7 +553,7 @@ async def run_test(base_url: str, profile_name: str, timeout: float) -> dict[str
         stop.set()
         await asyncio.gather(*readers)
         warmup = summarize_runs(await s.list_runs(warmup_name), sleep_total)
-        runs = {"warmup": {**warmup, "expected": p.warmup_runs}, **runs}
+        runs = {"warmup": _phase_runs(warmup, warmup_starts), **runs}
         http = summarize_http(s.rec.samples)
 
     sampler_stop.set()
