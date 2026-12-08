@@ -356,10 +356,10 @@ tasks:
       - scripts/perf/stack.sh up
 
   perf:run:
-    desc: "Run a load profile against the perf stack (PROFILE=tiny|smoke|stress, default smoke)"
+    desc: "Run a load profile against the perf stack (PROFILE=tiny|smoke|stress|ramp, default smoke)"
     cmds:
       - >-
-        uv run python scripts/perf/load.py --profile {{.PROFILE | default "smoke"}}
+        uv run python -m scripts.perf.load --profile {{.PROFILE | default "smoke"}}
         --out .perf/results.json {{.CLI_ARGS}}
 
   perf:down:

@@ -10,30 +10,26 @@ It measures the platform, not the network: every run is a flow of
 timer, so a run exercises the API, the database, Temporal and the workers and
 needs no device.
 
-Phases, in order:
+    uv run python -m scripts.perf.load --profile smoke --out .perf/results.json
 
-1. setup: create and commit one flow per phase, named for this test run;
-2. warmup: a few runs, waited out, so caches and connection pools are warm;
-3. steady: start runs at a fixed rate (open loop: a slow answer does not slow
-   the arrivals) while readers list runs and flows as the UI would, then wait
-   until they have finished;
-4. burst: start many runs at once, as a schedule or webhook storm would, on
+A profile is made of these phases; each runs when the profile sizes it:
+
+1. warmup: a few runs, waited out, so caches and connection pools are warm;
+2. steady: start runs at a fixed rate (open loop: a slow answer does not slow
+   the arrivals), then wait until they have finished;
+3. burst: start many runs at once, as a schedule or webhook storm would, on
    the now idle stack, and wait them out;
-5. report: read the runs' own timestamps back from the API and summarise.
+4. ramp: start runs at rising rates, a fixed time each, and stop at the first
+   rate the stack cannot keep up with (``stats.saturation_reasons``);
+5. burst ladder: bursts of rising size, stopping at the first that does not
+   clear in time.
 
-    uv run python scripts/perf/load.py --profile smoke --out .perf/results.json
-
-The numbers it reports:
-
-* HTTP latency per route (p50/p95/p99/max) and the share of failed requests;
-* start delay: ``started_at - created_at``, how long a run waited for a worker;
-* overhead: run duration minus the time it spends sleeping, the platform's own
-  cost per run;
-* throughput: finished runs per minute over the steady phase.
-
-``--baseline`` compares with an earlier results file and reports the change.
-The run fails when a profile's limits are broken, and, with
-``--max-regression``, when a tracked number got worse than that fraction.
+Readers list runs and flows as an open UI would, from the first steady or
+ramp step to the end. A sampler records the stack's CPU and memory every few
+seconds throughout (``resources``). The report (``report``) has tables and
+charts; ``--baseline`` compares with an earlier results file. The run fails
+when a profile's limits break, and, with ``--max-regression``, when a tracked
+number got worse than that fraction.
 """
 
 from __future__ import annotations
@@ -41,7 +37,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-import math
 import sys
 import time
 from collections import defaultdict
@@ -51,6 +46,23 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+
+from scripts.perf.report import render_markdown
+from scripts.perf.resources import (
+    ResourceSampler,
+    machine_info,
+    summarize_by_phase,
+    summarize_samples,
+)
+from scripts.perf.stats import (
+    Saturation,
+    compare,
+    lookup,
+    regressions,
+    saturation_reasons,
+    summarize_http,
+    summarize_runs,
+)
 
 TERMINAL_STATUSES = frozenset({"SUCCESS", "FAILED", "CANCELLED"})
 
@@ -63,9 +75,6 @@ class Profile:
     steps: int  # general.sleep steps per run, one after another
     step_seconds: int  # each step's sleep
     warmup_runs: int
-    steady_rate: float  # runs started per second
-    steady_seconds: int
-    burst_runs: int
     readers: int  # concurrent clients listing runs and flows
     drain_timeout_seconds: int
     # Limits the run must meet. Wide on purpose: shared runners are noisy.
@@ -73,6 +82,14 @@ class Profile:
     max_create_p95_ms: float
     max_start_delay_p95_s: float
     max_overhead_p95_s: float
+    steady_rate: float = 0.0  # runs started per second
+    steady_seconds: int = 0
+    burst_runs: int = 0
+    # Ramp: rates tried in order, each for ramp_step_seconds; then bursts.
+    ramp_rates: tuple[float, ...] = ()
+    ramp_step_seconds: int = 60
+    ramp_bursts: tuple[int, ...] = ()
+    saturation: Saturation = field(default_factory=Saturation)
 
 
 PROFILES: dict[str, Profile] = {
@@ -82,31 +99,49 @@ PROFILES: dict[str, Profile] = {
         steps=3,
         step_seconds=1,
         warmup_runs=5,
-        steady_rate=2.0,
-        steady_seconds=120,
-        burst_runs=50,
         readers=4,
         drain_timeout_seconds=600,
         max_http_error_rate=0.01,
         max_create_p95_ms=2000,
         max_start_delay_p95_s=30,
         max_overhead_p95_s=60,
+        steady_rate=2.0,
+        steady_seconds=120,
+        burst_runs=50,
     ),
-    # Longer and heavier; still fits a hosted runner, but expect noise.
+    # Longer and heavier at one fixed load; expect noise on a hosted runner.
     "stress": Profile(
-        description="Find where a single machine saturates",
+        description="Hold a heavy load for five minutes",
         steps=3,
         step_seconds=1,
         warmup_runs=5,
-        steady_rate=5.0,
-        steady_seconds=300,
-        burst_runs=200,
         readers=8,
         drain_timeout_seconds=1800,
         max_http_error_rate=0.02,
         max_create_p95_ms=5000,
         max_start_delay_p95_s=120,
         max_overhead_p95_s=180,
+        steady_rate=5.0,
+        steady_seconds=300,
+        burst_runs=200,
+    ),
+    # Raise the load until the stack falls behind: finds the machine's limit
+    # instead of checking one load level. Passes unless even 1 run/s is too
+    # much; the limit it finds is the result.
+    "ramp": Profile(
+        description="Find the highest load this machine keeps up with",
+        steps=3,
+        step_seconds=1,
+        warmup_runs=5,
+        readers=4,
+        drain_timeout_seconds=180,
+        max_http_error_rate=1.0,
+        max_create_p95_ms=1e9,
+        max_start_delay_p95_s=1e9,
+        max_overhead_p95_s=1e9,
+        ramp_rates=(1, 2, 3, 4, 6, 8, 10, 12, 16, 20, 25, 30),
+        ramp_step_seconds=60,
+        ramp_bursts=(25, 50, 100, 200, 400, 800),
     ),
     # A minute of load to check the driver and the stack work at all.
     "tiny": Profile(
@@ -114,118 +149,20 @@ PROFILES: dict[str, Profile] = {
         steps=1,
         step_seconds=1,
         warmup_runs=1,
-        steady_rate=1.0,
-        steady_seconds=10,
-        burst_runs=5,
         readers=1,
         drain_timeout_seconds=120,
         max_http_error_rate=0.01,
         max_create_p95_ms=5000,
         max_start_delay_p95_s=60,
         max_overhead_p95_s=60,
+        steady_rate=1.0,
+        steady_seconds=10,
+        burst_runs=5,
+        ramp_rates=(1, 2),
+        ramp_step_seconds=5,
+        ramp_bursts=(5,),
     ),
 }
-
-# Numbers compared against a baseline. Higher is worse for all but throughput.
-TRACKED: dict[str, bool] = {
-    "http.create_run_steady.p95_ms": True,
-    "http.create_run_burst.p95_ms": True,
-    "http.list_runs.p95_ms": True,
-    "runs.steady.start_delay_s.p95": True,
-    "runs.steady.overhead_s.p95": True,
-    "runs.burst.start_delay_s.p95": True,
-    "runs.burst.makespan_s": True,
-    "runs.steady.throughput_per_min": False,
-}
-
-
-# ---------------------------------------------------------------------------
-# Statistics (pure, unit-tested)
-# ---------------------------------------------------------------------------
-
-
-def percentile(values: list[float], pct: float) -> float | None:
-    """Nearest-rank percentile; None for no values."""
-    if not values:
-        return None
-    ordered = sorted(values)
-    rank = max(1, math.ceil(pct / 100 * len(ordered)))
-    return ordered[rank - 1]
-
-
-def distribution(values: list[float]) -> dict[str, float | None]:
-    """p50, p95, p99 and max of the values."""
-    return {
-        "p50": percentile(values, 50),
-        "p95": percentile(values, 95),
-        "p99": percentile(values, 99),
-        "max": max(values) if values else None,
-    }
-
-
-def _ts(value: str | None) -> datetime | None:
-    if not value:
-        return None
-    return datetime.fromisoformat(value.replace("Z", "+00:00"))
-
-
-def summarize_runs(runs: list[dict[str, Any]], sleep_seconds: float) -> dict[str, Any]:
-    """Summarise one phase's runs from the API's own timestamps."""
-    statuses: dict[str, int] = defaultdict(int)
-    start_delays: list[float] = []
-    overheads: list[float] = []
-    created: list[datetime] = []
-    finished: list[datetime] = []
-    for run in runs:
-        statuses[run["status"]] += 1
-        c, s, f = (
-            _ts(run.get("created_at")),
-            _ts(run.get("started_at")),
-            _ts(run.get("finished_at")),
-        )
-        if c:
-            created.append(c)
-        if c and s:
-            start_delays.append((s - c).total_seconds())
-        if s and f:
-            overheads.append(max(0.0, (f - s).total_seconds() - sleep_seconds))
-        if f:
-            finished.append(f)
-    makespan = (max(finished) - min(created)).total_seconds() if created and finished else None
-    throughput = len(finished) / makespan * 60 if makespan and makespan > 0 and finished else None
-    return {
-        "count": len(runs),
-        "statuses": dict(statuses),
-        "start_delay_s": distribution(start_delays),
-        "overhead_s": distribution(overheads),
-        "makespan_s": makespan,
-        "throughput_per_min": throughput,
-    }
-
-
-def summarize_http(samples: dict[str, list[tuple[float, bool]]]) -> dict[str, Any]:
-    """Per-route latency (ms) and error counts from (seconds, ok) samples."""
-    out: dict[str, Any] = {}
-    for route, items in sorted(samples.items()):
-        latencies = [seconds * 1000 for seconds, _ in items]
-        errors = sum(1 for _, ok in items if not ok)
-        dist = distribution(latencies)
-        out[route] = {
-            "count": len(items),
-            "errors": errors,
-            **{f"{k}_ms": v for k, v in dist.items()},
-        }
-    return out
-
-
-def lookup(results: dict[str, Any], dotted: str) -> float | None:
-    """Read ``a.b.c`` out of nested dicts; None when any part is missing."""
-    node: Any = results
-    for part in dotted.split("."):
-        if not isinstance(node, dict) or part not in node:
-            return None
-        node = node[part]
-    return float(node) if isinstance(node, int | float) else None
 
 
 def check_limits(results: dict[str, Any], profile: Profile) -> list[str]:
@@ -238,10 +175,7 @@ def check_limits(results: dict[str, Any], profile: Profile) -> list[str]:
         problems.append(
             f"HTTP error rate {errors / total:.2%} is above {profile.max_http_error_rate:.2%}"
         )
-    for phase in ("warmup", "steady", "burst"):
-        summary = results.get("runs", {}).get(phase)
-        if not summary:
-            continue
+    for phase, summary in (results.get("runs") or {}).items():
         bad = {k: v for k, v in summary["statuses"].items() if k != "SUCCESS"}
         if bad:
             problems.append(f"{phase}: runs did not all succeed: {bad}")
@@ -256,102 +190,10 @@ def check_limits(results: dict[str, Any], profile: Profile) -> list[str]:
         value = lookup(results, key)
         if value is not None and value > limit:
             problems.append(f"{key} = {value:.2f} {unit} is above the limit {limit:g} {unit}")
+    ramp = results.get("ramp")
+    if ramp and ramp["steps"] and ramp.get("sustained_rate") is None:
+        problems.append(f"ramp: the stack fell behind even at {ramp['steps'][0]['rate']:g} runs/s")
     return problems
-
-
-def compare(current: dict[str, Any], baseline: dict[str, Any]) -> list[dict[str, Any]]:
-    """Change of each tracked number against a baseline.
-
-    ``worse`` is the fraction by which it got worse (negative when better), or
-    None when either side lacks the number.
-    """
-    rows = []
-    for key, higher_is_worse in TRACKED.items():
-        now, then = lookup(current, key), lookup(baseline, key)
-        worse = None
-        if now is not None and then not in (None, 0.0):
-            assert then is not None
-            change = (now - then) / then
-            worse = change if higher_is_worse else -change
-        rows.append({"metric": key, "baseline": then, "current": now, "worse": worse})
-    return rows
-
-
-def regressions(rows: list[dict[str, Any]], max_regression: float) -> list[str]:
-    """One message per tracked number worse than ``max_regression``."""
-    return [
-        f"{r['metric']} got {r['worse']:.0%} worse ({r['baseline']:.3g} -> {r['current']:.3g})"
-        for r in rows
-        if r["worse"] is not None and r["worse"] > max_regression
-    ]
-
-
-def _fmt(value: float | None, digits: int = 2) -> str:
-    return "–" if value is None else f"{value:.{digits}f}"
-
-
-def render_markdown(
-    results: dict[str, Any], problems: list[str], rows: list[dict[str, Any]] | None
-) -> str:
-    """The report for a CI step summary or a terminal."""
-    meta = results["meta"]
-    lines = [
-        f"## Load test: `{meta['profile']}` profile",
-        "",
-        f"{meta['description']}. Flow: {meta['steps']} × {meta['step_seconds']} s sleep; "
-        f"steady {meta['steady_rate']} runs/s for {meta['steady_seconds']} s; "
-        f"burst {meta['burst_runs']} runs; {meta['readers']} readers.",
-        "",
-        "**Result: " + ("FAILED" if problems else "passed") + "**",
-        "",
-    ]
-    lines += [f"- {p}" for p in problems]
-    lines += [
-        "",
-        "### Runs",
-        "",
-        "| Phase | Runs | Statuses | Start delay p50 / p95 / max (s) "
-        "| Overhead p50 / p95 / max (s) | Makespan (s) | Runs/min |",
-        "| --- | ---: | --- | --- | --- | ---: | ---: |",
-    ]
-    for phase, s in results["runs"].items():
-        sd, ov = s["start_delay_s"], s["overhead_s"]
-        statuses = ", ".join(f"{k} {v}" for k, v in sorted(s["statuses"].items()))
-        lines.append(
-            f"| {phase} | {s['count']} | {statuses} "
-            f"| {_fmt(sd['p50'])} / {_fmt(sd['p95'])} / {_fmt(sd['max'])} "
-            f"| {_fmt(ov['p50'])} / {_fmt(ov['p95'])} / {_fmt(ov['max'])} "
-            f"| {_fmt(s['makespan_s'], 1)} | {_fmt(s['throughput_per_min'], 1)} |"
-        )
-    lines += [
-        "",
-        "### HTTP",
-        "",
-        "| Route | Requests | Errors | p50 / p95 / p99 / max (ms) |",
-        "| --- | ---: | ---: | --- |",
-    ]
-    for route, h in results["http"].items():
-        lines.append(
-            f"| {route} | {h['count']} | {h['errors']} | {_fmt(h['p50_ms'], 0)} / "
-            f"{_fmt(h['p95_ms'], 0)} / {_fmt(h['p99_ms'], 0)} / {_fmt(h['max_ms'], 0)} |"
-        )
-    if rows is not None:
-        lines += [
-            "",
-            "### Against the baseline",
-            "",
-            "| Metric | Baseline | Now | Change |",
-            "| --- | ---: | ---: | ---: |",
-        ]
-        for r in rows:
-            if r["worse"] is None:
-                change = "–"
-            else:
-                change = f"{abs(r['worse']):.0%} " + ("worse" if r["worse"] > 0 else "better")
-            lines.append(
-                f"| {r['metric']} | {_fmt(r['baseline'])} | {_fmt(r['current'])} | {change} |"
-            )
-    return "\n".join(lines) + "\n"
 
 
 # ---------------------------------------------------------------------------
@@ -412,182 +254,282 @@ def flow_body(name: str, profile: Profile) -> dict[str, Any]:
     }
 
 
-async def setup_flow(client: httpx.AsyncClient, rec: Recorder, name: str, profile: Profile) -> str:
-    """Create and commit the test flow; return its id."""
-    response = await rec.call(
-        client, "create_flow", "POST", "/flows", json=flow_body(name, profile)
-    )
-    if response is None or response.status_code >= 400:
-        raise SystemExit("could not create the test flow")
-    flow_id = response.json()["id"]
-    response = await rec.call(client, "commit_flow", "POST", f"/flows/{flow_id}/commit", json={})
-    if response is None or response.status_code >= 400:
-        raise SystemExit("could not commit the test flow")
-    return flow_id
+@dataclass
+class Session:
+    """What every phase shares: the client, the timings and the test's names."""
 
+    client: httpx.AsyncClient
+    rec: Recorder
+    profile: Profile
+    prefix: str
+    sampler: ResourceSampler
 
-async def start_run(
-    client: httpx.AsyncClient, rec: Recorder, flow_id: str, name: str, phase: str
-) -> str | None:
-    """Start one run; return its id, or None when the API refused.
+    async def new_flow(self, phase: str) -> tuple[str, str]:
+        """Create and commit one flow for a phase; return (id, name).
 
-    Timed per phase (``create_run_steady``, ``create_run_burst``): a burst's
-    queueing would otherwise hide in the steady phase's numbers.
-    """
-    response = await rec.call(
-        client, f"create_run_{phase}", "POST", "/runs", json={"flow_id": flow_id, "name": name}
-    )
-    if response is None or response.status_code >= 400:
-        return None
-    return response.json()["run_id"]
-
-
-async def list_runs(
-    client: httpx.AsyncClient, rec: Recorder, flow_name: str
-) -> list[dict[str, Any]]:
-    """Every run of the test flow, all pages."""
-    items: list[dict[str, Any]] = []
-    page = 1
-    while True:
-        response = await rec.call(
-            client,
-            "list_runs_report",
-            "GET",
-            "/runs",
-            params={"flow_name": flow_name, "per_page": 500, "page": page, "sort_dir": "asc"},
+        One flow per phase, so each phase's runs list apart by flow name.
+        """
+        name = f"{self.prefix}-{phase}"
+        response = await self.rec.call(
+            self.client, "create_flow", "POST", "/flows", json=flow_body(name, self.profile)
         )
         if response is None or response.status_code >= 400:
-            raise SystemExit("could not list the test runs")
-        body = response.json()
-        items += body["items"]
-        if page >= body["total_pages"]:
-            return items
-        page += 1
+            raise SystemExit("could not create the test flow")
+        flow_id = response.json()["id"]
+        response = await self.rec.call(
+            self.client, "commit_flow", "POST", f"/flows/{flow_id}/commit", json={}
+        )
+        if response is None or response.status_code >= 400:
+            raise SystemExit("could not commit the test flow")
+        return flow_id, name
+
+    async def start_run(self, flow_id: str, name: str, route: str) -> str | None:
+        """Start one run, timed under ``route``; return its id, or None when refused.
+
+        Each phase times its run starts under its own route, so a burst's
+        queueing does not hide in a steady phase's numbers.
+        """
+        response = await self.rec.call(
+            self.client, route, "POST", "/runs", json={"flow_id": flow_id, "name": name}
+        )
+        if response is None or response.status_code >= 400:
+            return None
+        return response.json()["run_id"]
+
+    async def list_runs(self, flow_name: str) -> list[dict[str, Any]]:
+        """Every run of one test flow, all pages (an exact name match: `flow_name` would
+        also match a longer name, as ramp-1 matches ramp-10)."""
+        items: list[dict[str, Any]] = []
+        page = 1
+        while True:
+            response = await self.rec.call(
+                self.client,
+                "list_runs_report",
+                "GET",
+                "/runs",
+                params={
+                    "flow_names": [flow_name],
+                    "per_page": 500,
+                    "page": page,
+                    "sort_dir": "asc",
+                },
+            )
+            if response is None or response.status_code >= 400:
+                raise SystemExit("could not list the test runs")
+            body = response.json()
+            items += body["items"]
+            if page >= body["total_pages"]:
+                return items
+            page += 1
+
+    async def wait_finished(
+        self, flow_name: str, expected: int, timeout: float
+    ) -> list[dict[str, Any]]:
+        """Poll until ``expected`` runs have finished or the timeout passes."""
+        deadline = time.monotonic() + timeout
+        while True:
+            runs = await self.list_runs(flow_name)
+            done = sum(1 for r in runs if r["status"] in TERMINAL_STATUSES)
+            if done >= expected or time.monotonic() > deadline:
+                print(f"  {done}/{expected} runs finished", file=sys.stderr)
+                return runs
+            await asyncio.sleep(2)
+
+    async def at_once(self, flow_id: str, count: int, route: str, tag: str) -> int:
+        """Start ``count`` runs together."""
+        await asyncio.gather(
+            *(self.start_run(flow_id, f"{tag}-{i:05d}", route) for i in range(count))
+        )
+        return count
+
+    async def open_loop(
+        self, flow_id: str, rate: float, seconds: float, route: str, tag: str
+    ) -> int:
+        """Start runs at a fixed rate, whatever the answers' latency."""
+        total = int(rate * seconds)
+        began = time.monotonic()
+        tasks = []
+        for i in range(total):
+            delay = began + i / rate - time.monotonic()
+            if delay > 0:
+                await asyncio.sleep(delay)
+            tasks.append(asyncio.create_task(self.start_run(flow_id, f"{tag}-{i:05d}", route)))
+        await asyncio.gather(*tasks)
+        return total
 
 
-async def wait_finished(
-    client: httpx.AsyncClient, rec: Recorder, flow_name: str, expected: int, timeout: float
-) -> list[dict[str, Any]]:
-    """Poll until ``expected`` runs have finished or the timeout passes."""
-    deadline = time.monotonic() + timeout
-    while True:
-        runs = await list_runs(client, rec, flow_name)
-        done = sum(1 for r in runs if r["status"] in TERMINAL_STATUSES)
-        if done >= expected or time.monotonic() > deadline:
-            print(f"  {done}/{expected} runs finished", file=sys.stderr)
-            return runs
-        await asyncio.sleep(2)
-
-
-async def reader(client: httpx.AsyncClient, rec: Recorder, stop: asyncio.Event) -> None:
+async def reader(s: Session, stop: asyncio.Event) -> None:
     """What an open UI does: list recent runs and the flows."""
     while not stop.is_set():
-        await rec.call(client, "list_runs", "GET", "/runs", params={"per_page": 50})
-        await rec.call(client, "list_flows", "GET", "/flows")
+        await s.rec.call(s.client, "list_runs", "GET", "/runs", params={"per_page": 50})
+        await s.rec.call(s.client, "list_flows", "GET", "/flows")
         await asyncio.sleep(0.5)
 
 
-async def open_loop(
-    client: httpx.AsyncClient,
-    rec: Recorder,
-    flow_id: str,
-    prefix: str,
-    rate: float,
-    seconds: float,
-) -> int:
-    """Start runs at a fixed rate, whatever the answers' latency."""
-    total = int(rate * seconds)
-    began = time.monotonic()
-    tasks = []
-    for i in range(total):
-        delay = began + i / rate - time.monotonic()
-        if delay > 0:
-            await asyncio.sleep(delay)
-        tasks.append(
-            asyncio.create_task(start_run(client, rec, flow_id, f"{prefix}-{i:05d}", "steady"))
+def _route_http(s: Session, route: str) -> dict[str, Any] | None:
+    return (
+        summarize_http({route: s.rec.samples[route]}).get(route) if route in s.rec.samples else None
+    )
+
+
+async def ramp(s: Session, sleep_total: float) -> dict[str, Any]:
+    """Rising rates, then rising bursts; each ladder stops at the first overload."""
+    p = s.profile
+    steps: list[dict[str, Any]] = []
+    sustained: float | None = None
+    for rate in p.ramp_rates:
+        phase = f"ramp {rate:g}/s"
+        flow_id, name = await s.new_flow(f"ramp-{rate:g}")
+        route = f"create_run_ramp_{rate:g}"
+        print(f"{phase} for {p.ramp_step_seconds} s", file=sys.stderr)
+        s.sampler.phase = phase
+        expected = await s.open_loop(flow_id, rate, p.ramp_step_seconds, route, f"r{rate:g}")
+        s.sampler.phase = f"draining {phase}"
+        runs = await s.wait_finished(name, expected, p.drain_timeout_seconds)
+        summary = summarize_runs(runs, sleep_total)
+        http = _route_http(s, route)
+        reasons = saturation_reasons(rate, summary, expected, http, p.saturation)
+        steps.append(
+            {
+                "rate": rate,
+                "phase": phase,
+                "runs": summary,
+                "create_p95_ms": http["p95_ms"] if http else None,
+                "reasons": reasons,
+            }
         )
-    await asyncio.gather(*tasks)
-    return total
+        if reasons:
+            print(f"  fell behind: {'; '.join(reasons)}", file=sys.stderr)
+            break
+        sustained = rate
+
+    bursts: list[dict[str, Any]] = []
+    largest: int | None = None
+    # A ramp that ended with runs still queued would load the first burst.
+    if steps and any("unfinished" in r for r in steps[-1]["reasons"]):
+        print("bursts skipped: the last ramp step never drained", file=sys.stderr)
+    else:
+        for size in p.ramp_bursts:
+            phase = f"burst of {size}"
+            flow_id, name = await s.new_flow(f"burst-{size}")
+            route = f"create_run_burst_{size}"
+            print(phase, file=sys.stderr)
+            s.sampler.phase = phase
+            await s.at_once(flow_id, size, route, f"b{size}")
+            # Every run of a burst advances together, so they finish late and
+            # close together: wait as long as clearing at 1 run/s would take.
+            runs = await s.wait_finished(name, size, max(p.drain_timeout_seconds, size))
+            summary = summarize_runs(runs, sleep_total)
+            http = _route_http(s, route)
+            reasons = saturation_reasons(None, summary, size, http, p.saturation)
+            bursts.append(
+                {
+                    "size": size,
+                    "phase": phase,
+                    "runs": summary,
+                    "create_p95_ms": http["p95_ms"] if http else None,
+                    "reasons": reasons,
+                }
+            )
+            if reasons:
+                print(f"  did not clear: {'; '.join(reasons)}", file=sys.stderr)
+                break
+            largest = size
+            s.sampler.phase = "between bursts"
+    return {
+        "steps": steps,
+        "sustained_rate": sustained,
+        "bursts": bursts,
+        "largest_burst_cleared": largest,
+    }
 
 
 async def run_test(base_url: str, profile_name: str, timeout: float) -> dict[str, Any]:
-    """Run every phase and return the results."""
-    profile = PROFILES[profile_name]
+    """Run every phase the profile sizes and return the results."""
+    p = PROFILES[profile_name]
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
-    names = {
-        phase: f"perf-{profile_name}-{stamp}-{phase}" for phase in ("warmup", "steady", "burst")
-    }
-    sleep_total = profile.steps * profile.step_seconds
-    rec = Recorder()
+    sleep_total = p.steps * p.step_seconds
     limits = httpx.Limits(max_connections=200, max_keepalive_connections=50)
+    sampler = ResourceSampler()
+    sampler_stop = asyncio.Event()
+    sampler_task = asyncio.create_task(sampler.run(sampler_stop))
+    runs: dict[str, Any] = {}
+    ramp_results: dict[str, Any] | None = None
     async with httpx.AsyncClient(base_url=base_url, timeout=timeout, limits=limits) as client:
-        # One flow per phase, so each phase's runs list apart by flow name.
-        print("setup", file=sys.stderr)
-        flows = {
-            phase: await setup_flow(client, rec, name, profile) for phase, name in names.items()
-        }
+        s = Session(client, Recorder(), p, f"perf-{profile_name}-{stamp}", sampler)
 
-        print(f"warmup: {profile.warmup_runs} runs", file=sys.stderr)
-        await asyncio.gather(
-            *(
-                start_run(client, rec, flows["warmup"], f"w-{i}", "warmup")
-                for i in range(profile.warmup_runs)
-            )
-        )
-        await wait_finished(
-            client, rec, names["warmup"], profile.warmup_runs, profile.drain_timeout_seconds
-        )
+        print(f"warmup: {p.warmup_runs} runs", file=sys.stderr)
+        sampler.phase = "warmup"
+        flow_id, name = await s.new_flow("warmup")
+        await s.at_once(flow_id, p.warmup_runs, "create_run_warmup", "w")
+        await s.wait_finished(name, p.warmup_runs, p.drain_timeout_seconds)
+        warmup_name = name
 
-        print(
-            f"steady: {profile.steady_rate}/s for {profile.steady_seconds} s, "
-            f"{profile.readers} readers",
-            file=sys.stderr,
-        )
         stop = asyncio.Event()
-        readers = [asyncio.create_task(reader(client, rec, stop)) for _ in range(profile.readers)]
-        steady = await open_loop(
-            client, rec, flows["steady"], "s", profile.steady_rate, profile.steady_seconds
-        )
+        readers = [asyncio.create_task(reader(s, stop)) for _ in range(p.readers)]
 
-        # Drain the steady runs first, so the burst starts on an idle stack
-        # and neither phase's numbers carry the other's queue.
-        steady_runs = await wait_finished(
-            client, rec, names["steady"], steady, profile.drain_timeout_seconds
-        )
-
-        print(f"burst: {profile.burst_runs} runs at once", file=sys.stderr)
-        await asyncio.gather(
-            *(
-                start_run(client, rec, flows["burst"], f"b-{i:05d}", "burst")
-                for i in range(profile.burst_runs)
+        if p.steady_seconds:
+            print(f"steady: {p.steady_rate:g}/s for {p.steady_seconds} s", file=sys.stderr)
+            sampler.phase = "steady"
+            flow_id, name = await s.new_flow("steady")
+            expected = await s.open_loop(
+                flow_id, p.steady_rate, p.steady_seconds, "create_run_steady", "s"
             )
-        )
-        burst_runs = await wait_finished(
-            client, rec, names["burst"], profile.burst_runs, profile.drain_timeout_seconds
-        )
+            # Drain first, so the burst starts on an idle stack and neither
+            # phase's numbers carry the other's queue.
+            sampler.phase = "draining steady"
+            runs["steady"] = summarize_runs(
+                await s.wait_finished(name, expected, p.drain_timeout_seconds), sleep_total
+            )
+
+        if p.burst_runs:
+            print(f"burst: {p.burst_runs} runs at once", file=sys.stderr)
+            sampler.phase = "burst"
+            flow_id, name = await s.new_flow("burst")
+            await s.at_once(flow_id, p.burst_runs, "create_run_burst", "b")
+            runs["burst"] = summarize_runs(
+                await s.wait_finished(name, p.burst_runs, p.drain_timeout_seconds), sleep_total
+            )
+
+        if p.ramp_rates or p.ramp_bursts:
+            ramp_results = await ramp(s, sleep_total)
+
+        sampler.phase = "end"
         stop.set()
         await asyncio.gather(*readers)
-        warmup_runs = await list_runs(client, rec, names["warmup"])
+        runs = {"warmup": summarize_runs(await s.list_runs(warmup_name), sleep_total), **runs}
+        http = summarize_http(s.rec.samples)
 
+    sampler_stop.set()
+    await sampler_task
+
+    by_phase = summarize_by_phase(sampler.samples)
+    if ramp_results:
+        for item in ramp_results["steps"] + ramp_results["bursts"]:
+            item["resources"] = by_phase.get(item["phase"])
     return {
         "meta": {
             "profile": profile_name,
             "started": stamp,
             "base_url": base_url,
-            **asdict(profile),
+            "machine": machine_info(),
+            **asdict(p),
         },
-        "http": summarize_http(rec.samples),
-        "runs": {
-            "warmup": summarize_runs(warmup_runs, sleep_total),
-            "steady": summarize_runs(steady_runs, sleep_total),
-            "burst": summarize_runs(burst_runs, sleep_total),
+        "http": http,
+        "runs": runs,
+        **({"ramp": ramp_results} if ramp_results else {}),
+        "resources": {
+            "note": sampler.note,
+            "samples": sampler.samples,
+            "by_phase": by_phase,
+            "overall": summarize_samples(sampler.samples),
         },
     }
 
 
 def main(argv: list[str] | None = None) -> int:
     """Run the test, write the report, return 1 when it failed."""
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--base-url", default="http://127.0.0.1:18000")
     parser.add_argument("--profile", choices=sorted(PROFILES), default="smoke")
     parser.add_argument("--out", type=Path, help="write the results as JSON here")

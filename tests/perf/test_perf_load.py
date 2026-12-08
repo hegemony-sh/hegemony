@@ -3,24 +3,25 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""The load driver's arithmetic and verdicts (scripts/perf/load.py).
+"""The load test's arithmetic and verdicts (scripts/perf/).
 
 The driver runs only in the perf workflow, against a whole stack, so a mistake
 here would show up as a wrong number in a report nobody can check by hand, or
-as a pass that should have been a failure. These tests hold the numbers and
-the verdicts to small cases worked out by hand, and hold the requests the
-driver sends to the API's own schemas, so a schema change that would break
-the weekly run fails here first.
+as a pass that should have been a failure. These tests hold the numbers, the
+saturation verdict and the resource figures to small cases worked out by hand,
+and hold the requests the driver sends to the API's own schemas, so a schema
+change that would break the weekly run fails here first.
 """
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pytest
 
 from apps.api.schemas import FlowDefinitionCreate, RunCreate
-from scripts.perf import load
+from scripts.perf import load, report, resources, stats
 
 
 def _run(status: str, created: str, started: str | None, finished: str | None) -> dict[str, Any]:
@@ -34,14 +35,14 @@ def _run(status: str, created: str, started: str | None, finished: str | None) -
 
 def test_percentile_is_nearest_rank() -> None:
     values = [float(v) for v in range(1, 101)]
-    assert load.percentile(values, 50) == 50
-    assert load.percentile(values, 95) == 95
-    assert load.percentile(values, 100) == 100
-    assert load.percentile([7.0], 99) == 7
-    assert load.percentile([], 50) is None
+    assert stats.percentile(values, 50) == 50
+    assert stats.percentile(values, 95) == 95
+    assert stats.percentile(values, 100) == 100
+    assert stats.percentile([7.0], 99) == 7
+    assert stats.percentile([], 50) is None
 
 
-def test_summarize_runs_reads_delay_and_overhead_from_api_timestamps() -> None:
+def test_summarize_runs_reads_delay_overhead_and_rates_from_api_timestamps() -> None:
     runs = [
         # Waited 1 s for a worker, ran 4 s of which 3 s were sleeping.
         _run("SUCCESS", "2026-01-01T00:00:00Z", "2026-01-01T00:00:01Z", "2026-01-01T00:00:05Z"),
@@ -55,7 +56,7 @@ def test_summarize_runs_reads_delay_and_overhead_from_api_timestamps() -> None:
         # Never started: counted, but no delay or overhead to report.
         _run("PENDING", "2026-01-01T00:00:03Z", None, None),
     ]
-    summary = load.summarize_runs(runs, sleep_seconds=3)
+    summary = stats.summarize_runs(runs, sleep_seconds=3)
 
     assert summary["count"] == 3
     assert summary["statuses"] == {"SUCCESS": 2, "PENDING": 1}
@@ -66,6 +67,41 @@ def test_summarize_runs_reads_delay_and_overhead_from_api_timestamps() -> None:
     # First created at :00, last finished at :08; two finished runs.
     assert summary["makespan_s"] == 8
     assert summary["throughput_per_min"] == pytest.approx(15)
+    # Finishes at :05 and :08: one more run finished every 3 s.
+    assert summary["finish_rate"] == pytest.approx(1 / 3)
+
+
+def _step(statuses: dict[str, int], finish_rate: float, start_p95: float) -> dict[str, Any]:
+    return {
+        "statuses": statuses,
+        "finish_rate": finish_rate,
+        "start_delay_s": {"p95": start_p95},
+    }
+
+
+def test_saturation_passes_a_step_the_stack_kept_up_with() -> None:
+    step = _step({"SUCCESS": 120}, finish_rate=1.95, start_p95=0.2)
+    http = {"count": 120, "errors": 0}
+    assert stats.saturation_reasons(2, step, 120, http, stats.Saturation()) == []
+
+
+def test_saturation_names_every_way_a_step_fell_behind() -> None:
+    step = _step({"SUCCESS": 100, "FAILED": 2, "RUNNING": 18}, finish_rate=3.0, start_p95=25.0)
+    http = {"count": 120, "errors": 10}
+
+    reasons = stats.saturation_reasons(6, step, 120, http, stats.Saturation())
+
+    assert any("18 of 120 runs still unfinished" in r for r in reasons)
+    assert any("FAILED" in r for r in reasons)
+    assert any("10 of 120 run starts failed" in r for r in reasons)
+    assert any("finished 3.00 runs/s of 6 started" in r for r in reasons)
+    assert any("p95 start delay 25.0 s" in r for r in reasons)
+
+
+def test_a_burst_is_judged_on_finishing_not_on_a_rate() -> None:
+    # A burst has no start rate: a long start delay is expected, not a failure.
+    burst = _step({"SUCCESS": 200}, finish_rate=5.0, start_p95=40.0)
+    assert stats.saturation_reasons(None, burst, 200, None, stats.Saturation()) == []
 
 
 def _results(**runs: dict[str, Any]) -> dict[str, Any]:
@@ -103,6 +139,15 @@ def test_check_limits_fails_on_unfinished_runs_errors_and_slow_starts() -> None:
     assert any("runs.burst.start_delay_s.p95" in p for p in problems)
 
 
+def test_a_ramp_fails_only_when_even_its_first_rate_is_too_much() -> None:
+    profile = load.PROFILES["ramp"]
+    found_limit = {"http": {}, "runs": {}, "ramp": {"steps": [{"rate": 1}], "sustained_rate": 8}}
+    assert load.check_limits(found_limit, profile) == []
+
+    no_rate = {"http": {}, "runs": {}, "ramp": {"steps": [{"rate": 1}], "sustained_rate": None}}
+    assert any("even at 1 runs/s" in p for p in load.check_limits(no_rate, profile))
+
+
 def test_compare_counts_lower_throughput_and_higher_latency_as_worse() -> None:
     baseline = {
         "http": {"create_run_steady": {"p95_ms": 100.0}},
@@ -112,16 +157,66 @@ def test_compare_counts_lower_throughput_and_higher_latency_as_worse() -> None:
         "http": {"create_run_steady": {"p95_ms": 150.0}},
         "runs": {"steady": {"throughput_per_min": 60.0}},
     }
-    rows = {r["metric"]: r for r in load.compare(current, baseline)}
+    rows = {r["metric"]: r for r in stats.compare(current, baseline)}
 
     assert rows["http.create_run_steady.p95_ms"]["worse"] == pytest.approx(0.5)
     assert rows["runs.steady.throughput_per_min"]["worse"] == pytest.approx(0.5)
-    # Missing on either side: reported, never judged.
-    assert rows["runs.burst.makespan_s"]["worse"] is None
+    # Neither side has it: not reported at all.
+    assert "runs.burst.makespan_s" not in rows
 
-    assert load.regressions(list(rows.values()), max_regression=0.6) == []
-    flagged = load.regressions(list(rows.values()), max_regression=0.4)
+    assert stats.regressions(list(rows.values()), max_regression=0.6) == []
+    flagged = stats.regressions(list(rows.values()), max_regression=0.4)
     assert len(flagged) == 2
+
+
+def test_docker_stats_lines_parse_to_cpus_and_mib() -> None:
+    line = json.dumps(
+        {"Name": "hegemony-perf-worker-2", "CPUPerc": "150.25%", "MemUsage": "1.5GiB / 15.6GiB"}
+    )
+    assert resources.parse_stats_line(line, "hegemony-perf-") == ("worker-2", 1.5025, 1536.0)
+    assert resources.parse_size_mib("103.9MiB") == pytest.approx(103.9)
+    assert resources.parse_size_mib("0B") == 0
+    assert resources.parse_stats_line("not json", "hegemony-perf-") is None
+
+
+def test_resource_summary_names_single_services_and_adds_up_replicas() -> None:
+    def sample(worker_cpus: tuple[float, float], api_cpus: float) -> dict[str, Any]:
+        return {
+            "t": 0.0,
+            "phase": "steady",
+            "machine_cpu_pct": 50.0,
+            "machine_mem_gib": 2.0,
+            "containers": {
+                "api-1": {"cpus": api_cpus, "mem_mib": 300.0},
+                "worker-1": {"cpus": worker_cpus[0], "mem_mib": 100.0},
+                "worker-2": {"cpus": worker_cpus[1], "mem_mib": 110.0},
+            },
+        }
+
+    summary = resources.summarize_samples([sample((0.4, 0.6), 0.8), sample((0.6, 0.8), 0.6)])
+    containers = summary["containers"]
+
+    assert set(containers) == {"api", "worker-1", "worker-2", "worker (all)"}
+    assert containers["worker (all)"]["avg_cpus"] == pytest.approx(1.2)
+    assert containers["worker (all)"]["peak_mem_mib"] == pytest.approx(210)
+    assert containers["api"]["avg_cpus"] == pytest.approx(0.7)
+    # The two workers together outweigh the API, though neither does alone.
+    assert summary["busiest"] == "worker (all)"
+    assert summary["machine"]["avg_cpu_pct"] == 50
+
+
+def test_charts_start_at_zero_and_leave_out_missing_points() -> None:
+    block = report.xychart(
+        "t", "x", ["1", "2", "4"], "y", bar=[0.9, None, 3.6], line=[1.0, 2.0, 4.0]
+    )
+    text = "\n".join(block)
+
+    assert block[0] == "```mermaid"
+    assert '["1", "4"]' in text  # the point with no bar value is dropped
+    assert "0 --> 5" in text
+    assert "bar [0.9, 3.6]" in text
+    # One point is not a chart.
+    assert report.xychart("t", "x", ["1"], "y", line=[1.0]) == []
 
 
 @pytest.mark.parametrize("profile", sorted(load.PROFILES))
@@ -132,3 +227,18 @@ def test_requests_the_driver_sends_match_the_api_schemas(profile: str) -> None:
     assert len(sleeps) == load.PROFILES[profile].steps
 
     RunCreate.model_validate({"flow_id": "00000000-0000-0000-0000-000000000001", "name": "s-1"})
+
+
+def _at_limit(machine_pct: float, busiest_cpus: float) -> dict[str, Any]:
+    return {
+        "machine": {"avg_cpu_pct": machine_pct},
+        "busiest": "temporal",
+        "containers": {"temporal": {"avg_cpus": busiest_cpus}},
+    }
+
+
+def test_limit_cause_tells_a_full_machine_from_one_busy_part() -> None:
+    assert "machine's CPU is close to full" in report.limit_cause(_at_limit(80, 0.8))
+    one_part = report.limit_cause(_at_limit(40, 1.0))
+    assert "`temporal` used about a whole CPU" in one_part
+    assert "limit is elsewhere" in report.limit_cause(_at_limit(40, 0.3))

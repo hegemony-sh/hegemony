@@ -29,38 +29,86 @@ is set, so a pull request's code never reaches a machine that outlives the job.
 | HTTP error rate | Share of requests that failed or answered 4xx/5xx. |
 | Start delay | `started_at - created_at` of each run: how long it waited for a worker. The first number to grow when workers are short. |
 | Overhead | Run duration minus the time it spent sleeping: the platform's own cost per run. |
-| Makespan | From the first run created to the last run finished, per phase. For the burst, it is how fast the stack clears a queue. |
+| Makespan | From the first run created to the last run finished, per phase. For a burst, it is how fast the stack clears a queue. |
 | Runs/min | Finished runs per minute over the phase. In the steady phase it equals the arrival rate while the stack keeps up, and falls below it when the stack saturates. |
+| Finished runs/s | In a ramp step, runs finished per second between the first and last finish. It matches the start rate while the stack keeps up; when it falls behind, it is what the stack can actually finish. |
+| CPU and memory | Sampled about every 4 s throughout: each part of the stack (`docker stats`, in CPUs, so 1.5 is one and a half cores) and the whole machine (`/proc`, in % of all CPUs). Worker replicas are also added up as `worker (all)`. |
 
-The phases are:
+The phases, each run when the profile sizes it:
 
 1. **warmup**: a few runs, waited out, so caches and connection pools are warm;
 2. **steady**: runs started at a fixed rate (open loop: a slow answer does not
-   slow the arrivals), with readers listing runs and flows;
-3. **drain**: wait until every steady run has finished, so the burst starts on
-   an idle stack;
-4. **burst**: many runs started at once, as a schedule or a webhook storm
-   would, then waited out.
+   slow the arrivals), with readers listing runs and flows, then waited out so
+   the next phase starts on an idle stack;
+3. **burst**: many runs started at once, as a schedule or a webhook storm
+   would, then waited out;
+4. **ramp**: rising start rates, a minute each, each waited out, stopping at
+   the first rate the stack cannot keep up with;
+5. **burst ladder**: bursts of rising size, stopping at the first that does
+   not clear.
 
 ## Profiles
 
-| Profile | Steady load | Burst | Readers | Use |
-| --- | --- | --- | --- | --- |
-| `tiny` | 1 run/s for 10 s | 5 | 1 | Check that the tooling works |
-| `smoke` | 2 runs/s for 120 s | 50 | 4 | The weekly check on a hosted runner |
-| `stress` | 5 runs/s for 300 s | 200 | 8 | Find where one machine saturates |
+| Profile | Load | Readers | Use |
+| --- | --- | --- | --- |
+| `tiny` | 1 run/s for 10 s, a burst of 5, a ramp of 1 and 2 runs/s | 1 | Check that the tooling works; runs on pull requests that change it |
+| `smoke` | 2 runs/s for 120 s, then a burst of 50 | 4 | The weekly check on a hosted runner |
+| `stress` | 5 runs/s for 300 s, then a burst of 200 | 8 | Hold a heavy load for five minutes |
+| `ramp` | 1, 2, 3, 4, 6, 8, 10, 12, 16, 20, 25, 30 runs/s, then bursts of 25 to 800 | 4 | Find the highest load the machine keeps up with |
 
 Each run is 3 steps of 1 s (1 step in `tiny`). The profiles and their limits
-are in `scripts/perf/load.py`. A run fails when a limit breaks: an HTTP error
-rate above 1-2%, a run that did not succeed, or a p95 start delay, overhead or
-steady-phase run-start latency above the profile's ceiling. The ceilings are wide on
-purpose, because a shared runner is noisy.
+are in `scripts/perf/load.py`. The fixed-load profiles fail when a limit
+breaks: an HTTP error rate above 1-2%, a run that did not succeed, or a p95
+start delay, overhead or steady-phase run-start latency above the profile's
+ceiling. The ceilings are wide on purpose, because a shared runner is noisy.
+
+### Finding the limit: the ramp
+
+A ramp step counts as more than the stack can take when any of these holds
+(`saturation_reasons` in `scripts/perf/stats.py`):
+
+- fewer than 85% of the started runs per second finish per second;
+- the p95 start delay is above 10 s;
+- more than 2% of run starts fail;
+- a run fails, or runs are still unfinished 3 minutes after the step.
+
+The ramp stops at the first such step, and the report leads with the highest
+rate it kept up with, why the next rate failed, how busy the machine was at
+that rate and which part of the stack used the most CPU. If that part is near
+a whole CPU or more while the machine still has room, it is the bottleneck,
+not the machine. A ramp fails only if even its first rate is too much: the
+limit it finds is the result.
+
+The bursts work the same way. A burst never counts as falling behind for a
+long start delay, because a queue is the point of a burst; it fails when its
+runs do not all finish within 3 minutes, or one second per run if that is
+longer. The runs of a burst advance together, so they finish late and close
+together: on a 4-CPU runner none of an 800-run burst finishes in its first 3
+minutes.
+
+## Reading the report
+
+The report is Markdown: tables, and Mermaid charts that GitHub draws in the
+run summary (a terminal shows them as text). Every chart has a table with the
+same numbers next to it. It has these sections, each when the profile ran the
+phase behind it:
+
+- **Limits found** (ramp): the headline above;
+- **Runs**: the warmup, steady and burst phases;
+- **Ramp**: a row per rate, and charts of finished against started runs per
+  second, p95 start delay, p95 time to accept a run, and machine CPU, each by
+  start rate;
+- **Bursts**: a row per size and a chart of the time to clear each;
+- **CPU and memory**: machine CPU over the whole test, a row per phase, CPUs
+  per part during the busiest phase, and a row per part over the whole test;
+- **HTTP requests by route**, folded;
+- **Against the baseline**, when there is one.
 
 ## Run it on GitHub
 
 Actions → **Perf** → **Run workflow**. The inputs:
 
-- **profile**: `smoke`, `stress` or `tiny`;
+- **profile**: `smoke`, `ramp`, `stress` or `tiny`;
 - **workers**: 1, 2 or 4 worker replicas;
 - **image_tag**: a published release (for example `1.0.3`) to test instead of
   building the branch;
@@ -68,9 +116,9 @@ Actions → **Perf** → **Run workflow**. The inputs:
   when a tracked number is that much worse than the last run of the same
   profile and worker count on `main`. Empty: the comparison is only reported.
 
-The report is in the run's summary. The results are kept as an artifact
-(`perf-<profile>-w<workers>`) for 90 days; the next run uses the newest one
-from `main` as its baseline.
+The report is in the run's summary. The results, with every CPU and memory
+sample, are kept as an artifact (`perf-<profile>-w<workers>`, `results.json`)
+for 90 days; the next run uses the newest one from `main` as its baseline.
 
 ### What a hosted runner can tell you
 
@@ -90,12 +138,12 @@ unchanged.
 
 ## Run it locally
 
-Needs Docker with Compose and `uv`. Each run takes about 5 minutes after the
-images are built.
+Needs Docker with Compose and `uv`. After the images are built, `smoke` takes
+about 5 minutes and `ramp` up to an hour, depending on how far it gets.
 
 ```bash
 task perf:up                   # build this checkout, migrate, start (API on 127.0.0.1:18000)
-task perf:run                  # smoke profile; PROFILE=tiny or PROFILE=stress for others
+task perf:run                  # smoke profile; PROFILE=tiny, stress or ramp for others
 task perf:run -- --baseline old-results.json
 task perf:down                 # remove the stack and its volumes
 ```
