@@ -770,6 +770,13 @@ subsystems:
       - fuzz/*
       - .github/workflows/fuzz_nightly.yml
       - .clusterfuzzlite/*
+  - id: performance-testing
+    docs:
+      - docs/development/performance-testing.md
+    watch:
+      - scripts/perf/*
+      - deploy/compose/docker-compose.perf.yml
+      - .github/workflows/perf.yml
 
 # Generated artifacts: freshness is enforced by task docs:verify-sync
 # (strictly stronger than the diff gate); listed here so they are not orphans

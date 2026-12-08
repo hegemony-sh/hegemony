@@ -349,6 +349,24 @@ tasks:
     cmds:
       - uv run python scripts/cron_compat_compare.py --fail-on-mismatch
 
+  # ---------- Load tests (docs/development/performance-testing.md) ----------
+  perf:up:
+    desc: "Start the throwaway load-test stack (auth off, API on 127.0.0.1:18000; HEGEMONY_PERF_IMAGE_TAG to use a release)"
+    cmds:
+      - scripts/perf/stack.sh up
+
+  perf:run:
+    desc: "Run a load profile against the perf stack (PROFILE=tiny|smoke|stress, default smoke)"
+    cmds:
+      - >-
+        uv run python scripts/perf/load.py --profile {{.PROFILE | default "smoke"}}
+        --out .perf/results.json {{.CLI_ARGS}}
+
+  perf:down:
+    desc: Remove the load-test stack and its volumes
+    cmds:
+      - scripts/perf/stack.sh down
+
   # ---------- Code Quality ----------
   py:vulture:
     desc: Find dead Python code (vulture)
