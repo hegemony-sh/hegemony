@@ -44,7 +44,7 @@ job. Adding another label does not start or cancel a run.
 | Overhead | Run duration minus the time it spent sleeping: the platform's own cost per run. |
 | Most in flight | The most runs of a phase created but not yet finished at one moment. A run lasts 30 s, so at 3 runs/s about 90 are in flight: the open workflows, timers and database rows the stack holds at once. |
 | Makespan | From the first run created to the last run finished, per phase. For a burst, it is how fast the stack clears a queue. |
-| Runs/min | Finished runs per minute over the phase's makespan, so an average that includes the wait for the last runs: with 30 s runs, a healthy 2 runs/s steady phase of 120 s shows about 96, not 120. Compare it between runs of one profile; the ramp's finished runs/s is the saturation measure. |
+| Runs/min | Finished runs per minute over the phase's makespan, so an average that includes the wait for the last runs: with 30 s runs, a healthy 1.5 runs/s steady phase of 120 s shows about 72, not 90. Compare it between runs of one profile; the ramp's finished runs/s is the saturation measure. |
 | Finished runs/s | In a ramp step, runs finished per second between the first and last finish. It matches the start rate while the stack keeps up; when it falls behind, it is what the stack can actually finish. |
 | CPU and memory | Sampled about every 4 s throughout: each part of the stack (`docker stats`, in CPUs, so 1.5 is one and a half cores) and the whole machine (`/proc`, in % of all CPUs). Worker replicas are also added up as `worker (all)`. |
 
@@ -68,7 +68,7 @@ The phases, each run when the profile sizes it:
 | Profile | Load | Readers | Use |
 | --- | --- | --- | --- |
 | `tiny` | 1 run/s for 10 s, a burst of 5, a ramp of 1 and 2 runs/s | 1 | Check that the tooling works; runs on pull requests that change it |
-| `smoke` | 2 runs/s for 120 s, then a burst of 50 | 4 | The weekly check on a hosted runner |
+| `smoke` | 1.5 runs/s for 120 s, then a burst of 50 | 4 | The weekly check on a hosted runner |
 | `stress` | 5 runs/s for 300 s, then a burst of 200 | 8 | Hold a heavy load for five minutes |
 | `ramp` | 1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16, 20 runs/s, then bursts of 25 to 800 | 4 | Find the highest load the machine keeps up with |
 

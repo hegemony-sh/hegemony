@@ -105,7 +105,9 @@ PROFILES: dict[str, Profile] = {
         max_create_p95_ms=2000,
         max_start_delay_p95_s=30,
         max_overhead_p95_s=60,
-        steady_rate=2.0,
+        # 1.5, not 2: with 30 s runs a hosted runner tops out near 2 runs/s,
+        # where run starts brush the 2 s limit (ramp on #100, 2026-12-08).
+        steady_rate=1.5,
         steady_seconds=120,
         burst_runs=50,
     ),
