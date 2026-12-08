@@ -350,5 +350,8 @@ def test_bursts_are_skipped_when_a_ramp_backlog_never_clears() -> None:
     result = asyncio.run(load.ramp(s, 30))  # type: ignore[arg-type]
 
     assert result["bursts"] == []
-    assert result["largest_burst_cleared"] is None
     assert result["bursts_note"].startswith("Bursts skipped: 6 runs")
+    # Skipped for an overloaded stack: zero capacity, which a baseline flags.
+    assert result["largest_burst_cleared"] == 0
+    baseline = {"ramp": {"largest_burst_cleared": 400, "sustained_rate": 1}}
+    assert stats.regressions(stats.compare({"ramp": result}, baseline), 0.5)

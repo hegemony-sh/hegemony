@@ -32,6 +32,9 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 COMPOSE_DIR="$REPO_ROOT/deploy/compose"
 PERF_DIR="${HEGEMONY_PERF_DIR:-$REPO_ROOT/.perf}"
+# Compose reads the env file from deploy/compose, so a relative path must be
+# made absolute here, where it was meant.
+case "$PERF_DIR" in /*) ;; *) PERF_DIR="$PWD/$PERF_DIR" ;; esac
 ENV_FILE="$PERF_DIR/.env.perf"
 PROJECT="hegemony-perf"
 export HEGEMONY_PERF_WORKERS="${HEGEMONY_PERF_WORKERS:-2}"
@@ -91,7 +94,11 @@ case "$cmd" in
     [ -f "$ENV_FILE" ] || write_env
     # The tag may differ from the one the env file was written with; keep
     # its secrets (the database already uses them) and refresh only the tag.
-    sed -i "s|^HEGEMONY_IMAGE_TAG=.*|HEGEMONY_IMAGE_TAG=${HEGEMONY_PERF_IMAGE_TAG:-perf-local}|" "$ENV_FILE"
+    # (No sed -i: BSD and GNU sed take it differently.)
+    sed "s|^HEGEMONY_IMAGE_TAG=.*|HEGEMONY_IMAGE_TAG=${HEGEMONY_PERF_IMAGE_TAG:-perf-local}|" \
+      "$ENV_FILE" >"$ENV_FILE.tmp"
+    chmod 600 "$ENV_FILE.tmp"
+    mv "$ENV_FILE.tmp" "$ENV_FILE"
     if [ -z "${HEGEMONY_PERF_IMAGE_TAG:-}" ]; then
       compose build "${SERVICES[@]}" egress-nflog
     else
@@ -112,7 +119,11 @@ case "$cmd" in
     ;;
   stats)
     # One snapshot of CPU and memory per container of this stack.
-    mapfile -t ids < <(compose ps -q)
+    # A read loop, not mapfile, which the Bash 3.2 of macOS lacks.
+    ids=()
+    while IFS= read -r id; do
+      [ -z "$id" ] || ids+=("$id")
+    done < <(compose ps -q)
     [ "${#ids[@]}" -gt 0 ] || { echo "the perf stack is not running" >&2; exit 1; }
     docker stats --no-stream --format '{{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}' "${ids[@]}"
     ;;

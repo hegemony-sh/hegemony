@@ -20,10 +20,11 @@ hand from the Actions tab, on pull requests (below), or on your own machine.
 ## On a pull request
 
 - **Add the `perf:ramp` label** to find the load limit of a pull request's
-  code before it merges. The `ramp` profile runs (15-30 minutes), and again on
-  each push while the label stays. Remove the label to stop. Only people with
-  write access can add labels, so only they can start one. Compare its limit
-  with the last ramp on `main`.
+  code before it merges. The `ramp` profile runs (20-40 minutes), and again on
+  each push while the label stays. Removing the label stops it running on
+  later pushes; to stop a ramp already running, cancel its run in the Actions
+  tab. Only people with write access can add labels, so only they can start
+  one. Compare its limit with the last ramp on `main`.
 - **A pull request that changes the load test itself** (`scripts/perf/`, the
   perf overlay or the workflow) runs the `tiny` profile, so a broken tool is
   caught before it merges.
@@ -43,7 +44,7 @@ job. Adding another label does not start or cancel a run.
 | Overhead | Run duration minus the time it spent sleeping: the platform's own cost per run. |
 | Most in flight | The most runs of a phase created but not yet finished at one moment. A run lasts 30 s, so at 3 runs/s about 90 are in flight: the open workflows, timers and database rows the stack holds at once. |
 | Makespan | From the first run created to the last run finished, per phase. For a burst, it is how fast the stack clears a queue. |
-| Runs/min | Finished runs per minute over the phase. In the steady phase it equals the arrival rate while the stack keeps up, and falls below it when the stack saturates. |
+| Runs/min | Finished runs per minute over the phase's makespan, so an average that includes the wait for the last runs: with 30 s runs, a healthy 2 runs/s steady phase of 120 s shows about 96, not 120. Compare it between runs of one profile; the ramp's finished runs/s is the saturation measure. |
 | Finished runs/s | In a ramp step, runs finished per second between the first and last finish. It matches the start rate while the stack keeps up; when it falls behind, it is what the stack can actually finish. |
 | CPU and memory | Sampled about every 4 s throughout: each part of the stack (`docker stats`, in CPUs, so 1.5 is one and a half cores) and the whole machine (`/proc`, in % of all CPUs). Worker replicas are also added up as `worker (all)`. |
 

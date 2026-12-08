@@ -458,6 +458,9 @@ async def ramp(s: Session, sleep_total: float) -> dict[str, Any]:
             bursts_note = f"Bursts ran with {left} runs of the last ramp step still unfinished."
     if bursts_note and bursts_note.startswith("Bursts skipped"):
         print(bursts_note, file=sys.stderr)
+        # Skipped because the stack could not clear its queue: no burst
+        # capacity left, which the baseline comparison must see.
+        largest = 0
     else:
         for size in p.ramp_bursts:
             phase = f"burst of {size}"
