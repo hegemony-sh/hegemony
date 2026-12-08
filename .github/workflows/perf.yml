@@ -18,19 +18,24 @@
 # fails on a broken profile limit, and, when max_regression is set, on a
 # tracked number that got worse than that fraction.
 #
-# A pull request that changes the load test itself runs the `tiny` profile, to
-# prove the tooling still works before it merges. It always runs on a hosted
-# runner, never PERF_RUNNER: a pull request's code must not reach a machine
-# that outlives the job.
+# On a pull request, the `plan` job picks what to run:
+# - the `perf:ramp` label: the ramp profile, to find the load limit of the
+#   pull request's code (again on each push while the label stays);
+# - otherwise, a change to the load test itself: the tiny profile, to prove
+#   the tooling still works before it merges;
+# - otherwise nothing.
+# Only people with write access can label, so only they can start a ramp.
+# Pull requests always run on a hosted runner, never PERF_RUNNER: their code
+# must not reach a machine that outlives the job.
 
 name: Perf
 
 on:
+  # No paths filter: GitHub applies one to label events too, so the label
+  # would do nothing on a pull request that does not touch these paths.
+  # The plan job filters instead.
   pull_request:
-    paths:
-      - "scripts/perf/**"
-      - "deploy/compose/docker-compose.perf.yml"
-      - ".github/workflows/perf.yml"
+    types: [opened, synchronize, reopened, labeled]
   schedule:
     # Weekly, Wednesday 02:23 UTC: away from ci-heavy (Sunday) and the
     # busy top of the hour.
@@ -59,28 +64,80 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: perf-${{ github.ref }}
-  cancel-in-progress: true
-
 defaults:
   run:
     shell: bash
 
 jobs:
+  plan:
+    name: Pick a profile
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      # The repository's own default; the job checks nothing out.
+      contents: read
+      # List the pull request's changed files.
+      pull-requests: read
+    outputs:
+      profile: ${{ steps.pick.outputs.profile }}
+    steps:
+      # Another label added while a run is going must not start, or cancel,
+      # anything: the label event only counts when it is this label.
+      - name: Detect load-test changes
+        id: filter
+        if: github.event.action != 'labeled'
+        uses: dorny/paths-filter@d1c1ffe0248fe513906c8e24db8ea791d46f8590 # v3.0.3
+        with:
+          filters: |
+            perf:
+              - 'scripts/perf/**'
+              - 'deploy/compose/docker-compose.perf.yml'
+              - '.github/workflows/perf.yml'
+      - name: Pick
+        id: pick
+        env:
+          ACTION: ${{ github.event.action }}
+          ADDED_LABEL: ${{ github.event.label.name }}
+          HAS_RAMP_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'perf:ramp') }}
+          PERF_CHANGED: ${{ steps.filter.outputs.perf }}
+        run: |
+          profile=""
+          if [ "$ACTION" = "labeled" ]; then
+            [ "$ADDED_LABEL" != "perf:ramp" ] || profile=ramp
+          elif [ "$HAS_RAMP_LABEL" = "true" ]; then
+            profile=ramp
+          elif [ "$PERF_CHANGED" = "true" ]; then
+            profile=tiny
+          fi
+          echo "profile=$profile" >>"$GITHUB_OUTPUT"
+          echo "profile: ${profile:-none, nothing to run}"
+
   load:
+    needs: plan
+    # Runs for the schedule and a manual run (plan is skipped there), and on a
+    # pull request when plan picked a profile.
+    if: >-
+      !cancelled() && (github.event_name != 'pull_request'
+      || (needs.plan.result == 'success' && needs.plan.outputs.profile != ''))
     name: >-
-      Load test (${{ inputs.profile || (github.event_name == 'pull_request' && 'tiny' || 'smoke') }},
+      Load test (${{ inputs.profile || needs.plan.outputs.profile || 'smoke' }},
       ${{ inputs.workers || '2' }} workers)
+    # Here, not on the workflow: a run that starts nothing (another label) must
+    # not cancel one that is going.
+    concurrency:
+      group: perf-${{ github.ref }}
+      cancel-in-progress: true
     runs-on: ${{ github.event_name != 'pull_request' && vars.PERF_RUNNER || 'ubuntu-latest' }}
     # A ramp can take an hour on a machine that keeps up with every rate.
     timeout-minutes: 120
     permissions:
+      # Check out the code to build and test.
       contents: read
       # Read earlier runs' result artifacts for the baseline.
       actions: read
     env:
-      PROFILE: ${{ inputs.profile || (github.event_name == 'pull_request' && 'tiny' || 'smoke') }}
+      PROFILE: ${{ inputs.profile || needs.plan.outputs.profile || 'smoke' }}
       HEGEMONY_PERF_WORKERS: ${{ inputs.workers || '2' }}
       HEGEMONY_PERF_IMAGE_TAG: ${{ inputs.image_tag }}
       MAX_REGRESSION: ${{ inputs.max_regression }}

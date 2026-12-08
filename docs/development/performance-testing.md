@@ -14,12 +14,24 @@ It measures the platform, not the network: every run is a flow of
 so a run goes through the API, the database, Temporal and the workers and
 needs no device.
 
-It runs weekly on a GitHub-hosted runner (`.github/workflows/perf.yml`), and
-by hand from the Actions tab or on your own machine. A pull request that
-changes the load test itself (`scripts/perf/`, the perf overlay or the
-workflow) runs the `tiny` profile, so a broken tool is caught before it
-merges. That run always uses a GitHub-hosted runner, even when `PERF_RUNNER`
-is set, so a pull request's code never reaches a machine that outlives the job.
+It runs weekly on a GitHub-hosted runner (`.github/workflows/perf.yml`), by
+hand from the Actions tab, on pull requests (below), or on your own machine.
+
+## On a pull request
+
+- **Add the `perf:ramp` label** to find the load limit of a pull request's
+  code before it merges. The `ramp` profile runs (15-30 minutes), and again on
+  each push while the label stays. Remove the label to stop. Only people with
+  write access can add labels, so only they can start one. Compare its limit
+  with the last ramp on `main`.
+- **A pull request that changes the load test itself** (`scripts/perf/`, the
+  perf overlay or the workflow) runs the `tiny` profile, so a broken tool is
+  caught before it merges.
+- Any other pull request runs nothing beyond a few seconds of deciding so.
+
+Pull request runs always use a GitHub-hosted runner, even when `PERF_RUNNER`
+is set, so a pull request's code never reaches a machine that outlives the
+job. Adding another label does not start or cancel a run.
 
 ## What it reports
 
