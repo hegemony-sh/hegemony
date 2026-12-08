@@ -490,7 +490,7 @@ async def ramp(s: Session, sleep_total: float) -> dict[str, Any]:
             largest = size
             s.sampler.phase = "between bursts"
         # Bursts that ran but none cleared count as zero, not as missing, so
-        # the baseline comparison sees the loss; skipped bursts stay None.
+        # the baseline comparison sees the loss (skipped ones are 0 too, above).
         if bursts and largest is None:
             largest = 0
     return {
