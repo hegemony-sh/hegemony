@@ -15,7 +15,11 @@ so a run goes through the API, the database, Temporal and the workers and
 needs no device.
 
 It runs weekly on a GitHub-hosted runner (`.github/workflows/perf.yml`), and
-by hand from the Actions tab or on your own machine.
+by hand from the Actions tab or on your own machine. A pull request that
+changes the load test itself (`scripts/perf/`, the perf overlay or the
+workflow) runs the `tiny` profile, so a broken tool is caught before it
+merges. That run always uses a GitHub-hosted runner, even when `PERF_RUNNER`
+is set, so a pull request's code never reaches a machine that outlives the job.
 
 ## What it reports
 

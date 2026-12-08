@@ -16,10 +16,20 @@
 # count from main (an artifact of this workflow) and reports the change. It
 # fails on a broken profile limit, and, when max_regression is set, on a
 # tracked number that got worse than that fraction.
+#
+# A pull request that changes the load test itself runs the `tiny` profile, to
+# prove the tooling still works before it merges. It always runs on a hosted
+# runner, never PERF_RUNNER: a pull request's code must not reach a machine
+# that outlives the job.
 
 name: Perf
 
 on:
+  pull_request:
+    paths:
+      - "scripts/perf/**"
+      - "deploy/compose/docker-compose.perf.yml"
+      - ".github/workflows/perf.yml"
   schedule:
     # Weekly, Wednesday 02:23 UTC: away from ci-heavy (Sunday) and the
     # busy top of the hour.
@@ -58,15 +68,17 @@ defaults:
 
 jobs:
   load:
-    name: Load test (${{ inputs.profile || 'smoke' }}, ${{ inputs.workers || '2' }} workers)
-    runs-on: ${{ vars.PERF_RUNNER || 'ubuntu-latest' }}
+    name: >-
+      Load test (${{ inputs.profile || (github.event_name == 'pull_request' && 'tiny' || 'smoke') }},
+      ${{ inputs.workers || '2' }} workers)
+    runs-on: ${{ github.event_name != 'pull_request' && vars.PERF_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 90
     permissions:
       contents: read
       # Read earlier runs' result artifacts for the baseline.
       actions: read
     env:
-      PROFILE: ${{ inputs.profile || 'smoke' }}
+      PROFILE: ${{ inputs.profile || (github.event_name == 'pull_request' && 'tiny' || 'smoke') }}
       HEGEMONY_PERF_WORKERS: ${{ inputs.workers || '2' }}
       HEGEMONY_PERF_IMAGE_TAG: ${{ inputs.image_tag }}
       MAX_REGRESSION: ${{ inputs.max_regression }}
@@ -100,7 +112,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          NAME: perf-${{ inputs.profile || 'smoke' }}-w${{ inputs.workers || '2' }}
+          NAME: perf-${{ env.PROFILE }}-w${{ env.HEGEMONY_PERF_WORKERS }}
           RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
@@ -148,7 +160,7 @@ jobs:
         if: always() && hashFiles('.perf/results.json') != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: perf-${{ inputs.profile || 'smoke' }}-w${{ inputs.workers || '2' }}
+          name: perf-${{ env.PROFILE }}-w${{ env.HEGEMONY_PERF_WORKERS }}
           path: |
             .perf/results.json
             .perf/containers.txt
