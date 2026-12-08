@@ -117,6 +117,9 @@ def _headline(results: dict[str, Any]) -> list[str]:
         if sustained is not None
         else "- **The stack did not keep up even at the lowest rate.**"
     )
+    kept = next((x for x in ramp["steps"] if x["rate"] == sustained), None)
+    if kept and kept["runs"].get("peak_in_flight"):
+        lines.append(f"- At that rate up to {kept['runs']['peak_in_flight']} runs were in flight")
     first_bad = next((s for s in ramp["steps"] if s["reasons"]), None)
     if first_bad:
         lines.append(
@@ -132,6 +135,8 @@ def _headline(results: dict[str, Any]) -> list[str]:
         lines.append(
             f"- Largest burst cleared: {largest} runs" if largest else "- No burst cleared in time."
         )
+    if ramp.get("bursts_note"):
+        lines.append(f"- {ramp['bursts_note']}")
     return lines + [""]
 
 
@@ -176,15 +181,15 @@ def _runs_table(results: dict[str, Any]) -> list[str]:
     lines = [
         "### Runs",
         "",
-        "| Phase | Runs | Statuses | Start delay p50 / p95 / max (s) "
+        "| Phase | Runs | Statuses | Most in flight | Start delay p50 / p95 / max (s) "
         "| Overhead p50 / p95 / max (s) | Makespan (s) | Runs/min |",
-        "| --- | ---: | --- | --- | --- | ---: | ---: |",
+        "| --- | ---: | --- | ---: | --- | --- | ---: | ---: |",
     ]
     for phase, s in runs.items():
         sd, ov = s["start_delay_s"], s["overhead_s"]
         statuses = ", ".join(f"{k} {v}" for k, v in sorted(s["statuses"].items()))
         lines.append(
-            f"| {phase} | {s['count']} | {statuses} "
+            f"| {phase} | {s['count']} | {statuses} | {s.get('peak_in_flight', '–')} "
             f"| {_fmt(sd['p50'])} / {_fmt(sd['p95'])} / {_fmt(sd['max'])} "
             f"| {_fmt(ov['p50'])} / {_fmt(ov['p95'])} / {_fmt(ov['max'])} "
             f"| {_fmt(s['makespan_s'], 1)} | {_fmt(s['throughput_per_min'], 1)} |"
@@ -200,9 +205,10 @@ def _ramp_section(results: dict[str, Any]) -> list[str]:
     lines = [
         "### Ramp: start rate against what the stack managed",
         "",
-        "| Started runs/s | Runs | Finished runs/s | Start delay p95 (s) | Overhead p95 (s) "
-        "| Run start p95 (ms) | Machine CPU avg (%) | Busiest part (CPUs) | Kept up? |",
-        "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |",
+        "| Started runs/s | Runs | Most in flight | Finished runs/s | Start delay p95 (s) "
+        "| Overhead p95 (s) | Run start p95 (ms) | Machine CPU avg (%) | Busiest part (CPUs) "
+        "| Kept up? |",
+        "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |",
     ]
     for s in steps:
         res = s.get("resources") or {}
@@ -210,7 +216,8 @@ def _ramp_section(results: dict[str, Any]) -> list[str]:
         busy = f"{busiest} ({_fmt(res['containers'][busiest]['avg_cpus'])})" if busiest else "–"
         verdict = "yes" if not s["reasons"] else "no: " + "; ".join(s["reasons"])
         lines.append(
-            f"| {s['rate']:g} | {s['runs']['count']} | {_fmt(s['runs']['finish_rate'])} "
+            f"| {s['rate']:g} | {s['runs']['count']} | {s['runs'].get('peak_in_flight', '–')} "
+            f"| {_fmt(s['runs']['finish_rate'])} "
             f"| {_fmt(s['runs']['start_delay_s']['p95'])} | {_fmt(s['runs']['overhead_s']['p95'])} "
             f"| {_fmt(s['create_p95_ms'], 0)} "
             f"| {_fmt((res.get('machine') or {}).get('avg_cpu_pct'), 0)} | {busy} | {verdict} |"

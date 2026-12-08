@@ -15,6 +15,7 @@ change that would break the weekly run fails here first.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 
@@ -251,3 +252,87 @@ def test_limit_cause_tells_a_full_machine_from_one_busy_part() -> None:
     one_part = report.limit_cause(_at_limit(40, 1.0))
     assert "`temporal` used about a whole CPU" in one_part
     assert "limit is elsewhere" in report.limit_cause(_at_limit(40, 0.3))
+
+
+def test_a_phase_with_runs_the_api_never_created_fails() -> None:
+    # Refused starts leave no run behind, and reads can dilute the HTTP errors.
+    results = _results(steady={**_phase({"SUCCESS": 228}), "count": 228, "expected": 240})
+
+    problems = load.check_limits(results, load.PROFILES["smoke"])
+
+    assert problems == ["steady: only 228 of 240 runs were created"]
+
+
+def test_peak_in_flight_counts_runs_open_at_the_same_moment() -> None:
+    runs = [
+        _run("SUCCESS", "2026-01-01T00:00:00Z", None, "2026-01-01T00:00:30Z"),
+        _run("SUCCESS", "2026-01-01T00:00:10Z", None, "2026-01-01T00:00:40Z"),
+        # Starts the moment the first one finishes: not counted together.
+        _run("SUCCESS", "2026-01-01T00:00:30Z", None, "2026-01-01T00:01:00Z"),
+        _run("RUNNING", "2026-01-01T00:00:35Z", None, None),
+    ]
+    assert stats.peak_in_flight(runs) == 3
+
+
+class _FakeSession:
+    """Answers ramp() as a stack that keeps up with ``ok_rates`` and clears
+    bursts up to ``ok_burst``; ``stuck`` runs of a failed step never finish
+    until ``backlog_clears`` lets them."""
+
+    def __init__(self, ok_rates: set[float], ok_burst: int, stuck: int, backlog_clears: bool):
+        self.profile = load.PROFILES["ramp"]
+        self.sampler = resources.ResourceSampler()
+        self.rec = load.Recorder()
+        self.ok_rates, self.ok_burst = ok_rates, ok_burst
+        self.stuck, self.backlog_clears = stuck, backlog_clears
+        self.waits: dict[str, int] = {}
+
+    async def new_flow(self, phase: str) -> tuple[str, str]:
+        return phase, phase
+
+    async def open_loop(self, flow_id: str, rate: float, seconds: float, *_: str) -> int:
+        return int(rate * seconds)
+
+    async def at_once(self, flow_id: str, count: int, *_: str) -> int:
+        return count
+
+    async def wait_finished(self, name: str, expected: int, timeout: float) -> list[dict]:
+        self.waits[name] = self.waits.get(name, 0) + 1
+        if name.startswith("ramp-"):
+            fine = float(name.removeprefix("ramp-")) in self.ok_rates
+            fine = fine or (self.waits[name] > 1 and self.backlog_clears)
+            done = expected if fine else expected - self.stuck
+        else:
+            done = expected if int(name.removeprefix("burst-")) <= self.ok_burst else 0
+        start, end = "2026-01-01T00:00:00Z", "2026-01-01T00:00:31Z"
+        return [_run("SUCCESS", start, start, end)] * done + [
+            _run("RUNNING", start, start, None)
+        ] * (expected - done)
+
+
+def test_bursts_run_once_a_ramp_backlog_clears_and_count_zero_when_none_clears() -> None:
+    s = _FakeSession({1, 1.5}, ok_burst=0, stuck=3, backlog_clears=True)
+
+    result = asyncio.run(load.ramp(s, 30))  # type: ignore[arg-type]
+
+    assert result["sustained_rate"] == 1.5
+    assert s.waits["ramp-2"] == 2  # the backlog of the failed step was waited out
+    assert [b["size"] for b in result["bursts"]] == [25]
+    # Bursts ran but none cleared: zero, so a baseline comparison flags it.
+    assert result["largest_burst_cleared"] == 0
+    assert stats.regressions(
+        stats.compare(
+            {"ramp": result}, {"ramp": {"largest_burst_cleared": 400, "sustained_rate": 1.5}}
+        ),
+        0.5,
+    )
+
+
+def test_bursts_are_skipped_when_a_ramp_backlog_never_clears() -> None:
+    s = _FakeSession({1}, ok_burst=800, stuck=load.BACKLOG_LEFT_MAX + 1, backlog_clears=False)
+
+    result = asyncio.run(load.ramp(s, 30))  # type: ignore[arg-type]
+
+    assert result["bursts"] == []
+    assert result["largest_burst_cleared"] is None
+    assert result["bursts_note"].startswith("Bursts skipped: 6 runs")

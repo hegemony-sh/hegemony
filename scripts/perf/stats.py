@@ -57,6 +57,29 @@ def _ts(value: str | None) -> datetime | None:
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
+def peak_in_flight(runs: list[dict[str, Any]]) -> int:
+    """Most runs created but not yet finished at any one moment.
+
+    A run still unfinished when the runs were read counts until the end.
+    """
+    edges: list[tuple[datetime, int]] = []
+    for run in runs:
+        created = _ts(run.get("created_at"))
+        if not created:
+            continue
+        edges.append((created, 1))
+        finished = _ts(run.get("finished_at"))
+        if finished:
+            edges.append((finished, -1))
+    # At one instant a finish is counted before a start, so touching runs
+    # do not overlap.
+    peak = current = 0
+    for _, step in sorted(edges):
+        current += step
+        peak = max(peak, current)
+    return peak
+
+
 def summarize_runs(runs: list[dict[str, Any]], sleep_seconds: float) -> dict[str, Any]:
     """Summarise one phase's runs from the API's own timestamps.
 
@@ -93,6 +116,7 @@ def summarize_runs(runs: list[dict[str, Any]], sleep_seconds: float) -> dict[str
             finish_rate = (len(finished) - 1) / span
     return {
         "count": len(runs),
+        "peak_in_flight": peak_in_flight(runs),
         "statuses": dict(statuses),
         "start_delay_s": distribution(start_delays),
         "overhead_s": distribution(overheads),

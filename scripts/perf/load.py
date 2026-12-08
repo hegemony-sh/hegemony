@@ -96,8 +96,8 @@ PROFILES: dict[str, Profile] = {
     # A GitHub-hosted runner (4 CPUs, 16 GB) with the whole stack on it.
     "smoke": Profile(
         description="Short check for a shared CI runner",
-        steps=3,
-        step_seconds=1,
+        steps=5,
+        step_seconds=6,
         warmup_runs=5,
         readers=4,
         drain_timeout_seconds=600,
@@ -112,8 +112,8 @@ PROFILES: dict[str, Profile] = {
     # Longer and heavier at one fixed load; expect noise on a hosted runner.
     "stress": Profile(
         description="Hold a heavy load for five minutes",
-        steps=3,
-        step_seconds=1,
+        steps=5,
+        step_seconds=6,
         warmup_runs=5,
         readers=8,
         drain_timeout_seconds=1800,
@@ -130,8 +130,8 @@ PROFILES: dict[str, Profile] = {
     # much; the limit it finds is the result.
     "ramp": Profile(
         description="Find the highest load this machine keeps up with",
-        steps=3,
-        step_seconds=1,
+        steps=5,
+        step_seconds=6,
         warmup_runs=5,
         readers=4,
         drain_timeout_seconds=180,
@@ -139,8 +139,10 @@ PROFILES: dict[str, Profile] = {
         max_create_p95_ms=1e9,
         max_start_delay_p95_s=1e9,
         max_overhead_p95_s=1e9,
-        ramp_rates=(1, 2, 3, 4, 6, 8, 10, 12, 16, 20, 25, 30),
-        ramp_step_seconds=60,
+        ramp_rates=(1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16, 20),
+        # Long enough that runs in flight level off (a run lasts 30 s) and
+        # the step measures the stack at that level for a full minute.
+        ramp_step_seconds=90,
         ramp_bursts=(25, 50, 100, 200, 400, 800),
     ),
     # A minute of load to check the driver and the stack work at all.
@@ -176,6 +178,10 @@ def check_limits(results: dict[str, Any], profile: Profile) -> list[str]:
             f"HTTP error rate {errors / total:.2%} is above {profile.max_http_error_rate:.2%}"
         )
     for phase, summary in (results.get("runs") or {}).items():
+        # A run the API refused never shows up, so its phase must be counted.
+        expected = summary.get("expected")
+        if expected is not None and summary["count"] < expected:
+            problems.append(f"{phase}: only {summary['count']} of {expected} runs were created")
         bad = {k: v for k, v in summary["statuses"].items() if k != "SUCCESS"}
         if bad:
             problems.append(f"{phase}: runs did not all succeed: {bad}")
@@ -372,11 +378,19 @@ def _route_http(s: Session, route: str) -> dict[str, Any] | None:
     )
 
 
+# After a ramp step that fell behind, how long to wait for its runs to
+# finish before the bursts, and how many may still be left (a stuck run or
+# two should not cost the bursts).
+BACKLOG_TIMEOUT_SECONDS = 600
+BACKLOG_LEFT_MAX = 5
+
+
 async def ramp(s: Session, sleep_total: float) -> dict[str, Any]:
     """Rising rates, then rising bursts; each ladder stops at the first overload."""
     p = s.profile
     steps: list[dict[str, Any]] = []
     sustained: float | None = None
+    last: tuple[str, int] | None = None  # the last step's flow name and run count
     for rate in p.ramp_rates:
         phase = f"ramp {rate:g}/s"
         flow_id, name = await s.new_flow(f"ramp-{rate:g}")
@@ -386,6 +400,7 @@ async def ramp(s: Session, sleep_total: float) -> dict[str, Any]:
         expected = await s.open_loop(flow_id, rate, p.ramp_step_seconds, route, f"r{rate:g}")
         s.sampler.phase = f"draining {phase}"
         runs = await s.wait_finished(name, expected, p.drain_timeout_seconds)
+        last = (name, expected)
         summary = summarize_runs(runs, sleep_total)
         http = _route_http(s, route)
         reasons = saturation_reasons(rate, summary, expected, http, p.saturation)
@@ -405,9 +420,24 @@ async def ramp(s: Session, sleep_total: float) -> dict[str, Any]:
 
     bursts: list[dict[str, Any]] = []
     largest: int | None = None
-    # A ramp that ended with runs still queued would load the first burst.
-    if steps and any("unfinished" in r for r in steps[-1]["reasons"]):
-        print("bursts skipped: the last ramp step never drained", file=sys.stderr)
+    bursts_note: str | None = None
+    # Runs still queued from the last ramp step would load the first burst:
+    # give them time to clear, and skip the bursts only if they never do.
+    if last and steps and any("unfinished" in r for r in steps[-1]["reasons"]):
+        s.sampler.phase = "clearing the ramp backlog"
+        print("waiting for the ramp backlog to clear", file=sys.stderr)
+        name, expected = last
+        runs = await s.wait_finished(name, expected, BACKLOG_TIMEOUT_SECONDS)
+        left = expected - sum(1 for r in runs if r["status"] in TERMINAL_STATUSES)
+        if left > BACKLOG_LEFT_MAX:
+            bursts_note = (
+                f"Bursts skipped: {left} runs of the last ramp step were still unfinished "
+                f"{BACKLOG_TIMEOUT_SECONDS} s after the normal wait."
+            )
+        elif left:
+            bursts_note = f"Bursts ran with {left} runs of the last ramp step still unfinished."
+    if bursts_note and bursts_note.startswith("Bursts skipped"):
+        print(bursts_note, file=sys.stderr)
     else:
         for size in p.ramp_bursts:
             phase = f"burst of {size}"
@@ -436,11 +466,16 @@ async def ramp(s: Session, sleep_total: float) -> dict[str, Any]:
                 break
             largest = size
             s.sampler.phase = "between bursts"
+        # Bursts that ran but none cleared count as zero, not as missing, so
+        # the baseline comparison sees the loss; skipped bursts stay None.
+        if bursts and largest is None:
+            largest = 0
     return {
         "steps": steps,
         "sustained_rate": sustained,
         "bursts": bursts,
         "largest_burst_cleared": largest,
+        "bursts_note": bursts_note,
     }
 
 
@@ -478,18 +513,24 @@ async def run_test(base_url: str, profile_name: str, timeout: float) -> dict[str
             # Drain first, so the burst starts on an idle stack and neither
             # phase's numbers carry the other's queue.
             sampler.phase = "draining steady"
-            runs["steady"] = summarize_runs(
-                await s.wait_finished(name, expected, p.drain_timeout_seconds), sleep_total
-            )
+            runs["steady"] = {
+                **summarize_runs(
+                    await s.wait_finished(name, expected, p.drain_timeout_seconds), sleep_total
+                ),
+                "expected": expected,
+            }
 
         if p.burst_runs:
             print(f"burst: {p.burst_runs} runs at once", file=sys.stderr)
             sampler.phase = "burst"
             flow_id, name = await s.new_flow("burst")
             await s.at_once(flow_id, p.burst_runs, "create_run_burst", "b")
-            runs["burst"] = summarize_runs(
-                await s.wait_finished(name, p.burst_runs, p.drain_timeout_seconds), sleep_total
-            )
+            runs["burst"] = {
+                **summarize_runs(
+                    await s.wait_finished(name, p.burst_runs, p.drain_timeout_seconds), sleep_total
+                ),
+                "expected": p.burst_runs,
+            }
 
         if p.ramp_rates or p.ramp_bursts:
             ramp_results = await ramp(s, sleep_total)
@@ -497,7 +538,8 @@ async def run_test(base_url: str, profile_name: str, timeout: float) -> dict[str
         sampler.phase = "end"
         stop.set()
         await asyncio.gather(*readers)
-        runs = {"warmup": summarize_runs(await s.list_runs(warmup_name), sleep_total), **runs}
+        warmup = summarize_runs(await s.list_runs(warmup_name), sleep_total)
+        runs = {"warmup": {**warmup, "expected": p.warmup_runs}, **runs}
         http = summarize_http(s.rec.samples)
 
     sampler_stop.set()

@@ -41,6 +41,7 @@ job. Adding another label does not start or cancel a run.
 | HTTP error rate | Share of requests that failed or answered 4xx/5xx. |
 | Start delay | `started_at - created_at` of each run: how long it waited for a worker. The first number to grow when workers are short. |
 | Overhead | Run duration minus the time it spent sleeping: the platform's own cost per run. |
+| Most in flight | The most runs of a phase created but not yet finished at one moment. A run lasts 30 s, so at 3 runs/s about 90 are in flight: the open workflows, timers and database rows the stack holds at once. |
 | Makespan | From the first run created to the last run finished, per phase. For a burst, it is how fast the stack clears a queue. |
 | Runs/min | Finished runs per minute over the phase. In the steady phase it equals the arrival rate while the stack keeps up, and falls below it when the stack saturates. |
 | Finished runs/s | In a ramp step, runs finished per second between the first and last finish. It matches the start rate while the stack keeps up; when it falls behind, it is what the stack can actually finish. |
@@ -54,10 +55,12 @@ The phases, each run when the profile sizes it:
    the next phase starts on an idle stack;
 3. **burst**: many runs started at once, as a schedule or a webhook storm
    would, then waited out;
-4. **ramp**: rising start rates, a minute each, each waited out, stopping at
+4. **ramp**: rising start rates, 90 s each, each waited out, stopping at
    the first rate the stack cannot keep up with;
 5. **burst ladder**: bursts of rising size, stopping at the first that does
-   not clear.
+   not clear. If the last ramp step left runs unfinished, the ladder first
+   waits up to 10 more minutes for them, and is skipped only if more than 5
+   are still unfinished then.
 
 ## Profiles
 
@@ -66,11 +69,13 @@ The phases, each run when the profile sizes it:
 | `tiny` | 1 run/s for 10 s, a burst of 5, a ramp of 1 and 2 runs/s | 1 | Check that the tooling works; runs on pull requests that change it |
 | `smoke` | 2 runs/s for 120 s, then a burst of 50 | 4 | The weekly check on a hosted runner |
 | `stress` | 5 runs/s for 300 s, then a burst of 200 | 8 | Hold a heavy load for five minutes |
-| `ramp` | 1, 2, 3, 4, 6, 8, 10, 12, 16, 20, 25, 30 runs/s, then bursts of 25 to 800 | 4 | Find the highest load the machine keeps up with |
+| `ramp` | 1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16, 20 runs/s, then bursts of 25 to 800 | 4 | Find the highest load the machine keeps up with |
 
-Each run is 3 steps of 1 s (1 step in `tiny`). The profiles and their limits
-are in `scripts/perf/load.py`. The fixed-load profiles fail when a limit
-breaks: an HTTP error rate above 1-2%, a run that did not succeed, or a p95
+Each run is 5 steps of 6 s, 30 s in all (1 step of 1 s in `tiny`), so many
+runs are in flight at once, as on a busy installation. The profiles and their
+limits are in `scripts/perf/load.py`. The fixed-load profiles fail when a limit
+breaks: an HTTP error rate above 1-2%, fewer runs than were started, a run
+that did not succeed, or a p95
 start delay, overhead or steady-phase run-start latency above the profile's
 ceiling. The ceilings are wide on purpose, because a shared runner is noisy.
 
