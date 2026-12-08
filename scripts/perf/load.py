@@ -267,6 +267,11 @@ def flow_body(name: str, profile: Profile) -> dict[str, Any]:
     }
 
 
+# Reading the runs back: tries, and the wait before the next (times the try).
+LIST_ATTEMPTS = 6
+LIST_RETRY_SECONDS = 2.0
+
+
 class Starts(NamedTuple):
     """Runs a phase tried to start, and how many the API accepted.
 
@@ -330,20 +335,19 @@ class Session:
         items: list[dict[str, Any]] = []
         page = 1
         while True:
-            response = await self.rec.call(
-                self.client,
-                "list_runs_report",
-                "GET",
-                "/runs",
-                params={
-                    "flow_names": [flow_name],
-                    "per_page": 500,
-                    "page": page,
-                    "sort_dir": "asc",
-                },
-            )
-            if response is None or response.status_code >= 400:
-                raise SystemExit("could not list the test runs")
+            params = {"flow_names": [flow_name], "per_page": 500, "page": page, "sort_dir": "asc"}
+            # An overloaded API can drop a connection (an 800-run burst did on
+            # a hosted runner); one failed read must not end the whole test.
+            for attempt in range(1, LIST_ATTEMPTS + 1):
+                response = await self.rec.call(
+                    self.client, "list_runs_report", "GET", "/runs", params=params
+                )
+                if response is not None and response.status_code < 400:
+                    break
+                if attempt == LIST_ATTEMPTS:
+                    raise SystemExit(f"could not list the test runs in {LIST_ATTEMPTS} attempts")
+                await asyncio.sleep(LIST_RETRY_SECONDS * attempt)
+            assert response is not None
             body = response.json()
             items += body["items"]
             if page >= body["total_pages"]:

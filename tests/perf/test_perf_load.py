@@ -19,6 +19,7 @@ import asyncio
 import json
 from typing import Any
 
+import httpx
 import pytest
 
 from apps.api.schemas import FlowDefinitionCreate, RunCreate
@@ -355,3 +356,35 @@ def test_bursts_are_skipped_when_a_ramp_backlog_never_clears() -> None:
     assert result["largest_burst_cleared"] == 0
     baseline = {"ramp": {"largest_burst_cleared": 400, "sustained_rate": 1}}
     assert stats.regressions(stats.compare({"ramp": result}, baseline), 0.5)
+
+
+def test_reading_runs_back_survives_dropped_connections(monkeypatch: pytest.MonkeyPatch) -> None:
+    # An overloaded API dropped connections in an 800-run burst; the read
+    # must retry, not end the test.
+    monkeypatch.setattr(load, "LIST_RETRY_SECONDS", 0.0)
+    calls = 0
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls <= 2:
+            raise httpx.ReadError("dropped", request=request)
+        if calls == 3:
+            return httpx.Response(503)
+        return httpx.Response(200, json={"items": [{"id": "r1"}], "total_pages": 1})
+
+    async def read() -> list[dict[str, Any]]:
+        async with httpx.AsyncClient(
+            base_url="http://api", transport=httpx.MockTransport(answer)
+        ) as client:
+            s = load.Session(
+                client, load.Recorder(), load.PROFILES["tiny"], "p", resources.ResourceSampler()
+            )
+            return await s.list_runs("p-ramp-1")
+
+    assert asyncio.run(read()) == [{"id": "r1"}]
+    assert calls == 4
+
+    calls = -100  # never answers within the attempts
+    with pytest.raises(SystemExit, match="in 6 attempts"):
+        asyncio.run(read())
