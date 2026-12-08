@@ -63,12 +63,18 @@ def xychart(
         "xychart-beta",
         f"    title {json.dumps(title)}",
         f"    x-axis {json.dumps(x_title)} [{', '.join(json.dumps(c) for c in cats)}]",
-        f"    y-axis {json.dumps(y_title)} 0 --> {top:g}",
+        f"    y-axis {json.dumps(y_title)} 0 --> {_num(top)}",
     ]
     for kind, values in series.items():
-        out.append(f"    {kind} [{', '.join(f'{v:.3g}' for v in values)}]")
+        out.append(f"    {kind} [{', '.join(_num(v) for v in values)}]")
     out += ["```", ""]
     return out
+
+
+def _num(value: float) -> str:
+    """Three significant digits, never in exponent form: Mermaid cannot parse ``2.09e+03``."""
+    text = f"{float(f'{value:.3g}'):f}"
+    return text.rstrip("0").rstrip(".") if "." in text else text
 
 
 def _clock(seconds: float) -> str:
@@ -286,7 +292,7 @@ def _resources_section(results: dict[str, Any]) -> list[str]:
     if not samples:
         return []
     lines = ["### CPU and memory", ""]
-    timeline = _thin([s for s in samples if s["machine_cpu_pct"] is not None], 30)
+    timeline = _thin([s for s in samples if s["machine_cpu_pct"] is not None], 15)
     lines += xychart(
         "Machine CPU use over the test",
         "Time (m:ss)",

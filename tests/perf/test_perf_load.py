@@ -219,6 +219,15 @@ def test_charts_start_at_zero_and_leave_out_missing_points() -> None:
     assert report.xychart("t", "x", ["1"], "y", line=[1.0]) == []
 
 
+def test_chart_numbers_are_never_in_exponent_form() -> None:
+    # Mermaid rejects "2.09e+03"; a run start p95 of 2093 ms broke a chart.
+    text = "\n".join(report.xychart("t", "x", ["1", "2"], "y", line=[138.0, 2093.0]))
+
+    assert "line [138, 2090]" in text
+    assert "e+" not in text
+    assert "0 --> 2500" in text
+
+
 @pytest.mark.parametrize("profile", sorted(load.PROFILES))
 def test_requests_the_driver_sends_match_the_api_schemas(profile: str) -> None:
     body = load.flow_body(f"perf-{profile}", load.PROFILES[profile])
