@@ -80,6 +80,7 @@ write_env() {
     -e "s|^HEGEMONY_SANDBOX_TOKEN=.*|HEGEMONY_SANDBOX_TOKEN=$(openssl rand -hex 32)|" \
     -e "s|^HEGEMONY_PAT_PEPPER=.*|HEGEMONY_PAT_PEPPER=$(openssl rand -hex 32)|" \
     -e "s|^HEGEMONY_TF_STATE_ENCRYPTION_KEY=.*|HEGEMONY_TF_STATE_ENCRYPTION_KEY=$(openssl rand -base64 32)|" \
+    -e "s|^OTEL_EXPORTER_OTLP_ENDPOINT=.*|OTEL_EXPORTER_OTLP_ENDPOINT=|" \
     -e "s|^HEGEMONY_API_EXTERNAL_URL=.*|HEGEMONY_API_EXTERNAL_URL=http://127.0.0.1:$HEGEMONY_PERF_API_PORT|" \
     "$COMPOSE_DIR/.env.prod.example" >"$tmp"
   chmod 600 "$tmp"

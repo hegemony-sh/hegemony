@@ -190,14 +190,16 @@ The stack is the production compose file, the Docker-in-Docker sandbox and
 workers and what they need; the UI and the scheduler stay down.
 
 The env file is the production example with fresh random secrets, except that
-`HEGEMONY_ENVIRONMENT` is `perf` and authentication is off, so the driver
-needs no login. The API is published on loopback only. Run it on a disposable
+`HEGEMONY_ENVIRONMENT` is `perf`, authentication is off, so the driver
+needs no login, and trace export is off (`OTEL_EXPORTER_OTLP_ENDPOINT` is
+empty), because the stack runs no OpenTelemetry collector. The API is published on loopback only. Run it on a disposable
 machine, never next to a real deployment: it shares the
 `hegemony-prod-shared-workspaces` volume name with a production stack on the
 same host.
 
-Because authentication is off, the numbers leave out token checks. With
-Keycloak tokens, each request costs a little more.
+Because authentication and tracing are off, the numbers leave out token
+checks and span export. With Keycloak tokens and a collector, each request
+costs a little more.
 
 ## Reading the results
 

@@ -514,8 +514,11 @@ async def run_test(base_url: str, profile_name: str, timeout: float) -> dict[str
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     sleep_total = p.steps * p.step_seconds
     # No connection cap: a burst of 800 must reach the API at once, not queue
-    # in the driver, where the wait would count as API latency.
-    limits = httpx.Limits(max_connections=None, max_keepalive_connections=100)
+    # in the driver, where the wait would count as API latency. Idle
+    # connections are dropped well before uvicorn's 5 s keep-alive timeout:
+    # at an equal 5 s, a request sent on a connection the server was closing
+    # failed with "Server disconnected" (seen after bursts on a hosted runner).
+    limits = httpx.Limits(max_connections=None, max_keepalive_connections=100, keepalive_expiry=2.0)
     sampler = ResourceSampler()
     sampler_stop = asyncio.Event()
     sampler_task = asyncio.create_task(sampler.run(sampler_stop))
