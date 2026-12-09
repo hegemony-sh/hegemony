@@ -271,6 +271,27 @@ def test_build_reports_a_failed_lookup_without_stopping(workspace: Workspace) ->
     assert ("sha256sums", "hegemony-sh", "hegemony-step-plugins", "v0.3.1") in resolver.calls
 
 
+def test_build_rejects_a_missing_release_of_an_sdk_only_repository(tmp_path: Path) -> None:
+    """The pinned release is checked even when no package's wheel is looked up in it."""
+    workspace = build_workspace(
+        tmp_path,
+        [SiblingSpec("hegemony-notification-plugins", "hegemony-notification-sdk", "0.3.5")],
+    )
+    workspace.write_pyproject({"dependencies": ["hegemony-notification-sdk>=0.3.5,<0.4.0"]})
+    resolver = FakeResolver(workspace)
+
+    def no_release(owner: str, repo: str, tag: str) -> str:
+        raise ResolverError(f"{owner}/{repo}: no release {tag}")
+
+    resolver.sha256sums = no_release  # type: ignore[method-assign]
+    report = inspect(workspace.root, build=True, resolver=resolver, version="3.2.0")
+
+    assert report.errors == [
+        "hegemony-notification-plugins: hegemony-sh/hegemony-notification-plugins: "
+        "no release v0.3.5"
+    ]
+
+
 def test_a_sibling_at_the_wrong_commit_fails_both_modes(workspace: Workspace) -> None:
     workspace.pin("hegemony-step-plugins", commit=OTHER_COMMIT)
 

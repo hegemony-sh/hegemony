@@ -517,6 +517,10 @@ def inspect(
                     )
             if remote is not None and remote == pin.commit:
                 sums_of = _release_sums(resolver, owner, pin.repo, report)
+                # The pinned release must publish its SHA256SUMS even when no
+                # package's wheel is looked up in it (a repository that ships
+                # only its SDK); the lookup is cached for the packages below.
+                sums_of(tag)
 
         plugins.append(
             {
