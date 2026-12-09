@@ -88,10 +88,10 @@ change to `JumpHostSpec` follows the additions-only rule for that reason.
 
 ### Step SDK Versions
 
-`hegemony-step-sdk` has its own version. The other wheels of the
-hegemony-step-plugins repository carry its release version (the tag
-`vX.Y.Z`); the SDK's version changes only when the SDK changes, so a
-plugin-only release keeps it:
+`hegemony-step-sdk` has its own version. Each other wheel of the
+hegemony-step-plugins repository carries the version of the release that last
+published it, the tag `vX.Y.Z` of that release; the SDK's version changes only
+when the SDK changes, so a plugin-only release keeps it:
 
 | SDK change | SDK version |
 | --- | --- |

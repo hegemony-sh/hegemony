@@ -360,7 +360,7 @@ def test_a_tag_whose_packages_carry_another_version_is_refused(
     assert bump(workspace.root, STEP, "v0.5.0", _tools({"v0.5.0": commit}, runner)) == 1
 
     assert runner.calls == []
-    assert "carries release version 0.4.0" in capsys.readouterr().err
+    assert "the highest package version is 0.4.0" in capsys.readouterr().err
 
 
 # --- the sibling checkout ------------------------------------------------------------------
