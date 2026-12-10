@@ -24,7 +24,7 @@ import time
 from collections.abc import Awaitable, Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any, TypeAlias, TypedDict
+from typing import TYPE_CHECKING, Any, TypeAlias, TypedDict, cast
 
 if TYPE_CHECKING:  # imported lazily at runtime, like the rest of egress_enforcement
     from .egress_enforcement import StepEgress
@@ -1596,6 +1596,10 @@ async def _render_step_templates(
     return resolved_config, resolved_params, step_outputs
 
 
+#: A ``role_member`` device value that is one whole ``{{ ... }}`` expression.
+_WHOLE_EXPRESSION_RE = re.compile(r"\s*\{\{((?:(?!\}\}).)*)\}\}\s*", re.DOTALL)
+
+
 @dataclass
 class _StepTargets:
     """The devices one run of a step targets, after ``role_member`` narrowing."""
@@ -1609,14 +1613,18 @@ class _StepTargets:
 async def _narrow_role_member_targets(step_input: StepInput) -> _StepTargets | StepOutput:
     """Narrow the step's ``role_member`` roles to the devices their values name.
 
-    Each ``role_member`` selector's ``device`` renders here, with the same
-    context as the step's settings (``{{ loop.item }}``, ``{{ run.vars.X }}``,
-    ``{{ steps.X.output.Y }}``), and picks devices out of the role's bound
-    devices only (:func:`packages.core.targeting.match_role_members`). A value
-    that names a device outside the role, or none at all, fails the step
-    before the handler runs: nothing is sent to a device the run form did not
-    allow. Other roles pass through unchanged. ``{{ targets.<role> }}`` in the
-    step's settings still lists the whole role.
+    Each ``role_member`` selector's ``device`` renders here in the sandboxed
+    environment branch and loop expressions use (:func:`_build_expression_env`):
+    ``loop``/``loops``, ``run.vars``, ``steps``, ``inputs``, ``vars`` and
+    ``targets``, and no ``secret()``/``env()``/``file()``, so choosing devices
+    never touches secret material. A value that is one whole ``{{ ... }}``
+    expression keeps its type (a list, a device record); any other template
+    renders to text. The value picks devices out of the role's bound devices
+    only (:func:`packages.core.targeting.match_role_members`). A value that
+    names a device outside the role, none at all or too many, or that is
+    undefined, fails the step before the handler runs: nothing is sent to a
+    device the run form did not allow. Other roles pass through unchanged.
+    ``{{ targets.<role> }}`` in the step's settings still lists the whole role.
     """
     import jinja2
 
@@ -1627,11 +1635,10 @@ async def _narrow_role_member_targets(step_input: StepInput) -> _StepTargets | S
     )
 
     from .secret_registry import current_step_secrets, redact_text
-    from .template_resolver import resolve_step_templates
 
     def failed(summary: str, error: str) -> StepOutput:
-        # The rendered value can carry a secret read through a variable or an
-        # input, and this result reaches Temporal history and the step record.
+        # Defence in depth: the result reaches Temporal history and the step
+        # record, so mask any secret the step registered.
         secrets = current_step_secrets() or set()
         return StepOutput(
             success=False,
@@ -1647,52 +1654,47 @@ async def _narrow_role_member_targets(step_input: StepInput) -> _StepTargets | S
     if not members:
         return _StepTargets(by_role=full, roles=roles, narrowed=[])
 
-    expressions = {
-        f"target_{index}": str(sel.get("device", "")) for index, sel in enumerate(members)
-    }
-    step_outputs: dict[str, Any] = {}
-    combined = json.dumps(expressions)
-    if "steps." in combined or "steps[" in combined:
-        step_outputs = await _fetch_step_outputs(step_input.run_id)
-    try:
-        rendered, _ = await resolve_step_templates(
-            expressions,
-            {},
-            run_id=step_input.run_id,
-            step_id=step_input.step_id,
-            tags=step_input.tags,
-            flow_name=step_input.flow_name,
-            run_name=step_input.run_name,
-            org_id=step_input.org_id,
-            org_slug=step_input.org_slug,
-            step_outputs=step_outputs,
-            resolved_inputs=step_input.resolved_inputs,
-            literal_input_keys=frozenset(step_input.literal_input_keys),
-            target_devices_by_role=full or None,
-            native_config_keys=set(expressions),
-            run_vars=step_input.run_vars,
-            loop_frames=step_input.loop_frames,
-        )
-    except Exception as exc:
-        logger.exception(
-            "Target device resolution failed for step (run_id=%s, step_id=%s)",
-            step_input.run_id,
-            step_input.step_id,
-        )
-        summary, error = _reference_resolution_failure(exc)
-        return StepOutput(
-            success=False,
-            summary=f"Target devices could not be resolved: {summary}",
-            error=error,
-            metrics={},
-            evidence_count=0,
-        )
+    env = await _build_expression_env(
+        run_id=step_input.run_id,
+        resolved_inputs=step_input.resolved_inputs,
+        run_vars=step_input.run_vars,
+        loop_frames=step_input.loop_frames,
+        flow_name=step_input.flow_name,
+        run_name=step_input.run_name,
+        targets=cast(JsonDict, full),
+        org_id=step_input.org_id,
+        org_slug=step_input.org_slug,
+    )
+
+    def render(device: str) -> Any:
+        whole = _WHOLE_EXPRESSION_RE.fullmatch(device)
+        if whole is not None:
+            return env.compile_expression(whole.group(1), undefined_to_none=False)()
+        if "{{" in device or "{%" in device:
+            return env.from_string(device).render()
+        return device.strip()
 
     by_role = dict(full)
     picked: dict[str, list[JsonDict]] = {}
-    for index, selector in enumerate(members):
+    for selector in members:
         role = str(selector.get("role", "")).strip()
-        value = rendered.get(f"target_{index}")
+        try:
+            value = render(str(selector.get("device", "")))
+        except jinja2.UndefinedError:
+            value = jinja2.Undefined()
+        except Exception as exc:
+            logger.warning(
+                "Target device value failed to render (run_id=%s, step_id=%s, role=%s): %s",
+                step_input.run_id,
+                step_input.step_id,
+                role,
+                type(exc).__name__,
+            )
+            return failed(
+                f"Target role '{role}': the device value could not be rendered",
+                f"The device value of target role '{role}' failed to render "
+                f"({type(exc).__name__}).",
+            )
         if isinstance(value, jinja2.Undefined):
             return failed(
                 f"Target role '{role}': the device value is undefined",
@@ -1705,6 +1707,13 @@ async def _narrow_role_member_targets(step_input: StepInput) -> _StepTargets | S
                 f"Target role '{role}': the device value names too many devices",
                 f"The device value of target role '{role}' names more than "
                 f"{MAX_ROLE_MEMBER_REFERENCES} devices; target the whole role instead.",
+            )
+        if match["ambiguous"]:
+            names = ", ".join(match["ambiguous"][:5])
+            return failed(
+                f"Target role '{role}': device name {names} is not unique",
+                f"Several devices of target role '{role}' are named {names}. Select "
+                "them by id (for example from targets.<role>) instead of by name.",
             )
         if match["unknown"]:
             names = ", ".join(match["unknown"][:5])

@@ -2879,7 +2879,9 @@ def _role_member_selector_errors(node_id: str, node: dict[str, Any], node_type: 
             env = BoundedSandboxedEnvironment()
             env.filters.update(CUSTOM_FILTERS)
             try:
-                env.parse(device)
+                # Compile, not only parse: an unknown filter or test fails
+                # here rather than on the worker when the step runs.
+                env.from_string(device)
             except TemplateSyntaxError as exc:
                 errors.append(
                     f"Node '{node_id}': the device of target role '{role}' has "
@@ -3585,6 +3587,13 @@ def _control_flow_commit_errors(definition: dict[str, Any] | None) -> list[str]:
     if size_error:
         return [size_error]
     nodes = [n for n in (graph.get("nodes") or []) if isinstance(n, dict)]
+    # Target selectors that narrow a role by a run-time value are checked on
+    # every graph, with or without control-flow nodes.
+    member_errors = [
+        error
+        for n in nodes
+        for error in _role_member_selector_errors(n.get("id") or "", n, str(n.get("type") or ""))
+    ]
     control_types = {
         FlowGraphNodeType.BRANCH.value,
         FlowGraphNodeType.DECISION.value,
@@ -3593,7 +3602,7 @@ def _control_flow_commit_errors(definition: dict[str, Any] | None) -> list[str]:
         FlowGraphNodeType.SET_VARS.value,
     }
     if not any(n.get("type") in control_types or _is_misplaced_decision_handler(n) for n in nodes):
-        return []
+        return member_errors
 
     nodes_by_id: dict[str, dict[str, Any]] = {n["id"]: n for n in nodes if n.get("id")}
     out_edges: dict[tuple[str, str], list[str]] = {}
@@ -3605,7 +3614,7 @@ def _control_flow_commit_errors(definition: dict[str, Any] | None) -> list[str]:
         key = (edge.get("source"), edge.get("source_outcome", ""))
         out_edges.setdefault(key, []).append(edge.get("target"))
 
-    errors: list[str] = []
+    errors: list[str] = list(member_errors)
     for node in nodes:
         node_id = node.get("id") or ""
         node_type = node.get("type")
@@ -3842,6 +3851,7 @@ async def _validate_flow_definition(
     for node in nodes:
         node_id = node.get("id", "unknown")
         node_type = node.get("type")
+        errors.extend(_role_member_selector_errors(node_id, node, str(node_type or "")))
 
         if node_type == FlowGraphNodeType.FORK.value:
             fork_count += 1
@@ -3914,7 +3924,6 @@ async def _validate_flow_definition(
                 )
                 errors.extend(window_errors)
                 warnings.extend(window_warnings)
-            errors.extend(_role_member_selector_errors(node_id, node, node_type))
             handler = node.get("handler", "")
             if not handler or "." not in handler:
                 errors.append(f"Node '{node_id}': Invalid handler format '{handler}'")

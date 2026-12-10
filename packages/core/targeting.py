@@ -47,22 +47,13 @@ def role_member_selectors(selectors: list[Any]) -> list[dict[str, Any]]:
     ]
 
 
-def _reference_keys(reference: Any) -> list[str]:
-    """The strings one device reference can match: an id or a name."""
-    if isinstance(reference, str):
-        value = reference.strip()
-        return [value] if value else []
-    if isinstance(reference, dict):
-        keys = [reference.get("id"), reference.get("name")]
-        return [str(key).strip() for key in keys if isinstance(key, str) and key.strip()]
-    return []
-
-
 class RoleMemberMatch(TypedDict):
     """The devices of a role one ``role_member`` value names."""
 
     devices: list[dict[str, Any]]
     unknown: list[str]
+    #: Names that more than one device of the role carries; select those by id.
+    ambiguous: list[str]
     #: The value names more than :data:`MAX_ROLE_MEMBER_REFERENCES` devices;
     #: nothing is matched and the caller fails the step.
     too_many: bool
@@ -77,32 +68,64 @@ def match_role_members(role_devices: list[dict[str, Any]], value: Any) -> RoleMe
 
     ``value`` is what the selector's ``device`` rendered to: one reference or
     a list of them. A reference is a device id or name (a string), or a device
-    record (a dict with ``id`` or ``name``, as ``targets.<role>`` lists them).
-    Only devices already bound to the role can match, so a value can never
-    reach a device the run form did not allow. References that match no
-    device of the role come back in ``unknown``; the caller fails the step.
-    The devices keep the role's order and appear once. A value naming more
-    than :data:`MAX_ROLE_MEMBER_REFERENCES` devices matches nothing and sets
+    record (a dict, as ``targets.<role>`` lists them). Ids and names are kept
+    apart: a string matches a device id first, then a device name; a record
+    with an ``id`` matches that id only, and one without matches its
+    ``name``. A name that more than one device of the role carries goes to
+    ``ambiguous`` rather than picking one of them. Only devices already bound
+    to the role can match, so a value can never reach a device the run form
+    did not allow. References that match no device of the role go to
+    ``unknown``. The caller fails the step on either. The devices keep the
+    role's order and appear once. A value naming more than
+    :data:`MAX_ROLE_MEMBER_REFERENCES` devices matches nothing and sets
     ``too_many``: cutting the list short would leave devices out silently.
     """
     references = value if isinstance(value, list) else [value]
     if len(references) > MAX_ROLE_MEMBER_REFERENCES:
-        return {"devices": [], "unknown": [], "too_many": True}
-    by_key: dict[str, int] = {}
+        return {"devices": [], "unknown": [], "ambiguous": [], "too_many": True}
+    by_id: dict[str, int] = {}
+    by_name: dict[str, list[int]] = {}
     for index, device in enumerate(role_devices):
-        for key in (device.get("id"), device.get("name")):
-            if isinstance(key, str) and key and key not in by_key:
-                by_key[key] = index
+        device_id, name = device.get("id"), device.get("name")
+        if isinstance(device_id, str) and device_id:
+            by_id.setdefault(device_id, index)
+        if isinstance(name, str) and name:
+            by_name.setdefault(name, []).append(index)
+
     picked: set[int] = set()
     unknown: list[str] = []
-    for reference in references:
-        keys = _reference_keys(reference)
-        hit = next((by_key[key] for key in keys if key in by_key), None)
-        if hit is None:
-            label = (keys[0] if keys else repr(reference))[:_MAX_LABEL_CHARS]
-            if label not in unknown:
-                unknown.append(label)
+    ambiguous: list[str] = []
+
+    def note(target: list[str], label: str) -> None:
+        label = label[:_MAX_LABEL_CHARS]
+        if label not in target:
+            target.append(label)
+
+    def by_device_name(name: str) -> None:
+        hits = by_name.get(name, [])
+        if len(hits) == 1:
+            picked.add(hits[0])
+        elif hits:
+            note(ambiguous, name)
         else:
-            picked.add(hit)
+            note(unknown, name)
+
+    for reference in references:
+        if isinstance(reference, str) and reference.strip():
+            key = reference.strip()
+            if key in by_id:
+                picked.add(by_id[key])
+            else:
+                by_device_name(key)
+        elif isinstance(reference, dict) and isinstance(reference.get("id"), str):
+            key = str(reference["id"]).strip()
+            if key in by_id:
+                picked.add(by_id[key])
+            else:
+                note(unknown, str(reference.get("name") or key))
+        elif isinstance(reference, dict) and isinstance(reference.get("name"), str):
+            by_device_name(str(reference["name"]).strip())
+        else:
+            note(unknown, repr(reference))
     devices = [device for index, device in enumerate(role_devices) if index in picked]
-    return {"devices": devices, "unknown": unknown, "too_many": False}
+    return {"devices": devices, "unknown": unknown, "ambiguous": ambiguous, "too_many": False}

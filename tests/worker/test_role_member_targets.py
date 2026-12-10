@@ -68,6 +68,17 @@ async def _fake_get_template_resolver(**_kwargs):
     return TemplateResolver(backends={})
 
 
+STEP_OUTPUTS = {"check": {"success": True, "output": {"failed": ["nx-03"]}}}
+
+
+async def _fake_step_outputs(run_id: str) -> dict:
+    return STEP_OUTPUTS
+
+
+async def _no_variables(org_id, *, allow_default_fallback=False) -> dict:
+    return {}
+
+
 async def _run_step(handler: _CapturingHandler, step_input: StepInput):
     fake_activity = MagicMock()
     fake_activity.info.return_value = MagicMock(attempt=1)
@@ -84,6 +95,8 @@ async def _run_step(handler: _CapturingHandler, step_input: StepInput):
             "apps.worker.template_resolver.get_template_resolver",
             new=_fake_get_template_resolver,
         ),
+        patch("apps.worker.flow_activities._fetch_step_outputs", new=_fake_step_outputs),
+        patch("apps.worker.template_resolver._get_org_variables", new=_no_variables),
         patch("apps.worker.flow_activities._get_http_client", return_value=client),
         patch(
             "apps.worker.flow_activities._emit_step_egress_report",
@@ -211,14 +224,12 @@ async def test_a_sleep_step_narrows_its_devices_and_rejects_an_unknown_one(monke
     async def _none(*_args: Any, **_kwargs: Any) -> None:
         return None
 
-    async def _no_variables(org_id, *, allow_default_fallback=False) -> dict:
-        return {}
-
     async def _no_backends() -> dict:
         return {}
 
     monkeypatch.setattr(flow_activities, "_stamp_step_worker_id", _none)
     monkeypatch.setattr(flow_activities, "_announce_sleep", _none)
+    monkeypatch.setattr(flow_activities, "_fetch_step_outputs", _fake_step_outputs)
     monkeypatch.setattr(template_resolver, "_get_org_variables", _no_variables)
     monkeypatch.setattr(template_resolver, "_get_secret_backends", _no_backends)
     step_handler_registry.ensure_handlers_loaded()
@@ -236,3 +247,27 @@ async def test_a_sleep_step_narrows_its_devices_and_rejects_an_unknown_one(monke
     plan = await prepare_sleep_step(sleep_input("core-01"))
     assert plan.failure is not None
     assert plan.failure.summary == "Target role 'switches' has no device core-01"
+
+
+@pytest.mark.asyncio
+async def test_a_step_output_can_name_the_devices():
+    handler = _CapturingHandler()
+
+    result, _ = await _run_step(handler, _step_input("{{ steps.check.output.failed }}"))
+
+    assert result.success is True
+    assert [d["name"] for d in handler.ctx.get_target_devices()] == ["nx-03"]
+
+
+@pytest.mark.asyncio
+async def test_secret_helpers_are_not_reachable_from_a_device_value():
+    """The value renders where branch and loop expressions do: secret(),
+    env() and file() do not exist there, however they are spelled."""
+    handler = _CapturingHandler()
+
+    result, _ = await _run_step(
+        handler, _step_input("{{ (secret)('vault://orgs/acme/secrets/x/value') }}")
+    )
+
+    assert result.success is False
+    assert handler.ctx is None

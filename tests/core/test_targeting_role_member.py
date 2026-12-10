@@ -33,7 +33,12 @@ def test_a_device_outside_the_role_is_reported_and_never_picked():
 
 
 def test_an_empty_list_picks_nothing():
-    assert match_role_members(ROLE, []) == {"devices": [], "unknown": [], "too_many": False}
+    assert match_role_members(ROLE, []) == {
+        "devices": [],
+        "unknown": [],
+        "ambiguous": [],
+        "too_many": False,
+    }
 
 
 def test_selector_helpers():
@@ -50,4 +55,19 @@ def test_more_than_the_limit_matches_nothing_rather_than_a_prefix():
     from packages.core.targeting import MAX_ROLE_MEMBER_REFERENCES
 
     match = match_role_members(ROLE, ["nx-01"] * (MAX_ROLE_MEMBER_REFERENCES + 1))
-    assert match == {"devices": [], "unknown": [], "too_many": True}
+    assert match == {"devices": [], "unknown": [], "ambiguous": [], "too_many": True}
+
+
+def test_a_name_two_devices_share_is_ambiguous_and_picks_neither():
+    role = [*ROLE, {"id": "id-4", "name": "nx-02"}]
+    match = match_role_members(role, ["nx-02", "nx-01"])
+    assert match["devices"] == [ROLE[0]]
+    assert match["ambiguous"] == ["nx-02"]
+    # Selecting by id stays exact.
+    assert match_role_members(role, "id-4")["devices"] == [role[3]]
+
+
+def test_a_record_with_an_id_outside_the_role_does_not_fall_back_to_its_name():
+    match = match_role_members(ROLE, {"id": "elsewhere", "name": "nx-01"})
+    assert match["devices"] == []
+    assert match["unknown"] == ["nx-01"]

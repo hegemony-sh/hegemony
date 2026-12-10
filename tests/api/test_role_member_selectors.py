@@ -109,6 +109,7 @@ def test_whole_role_and_role_member_for_one_role_is_refused():
     ("device", "expected"),
     [
         ("{{ loop.item ", "invalid template syntax"),
+        ("{{ loop.item | no_such_filter }}", "invalid template syntax"),
         ("{{ secret('orgs/x/y') }}", "may not use secret(), env(), or file()"),
     ],
 )
@@ -218,3 +219,64 @@ def test_loop_reference_detection(device, warned):
 
     node = {"id": "n", "target_selectors": [_member(device)]}
     assert bool(_role_member_outside_loop_warnings([node], set())) is warned
+
+
+def _commit_errors(selectors: list[dict], node_type: str = "step") -> list[str]:
+    """Errors from the gate ``commit_flow`` runs before it stores a version."""
+    from apps.api.routers.flows.lifecycle import _control_flow_commit_errors
+
+    graph = _flow(selectors)["graph"]
+    graph["nodes"][1]["type"] = node_type
+    return [
+        e
+        for e in _control_flow_commit_errors({"graph": graph})
+        if "target role" in e or "role_member" in e
+    ]
+
+
+def test_commit_gate_accepts_a_valid_role_member_selector():
+    assert _commit_errors([_member()]) == []
+
+
+@pytest.mark.parametrize(
+    ("selectors", "node_type", "expected"),
+    [
+        ([_member("{{ loop.item ")], "step", "invalid template syntax"),
+        ([_member("{{ secret('orgs/x/y') }}")], "step", "may not use secret()"),
+        ([{"type": "role", "role": "switches"}, _member()], "step", "both as a whole role"),
+        ([_member()], "pause", "work only on steps"),
+    ],
+)
+def test_commit_gate_refuses_bad_role_member_selectors(selectors, node_type, expected):
+    errors = _commit_errors(selectors, node_type)
+    assert len(errors) == 1
+    assert expected in errors[0]
+
+
+@pytest.mark.asyncio
+async def test_validation_checks_role_member_on_every_node_type(db_session):
+    graph = _rolling_graph(outside_device="{{ targets.switches[0] }}")
+    graph["nodes"].append(
+        {
+            "id": "note_like",
+            "type": "fork",
+            "name": "Fork",
+            "target_selectors": [{"type": "role_member", "role": "switches", "device": "nx-01"}],
+        }
+    )
+    from uuid import uuid4
+
+    from apps.api.models import FlowDefinition
+    from apps.api.routers.flows.lifecycle import validate_flow
+
+    flow = FlowDefinition(
+        id=uuid4(),
+        name=f"rolling-{uuid4().hex[:8]}",
+        definition_json={"version": "2.0", "inputs": {}, "graph": graph},
+        version=1,
+    )
+    db_session.add(flow)
+    await db_session.flush()
+    errors = (await validate_flow(flow.id, db_session)).errors
+
+    assert "Node 'note_like': device-by-device targets (role_member) work only on steps" in errors
