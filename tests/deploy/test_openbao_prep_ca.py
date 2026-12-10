@@ -206,6 +206,8 @@ def test_a_key_left_without_its_certificate_is_reissued(tmp_path):
     _run_prep(tmp_path)
     tls = tmp_path / "tls"
     # A run stopped between moving the new key into place and moving its certificate.
+    # prep leaves the key read-only; replace the file, as the move would.
+    (tls / "server.key").unlink()
     result = _openssl("genpkey", "-algorithm", "RSA", "-out", "server.key", cwd=tls)
     assert result.returncode == 0, result.stderr
     assert not _matches_key(tls)
@@ -217,3 +219,30 @@ def test_a_key_left_without_its_certificate_is_reissued(tmp_path):
     assert _strict_verify(tls).returncode == 0
     # A sound pair is kept on the next run.
     assert "certificate is current" in _run_prep(tmp_path).stdout
+
+
+def test_a_failed_re_sign_keeps_the_ca_and_carries_on(tmp_path):
+    tls = tmp_path / "tls"
+    _legacy_material(tls)
+    ca_before = (tls / "ca.crt").read_bytes()
+    # An openssl whose CA re-sign writes part of its output and then fails.
+    commands = tmp_path / "bin"
+    commands.mkdir()
+    real = shutil.which("openssl")
+    failing = commands / "openssl"
+    failing.write_text(
+        "#!/bin/sh\n"
+        'case " $* " in *" -x509 -new "*)\n'
+        '  while [ $# -gt 0 ]; do [ "$1" = -out ] && echo partial > "$2"; shift; done\n'
+        "  exit 1 ;;\n"
+        "esac\n"
+        f'exec {real} "$@"\n'
+    )
+    failing.chmod(0o755)
+
+    result = _run_prep(tmp_path)
+
+    assert "could not re-sign" in result.stderr
+    assert (tls / "ca.crt").read_bytes() == ca_before
+    assert not (tls / "ca.crt.new").exists()
+    assert "ready" in result.stdout
