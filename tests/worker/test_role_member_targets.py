@@ -89,6 +89,7 @@ async def _run_step(
     step_input: StepInput,
     *,
     step_outputs=_fake_step_outputs,
+    variables=_no_variables,
     attempt: int = 1,
     maximum_attempts: int = 1,
 ):
@@ -112,7 +113,7 @@ async def _run_step(
         patch("apps.worker.flow_activities._fetch_step_outputs", new=_fake_step_outputs),
         patch("apps.worker.flow_activities._try_fetch_step_outputs", new=step_outputs),
         patch("apps.worker.template_resolver._get_org_variables", new=_no_variables),
-        patch("apps.worker.template_resolver._try_get_org_variables", new=_no_variables),
+        patch("apps.worker.template_resolver._try_get_org_variables", new=variables),
         patch("apps.worker.flow_activities._get_http_client", return_value=client),
         patch(
             "apps.worker.flow_activities._emit_step_egress_report",
@@ -277,6 +278,44 @@ async def test_a_sleep_step_narrows_its_devices_and_rejects_an_unknown_one(monke
 
 
 @pytest.mark.asyncio
+async def test_a_sleep_step_retries_then_fails_when_step_outputs_are_missing(monkeypatch):
+    """prepare_sleep_step narrows through the same code: it retries while its
+    activity has attempts left and fails the plan on the last one."""
+    from apps.worker import flow_activities, template_resolver
+    from apps.worker.flow_activities import StepContextUnavailableError, prepare_sleep_step
+    from packages.core.step_handlers import registry as step_handler_registry
+
+    async def _none(*_args: Any, **_kwargs: Any) -> None:
+        return None
+
+    monkeypatch.setattr(flow_activities, "_stamp_step_worker_id", _none)
+    monkeypatch.setattr(flow_activities, "_announce_sleep", _none)
+    monkeypatch.setattr(flow_activities, "_try_fetch_step_outputs", _unavailable)
+    monkeypatch.setattr(template_resolver, "_try_get_org_variables", _no_variables)
+    step_handler_registry.ensure_handlers_loaded()
+
+    step_input = _step_input("{{ steps.check.output.failed }}")
+    step_input.handler = "general.sleep"
+    step_input.config = {"duration_seconds": 5}
+
+    def on_attempt(attempt: int) -> None:
+        fake_activity = MagicMock()
+        fake_activity.info.return_value = MagicMock(
+            attempt=attempt, retry_policy=MagicMock(maximum_attempts=3)
+        )
+        monkeypatch.setattr(flow_activities, "activity", fake_activity)
+
+    on_attempt(1)
+    with pytest.raises(StepContextUnavailableError, match="step outputs"):
+        await prepare_sleep_step(step_input)
+
+    on_attempt(3)
+    plan = await prepare_sleep_step(step_input)
+    assert plan.failure is not None
+    assert plan.failure.summary == "Target devices: the run's step outputs could not be loaded"
+
+
+@pytest.mark.asyncio
 async def test_a_step_output_can_name_the_devices():
     handler = _CapturingHandler()
 
@@ -377,6 +416,33 @@ async def test_step_outputs_the_api_could_not_serve_retry_the_activity():
             attempt=1,
             maximum_attempts=3,
         )
+    assert handler.ctx is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("device", "missing", "fetches"),
+    [
+        ("{{ steps.check.output.failed }}", "step outputs", {"step_outputs": _unavailable}),
+        ("{{ vars.CANARY }}", "variables", {"variables": _unavailable}),
+    ],
+)
+async def test_a_missing_context_part_retries_then_fails_the_step(device, missing, fetches):
+    """Each part of the run's context a value reads gets the same treatment:
+    retry while attempts remain, fail the step on the last one."""
+    from apps.worker.flow_activities import StepContextUnavailableError
+
+    handler = _CapturingHandler()
+
+    with pytest.raises(StepContextUnavailableError, match=missing):
+        await _run_step(handler, _step_input(device), attempt=2, maximum_attempts=3, **fetches)
+
+    result, _ = await _run_step(
+        handler, _step_input(device), attempt=3, maximum_attempts=3, **fetches
+    )
+
+    assert result.success is False
+    assert result.summary == f"Target devices: the run's {missing} could not be loaded"
     assert handler.ctx is None
 
 
