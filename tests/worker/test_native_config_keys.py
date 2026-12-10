@@ -72,6 +72,21 @@ async def test_a_native_key_gets_the_value_and_the_others_get_text():
 
 
 @pytest.mark.asyncio
+async def test_a_native_key_keeps_a_compact_record_native():
+    """``{{ {...}}}``: the record's closing brace touches ``}}`` and the value
+    is still one whole expression."""
+    rendered = await _render_step_templates(
+        _step({"file": "{{ {'path': inputs.firmware.path}}}"}),
+        _Handler(),
+        target_devices=[],
+    )
+
+    assert not isinstance(rendered, StepOutput), rendered
+    config, _params, _outputs = rendered
+    assert config["file"] == {"path": "iosxe/cat9k.bin"}
+
+
+@pytest.mark.asyncio
 async def test_without_native_keys_a_value_renders_as_text():
     rendered = await _render_step_templates(
         _step({"file": "{{ inputs.firmware }}"}), _PlainHandler(), target_devices=[]

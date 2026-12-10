@@ -26,6 +26,8 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 
+from jinja2 import Environment, TemplateSyntaxError
+
 # Reserved schemes that should NOT be treated as dynamic backend tags.
 # Used by backend-registration validation (settings router) to prevent
 # registering backends named "http", "env", etc.
@@ -63,8 +65,19 @@ RESERVED_SCHEMES = frozenset(
 
 _JINJA_DELIMITERS = (("{{", "}}"), ("{%", "%}"))
 
-# Detects strings that are a *single* Jinja expression spanning the entire value.
-_JINJA_EXPRESSION_PATTERN = re.compile(r"^\{\{(?:(?!\}\}).)*\}\}$", re.DOTALL)
+# A value that does not lex but still reads as one ``{{ ... }}`` (for example
+# ``{{ 'unclosed }}``): it counts as one expression, so its caller compiles it
+# and reports the syntax error instead of treating it as plain text.
+_JINJA_EXPRESSION_PATTERN = re.compile(r"^\{\{((?:(?!\}\}).)*)\}\}$", re.DOTALL)
+
+# Lexes with Jinja's default syntax, which every Hegemony template environment
+# uses. Lexing reads delimiters only: no names are looked up, nothing runs.
+_LEX_ENV = Environment(autoescape=False)
+
+#: Token types that end a single ``{{ ... }}`` expression or sit outside one.
+_NOT_INSIDE_ONE_EXPRESSION = frozenset(
+    {"variable_begin", "variable_end", "block_begin", "block_end", "comment_begin", "data"}
+)
 
 
 def contains_jinja(value: str) -> bool:
@@ -113,15 +126,41 @@ def iter_jinja_blocks(text: str) -> Iterator[str]:
                 next_open[other] = text.find(other, pos)
 
 
+def jinja_expression_source(value: str) -> str | None:
+    """The source inside ``value`` when the whole value is one ``{{ ... }}`` expression.
+
+    Read with Jinja's own lexer, so a ``}}`` that closes a literal next to the
+    delimiter (``{{ {'id': x}}}``) or sits in a string (``{{ '}}' }}``) does
+    not end the expression early, and ``-``/``+`` whitespace control is
+    allowed. The value must start with ``{{`` and end with ``}}`` (one trailing
+    line break aside, which Jinja drops). Text that does not lex counts when
+    it reads as one ``{{ ... }}``, so compiling the source reports the error.
+    ``None`` for any other value.
+    """
+    if not isinstance(value, str):
+        return None
+    try:
+        tokens = list(_LEX_ENV.lex(value))
+    except TemplateSyntaxError:
+        match = _JINJA_EXPRESSION_PATTERN.match(value)
+        return match.group(1) if match else None
+    if (
+        len(tokens) < 2
+        or tokens[0][1] != "variable_begin"
+        or tokens[-1][1] != "variable_end"
+        or any(token[1] in _NOT_INSIDE_ONE_EXPRESSION for token in tokens[1:-1])
+    ):
+        return None
+    return "".join(token[2] for token in tokens[1:-1])
+
+
 def is_jinja_expression(value: str) -> bool:
     """Check if the ENTIRE string is a single Jinja expression (``{{ ... }}``).
 
     This is stricter than :func:`contains_jinja` — the whole value must be
-    wrapped in ``{{ }}``.
+    wrapped in ``{{ }}``. See :func:`jinja_expression_source`.
     """
-    if not isinstance(value, str):
-        return False
-    return bool(_JINJA_EXPRESSION_PATTERN.match(value))
+    return jinja_expression_source(value) is not None
 
 
 # ---------------------------------------------------------------------------

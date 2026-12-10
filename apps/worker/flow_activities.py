@@ -1617,41 +1617,6 @@ def _activity_attempts_remain() -> bool:
     return maximum == 0 or info.attempt < maximum
 
 
-#: Token types that end a single ``{{ ... }}`` expression or sit outside one.
-_NOT_INSIDE_ONE_EXPRESSION = frozenset(
-    {"variable_begin", "variable_end", "block_begin", "block_end", "comment_begin", "data"}
-)
-
-
-def _whole_expression_source(env: Any, text: str) -> str | None:
-    """The source inside ``text`` when it is one whole ``{{ ... }}`` expression.
-
-    Read with Jinja's own lexer, so a ``}}`` that closes a literal next to
-    the delimiter (``{{ {'id': x}}}``) or sits in a string (``{{ '}}' }}``)
-    does not end the expression early. Whitespace around the delimiters,
-    and their ``-``/``+`` whitespace control, are allowed. ``None`` for any
-    other text, and for text that does not lex.
-    """
-    from jinja2 import TemplateSyntaxError
-
-    try:
-        tokens = list(env.lex(text))
-    except TemplateSyntaxError:
-        return None
-    while tokens and tokens[0][1] == "data" and not tokens[0][2].strip():
-        tokens.pop(0)
-    while tokens and tokens[-1][1] == "data" and not tokens[-1][2].strip():
-        tokens.pop()
-    if (
-        len(tokens) < 2
-        or tokens[0][1] != "variable_begin"
-        or tokens[-1][1] != "variable_end"
-        or any(token[1] in _NOT_INSIDE_ONE_EXPRESSION for token in tokens[1:-1])
-    ):
-        return None
-    return "".join(token[2] for token in tokens[1:-1])
-
-
 @dataclass
 class _StepTargets:
     """The devices one run of a step targets, after ``role_member`` narrowing."""
@@ -1698,6 +1663,7 @@ async def _narrow_role_member_targets(step_input: StepInput) -> _StepTargets | S
         match_role_members,
         role_member_selectors,
     )
+    from packages.core.templates import jinja_expression_source
 
     from .secret_registry import current_step_secrets, redact_text
 
@@ -1754,7 +1720,7 @@ async def _narrow_role_member_targets(step_input: StepInput) -> _StepTargets | S
         )
 
     def render(device: str) -> Any:
-        whole = _whole_expression_source(env, device)
+        whole = jinja_expression_source(device.strip())
         if whole is not None:
             return env.compile_expression(whole, undefined_to_none=False)()
         if "{{" in device or "{%" in device:
