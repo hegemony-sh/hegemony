@@ -67,9 +67,10 @@ api = [
     # Auto-installed (the host ships no in-tree backend code), with Conjur, Infisical,
     # Doppler and 1Password; the Bitwarden backends are opt-in, because they need
     # Bitwarden's own command-line tools in the image.
-    # hvac is pulled transitively by the vault wheel. onepassword-sdk has no CPython
-    # 3.14 wheel yet; its source archive carries 1Password's prebuilt library (MIT),
-    # so uv builds the wheel by packaging those files, compiling nothing.
+    # hvac is pulled transitively by the vault wheel. onepassword-sdk ships
+    # 1Password's prebuilt library (MIT): the images (CPython 3.12) take its
+    # manylinux wheel; on CPython 3.14, which it has no wheel for yet, uv builds one
+    # from the source archive by packaging those same files, compiling nothing.
     "hegemony-secret-sdk>=0.7.1,<0.8.0",
     "hegemony-secret-vault>=0.7.1,<0.8.0",
     "hegemony-secret-conjur>=0.7.1,<0.8.0",
