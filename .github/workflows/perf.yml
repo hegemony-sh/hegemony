@@ -27,9 +27,10 @@
 #   the tooling still works before it merges;
 # - otherwise nothing.
 # Only people with write access can label, so only they can start a ramp.
-# Pull requests and the weekly run always use the standard hosted runner:
-# never PERF_RUNNER, as a pull request's code must not reach a machine that
-# outlives the job, and never a larger runner, which is billed per minute.
+# Larger runners, billed per minute, are only for manual runs: pull requests
+# and the weekly run never use them. The weekly run uses PERF_RUNNER when it
+# is set; pull requests always use the standard hosted runner, never
+# PERF_RUNNER, as their code must not reach a machine that outlives the job.
 
 name: Perf
 
@@ -138,7 +139,7 @@ jobs:
     # same ramp on an 8-core and a 16-core runner) run side by side; the inputs
     # are empty on a pull request and the schedule.
     concurrency:
-      group: perf-${{ github.ref }}-${{ inputs.profile }}-${{ inputs.workers }}-${{ inputs.runner }}
+      group: perf-${{ github.ref }}-${{ inputs.profile }}-${{ inputs.workers }}-${{ inputs.runner }}-${{ inputs.image_tag }}-${{ inputs.max_regression }}
       cancel-in-progress: true
     # A larger runner only when a manual run asks for one (inputs are empty
     # on a pull request and the schedule); PERF_RUNNER never for a pull request.

@@ -176,8 +176,8 @@ and memory.
   minute even for a public repository; the free minutes of a plan do not
   apply. A ramp takes up to an hour, so one ramp costs roughly what an hour of
   that runner size costs. Check GitHub's current prices.
-- Only a manual run uses them; pull requests and the weekly run stay on the
-  free runner.
+- Only a manual run uses them. Pull requests stay on the free runner; the
+  weekly run uses `PERF_RUNNER` when it is set, and the free runner otherwise.
 - With 16 CPUs, try more worker replicas too (4 or 8): on the standard runner
   more replicas did not help, as the machine was already full.
 
