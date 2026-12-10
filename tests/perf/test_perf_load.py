@@ -390,13 +390,22 @@ def test_reading_runs_back_survives_dropped_connections(monkeypatch: pytest.Monk
         asyncio.run(read())
 
 
-def test_a_burst_reports_the_runs_it_cleared_not_the_runs_it_started() -> None:
+@pytest.mark.parametrize(
+    ("per_min", "shown"),
+    [
+        (60.0, "1.00"),  # 100 finished runs over 100 s
+        (None, "–"),  # no run finished, so there is no rate
+    ],
+)
+def test_a_burst_reports_the_runs_it_cleared_not_the_runs_it_started(
+    per_min: float | None, shown: str
+) -> None:
     """A burst of 800 that timed out with 100 finished cleared 100, not 800."""
     burst = {
         "size": 800,
         "runs": {
             "makespan_s": 100.0,
-            "throughput_per_min": 60.0,  # 100 finished runs over 100 s
+            "throughput_per_min": per_min,
             "start_delay_s": {"p95": 1.0},
         },
         "create_p95_ms": 50.0,
@@ -406,4 +415,4 @@ def test_a_burst_reports_the_runs_it_cleared_not_the_runs_it_started() -> None:
     lines = report._bursts_section({"ramp": {"bursts": [burst]}})
 
     row = next(line for line in lines if line.startswith("| 800 |"))
-    assert row.split(" | ")[2] == "1.00"
+    assert row.split(" | ")[2] == shown
