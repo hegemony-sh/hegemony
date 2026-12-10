@@ -45,11 +45,18 @@ versions the platform release pins:
 | Probes | The `hegemony-probe-net` checks |
 | Device transports | netmiko, scrapli and asyncssh |
 
-Three secret backends are not shipped. The two Bitwarden backends each
-need one of Bitwarden's own command-line tools (`bw` or `bws`) in the image,
-under that tool's licence. The 1Password backend needs `onepassword-sdk`,
-which publishes no wheel for the images' Python 3.14 yet. Install them as
-described below.
+Three secret backends are not shipped. Install them as described below,
+with the steps in each plugin's README:
+
+- `hegemony-secret-bitwarden` needs Bitwarden's `bw` command-line tool in
+  the image, under that tool's licence
+  ([README](https://github.com/hegemony-sh/hegemony-secret-plugins/blob/main/plugins/secret_bitwarden/README.md)).
+- `hegemony-secret-bitwarden-sm` needs Bitwarden's `bws` command-line tool,
+  likewise
+  ([README](https://github.com/hegemony-sh/hegemony-secret-plugins/blob/main/plugins/secret_bitwarden_sm/README.md)).
+- `hegemony-secret-1password` needs `onepassword-sdk`, which publishes no
+  wheel for the images' Python 3.14 yet (see
+  [Secrets](../features/secrets.md#option-3-1password-an-optional-plugin)).
 
 ## This page is read-only
 

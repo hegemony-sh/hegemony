@@ -112,7 +112,10 @@ provider, or a different release of a shipped one, install its wheel into each
 API container's `/opt/venv` as `root`, then restart the API so entry points are
 loaded. Do not use `--system`; Hegemony runs from
 `/opt/venv`. The SDK wheel is already present in Hegemony images, so provider
-installs can use `--no-deps`.
+installs can use `--no-deps`, but only for a release whose
+`hegemony-inventory-sdk` requirement admits the SDK version in the image
+(check its `pyproject.toml`). An older provider release can need an older SDK;
+`--no-deps` would skip that check and leave the provider broken.
 
 Development deployments can install locally built wheels from a sibling
 `hegemony-inventory-plugins/dist/` directory in place of the shipped ones.
