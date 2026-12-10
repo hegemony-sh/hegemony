@@ -240,9 +240,18 @@ async def test_a_sleep_step_narrows_its_devices_and_rejects_an_unknown_one(monke
         step_input.config = {"duration_seconds": 5, "message": "Soak {{ device.name }}"}
         return step_input
 
+    events: list[tuple[str, str | None]] = []
+
+    async def _record_event(*args: Any, **kwargs: Any) -> bool:
+        events.append((args[5], kwargs.get("device_id")))
+        return True
+
+    monkeypatch.setattr(flow_activities, "emit_run_event", _record_event)
+
     plan = await prepare_sleep_step(sleep_input("nx-03"))
     assert plan.failure is None
     assert plan.message == "Soak nx-03"
+    assert events == [("Targets of role 'switches' for this run: nx-03", SWITCHES[2]["id"])]
 
     plan = await prepare_sleep_step(sleep_input("core-01"))
     assert plan.failure is not None
@@ -271,3 +280,64 @@ async def test_secret_helpers_are_not_reachable_from_a_device_value():
 
     assert result.success is False
     assert handler.ctx is None
+
+
+@pytest.mark.asyncio
+async def test_a_template_cannot_add_a_device_to_the_role_it_picks_from():
+    """The sandbox lets a template mutate a list; matching must use the run
+    form's bindings, not the copy the template saw."""
+    handler = _CapturingHandler()
+    step_input = _step_input("{{ targets.switches.append(targets.peers[0]) or targets.peers[0] }}")
+
+    result, _ = await _run_step(handler, step_input)
+
+    assert result.success is False
+    assert result.summary == "Target role 'switches' has no device core-01"
+    assert [d["name"] for d in step_input.target_devices_by_role["switches"]] == [
+        "nx-01",
+        "nx-02",
+        "nx-03",
+    ]
+    assert handler.ctx is None
+
+
+@pytest.mark.asyncio
+async def test_whitespace_control_delimiters_keep_the_value_native():
+    handler = _CapturingHandler()
+    step_input = _step_input("{{- [loop.item, 'nx-01'] -}}", item="nx-03")
+
+    result, _ = await _run_step(handler, step_input)
+
+    assert result.success is True
+    assert [d["name"] for d in handler.ctx.get_target_devices()] == ["nx-01", "nx-03"]
+
+
+@pytest.mark.asyncio
+async def test_each_narrowed_role_event_names_its_own_device():
+    handler = _CapturingHandler()
+    step_input = _step_input(
+        "{{ loop.item }}",
+        item="nx-02",
+        extra_selectors=[{"type": "role_member", "role": "peers", "device": "core-01"}],
+    )
+
+    result, client = await _run_step(handler, step_input)
+
+    assert result.success is True
+    events = {
+        call.kwargs["json"]["attrs"].get("target_role"): call.kwargs["json"]["device_id"]
+        for call in client.post.await_args_list
+        if call.kwargs["json"]["message"].startswith("Targets of role")
+    }
+    assert events == {"switches": SWITCHES[1]["id"], "peers": PEERS[0]["id"]}
+
+
+@pytest.mark.asyncio
+async def test_an_undefined_name_in_a_record_fails_the_step_instead_of_raising():
+    handler = _CapturingHandler()
+    step_input = _step_input("{{ {'id': 'outside', 'name': run.vars.missing} }}")
+
+    result, _ = await _run_step(handler, step_input)
+
+    assert result.success is False
+    assert result.summary == "Target role 'switches' has no device outside"

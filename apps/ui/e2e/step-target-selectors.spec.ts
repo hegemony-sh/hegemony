@@ -187,6 +187,18 @@ test.describe('role_member selectors @smoke', () => {
     expect(withRoleDevice(both, 'switches', '')).toEqual([role('switches')]);
   });
 
+  test('a single-target handler keeps every selector of its one role', () => {
+    const both = [member('switches', 'nx-01'), member('switches', 'nx-02')];
+    expect(
+      selectorsForTargeting([...both, role('core')], { roles: true, ips: true, multiRole: false }),
+    ).toEqual(both);
+  });
+
+  test('a role named like an object property has no inherited device value', () => {
+    expect(roleDeviceValues([role('constructor'), role('toString')])).toEqual({});
+    expect(roleDeviceValues([member('constructor', 'nx-01')]).constructor).toBe('nx-01');
+  });
+
   test('a single-target handler keeps one role_member like one role', () => {
     expect(
       selectorsForTargeting([member('switches', 'nx-01'), role('core')], {

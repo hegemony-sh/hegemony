@@ -1597,7 +1597,7 @@ async def _render_step_templates(
 
 
 #: A ``role_member`` device value that is one whole ``{{ ... }}`` expression.
-_WHOLE_EXPRESSION_RE = re.compile(r"\s*\{\{((?:(?!\}\}).)*)\}\}\s*", re.DOTALL)
+_WHOLE_EXPRESSION_RE = re.compile(r"\s*\{\{[-+]?((?:(?!\}\}).)*?)[-+]?\}\}\s*", re.DOTALL)
 
 
 @dataclass
@@ -1608,6 +1608,19 @@ class _StepTargets:
     roles: list[str]
     #: ``(role, device names)`` for each role a ``role_member`` selector narrowed.
     narrowed: list[tuple[str, list[str]]]
+
+
+def _narrowed_targets_message(role: str, names: list[str]) -> str:
+    """The event line naming the devices a ``role_member`` selector chose."""
+    return f"Targets of role '{role}' for this run: {', '.join(names)}"
+
+
+def _single_device_id(devices: list[JsonDict]) -> str | None:
+    """The id of the one device in ``devices``; ``None`` for none or several."""
+    if len(devices) != 1:
+        return None
+    device_id = devices[0].get("id")
+    return device_id if isinstance(device_id, str) else None
 
 
 async def _narrow_role_member_targets(step_input: StepInput) -> _StepTargets | StepOutput:
@@ -1661,7 +1674,10 @@ async def _narrow_role_member_targets(step_input: StepInput) -> _StepTargets | S
         loop_frames=step_input.loop_frames,
         flow_name=step_input.flow_name,
         run_name=step_input.run_name,
-        targets=cast(JsonDict, full),
+        # A copy: the sandbox lets a template mutate a list
+        # (targets.switches.append(...)), and matching below must see the
+        # run form's bindings as they were, not as a template left them.
+        targets=cast(JsonDict, copy.deepcopy(full)),
         org_id=step_input.org_id,
         org_slug=step_input.org_slug,
     )
@@ -1877,8 +1893,8 @@ async def _execute_step_scoped(step_input: StepInput) -> StepOutput:
         # selector chose them (one line per role, on the step's event log).
         for role, names in step_targets.narrowed:
             await emit_progress_callback(
-                f"Targets of role '{role}' for this run: {', '.join(names)}",
-                device_id=device_id if len(names) == 1 else None,
+                _narrowed_targets_message(role, names),
+                device_id=_single_device_id(step_targets.by_role.get(role, [])),
                 attrs={"target_role": role, "target_devices": names},
             )
 
@@ -2478,6 +2494,18 @@ async def prepare_sleep_step(step_input: StepInput) -> SleepPlan:
             step_targets = await _narrow_role_member_targets(step_input)
             if isinstance(step_targets, StepOutput):
                 return SleepPlan(failure=step_targets)
+            for role, names in step_targets.narrowed:
+                with contextlib.suppress(Exception):
+                    await emit_run_event(
+                        step_input.run_id,
+                        step_input.step_run_id,
+                        step_input.step_id,
+                        step_input.tags.get("phase"),
+                        "progress",
+                        _narrowed_targets_message(role, names),
+                        {"target_role": role, "target_devices": names},
+                        device_id=_single_device_id(step_targets.by_role.get(role, [])),
+                    )
             rendered = await _render_step_templates(
                 step_input,
                 handler,

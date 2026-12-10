@@ -59,7 +59,9 @@ function selectorRole(selector: TargetSelector): string | undefined {
  * this is the first one's value: the one the editor shows and edits.
  */
 export function roleDeviceValues(selectors: TargetSelector[] | undefined): Record<string, string> {
-  const values: Record<string, string> = {};
+  // No prototype: a role named `constructor` or `toString` must not read an
+  // inherited property as its device value.
+  const values: Record<string, string> = Object.create(null);
   for (const selector of selectors ?? []) {
     const role = selectorRole(selector);
     if (
@@ -147,10 +149,16 @@ export function selectorsForTargeting(
     if (!isRoleSelector(selector)) return true;
     if (!takesRoles) return false;
     if (multiRole) return true;
+    // One role. Its first selector stays, and so does every further
+    // role_member selector of it (each names other devices); a repeated
+    // whole-role selector adds nothing and goes.
     const role = selectorRole(selector);
-    if (firstRole !== undefined || role === undefined) return false;
-    firstRole = role;
-    return true;
+    if (role === undefined) return false;
+    if (firstRole === undefined) {
+      firstRole = role;
+      return true;
+    }
+    return role === firstRole && selector.type === ROLE_MEMBER_SELECTOR;
   });
   return kept.length > 0 ? kept : undefined;
 }

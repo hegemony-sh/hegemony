@@ -122,7 +122,10 @@ def match_role_members(role_devices: list[dict[str, Any]], value: Any) -> RoleMe
             if key in by_id:
                 picked.add(by_id[key])
             else:
-                note(unknown, str(reference.get("name") or key))
+                # The name only as a label, and only when it is text: a
+                # rendered record can hold an undefined value there.
+                name = reference.get("name")
+                note(unknown, name if isinstance(name, str) and name else key)
         elif isinstance(reference, dict) and isinstance(reference.get("name"), str):
             by_device_name(str(reference["name"]).strip())
         else:
