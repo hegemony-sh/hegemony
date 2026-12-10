@@ -25,6 +25,7 @@ import {
   type HandlerSchema,
 } from '../src/pages/FlowGraphEditor/handlerTypes';
 import {
+  roleDeviceValueLists,
   roleDeviceValues,
   roleSelectorsFor,
   selectedRoleNames,
@@ -185,6 +186,12 @@ test.describe('role_member selectors @smoke', () => {
       member('switches', 'nx-02'),
     ]);
     expect(withRoleDevice(both, 'switches', '')).toEqual([role('switches')]);
+  });
+
+  test('every device value of a role is listed, so none is hidden from the editor', () => {
+    const both = [member('switches', 'nx-01'), role('core'), member('switches', 'nx-02')];
+    expect(roleDeviceValueLists(both)).toEqual({ switches: ['nx-01', 'nx-02'] });
+    expect(roleDeviceValueLists([member('constructor', 'nx-01')]).constructor).toEqual(['nx-01']);
   });
 
   test('a single-target handler keeps every selector of its one role', () => {

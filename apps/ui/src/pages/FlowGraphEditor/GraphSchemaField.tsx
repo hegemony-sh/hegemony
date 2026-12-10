@@ -59,7 +59,7 @@ import {
 import {
   isRoleSelector,
   LOOP_ITEM_DEVICE,
-  roleDeviceValues,
+  roleDeviceValueLists,
   roleSelectorsFor,
   selectedRoleNames,
   toggleRole,
@@ -555,7 +555,7 @@ function ReadOnlySchemaField({
 
   if (field.special === 'target-selectors-roles' || field.type === 'role-select') {
     const roles = getRoleTargets(data.target_selectors);
-    const devices = roleDeviceValues(data.target_selectors);
+    const devices = roleDeviceValueLists(data.target_selectors);
     return (
       <ReadOnlyField label={field.label} hint={roles.length > 0 ? field.helperText : undefined}>
         {roles.length > 0 ? (
@@ -564,7 +564,9 @@ function ReadOnlySchemaField({
               <Badge key={role} variant="secondary">
                 {role}
                 {devices[role] && (
-                  <span className="ml-1 font-mono text-muted-foreground">: {devices[role]}</span>
+                  <span className="ml-1 font-mono text-muted-foreground">
+                    : {devices[role].join(', ')}
+                  </span>
                 )}
               </Badge>
             ))}
@@ -3572,7 +3574,7 @@ function RoleSelectField({
   );
   // Roles narrowed to the devices a value names (role_member selectors).
   const roleDevices = useMemo(
-    () => roleDeviceValues(data.target_selectors),
+    () => roleDeviceValueLists(data.target_selectors),
     [data.target_selectors],
   );
 
@@ -3648,7 +3650,8 @@ function RoleSelectField({
         <RoleDeviceInput
           key={role}
           role={role}
-          value={roleDevices[role] ?? ''}
+          value={roleDevices[role]?.[0] ?? ''}
+          moreValues={roleDevices[role]?.slice(1) ?? []}
           onChange={(device) => handleRoleDeviceChange(role, device)}
           disabled={disabled}
         />
@@ -3664,11 +3667,14 @@ function RoleSelectField({
 function RoleDeviceInput({
   role,
   value,
+  moreValues,
   onChange,
   disabled,
 }: {
   role: string;
   value: string;
+  /** Further `role_member` values of the role, set outside the editor. */
+  moreValues: string[];
   onChange: (device: string) => void;
   disabled?: boolean;
 }) {
@@ -3705,6 +3711,14 @@ function RoleDeviceInput({
           ? `Each run of this step targets only the ${role} devices this names. A device outside ${role} fails the step.`
           : 'Leave empty for every device of the role, or name one: a device name, or a template such as {{ loop.item }} in a for-each loop.'}
       </p>
+      {moreValues.length > 0 && (
+        <p className="text-xs text-muted-foreground">
+          {value.trim()
+            ? 'It also targets the devices these further values name, set in YAML: '
+            : 'Clearing the value targets the whole role and drops these further values, set in YAML: '}
+          <span className="font-mono">{moreValues.join(', ')}</span>
+        </p>
+      )}
     </div>
   );
 }
