@@ -7,9 +7,10 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 # Inventory Plugin Development
 
-Inventory providers are optional by design. Hegemony core images should run
-with the inventory SDK and the built-in local provider only. External providers
-are installed only when a deployment or developer workflow opts into them.
+Inventory providers are optional by design: a provider does nothing until an
+admin adds one of its type. The API image ships the inventory SDK, the built-in
+local provider and the two first-party providers, NetBox and Git. Third-party
+providers are installed only when a deployment opts into them.
 
 The long-term source of truth for the inventory SDK and external provider
 packages is the separate
@@ -40,8 +41,8 @@ hegemony/
   hegemony-inventory-plugins/
 ```
 
-Hegemony installs the inventory SDK (and, for its tests, the NetBox provider)
-from PyPI at the pinned versions. To work on them together with the platform,
+Hegemony installs the inventory SDK and the NetBox and Git providers from PyPI
+at the pinned versions. To work on them together with the platform,
 link the sibling checkout into `.venv` with `task plugins:link`, and run the
 tests with `UV_NO_SYNC=1` (for example `UV_NO_SYNC=1 task test`), since every
 `uv run` otherwise puts the PyPI packages back (see `CONTRIBUTING.md`):
@@ -49,11 +50,11 @@ tests with `UV_NO_SYNC=1` (for example `UV_NO_SYNC=1 task test`), since every
 ```text
 ../hegemony-inventory-plugins/packages/inventory_sdk
 ../hegemony-inventory-plugins/plugins/inventory_netbox
+../hegemony-inventory-plugins/plugins/inventory_git
 ```
 
-The SDK is a runtime dependency. The NetBox provider is a development
-dependency only, for the integration tests. The Git provider
-(`plugins/inventory_git`) is not a dependency of Hegemony at all.
+The SDK is a runtime dependency of every image. The NetBox and Git providers
+are in the `api` extra, so they ship in the API image, where providers run.
 
 This keeps Hegemony focused on app integration while provider package
 development, tests, versioning, release wheels, and plugin pre-commit hooks live
