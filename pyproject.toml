@@ -64,19 +64,17 @@ api = [
     "google-re2>=1.1",
     # Secret-backend SDK + core Vault backend. The API needs them for backend-type
     # metadata/validation and secrets CRUD/test; the worker resolves at dispatch time.
-    # Auto-installed (the host ships no in-tree backend code), with Conjur, Infisical,
-    # Doppler and 1Password; the Bitwarden backends are opt-in, because they need
-    # Bitwarden's own command-line tools in the image.
-    # hvac is pulled transitively by the vault wheel. onepassword-sdk ships
-    # 1Password's prebuilt library (MIT): the images (CPython 3.12) take its
-    # manylinux wheel; on CPython 3.14, which it has no wheel for yet, uv builds one
-    # from the source archive by packaging those same files, compiling nothing.
+    # Auto-installed (the host ships no in-tree backend code), with Conjur, Infisical
+    # and Doppler. The others are opt-in: Bitwarden needs Bitwarden's own
+    # command-line tools in the image, and 1Password's onepassword-sdk publishes no
+    # wheel for the images' Python 3.14 yet (scripts/release/check-plugin-wheels.py
+    # fails once one exists; bundle it then).
+    # hvac is pulled transitively by the vault wheel.
     "hegemony-secret-sdk>=0.7.1,<0.8.0",
     "hegemony-secret-vault>=0.7.1,<0.8.0",
     "hegemony-secret-conjur>=0.7.1,<0.8.0",
     "hegemony-secret-infisical>=0.7.1,<0.8.0",
     "hegemony-secret-doppler>=0.9.0,<0.10.0",
-    "hegemony-secret-1password>=0.7.1,<0.8.0",
     # Extensions shipped with the platform (extensions/), each off until a
     # platform admin turns it on in Settings -> Extensions. The registry
     # extension runs inside the API only.
@@ -147,7 +145,6 @@ worker = [
     "hegemony-secret-conjur>=0.7.1,<0.8.0",
     "hegemony-secret-infisical>=0.7.1,<0.8.0",
     "hegemony-secret-doppler>=0.9.0,<0.10.0",
-    "hegemony-secret-1password>=0.7.1,<0.8.0",
     # Step-handler wheels (step execution; one per namespace; vendor wheels opt-in).
     "hegemony-steps-general>=0.59.2,<0.60.0",
     "hegemony-steps-probe>=0.59.2,<0.60.0",

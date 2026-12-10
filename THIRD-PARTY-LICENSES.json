@@ -185,10 +185,6 @@
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-secret-1password==0.7.1": {
-      "license": "AGPL-3.0-or-later",
-      "source": "expression"
-    },
     "hegemony-secret-conjur==0.7.1": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
@@ -379,14 +375,6 @@
     },
     "ntc-templates==8.1.0": {
       "license": "Apache-2.0",
-      "source": "declared"
-    },
-    "onepassword-sdk==0.5.0": {
-      "license": "MIT",
-      "source": "declared"
-    },
-    "onepasswordconnectsdk==2.1.1": {
-      "license": "MIT",
       "source": "declared"
     },
     "opentelemetry-api==1.45.2": {

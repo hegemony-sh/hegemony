@@ -927,7 +927,6 @@ api = [
     { name = "hegemony-notification-webhook-presets" },
     { name = "hegemony-probe-net" },
     { name = "hegemony-registry" },
-    { name = "hegemony-secret-1password" },
     { name = "hegemony-secret-conjur" },
     { name = "hegemony-secret-doppler" },
     { name = "hegemony-secret-infisical" },
@@ -979,7 +978,6 @@ worker = [
     { name = "hegemony-notification-shoutrrr-presets" },
     { name = "hegemony-notification-webhook-presets" },
     { name = "hegemony-probe-net" },
-    { name = "hegemony-secret-1password" },
     { name = "hegemony-secret-conjur" },
     { name = "hegemony-secret-doppler" },
     { name = "hegemony-secret-infisical" },
@@ -1083,8 +1081,6 @@ requires-dist = [
     { name = "hegemony-probe-net", marker = "extra == 'api'", specifier = ">=0.59.2,<0.60.0" },
     { name = "hegemony-probe-net", marker = "extra == 'worker'", specifier = ">=0.59.2,<0.60.0" },
     { name = "hegemony-registry", marker = "extra == 'api'", editable = "extensions/registry" },
-    { name = "hegemony-secret-1password", marker = "extra == 'api'", specifier = ">=0.7.1,<0.8.0" },
-    { name = "hegemony-secret-1password", marker = "extra == 'worker'", specifier = ">=0.7.1,<0.8.0" },
     { name = "hegemony-secret-conjur", marker = "extra == 'api'", specifier = ">=0.7.1,<0.8.0" },
     { name = "hegemony-secret-conjur", marker = "extra == 'worker'", specifier = ">=0.7.1,<0.8.0" },
     { name = "hegemony-secret-doppler", marker = "extra == 'api'", specifier = ">=0.9.0,<0.10.0" },
@@ -1322,20 +1318,6 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.7" },
     { name = "pydantic-settings", specifier = ">=2.14.2" },
     { name = "pyjwt", extras = ["crypto"], specifier = ">=2.15.1" },
-]
-
-[[package]]
-name = "hegemony-secret-1password"
-version = "0.7.1"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "hegemony-secret-sdk" },
-    { name = "onepassword-sdk" },
-    { name = "onepasswordconnectsdk" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/d5/42/a79abebf2072f91eb4d2db83713553b457750cad023cfb6e874b437463fd/hegemony_secret_1password-0.7.1.tar.gz", hash = "sha256:66abd3197e219a4a3081e0e4ccd2883d7360fa1d916c81ec978b51e1585b40f5", size = 29746, upload-time = "2026-12-08T13:04:53.061Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/d1/cb/c2a7856e978c80328524cbcbb999f3b215f7c8ea000997e119611a12b753/hegemony_secret_1password-0.7.1-py3-none-any.whl", hash = "sha256:d0ee4cecc0b423e122bbb292722f6f7938b64e3d97169da95f075dcf72fa7e34", size = 30825, upload-time = "2026-12-08T13:04:46.205Z" },
 ]
 
 [[package]]
@@ -2094,46 +2076,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/d6/0c/decd784b5969ddfed7e41d95baaa309f31c896bd7ed22d3a6d29ec1117a1/ntc_templates-8.1.0.tar.gz", hash = "sha256:e570a5bb4ee829d62bfdce3fb46045a40aaa176b134aa0db21542d6518ca4be7", size = 313051, upload-time = "2025-09-22T21:02:55.83Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/10/6d/925c3cd513b13569f32f8a9330b061f594dcde6ca946fb26dce886868b74/ntc_templates-8.1.0-py3-none-any.whl", hash = "sha256:6cea8fdb17e8c72bd7a89bf21a94c184f241ce33c34b074570059d710318acaf", size = 623343, upload-time = "2025-09-22T21:02:53.959Z" },
-]
-
-[[package]]
-name = "onepassword-sdk"
-version = "0.5.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "pydantic" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/8c/71/55b441e391776ca2b9f13b6cfb7aa9bf3786ac5125a498b601efca41a2e5/onepassword_sdk-0.5.0.tar.gz", hash = "sha256:ab99aedc58fba422b4538859f9bffb19a0bb63901f615d7fa5be840860e4feb1", size = 48377647, upload-time = "2026-12-01T21:28:28.824Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/a7/d9/69b129bfaf10f734b262f12ac1babae1e3fdda53d1fd1bc67deb840e1159/onepassword_sdk-0.5.0-cp311-cp311-macosx_10_9_x86_64.whl", hash = "sha256:1ec97df356f25e27941a5c8de9df16707809b0b1403f1931917ebf3a61c9ee60", size = 10080267, upload-time = "2026-12-01T21:27:05.759Z" },
-    { url = "https://files.pythonhosted.org/packages/52/49/1398a4c9e0097ea2db453f82b9c3edc8b567423e0b209e76c0b32017cd7a/onepassword_sdk-0.5.0-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:3911464e7c069dd90d6f48dee73583d9c799484c96c1de5d80186efeba6060ad", size = 9576992, upload-time = "2026-12-01T21:27:09.22Z" },
-    { url = "https://files.pythonhosted.org/packages/d6/2b/c1d364aeec956871def9f3ae59c910784660b6decb3b34929bc4f90cb38c/onepassword_sdk-0.5.0-cp311-cp311-manylinux_2_32_aarch64.whl", hash = "sha256:4d8a5def10ff7060259bb5a421ba4a1832af3124305dcbbd28b392612972effc", size = 10078057, upload-time = "2026-12-01T21:27:13.232Z" },
-    { url = "https://files.pythonhosted.org/packages/fe/16/0811146644e17357ebfdc9ad5ae35e951b609be92cd5165d338446931552/onepassword_sdk-0.5.0-cp311-cp311-manylinux_2_32_x86_64.whl", hash = "sha256:a304b95f7493076d9b7ee9d01038e44111d9b898b061b2340525709de4e1ceb8", size = 10300524, upload-time = "2026-12-01T21:27:17.505Z" },
-    { url = "https://files.pythonhosted.org/packages/71/bb/72278898324cd90ce817720496a7fd958c143432ca0c0f84c22ce9faffbc/onepassword_sdk-0.5.0-cp311-cp311-win_amd64.whl", hash = "sha256:4415d560077dcf0bde91877d8b7873dc5b4bb21a2fc892690acba3758afafd33", size = 8708573, upload-time = "2026-12-01T21:27:20.961Z" },
-    { url = "https://files.pythonhosted.org/packages/8c/db/90dae65c83a88a22fc848b2504bd8db28792ce0190cfc55111cb9df92ff0/onepassword_sdk-0.5.0-cp312-cp312-macosx_10_9_x86_64.whl", hash = "sha256:030814c3be151a581d5e71494b4c3f37b6b1d204544bf055b35c5716f11e1d80", size = 10080267, upload-time = "2026-12-01T21:27:24.598Z" },
-    { url = "https://files.pythonhosted.org/packages/e5/50/311195828cd3a04dac7074e625755c6a9b24f9a3b166ff409cc81d256572/onepassword_sdk-0.5.0-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:131956913738961b35df0d85b2519af8693fe41d7159a2cae49cfa2ba453b76f", size = 9576992, upload-time = "2026-12-01T21:27:28.164Z" },
-    { url = "https://files.pythonhosted.org/packages/86/08/06e13070093a424e1a1cfbfa242f0802b890e27f6e56edc53049dfab296b/onepassword_sdk-0.5.0-cp312-cp312-manylinux_2_32_aarch64.whl", hash = "sha256:bf9b2ed1f501e2e6dd6222666701497a77b163a43be1b603ef1aa45cc56b9eca", size = 10078057, upload-time = "2026-12-01T21:27:31.942Z" },
-    { url = "https://files.pythonhosted.org/packages/67/f3/d8a47d213f61a5559c1153793ed33c2cd9028c0c86556a05dd9083a893b3/onepassword_sdk-0.5.0-cp312-cp312-manylinux_2_32_x86_64.whl", hash = "sha256:2162266f326191676c26a89f7cfa49d9e9648d1fec8ed22c8b2ea9816f93a322", size = 10300525, upload-time = "2026-12-01T21:27:35.633Z" },
-    { url = "https://files.pythonhosted.org/packages/a2/2a/992d716b1d355e33f164ef4d339af46461d0c786332e806131dd7c1adc50/onepassword_sdk-0.5.0-cp312-cp312-win_amd64.whl", hash = "sha256:1ef9c97184cae5f1b66587b9bd678a795be5652881c97bc90f7439588b1cad9f", size = 8708572, upload-time = "2026-12-01T21:27:39.176Z" },
-    { url = "https://files.pythonhosted.org/packages/8f/73/4b07f4a5a8f737cc3ae59c24763e244e307094080b4aae7f51adbade87dc/onepassword_sdk-0.5.0-cp313-cp313-macosx_10_13_x86_64.whl", hash = "sha256:11a202a6283e2af804c4ecebece45dfdd01fdb7ad0c55aa548bf92cb450679d9", size = 10080266, upload-time = "2026-12-01T21:27:42.625Z" },
-    { url = "https://files.pythonhosted.org/packages/26/2a/228541a7c18a540d13f16ce11fc1ed6e38799b5733caa3ac53b51fb77309/onepassword_sdk-0.5.0-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:0f83619792cce0c17bafa9b24fbb4d8c44fd5523b37035213e612cc8c59a42ba", size = 9576992, upload-time = "2026-12-01T21:27:46.24Z" },
-    { url = "https://files.pythonhosted.org/packages/e0/31/cd1d47ff702541c3b0ceda85e93b9725e6f68e6ecc94d9728d14a7d4db7f/onepassword_sdk-0.5.0-cp313-cp313-manylinux_2_32_aarch64.whl", hash = "sha256:80ba5116b8c43a211f8117a3929cc7ed64d9470231477daf268e659ae66414b0", size = 10078057, upload-time = "2026-12-01T21:27:49.866Z" },
-    { url = "https://files.pythonhosted.org/packages/9a/29/d79f227105d3115fc2f26bdb410b057b0e34f4b0ba1784a722972ab243eb/onepassword_sdk-0.5.0-cp313-cp313-manylinux_2_32_x86_64.whl", hash = "sha256:c2a5659011b80b1ee7af77fc4f2bcd371faa5b09d30cd1aaa49ef2cb8be2157d", size = 10300524, upload-time = "2026-12-01T21:27:53.8Z" },
-    { url = "https://files.pythonhosted.org/packages/7b/27/a6fa273e840cc4b0eadd8c6db82573459174c2ee76a0e9a0138702f02cab/onepassword_sdk-0.5.0-cp313-cp313-win_amd64.whl", hash = "sha256:e2e53bfb410e4695363bad27deabf40448363cee588f1e6a9f054336e88afcf8", size = 8708572, upload-time = "2026-12-01T21:27:57.525Z" },
-]
-
-[[package]]
-name = "onepasswordconnectsdk"
-version = "2.1.1"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "certifi" },
-    { name = "httpx" },
-    { name = "python-dateutil" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/8d/d6/b09cc05a1100242e901879c661a38f34e05a4578c50a61ac4c4ea7766cc0/onepasswordconnectsdk-2.1.1.tar.gz", hash = "sha256:40e533921e5805e46fd790765d9a262ff18a6922b0dd6eb05a9e6556c0a55874", size = 18906, upload-time = "2026-10-21T21:57:14.224Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/87/ef/8b8a338e25673885ae7898643c955886a25fc7bce15426ac265e3d5c954b/onepasswordconnectsdk-2.1.1-py3-none-any.whl", hash = "sha256:568769dda44940c9672a5721804c6eabf084fbb315aef2bc3e04414f380330c7", size = 34865, upload-time = "2026-10-21T21:57:13.172Z" },
 ]
 
 [[package]]

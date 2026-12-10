@@ -94,8 +94,8 @@ full architecture, data flow, and component documentation.
   approval gates.
 - **Secret references, not values.** Flows carry references; resolution
   happens at execution time against OpenBao (bundled or external),
-  HashiCorp Vault KV v2, CyberArk Conjur, Infisical, Doppler or 1Password,
-  or against Bitwarden (optional plugin).
+  HashiCorp Vault KV v2, CyberArk Conjur, Infisical or Doppler, or against
+  1Password or Bitwarden (optional plugins).
 
 ![The Devices screen with the device inventory](docs/assets/screenshots/devices.png)
 

@@ -41,13 +41,15 @@ versions the platform release pins:
 | Step handlers | Every `hegemony-steps-*` package from `hegemony-step-plugins` |
 | Inventory providers | NetBox and Git (API image only, where providers run) |
 | Notification transports | Email, Shoutrrr and outgoing webhook, with the Shoutrrr and webhook presets |
-| Secret backends | Vault/OpenBao, CyberArk Conjur, Infisical, Doppler and 1Password |
+| Secret backends | Vault/OpenBao, CyberArk Conjur, Infisical and Doppler |
 | Probes | The `hegemony-probe-net` checks |
 | Device transports | netmiko, scrapli and asyncssh |
 
-The two Bitwarden secret backends are not shipped: each needs one of
-Bitwarden's own command-line tools (`bw` or `bws`) in the image, under that
-tool's licence. Install them as described below.
+Three secret backends are not shipped. The two Bitwarden backends each
+need one of Bitwarden's own command-line tools (`bw` or `bws`) in the image,
+under that tool's licence. The 1Password backend needs `onepassword-sdk`,
+which publishes no wheel for the images' Python 3.14 yet. Install them as
+described below.
 
 ## This page is read-only
 
