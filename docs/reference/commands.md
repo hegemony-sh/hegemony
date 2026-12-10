@@ -70,7 +70,7 @@ Hegemony uses [Task](https://taskfile.dev/) as the canonical command runner: if 
 | `task test:cron-compat` | Test cron expression compatibility between cronsim (backend) and cronstrue (frontend) |
 | `task test:cron-compat:strict` | Test cron compatibility (fail on validation mismatches) |
 | `task perf:up` | Start the throwaway load-test stack (auth off, API on 127.0.0.1:18000; HEGEMONY_PERF_IMAGE_TAG to use a release) |
-| `task perf:run` | Run a load profile against the perf stack (PROFILE=tiny\|smoke\|stress\|ramp, default smoke) |
+| `task perf:run` | Run a load profile against the perf stack (PROFILE=tiny\|smoke\|stress\|ramp, default smoke; HEGEMONY_PERF_API_PORT as for perf:up) |
 | `task perf:down` | Remove the load-test stack and its volumes |
 | `task py:vulture` | Find dead Python code (vulture) |
 | `task api:openapi:lint` | Lint OpenAPI schema (Spectral) |
@@ -129,6 +129,7 @@ Hegemony uses [Task](https://taskfile.dev/) as the canonical command runner: if 
 | `task siblings:checkout` | Clone or update the four plugin repositories beside this one and check out their pinned commits |
 | `task plugins:link` | Install the sibling plugin checkouts into .venv, editable, in place of the PyPI packages |
 | `task release:manifest:check` | Verify the plugin pins, sibling checkouts, pyproject version floors and uv.lock versions are consistent (offline) |
+| `task release:plugins:wheels` | Verify every pinned plugin dependency has a wheel for the images' Python (needs the sibling checkouts and the package index) |
 | `task release:lock:check` | Verify uv.lock matches pyproject.toml |
 | `task release:manifest:build` | Build hegemony-release.json from the pins and the plugin release tags (strict; needs the plugin repos) |
 | `task release:sdk:range` | Print the oldest and newest hegemony-step-sdk the platform supports (the floor and the pin) |

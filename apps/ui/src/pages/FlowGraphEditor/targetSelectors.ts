@@ -53,26 +53,36 @@ function selectorRole(selector: TargetSelector): string | undefined {
 }
 
 /**
- * The device value of each role a `role_member` selector narrows, by role.
- * A role targeted whole has no entry. When a step carries several
- * `role_member` selectors for one role (only YAML or the API can store that),
- * this is the first one's value: the one the editor shows and edits.
+ * Every device value of each role `role_member` selectors narrow, by role,
+ * in selector order. A role targeted whole has no entry. Several values for
+ * one role (only YAML or the API can store that) target their union.
  */
-export function roleDeviceValues(selectors: TargetSelector[] | undefined): Record<string, string> {
+export function roleDeviceValueLists(
+  selectors: TargetSelector[] | undefined,
+): Record<string, string[]> {
   // No prototype: a role named `constructor` or `toString` must not read an
-  // inherited property as its device value.
-  const values: Record<string, string> = Object.create(null);
+  // inherited property as its device values.
+  const values: Record<string, string[]> = Object.create(null);
   for (const selector of selectors ?? []) {
     const role = selectorRole(selector);
-    if (
-      role &&
-      !(role in values) &&
-      selector.type === ROLE_MEMBER_SELECTOR &&
-      typeof selector.device === 'string'
-    ) {
-      values[role] = selector.device;
+    if (role && selector.type === ROLE_MEMBER_SELECTOR && typeof selector.device === 'string') {
+      (values[role] ??= []).push(selector.device);
     }
   }
+  return values;
+}
+
+/**
+ * The device value of each role a `role_member` selector narrows, by role.
+ * A role targeted whole has no entry. When a step carries several
+ * `role_member` selectors for one role, this is the first one's value: the
+ * one the editor edits (the others are listed beside it, see
+ * {@link roleDeviceValueLists}).
+ */
+export function roleDeviceValues(selectors: TargetSelector[] | undefined): Record<string, string> {
+  const values: Record<string, string> = Object.create(null);
+  const lists = roleDeviceValueLists(selectors);
+  for (const role in lists) values[role] = lists[role][0];
   return values;
 }
 

@@ -25,7 +25,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  PYTHON_VERSION: "3.12"
+  PYTHON_VERSION: "3.14"
   NODE_VERSION: "24"
 
 # Runner selection: the CI_RUNNER repository/organization variable names the
@@ -293,6 +293,8 @@ jobs:
               # reads the pins, re-runs it.
               - '.github/plugin-pins.json'
               - 'scripts/check-plugin-licenses.py'
+              - 'scripts/release/check-plugin-wheels.py'
+              - 'scripts/release/wheels.py'
               - 'scripts/license_policy.py'
               # The plugin repositories' own licence check reads them through
               # the composite action at the pinned commits, so the action can
@@ -619,6 +621,15 @@ jobs:
       - name: Check the pinned plugin repositories
         run: python3 scripts/check-plugin-licenses.py
 
+      # Operators install plugins the images do not bundle (the 1Password
+      # secret backend, for one) with their dependencies, as wheels, and
+      # nothing builds a missing one. So a pin, or a move of the images'
+      # Python, that leaves a plugin dependency without a wheel for that
+      # Python fails here. It needs the package index, so it runs where the
+      # dependency set changes and on every push, not on every pull request.
+      - name: Check the pinned plugins have wheels for the images' Python
+        run: python3 scripts/release/check-plugin-wheels.py
+
   # The security scanners on the way in. Bandit
   # and pip-audit used to run only in ci-heavy, gitleaks and zizmor only as
   # local pre-commit hooks, which nothing enforces. They run on every pull
@@ -797,12 +808,20 @@ jobs:
       # fuzzing (fuzz_nightly.yml) covers, and this keeps the harnesses working
       # between nights. A few seconds; adds the fuzz group (Atheris) to the
       # environment, so it runs after everything else that uses it.
+      #
+      # In an environment of its own on Python 3.12, as fuzz_nightly.yml runs:
+      # atheris refuses any Python after 3.12, and the job's own environment is
+      # on PYTHON_VERSION. The same commands as task fuzz:replay / fuzz:typecheck.
       - name: Replay the fuzz seed corpus
-        run: uv run --frozen --all-extras --group fuzz python fuzz/run_campaign.py --seconds 0
+        env:
+          UV_PROJECT_ENVIRONMENT: .venv-fuzz
+        run: uv run --python 3.12 --frozen --all-extras --group fuzz python fuzz/run_campaign.py --seconds 0
 
       # Plain `ty check` leaves fuzz/ out: it needs the fuzz group to resolve.
       - name: Type check the fuzz harnesses (ty)
-        run: uv run --frozen --all-extras --group fuzz ty check --error-on-warning fuzz/*.py
+        env:
+          UV_PROJECT_ENVIRONMENT: .venv-fuzz
+        run: uv run --python 3.12 --frozen --all-extras --group fuzz ty check --error-on-warning fuzz/*.py
 
       # The egress kernel tests skip themselves without NET_ADMIN (and the
       # forged-packet ones without iproute2), so the run above cannot vouch
@@ -1167,7 +1186,7 @@ jobs:
             -p "127.0.0.1:${zot_port}:5000" \
             -v "$RUNNER_TEMP/registry-zot-config.json:/etc/zot/config.json:ro" \
             -v "$RUNNER_TEMP/registry-token-public.pem:/etc/zot/token/public.pem:ro" \
-            ghcr.io/project-zot/zot:v2.1.21
+            ghcr.io/project-zot/zot:v2.1.23
           # Up means: anonymous requests get the bearer challenge. Then one
           # full round by hand, a token from the stub accepted by zot, so a
           # key or realm mix-up is told apart from a failing test.
@@ -1219,7 +1238,7 @@ jobs:
             -p "127.0.0.1:${REGISTRY_ZOT_PORT}:5000" \
             -v "$RUNNER_TEMP/registry-zot-config.json:/etc/zot/config.json:ro" \
             -v "$RUNNER_TEMP/registry-token-public.pem:/etc/zot/token/public.pem:ro" \
-            ghcr.io/project-zot/zot:v2.1.21
+            ghcr.io/project-zot/zot:v2.1.23
           for _ in $(seq 1 30); do
             if [ "$(curl -sS -o /dev/null -w '%{http_code}' "$HEGEMONY_TEST_REGISTRY_URL/v2/")" = "401" ]; then break; fi
             sleep 2

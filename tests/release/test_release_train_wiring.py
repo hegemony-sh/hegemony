@@ -464,3 +464,26 @@ def test_the_preset_reaches_the_angular_preset_through_the_release_tools() -> No
     assert 'export { default } from "conventional-changelog-angular";' in reexport
     locked = json.loads((tools / "package-lock.json").read_text(encoding="utf-8"))["packages"]
     assert "node_modules/conventional-changelog-angular" in locked
+
+
+def test_the_plugin_wheel_check_runs_in_ci_and_the_release_gate() -> None:
+    """The Taskfile task, CI and the release gate run one wheel check, after the siblings."""
+    taskfile = yaml.safe_load((REPO_ROOT / "Taskfile.yml").read_text(encoding="utf-8"))
+    (command,) = taskfile["tasks"]["release:plugins:wheels"]["cmds"]
+    assert command == "python3 scripts/release/check-plugin-wheels.py"
+    name = "Check the pinned plugins have wheels for the images' Python"
+    ci = yaml.safe_load((WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))
+    release = yaml.safe_load((WORKFLOWS / "release.yml").read_text(encoding="utf-8"))
+    for steps, before in [
+        (ci["jobs"]["license-compliance"]["steps"], None),
+        (release["jobs"]["release"]["steps"], "Run semantic-release"),
+    ]:
+        names = [s.get("name", s.get("uses", "")) for s in steps]
+        step = steps[names.index(name)]
+        assert step["run"] == command
+        assert names.index("Checkout pinned sibling repos") < names.index(name)
+        assert names.index("Install uv") < names.index(name)
+        if before:
+            assert names.index(name) < names.index(before), (
+                "the gate runs before anything is tagged"
+            )

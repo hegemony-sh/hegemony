@@ -27,7 +27,7 @@ THREE HONEST GAPS, each recorded in the output rather than filled in:
   whatever the base image's package index resolved at build time, and no text in
   this repository knows it.
 * **Image contents.** Nothing here enumerates what is inside ``postgres:15-alpine``
-  or even ``python:3.12-slim``. Those are container-scanner questions. The
+  or even ``python:3.14-slim``. Those are container-scanner questions. The
   documents say so with a CycloneDX composition rather than leaving a reader to
   assume the component list is exhaustive.
 """

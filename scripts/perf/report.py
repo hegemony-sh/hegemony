@@ -271,10 +271,13 @@ def _bursts_section(results: dict[str, Any]) -> list[str]:
     for b in bursts:
         res = b.get("resources") or {}
         makespan = b["runs"]["makespan_s"]
+        # Runs that finished, not runs started: a burst that timed out with
+        # part of it unfinished must not report the whole burst as cleared.
+        per_min = b["runs"]["throughput_per_min"]
         verdict = "yes" if not b["reasons"] else "no: " + "; ".join(b["reasons"])
         lines.append(
             f"| {b['size']} | {_fmt(makespan, 1)} "
-            f"| {_fmt(b['size'] / makespan if makespan else None)} "
+            f"| {_fmt(per_min / 60 if per_min is not None else None)} "
             f"| {_fmt(b['create_p95_ms'], 0)} | {_fmt(b['runs']['start_delay_s']['p95'])} "
             f"| {_fmt((res.get('machine') or {}).get('peak_cpu_pct'), 0)} | {verdict} |"
         )
