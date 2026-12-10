@@ -445,8 +445,9 @@ def test_reading_runs_back_survives_dropped_connections(monkeypatch: pytest.Monk
 
 def test_an_average_under_full_does_not_clear_several_api_processes() -> None:
     # The kernel spreads connections unevenly: 1.0, 0.3, 0.3 and 0.3 CPUs
-    # average 48%, yet one process is full. At least one CPU in total means
-    # one may be; under it, none can be.
+    # average 48%, yet one process is full. 90% of one CPU or more in total
+    # means one may be full (the same 90% that counts a process as full);
+    # under it, none is.
     uneven = report.limit_cause(_at_limit(30, 1.2, 1.9, api_processes=4))
     assert "one of them may have been full" in uneven
     near_one = report.limit_cause(_at_limit(30, 1.2, 0.95, api_processes=4))
