@@ -63,6 +63,13 @@ class RoleMemberMatch(TypedDict):
 
     devices: list[dict[str, Any]]
     unknown: list[str]
+    #: The value names more than :data:`MAX_ROLE_MEMBER_REFERENCES` devices;
+    #: nothing is matched and the caller fails the step.
+    too_many: bool
+
+
+#: Longest device reference echoed back in ``unknown``.
+_MAX_LABEL_CHARS = 80
 
 
 def match_role_members(role_devices: list[dict[str, Any]], value: Any) -> RoleMemberMatch:
@@ -74,10 +81,13 @@ def match_role_members(role_devices: list[dict[str, Any]], value: Any) -> RoleMe
     Only devices already bound to the role can match, so a value can never
     reach a device the run form did not allow. References that match no
     device of the role come back in ``unknown``; the caller fails the step.
-    The devices keep the role's order and appear once.
+    The devices keep the role's order and appear once. A value naming more
+    than :data:`MAX_ROLE_MEMBER_REFERENCES` devices matches nothing and sets
+    ``too_many``: cutting the list short would leave devices out silently.
     """
     references = value if isinstance(value, list) else [value]
-    references = references[:MAX_ROLE_MEMBER_REFERENCES]
+    if len(references) > MAX_ROLE_MEMBER_REFERENCES:
+        return {"devices": [], "unknown": [], "too_many": True}
     by_key: dict[str, int] = {}
     for index, device in enumerate(role_devices):
         for key in (device.get("id"), device.get("name")):
@@ -89,10 +99,10 @@ def match_role_members(role_devices: list[dict[str, Any]], value: Any) -> RoleMe
         keys = _reference_keys(reference)
         hit = next((by_key[key] for key in keys if key in by_key), None)
         if hit is None:
-            label = keys[0] if keys else repr(reference)[:80]
+            label = (keys[0] if keys else repr(reference))[:_MAX_LABEL_CHARS]
             if label not in unknown:
                 unknown.append(label)
         else:
             picked.add(hit)
     devices = [device for index, device in enumerate(role_devices) if index in picked]
-    return {"devices": devices, "unknown": unknown}
+    return {"devices": devices, "unknown": unknown, "too_many": False}

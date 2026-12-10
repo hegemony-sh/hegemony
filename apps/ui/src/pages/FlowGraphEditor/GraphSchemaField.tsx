@@ -3585,8 +3585,8 @@ function RoleSelectField({
     // A step that takes one target swaps its role instead of adding one.
     const newRoles = toggleRole(selectedRoles, role, field.multiple !== false);
 
-    // Build new selectors array, keeping each kept role's device value.
-    onTargetingChange([...roleSelectorsFor(newRoles, roleDevices), ...otherSelectors]);
+    // Build new selectors array; a role that stays keeps its own selectors.
+    onTargetingChange([...roleSelectorsFor(currentSelectors, newRoles), ...otherSelectors]);
   };
 
   const handleRoleDeviceChange = (role: string, device: string) => {

@@ -168,3 +168,71 @@ async def test_an_undefined_value_fails_the_step():
     assert result.success is False
     assert result.summary == "Target role 'switches': the device value is undefined"
     assert handler.ctx is None
+
+
+@pytest.mark.asyncio
+async def test_a_secret_in_a_failing_value_is_redacted():
+    """A value read through a variable may hold a secret; the failure that
+    names it reaches Temporal history and the step record, so it is redacted."""
+    handler = _CapturingHandler()
+    step_input = _step_input("{{ run.vars.leaked }}")
+    step_input.run_vars = {"leaked": "s3cr3t-token"}
+
+    with patch("apps.worker.secret_registry.current_step_secrets", return_value={"s3cr3t-token"}):
+        result, _ = await _run_step(handler, step_input)
+
+    assert result.success is False
+    assert "s3cr3t-token" not in result.summary
+    assert "s3cr3t-token" not in (result.error or "")
+    assert handler.ctx is None
+
+
+@pytest.mark.asyncio
+async def test_a_value_naming_too_many_devices_fails_instead_of_truncating():
+    handler = _CapturingHandler()
+    step_input = _step_input("{{ run.vars.many }}")
+    step_input.run_vars = {"many": ["nx-01"] * 501}
+
+    result, _ = await _run_step(handler, step_input)
+
+    assert result.success is False
+    assert result.summary == "Target role 'switches': the device value names too many devices"
+    assert handler.ctx is None
+
+
+@pytest.mark.asyncio
+async def test_a_sleep_step_narrows_its_devices_and_rejects_an_unknown_one(monkeypatch):
+    """general.sleep runs through prepare_sleep_step, not execute_step; its
+    settings must see the narrowed devices, and a bad value must fail it."""
+    from apps.worker import flow_activities, template_resolver
+    from apps.worker.flow_activities import prepare_sleep_step
+    from packages.core.step_handlers import registry as step_handler_registry
+
+    async def _none(*_args: Any, **_kwargs: Any) -> None:
+        return None
+
+    async def _no_variables(org_id, *, allow_default_fallback=False) -> dict:
+        return {}
+
+    async def _no_backends() -> dict:
+        return {}
+
+    monkeypatch.setattr(flow_activities, "_stamp_step_worker_id", _none)
+    monkeypatch.setattr(flow_activities, "_announce_sleep", _none)
+    monkeypatch.setattr(template_resolver, "_get_org_variables", _no_variables)
+    monkeypatch.setattr(template_resolver, "_get_secret_backends", _no_backends)
+    step_handler_registry.ensure_handlers_loaded()
+
+    def sleep_input(item: str) -> StepInput:
+        step_input = _step_input("{{ loop.item }}", item=item)
+        step_input.handler = "general.sleep"
+        step_input.config = {"duration_seconds": 5, "message": "Soak {{ device.name }}"}
+        return step_input
+
+    plan = await prepare_sleep_step(sleep_input("nx-03"))
+    assert plan.failure is None
+    assert plan.message == "Soak nx-03"
+
+    plan = await prepare_sleep_step(sleep_input("core-01"))
+    assert plan.failure is not None
+    assert plan.failure.summary == "Target role 'switches' has no device core-01"

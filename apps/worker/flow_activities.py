@@ -1620,9 +1620,26 @@ async def _narrow_role_member_targets(step_input: StepInput) -> _StepTargets | S
     """
     import jinja2
 
-    from packages.core.targeting import match_role_members, role_member_selectors
+    from packages.core.targeting import (
+        MAX_ROLE_MEMBER_REFERENCES,
+        match_role_members,
+        role_member_selectors,
+    )
 
+    from .secret_registry import current_step_secrets, redact_text
     from .template_resolver import resolve_step_templates
+
+    def failed(summary: str, error: str) -> StepOutput:
+        # The rendered value can carry a secret read through a variable or an
+        # input, and this result reaches Temporal history and the step record.
+        secrets = current_step_secrets() or set()
+        return StepOutput(
+            success=False,
+            summary=redact_text(summary, secrets),
+            error=redact_text(error, secrets),
+            metrics={},
+            evidence_count=0,
+        )
 
     full = step_input.target_devices_by_role or {}
     roles = list(step_input.target_roles or [])
@@ -1677,37 +1694,30 @@ async def _narrow_role_member_targets(step_input: StepInput) -> _StepTargets | S
         role = str(selector.get("role", "")).strip()
         value = rendered.get(f"target_{index}")
         if isinstance(value, jinja2.Undefined):
-            return StepOutput(
-                success=False,
-                summary=f"Target role '{role}': the device value is undefined",
-                error=(
-                    f"The device value of target role '{role}' reads a name that is not "
-                    "defined when this step runs (for example loop.item outside a loop)."
-                ),
-                metrics={},
-                evidence_count=0,
+            return failed(
+                f"Target role '{role}': the device value is undefined",
+                f"The device value of target role '{role}' reads a name that is not "
+                "defined when this step runs (for example loop.item outside a loop).",
             )
         match = match_role_members(full.get(role, []), value)
+        if match["too_many"]:
+            return failed(
+                f"Target role '{role}': the device value names too many devices",
+                f"The device value of target role '{role}' names more than "
+                f"{MAX_ROLE_MEMBER_REFERENCES} devices; target the whole role instead.",
+            )
         if match["unknown"]:
             names = ", ".join(match["unknown"][:5])
-            return StepOutput(
-                success=False,
-                summary=f"Target role '{role}' has no device {names}",
-                error=(
-                    f"The device value of target role '{role}' names {names}, which the "
-                    "run form did not bind to that role. Only the role's own devices "
-                    "can be targeted."
-                ),
-                metrics={},
-                evidence_count=0,
+            return failed(
+                f"Target role '{role}' has no device {names}",
+                f"The device value of target role '{role}' names {names}, which the "
+                "run form did not bind to that role. Only the role's own devices "
+                "can be targeted.",
             )
         if not match["devices"]:
-            return StepOutput(
-                success=False,
-                summary=f"Target role '{role}': the device value names no device",
-                error=f"The device value of target role '{role}' rendered to no device.",
-                metrics={},
-                evidence_count=0,
+            return failed(
+                f"Target role '{role}': the device value names no device",
+                f"The device value of target role '{role}' rendered to no device.",
             )
         seen = {str(device.get("id")) for device in picked.get(role, [])}
         picked.setdefault(role, []).extend(
@@ -2456,11 +2466,14 @@ async def prepare_sleep_step(step_input: StepInput) -> SleepPlan:
             refused = _refused_templates(handler, step_input)
             if refused is not None:
                 return SleepPlan(failure=refused)
+            step_targets = await _narrow_role_member_targets(step_input)
+            if isinstance(step_targets, StepOutput):
+                return SleepPlan(failure=step_targets)
             rendered = await _render_step_templates(
                 step_input,
                 handler,
                 target_devices=resolve_target_devices_for_roles(
-                    step_input.target_devices_by_role, step_input.target_roles or []
+                    step_targets.by_role, step_targets.roles
                 ),
                 secret_scope=StepSecretScope(),
             )

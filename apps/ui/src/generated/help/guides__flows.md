@@ -454,9 +454,10 @@ target_selectors:
   the step's settings (`loop`, `loops`, `run.vars`, `steps`, `inputs`,
   `vars`), and may not call `secret()`, `env()` or `file()`.
 - It picks only from the devices the run form bound to the role. A value
-  that names any other device, names none, or is undefined (such as
-  `loop.item` outside a loop) fails the step before it connects to
-  anything. Nothing outside what the run was allowed can be reached.
+  that names any other device, names none, names more than 500, or is
+  undefined (such as `loop.item` outside a loop) fails the step before it
+  connects to anything; secrets in the value are masked in the failure. A
+  `general.sleep` step narrows its devices the same way. Nothing outside what the run was allowed can be reached.
 - `{{ device }}`, `{{ devices }}` and the handler see only the chosen
   devices; `{{ targets.<role> }}` still lists the whole role. The step's
   events say which devices each run of the step targeted.

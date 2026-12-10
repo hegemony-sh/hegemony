@@ -171,11 +171,20 @@ test.describe('role_member selectors @smoke', () => {
     expect(withRoleDevice(narrowed, 'switches', '  ')).toEqual([role('switches'), IP]);
   });
 
-  test('toggling roles keeps the device value of a role that stays', () => {
-    expect(roleSelectorsFor(['switches', 'core'], { switches: 'nx-01' })).toEqual([
-      member('switches', 'nx-01'),
-      role('core'),
+  test('toggling roles keeps every selector of a role that stays', () => {
+    const both = [member('switches', 'nx-01'), member('switches', 'nx-02')];
+    expect(roleSelectorsFor(both, ['switches', 'peers'])).toEqual([...both, role('peers')]);
+    expect(roleSelectorsFor(both, ['peers'])).toEqual([role('peers')]);
+  });
+
+  test('editing a role with several role_member selectors changes only the first', () => {
+    const both = [member('switches', 'nx-01'), member('switches', 'nx-02')];
+    expect(roleDeviceValues(both)).toEqual({ switches: 'nx-01' });
+    expect(withRoleDevice(both, 'switches', 'nx-09')).toEqual([
+      member('switches', 'nx-09'),
+      member('switches', 'nx-02'),
     ]);
+    expect(withRoleDevice(both, 'switches', '')).toEqual([role('switches')]);
   });
 
   test('a single-target handler keeps one role_member like one role', () => {

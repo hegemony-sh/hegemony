@@ -54,13 +54,20 @@ function selectorRole(selector: TargetSelector): string | undefined {
 
 /**
  * The device value of each role a `role_member` selector narrows, by role.
- * A role targeted whole has no entry.
+ * A role targeted whole has no entry. When a step carries several
+ * `role_member` selectors for one role (only YAML or the API can store that),
+ * this is the first one's value: the one the editor shows and edits.
  */
 export function roleDeviceValues(selectors: TargetSelector[] | undefined): Record<string, string> {
   const values: Record<string, string> = {};
   for (const selector of selectors ?? []) {
     const role = selectorRole(selector);
-    if (role && selector.type === ROLE_MEMBER_SELECTOR && typeof selector.device === 'string') {
+    if (
+      role &&
+      !(role in values) &&
+      selector.type === ROLE_MEMBER_SELECTOR &&
+      typeof selector.device === 'string'
+    ) {
       values[role] = selector.device;
     }
   }
@@ -68,34 +75,46 @@ export function roleDeviceValues(selectors: TargetSelector[] | undefined): Recor
 }
 
 /**
- * The selectors for `roles`, in order, each targeting its whole role or,
- * when `devices` has a non-blank value for it, only the devices that value
- * names when the step runs (`role_member`).
+ * The role selectors after the target picker selects `roles`, in that order.
+ * A role that stays keeps every selector it had, so a step with two
+ * `role_member` selectors for one role keeps both when another role is
+ * toggled; a newly selected role targets the whole role.
  */
 export function roleSelectorsFor(
+  selectors: TargetSelector[] | undefined,
   roles: string[],
-  devices: Record<string, string>,
 ): TargetSelector[] {
-  return roles.map((role) => {
-    const device = devices[role]?.trim();
-    return device
-      ? { type: ROLE_MEMBER_SELECTOR, role, device: devices[role] }
-      : { type: 'role', role };
+  return roles.flatMap((role) => {
+    const kept = (selectors ?? []).filter((selector) => selectorRole(selector) === role);
+    return kept.length > 0 ? kept : [{ type: 'role', role }];
   });
 }
 
 /**
- * `selectors` with `role` set to target the devices `device` names (or the
- * whole role when `device` is blank), keeping every other selector in place.
+ * `selectors` with `role` set to target the devices `device` names, keeping
+ * every other selector in place. The first selector of `role` takes the
+ * value and any further `role_member` ones stay; a blank value targets the
+ * whole role again and drops them all for one `role` selector.
  */
 export function withRoleDevice(
   selectors: TargetSelector[] | undefined,
   role: string,
   device: string,
 ): TargetSelector[] {
-  return (selectors ?? []).map((selector) =>
-    selectorRole(selector) === role ? roleSelectorsFor([role], { [role]: device })[0] : selector,
-  );
+  const whole = !device.trim();
+  let first = true;
+  const result: TargetSelector[] = [];
+  for (const selector of selectors ?? []) {
+    if (selectorRole(selector) !== role) {
+      result.push(selector);
+    } else if (first) {
+      first = false;
+      result.push(whole ? { type: 'role', role } : { type: ROLE_MEMBER_SELECTOR, role, device });
+    } else if (!whole) {
+      result.push(selector);
+    }
+  }
+  return result;
 }
 
 /** The distinct role names a step's selectors name, in order. */

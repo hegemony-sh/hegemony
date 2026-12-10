@@ -33,7 +33,7 @@ def test_a_device_outside_the_role_is_reported_and_never_picked():
 
 
 def test_an_empty_list_picks_nothing():
-    assert match_role_members(ROLE, []) == {"devices": [], "unknown": []}
+    assert match_role_members(ROLE, []) == {"devices": [], "unknown": [], "too_many": False}
 
 
 def test_selector_helpers():
@@ -44,3 +44,10 @@ def test_selector_helpers():
     ]
     assert selector_roles(selectors) == ["switches", "peers"]
     assert role_member_selectors(selectors) == [selectors[0]]
+
+
+def test_more_than_the_limit_matches_nothing_rather_than_a_prefix():
+    from packages.core.targeting import MAX_ROLE_MEMBER_REFERENCES
+
+    match = match_role_members(ROLE, ["nx-01"] * (MAX_ROLE_MEMBER_REFERENCES + 1))
+    assert match == {"devices": [], "unknown": [], "too_many": True}
