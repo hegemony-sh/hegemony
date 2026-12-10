@@ -30,9 +30,9 @@ hand from the Actions tab, on pull requests (below), or on your own machine.
   caught before it merges.
 - Any other pull request runs nothing beyond a few seconds of deciding so.
 
-Pull request runs always use a GitHub-hosted runner, even when `PERF_RUNNER`
-is set, so a pull request's code never reaches a machine that outlives the
-job. Adding another label does not start or cancel a run.
+Pull request runs always use the standard GitHub-hosted runner, even when
+`PERF_RUNNER` is set, so a pull request's code never reaches a machine that
+outlives the job, and never a larger runner, which is billed. Adding another label does not start or cancel a run.
 
 ## What it reports
 
@@ -130,16 +130,23 @@ phase behind it:
 Actions → **Perf** → **Run workflow**. The inputs:
 
 - **profile**: `smoke`, `ramp`, `stress` or `tiny`;
-- **workers**: 1, 2 or 4 worker replicas;
+- **workers**: 1, 2, 4 or 8 worker replicas;
+- **runner**: `standard` (the free 4-CPU hosted runner), `8-core` or
+  `16-core` (larger hosted runners, see below);
 - **image_tag**: a published release (for example `1.0.3`) to test instead of
   building the branch;
 - **max_regression**: a fraction such as `0.5`. With it, the run also fails
   when a tracked number is that much worse than the last run of the same
-  profile and worker count on `main`. Empty: the comparison is only reported.
+  profile, worker count and runner on `main`. Empty: the comparison is only
+  reported.
 
 The report is in the run's summary. The results, with every CPU and memory
-sample, are kept as an artifact (`perf-<profile>-w<workers>`, `results.json`)
-for 90 days; the next run uses the newest one from this repository's `main` (not a fork's) as its baseline.
+sample, are kept as an artifact (`perf-<profile>-w<workers>`, `results.json`;
+`-8core` or `-16core` is added for a larger runner) for 90 days; the next run
+with the same inputs uses the newest one from this repository's `main` (not a
+fork's) as its baseline, so each machine size is compared only with itself.
+Manual runs with different inputs run side by side, so the same ramp can run
+on both larger runners at once.
 
 ### What a hosted runner can tell you
 
@@ -153,9 +160,30 @@ database, Temporal, the API, the workers and the load driver all share it.
   the same machine. More worker replicas on the same 4 CPUs do not show what
   another machine would add.
 
-For numbers worth quoting, register a dedicated self-hosted runner and set the
-repository variable `PERF_RUNNER` to its label. The workflow then runs there,
-unchanged.
+### Larger runners
+
+To see how the stack scales with the machine, run the workflow by hand with
+**runner** `8-core` or `16-core`. These are GitHub-hosted larger runners: a
+fresh machine for each job, as with the standard runner, but with more CPUs
+and memory.
+
+- An organization owner creates them once, under the organization's
+  **Settings → Actions → Runners → New runner → New GitHub-hosted runner**:
+  Ubuntu, x64, named `perf-8core` (8 cores) and `perf-16core` (16 cores), in a
+  runner group this repository may use. The workflow asks for them by these
+  names; without them, a run that picks one waits in the queue.
+- They need a GitHub Team or Enterprise Cloud plan, and they are billed per
+  minute even for a public repository; the free minutes of a plan do not
+  apply. A ramp takes up to an hour, so one ramp costs roughly what an hour of
+  that runner size costs. Check GitHub's current prices.
+- Only a manual run uses them; pull requests and the weekly run stay on the
+  free runner.
+- With 16 CPUs, try more worker replicas too (4 or 8): on the standard runner
+  more replicas did not help, as the machine was already full.
+
+For a machine you run yourself, register a dedicated self-hosted runner and
+set the repository variable `PERF_RUNNER` to its label. Manual runs with
+**runner** `standard` and the weekly run then run there, unchanged.
 
 ## Run it locally
 
