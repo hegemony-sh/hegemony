@@ -26,7 +26,9 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator
 
-from jinja2 import Environment, TemplateSyntaxError
+from jinja2 import TemplateSyntaxError
+
+from .sandbox import BoundedSandboxedEnvironment
 
 # Reserved schemes that should NOT be treated as dynamic backend tags.
 # Used by backend-registration validation (settings router) to prevent
@@ -70,10 +72,9 @@ _JINJA_DELIMITERS = (("{{", "}}"), ("{%", "%}"))
 # and reports the syntax error instead of treating it as plain text.
 _JINJA_EXPRESSION_PATTERN = re.compile(r"^\{\{((?:(?!\}\}).)*)\}\}$", re.DOTALL)
 
-# Lexes with Jinja's default syntax, which every Hegemony template environment
-# uses. Lexing reads delimiters only: no names are looked up, nothing runs or
-# renders, so autoescape has no effect here (it is on only to satisfy Bandit).
-_LEX_ENV = Environment(autoescape=True)
+# Lexes with the syntax of every Hegemony template environment. Lexing reads
+# delimiters only: no names are looked up and nothing runs or renders.
+_LEX_ENV = BoundedSandboxedEnvironment()
 
 #: Token types that end a single ``{{ ... }}`` expression or sit outside one.
 _NOT_INSIDE_ONE_EXPRESSION = frozenset(
