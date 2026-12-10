@@ -52,6 +52,7 @@ from packages.core.step_handlers.registry import (
     has_node_scoped_state,
     is_container_backed_handler,
 )
+from packages.core.targeting import role_member_selectors
 from packages.core.templates import contains_jinja, env_file_refs_error, find_env_file_refs
 from packages.core.time_window import (
     TIME_WINDOW_FIELD_TYPE,
@@ -2834,6 +2835,61 @@ def _branch_expression_error(expr: str) -> str | None:
     return None
 
 
+def _role_member_selector_errors(node_id: str, node: dict[str, Any], node_type: str) -> list[str]:
+    """Problems with a node's ``role_member`` target selectors.
+
+    A ``role_member`` selector narrows a role to the devices its ``device``
+    value names when the step runs, so it belongs on step nodes only; it may
+    not sit beside a ``role`` selector for the same role (that one would
+    target the whole role anyway); and its ``device`` template must compile
+    and may not call ``secret()``, ``env()`` or ``file()``.
+    """
+    selectors = node.get("target_selectors")
+    members = role_member_selectors(selectors if isinstance(selectors, list) else [])
+    if not members:
+        return []
+    if node_type != FlowGraphNodeType.STEP.value or node.get("handler") == "control.approval":
+        return [f"Node '{node_id}': device-by-device targets (role_member) work only on steps"]
+    whole_roles = {
+        str(selector.get("role", "")).strip()
+        for selector in selectors or []
+        if isinstance(selector, dict) and selector.get("type") == "role"
+    }
+    errors: list[str] = []
+    for selector in members:
+        role = str(selector.get("role", "")).strip()
+        device = str(selector.get("device", ""))
+        if role in whole_roles:
+            errors.append(
+                f"Node '{node_id}': target role '{role}' is set both as a whole role "
+                "and device by device; keep one"
+            )
+        if _BRANCH_PROTECTED_HELPER_RE.search(device):
+            errors.append(
+                f"Node '{node_id}': the device of target role '{role}' may not use "
+                "secret(), env(), or file()"
+            )
+            continue
+        if "{{" in device or "{%" in device:
+            from jinja2 import TemplateSyntaxError
+
+            from packages.core.templates.filters import CUSTOM_FILTERS
+            from packages.core.templates.sandbox import BoundedSandboxedEnvironment
+
+            env = BoundedSandboxedEnvironment()
+            env.filters.update(CUSTOM_FILTERS)
+            try:
+                # Compile, not only parse: an unknown filter or test fails
+                # here rather than on the worker when the step runs.
+                env.from_string(device)
+            except TemplateSyntaxError as exc:
+                errors.append(
+                    f"Node '{node_id}': the device of target role '{role}' has "
+                    f"invalid template syntax: {exc.message}"
+                )
+    return errors
+
+
 def _branch_node_errors(
     node_id: str,
     node: dict[str, Any],
@@ -3440,7 +3496,39 @@ def _loop_structure_errors(
             "consider reducing max_iterations or body size to keep run history small"
         )
 
+    in_loop_body = set().union(*(runtime.get_loop_body(h.get("id", "")) for h in loop_heads))
+    warnings.extend(_role_member_outside_loop_warnings(nodes, in_loop_body))
+
     return errors, warnings
+
+
+#: ``loop.`` / ``loops.`` (or ``loop[``) as a name in a template, not inside another word.
+_LOOP_NAME_RE = re.compile(r"(?<![\w.])loops?\s*[.\[]")
+
+
+def _role_member_outside_loop_warnings(
+    nodes: list[dict[str, Any]], in_loop_body: set[str]
+) -> list[str]:
+    """Warn about ``role_member`` devices that read ``loop`` outside any loop body.
+
+    Outside a loop ``loop`` and ``loops`` are undefined, so such a step fails
+    every time it runs. A warning, not an error: the value may sit behind a
+    ``default`` filter or an ``is defined`` test that makes it safe.
+    """
+    warnings: list[str] = []
+    for node in nodes:
+        node_id = node.get("id", "")
+        if node_id in in_loop_body:
+            continue
+        selectors = node.get("target_selectors")
+        for selector in role_member_selectors(selectors if isinstance(selectors, list) else []):
+            if _LOOP_NAME_RE.search(str(selector.get("device", ""))):
+                warnings.append(
+                    f"Node '{node_id}': the device of target role "
+                    f"'{selector.get('role')}' reads loop values, but the step is not "
+                    "inside a loop body; it fails when it runs"
+                )
+    return warnings
 
 
 def _duplicate_edge_errors(edges: list[Any]) -> list[str]:
@@ -3499,6 +3587,13 @@ def _control_flow_commit_errors(definition: dict[str, Any] | None) -> list[str]:
     if size_error:
         return [size_error]
     nodes = [n for n in (graph.get("nodes") or []) if isinstance(n, dict)]
+    # Target selectors that narrow a role by a run-time value are checked on
+    # every graph, with or without control-flow nodes.
+    member_errors = [
+        error
+        for n in nodes
+        for error in _role_member_selector_errors(n.get("id") or "", n, str(n.get("type") or ""))
+    ]
     control_types = {
         FlowGraphNodeType.BRANCH.value,
         FlowGraphNodeType.DECISION.value,
@@ -3507,7 +3602,7 @@ def _control_flow_commit_errors(definition: dict[str, Any] | None) -> list[str]:
         FlowGraphNodeType.SET_VARS.value,
     }
     if not any(n.get("type") in control_types or _is_misplaced_decision_handler(n) for n in nodes):
-        return []
+        return member_errors
 
     nodes_by_id: dict[str, dict[str, Any]] = {n["id"]: n for n in nodes if n.get("id")}
     out_edges: dict[tuple[str, str], list[str]] = {}
@@ -3519,7 +3614,7 @@ def _control_flow_commit_errors(definition: dict[str, Any] | None) -> list[str]:
         key = (edge.get("source"), edge.get("source_outcome", ""))
         out_edges.setdefault(key, []).append(edge.get("target"))
 
-    errors: list[str] = []
+    errors: list[str] = list(member_errors)
     for node in nodes:
         node_id = node.get("id") or ""
         node_type = node.get("type")
@@ -3756,6 +3851,7 @@ async def _validate_flow_definition(
     for node in nodes:
         node_id = node.get("id", "unknown")
         node_type = node.get("type")
+        errors.extend(_role_member_selector_errors(node_id, node, str(node_type or "")))
 
         if node_type == FlowGraphNodeType.FORK.value:
             fork_count += 1

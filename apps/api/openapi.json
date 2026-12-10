@@ -40498,6 +40498,9 @@
                                 },
                                 {
                                     "$ref": "#/components/schemas/IpTargetSelector"
+                                },
+                                {
+                                    "$ref": "#/components/schemas/RoleMemberTargetSelector"
                                 }
                             ]
                         },
@@ -50969,6 +50972,36 @@
                 ],
                 "title": "RestoreResponse",
                 "description": "Response after restoring a version to draft."
+            },
+            "RoleMemberTargetSelector": {
+                "properties": {
+                    "type": {
+                        "type": "string",
+                        "const": "role_member",
+                        "title": "Type"
+                    },
+                    "role": {
+                        "type": "string",
+                        "title": "Role",
+                        "description": "Role whose devices the value picks from"
+                    },
+                    "device": {
+                        "type": "string",
+                        "maxLength": 1000,
+                        "minLength": 1,
+                        "title": "Device",
+                        "description": "Device id or name, or a template such as '{{ loop.item }}' that renders to one or a list of them"
+                    }
+                },
+                "additionalProperties": false,
+                "type": "object",
+                "required": [
+                    "type",
+                    "role",
+                    "device"
+                ],
+                "title": "RoleMemberTargetSelector",
+                "description": "Selector for some devices of a role, chosen when the step runs.\n\n``device`` is rendered on the worker just before the step runs, with the\nstep's template context (``{{ loop.item }}``, ``{{ run.vars.X }}``,\n``{{ steps.X.output.Y }}``). It must name devices already bound to\n``role`` by the run form: a device id or name, a device record from\n``targets.<role>``, or a list of those. A value naming any other device\nfails the step, so the selector can only narrow a role, never widen it."
             },
             "RoleTargetSelector": {
                 "properties": {

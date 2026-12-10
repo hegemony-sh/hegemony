@@ -5,10 +5,13 @@
 
 """Target resolution for flow steps.
 
-Only two selector types are supported:
+Three selector types are supported:
 
 - ``role``: resolved at run time from ``related_targets`` via the worker's
   ``target_devices_by_role`` map. No payload is needed from the API.
+- ``role_member``: like ``role``, but the worker narrows the role to the
+  devices its ``device`` value names when the step runs (for example the
+  current item of a for-each loop). No payload is needed from the API either.
 - ``ip``: direct address targeting that bypasses the device DB. The API
   flattens the addresses into a deduped list the worker consumes directly.
 
@@ -22,7 +25,7 @@ import ipaddress
 from typing import Any
 from uuid import UUID
 
-from packages.core.targeting import StepTargetResolution
+from packages.core.targeting import ROLE_MEMBER_SELECTOR, StepTargetResolution
 
 
 async def resolve_targets(
@@ -33,7 +36,7 @@ async def resolve_targets(
 ) -> StepTargetResolution:
     """Reduce a step's selectors to a worker-ready payload.
 
-    Returns ``{"ips": [...]}``. Role selectors contribute nothing because the
+    Returns ``{"ips": [...]}``. Role and role member selectors contribute nothing because the
     worker resolves them at run start from ``related_targets``; only direct
     ``ip`` selectors need to travel through the run record.
     """
@@ -44,10 +47,14 @@ async def resolve_targets(
         if not isinstance(selector, dict):
             raise ValueError(f"Invalid target selector: {selector!r}")
         sel_type = selector.get("type")
-        if sel_type == "role":
+        if sel_type in ("role", ROLE_MEMBER_SELECTOR):
             role = selector.get("role")
             if not isinstance(role, str) or not role.strip():
                 raise ValueError("Role selector missing non-empty 'role'")
+            if sel_type == ROLE_MEMBER_SELECTOR:
+                device = selector.get("device")
+                if not isinstance(device, str) or not device.strip():
+                    raise ValueError("Role member selector missing non-empty 'device'")
         elif sel_type == "ip":
             raw_addresses = selector.get("addresses")
             if not isinstance(raw_addresses, list) or not raw_addresses:
@@ -66,7 +73,7 @@ async def resolve_targets(
         else:
             raise ValueError(
                 f"Unsupported target selector type {sel_type!r} "
-                f"(run_id={run_id} step_id={step_id}); only 'role' and 'ip' are supported"
+                f"(run_id={run_id} step_id={step_id}); only 'role', 'role_member' and 'ip' are supported"
             )
 
     return {"ips": ips}
