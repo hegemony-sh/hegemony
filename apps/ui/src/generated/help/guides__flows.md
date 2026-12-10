@@ -396,7 +396,7 @@ instead, so a step wired only to **done** does not run after a break.
   current or previous pass.
 - **One device per pass:** a step can target only the devices of a role
   that a value names, chosen when the step runs. In the step's **Targets**,
-  select the role and fill **Devices of <role>**, or click **Use loop
+  select the role and fill **Devices of `<role>`**, or click **Use loop
   item** for `{{ loop.item }}`. Loop over the role's device names with
   `targets.switches | map(attribute='name') | list` and the body changes
   one switch per pass; a Pause or an Approval in the body gives the wait
