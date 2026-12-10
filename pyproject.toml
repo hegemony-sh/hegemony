@@ -47,21 +47,34 @@ api = [
     # S3-compatible object storage
     "boto3>=1.42.34",
     "python-multipart>=0.0.31",
-    # Notification SDK + core transports. The API needs them for destination-type
-    # metadata/validation; actual dispatch is worker-side. Auto-installed (the host ships
-    # no in-tree transport code); optional/preset notification plugins remain opt-in.
+    # Notification SDK, core transports and the Shoutrrr and webhook presets. The API
+    # needs them for destination-type metadata/validation; actual dispatch is
+    # worker-side. Auto-installed (the host ships no in-tree transport code).
     "hegemony-notification-sdk>=0.3.5,<0.4.0",
     "hegemony-notification-core-transports>=0.3.5,<0.4.0",
+    "hegemony-notification-shoutrrr-presets>=0.3.5,<0.4.0",
+    "hegemony-notification-webhook-presets>=0.3.5,<0.4.0",
+    # Inventory providers. Only the API discovers and runs them; the SDK is a
+    # base dependency. Each stays unused until an admin adds a provider of its type.
+    "hegemony-inventory-netbox>=0.6.3,<0.7.0",
+    "hegemony-inventory-git>=0.6.3,<0.7.0",
     # Jinja2 template resolution (secrets backend config)
     "jinja2>=3.1.6",
     # Template regex filters and interface regex rules: linear-time matching (RE2)
     "google-re2>=1.1",
     # Secret-backend SDK + core Vault backend. The API needs them for backend-type
     # metadata/validation and secrets CRUD/test; the worker resolves at dispatch time.
-    # Auto-installed (the host ships no in-tree backend code); other backends are opt-in.
+    # Auto-installed (the host ships no in-tree backend code), with Conjur, Infisical
+    # and Doppler. The others are opt-in: Bitwarden needs Bitwarden's own
+    # command-line tools in the image, and 1Password's onepassword-sdk publishes no
+    # wheel for the images' Python 3.14 yet (scripts/release/check-plugin-wheels.py
+    # fails once one exists; bundle it then).
     # hvac is pulled transitively by the vault wheel.
-    "hegemony-secret-sdk>=0.3.8,<0.4.0",
-    "hegemony-secret-vault>=0.3.8,<0.4.0",
+    "hegemony-secret-sdk>=0.7.1,<0.8.0",
+    "hegemony-secret-vault>=0.7.1,<0.8.0",
+    "hegemony-secret-conjur>=0.7.1,<0.8.0",
+    "hegemony-secret-infisical>=0.7.1,<0.8.0",
+    "hegemony-secret-doppler>=0.9.0,<0.10.0",
     # Extensions shipped with the platform (extensions/), each off until a
     # platform admin turns it on in Settings -> Extensions. The registry
     # extension runs inside the API only.
@@ -100,8 +113,10 @@ api = [
     # Device-transport wheel (hegemony.device_transports): netmiko is the
     # built-in default transport. The API needs it registered for transport-type
     # metadata (the installed-plugins page); connections only ever open
-    # worker-side. asyncssh/scrapli remain opt-in wheels.
+    # worker-side. asyncssh and scrapli ship beside it, for flows that pick them.
     "hegemony-transport-netmiko>=0.59.2,<0.60.0",
+    "hegemony-transport-asyncssh>=0.59.2,<0.60.0",
+    "hegemony-transport-scrapli>=0.59.2,<0.60.0",
     # Shared BFF session-ticket store for multi-replica deployments
     "redis>=5.0",
 ]
@@ -121,10 +136,15 @@ worker = [
     # aiosmtplib/httpx are pulled transitively by the core transports wheel.
     "hegemony-notification-sdk>=0.3.5,<0.4.0",
     "hegemony-notification-core-transports>=0.3.5,<0.4.0",
-    # Secret-backend SDK + core Vault backend (just-in-time template resolution).
+    "hegemony-notification-shoutrrr-presets>=0.3.5,<0.4.0",
+    "hegemony-notification-webhook-presets>=0.3.5,<0.4.0",
+    # Secret-backend SDK + the backends the API ships (just-in-time template resolution).
     # hvac is pulled transitively by the vault wheel.
-    "hegemony-secret-sdk>=0.3.8,<0.4.0",
-    "hegemony-secret-vault>=0.3.8,<0.4.0",
+    "hegemony-secret-sdk>=0.7.1,<0.8.0",
+    "hegemony-secret-vault>=0.7.1,<0.8.0",
+    "hegemony-secret-conjur>=0.7.1,<0.8.0",
+    "hegemony-secret-infisical>=0.7.1,<0.8.0",
+    "hegemony-secret-doppler>=0.9.0,<0.10.0",
     # Step-handler wheels (step execution; one per namespace; vendor wheels opt-in).
     "hegemony-steps-general>=0.59.2,<0.60.0",
     "hegemony-steps-probe>=0.59.2,<0.60.0",
@@ -154,8 +174,11 @@ worker = [
     # background monitor and the one-shot probe.* handlers.
     "hegemony-probe-net>=0.59.2,<0.60.0",
     # Device-transport wheels (hegemony.device_transports): the concrete
-    # connection library behind services.connect (brings netmiko transitively).
+    # connection library behind services.connect (brings netmiko transitively),
+    # with the asyncssh and scrapli transports beside it.
     "hegemony-transport-netmiko>=0.59.2,<0.60.0",
+    "hegemony-transport-asyncssh>=0.59.2,<0.60.0",
+    "hegemony-transport-scrapli>=0.59.2,<0.60.0",
 ]
 scheduler = [
     "temporalio>=1.27.2",
@@ -199,9 +222,8 @@ dev = [
     # netmiko arrives transitively via the netmiko transport wheel below.
     # Secret-backend SDK + core Vault backend are api/worker extras (not base/dev), mirroring
     # the notification plugins. Type checking and tests reach them via `uv sync --all-extras`.
-    # The opt-in scrapli/asyncssh device transports are not in the api/worker extras
-    # (netmiko ships in the images as the default; these two install like any other
-    # plugin wheel), but host tests exercise them, so they stay dev dependencies here.
+    # The device transports are api/worker extras; host tests exercise them, so the
+    # scrapli and asyncssh ones are named here as well.
     "hegemony-transport-scrapli>=0.59.2,<0.60.0",
     "hegemony-transport-asyncssh>=0.59.2,<0.60.0",
     # Internal to the device transports; the platform must not import it. Only

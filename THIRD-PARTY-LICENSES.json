@@ -153,6 +153,10 @@
       "license": "MIT",
       "source": "declared"
     },
+    "hegemony-inventory-git==0.6.3": {
+      "license": "AGPL-3.0-or-later",
+      "source": "expression"
+    },
     "hegemony-inventory-netbox==0.6.3": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
@@ -169,15 +173,35 @@
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
+    "hegemony-notification-shoutrrr-presets==0.3.5": {
+      "license": "AGPL-3.0-or-later",
+      "source": "expression"
+    },
+    "hegemony-notification-webhook-presets==0.3.5": {
+      "license": "AGPL-3.0-or-later",
+      "source": "expression"
+    },
     "hegemony-probe-net==0.59.2": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-secret-sdk==0.3.8": {
+    "hegemony-secret-conjur==0.7.1": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-secret-vault==0.3.8": {
+    "hegemony-secret-doppler==0.9.0": {
+      "license": "AGPL-3.0-or-later",
+      "source": "expression"
+    },
+    "hegemony-secret-infisical==0.7.1": {
+      "license": "AGPL-3.0-or-later",
+      "source": "expression"
+    },
+    "hegemony-secret-sdk==0.7.1": {
+      "license": "AGPL-3.0-or-later",
+      "source": "expression"
+    },
+    "hegemony-secret-vault==0.7.1": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
