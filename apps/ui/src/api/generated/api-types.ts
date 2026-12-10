@@ -11671,6 +11671,7 @@ export interface components {
       target_selectors?: (
         | components['schemas']['RoleTargetSelector']
         | components['schemas']['IpTargetSelector']
+        | components['schemas']['RoleMemberTargetSelector']
       )[];
       /** @description Step execution policy */
       policy?: components['schemas']['StepPolicy'] | null;
@@ -17042,6 +17043,34 @@ export interface components {
        * Format: date-time
        */
       draft_updated_at: string;
+    };
+    /**
+     * RoleMemberTargetSelector
+     * @description Selector for some devices of a role, chosen when the step runs.
+     *
+     *     ``device`` is rendered on the worker just before the step runs, with the
+     *     step's template context (``{{ loop.item }}``, ``{{ run.vars.X }}``,
+     *     ``{{ steps.X.output.Y }}``). It must name devices already bound to
+     *     ``role`` by the run form: a device id or name, a device record from
+     *     ``targets.<role>``, or a list of those. A value naming any other device
+     *     fails the step, so the selector can only narrow a role, never widen it.
+     */
+    RoleMemberTargetSelector: {
+      /**
+       * Type
+       * @constant
+       */
+      type: 'role_member';
+      /**
+       * Role
+       * @description Role whose devices the value picks from
+       */
+      role: string;
+      /**
+       * Device
+       * @description Device id or name, or a template such as '{{ loop.item }}' that renders to one or a list of them
+       */
+      device: string;
     };
     /**
      * RoleTargetSelector

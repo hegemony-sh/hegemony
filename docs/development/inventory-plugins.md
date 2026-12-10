@@ -82,7 +82,7 @@ the pinned ones. The step-handler fixture check reads the installed packages
 instead, and stands down while `task plugins:link` has replaced one.
 
 A Hegemony release requires every `ref` to be the plugin repository's release
-tag `v<release version>` (the version its packages carry), verified against
+tag `v<release version>` (the highest version its packages carry), verified against
 the repository at release time; the pin
 format, the gate and the Renovate pull requests that propose new tags are
 described in [the release process](release-process.md#release-train-plugins--host--demo).

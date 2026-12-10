@@ -669,6 +669,10 @@ can be specified as:
 - **Role-based** (`type: role`) — resolved from the [Run](#run--flow-run)'s
   device-role mapping at runtime.
 - **IP-based** (`type: ip`) — explicit IPv4/IPv6 address list.
+- **Role member** (`type: role_member`) — some devices of a role, named by a
+  `device` value rendered when the step runs (for example `{{ loop.item }}`).
+  It can only narrow the role: a value naming any other device fails the
+  step.
 
 A [Handler](#handler) declares which targets its steps take (`targeting`:
 roles, IP addresses, more than one role), and the step editor offers only

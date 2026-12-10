@@ -35,10 +35,88 @@ const EXTRA_ROLES_HELPER_TEXT =
 const UNUSED_ROLES_HELPER_TEXT =
   'This step type does not use targets, but they still fill {{ device }} and {{ devices }} in its settings.';
 
+/** Selector type that narrows a role to the devices a run-time value names. */
+export const ROLE_MEMBER_SELECTOR = 'role_member';
+
+/** Device value the editor suggests for a step inside a for-each loop. */
+export const LOOP_ITEM_DEVICE = '{{ loop.item }}';
+
+/** Whether a selector targets a role: all of it (`role`) or some devices (`role_member`). */
+export function isRoleSelector(selector: TargetSelector): boolean {
+  return selector.type === 'role' || selector.type === ROLE_MEMBER_SELECTOR;
+}
+
 function selectorRole(selector: TargetSelector): string | undefined {
-  if (selector.type !== 'role' || typeof selector.role !== 'string') return undefined;
+  if (!isRoleSelector(selector) || typeof selector.role !== 'string') return undefined;
   const role = selector.role.trim();
   return role || undefined;
+}
+
+/**
+ * The device value of each role a `role_member` selector narrows, by role.
+ * A role targeted whole has no entry. When a step carries several
+ * `role_member` selectors for one role (only YAML or the API can store that),
+ * this is the first one's value: the one the editor shows and edits.
+ */
+export function roleDeviceValues(selectors: TargetSelector[] | undefined): Record<string, string> {
+  // No prototype: a role named `constructor` or `toString` must not read an
+  // inherited property as its device value.
+  const values: Record<string, string> = Object.create(null);
+  for (const selector of selectors ?? []) {
+    const role = selectorRole(selector);
+    if (
+      role &&
+      !(role in values) &&
+      selector.type === ROLE_MEMBER_SELECTOR &&
+      typeof selector.device === 'string'
+    ) {
+      values[role] = selector.device;
+    }
+  }
+  return values;
+}
+
+/**
+ * The role selectors after the target picker selects `roles`, in that order.
+ * A role that stays keeps every selector it had, so a step with two
+ * `role_member` selectors for one role keeps both when another role is
+ * toggled; a newly selected role targets the whole role.
+ */
+export function roleSelectorsFor(
+  selectors: TargetSelector[] | undefined,
+  roles: string[],
+): TargetSelector[] {
+  return roles.flatMap((role) => {
+    const kept = (selectors ?? []).filter((selector) => selectorRole(selector) === role);
+    return kept.length > 0 ? kept : [{ type: 'role', role }];
+  });
+}
+
+/**
+ * `selectors` with `role` set to target the devices `device` names, keeping
+ * every other selector in place. The first selector of `role` takes the
+ * value and any further `role_member` ones stay; a blank value targets the
+ * whole role again and drops them all for one `role` selector.
+ */
+export function withRoleDevice(
+  selectors: TargetSelector[] | undefined,
+  role: string,
+  device: string,
+): TargetSelector[] {
+  const whole = !device.trim();
+  let first = true;
+  const result: TargetSelector[] = [];
+  for (const selector of selectors ?? []) {
+    if (selectorRole(selector) !== role) {
+      result.push(selector);
+    } else if (first) {
+      first = false;
+      result.push(whole ? { type: 'role', role } : { type: ROLE_MEMBER_SELECTOR, role, device });
+    } else if (!whole) {
+      result.push(selector);
+    }
+  }
+  return result;
 }
 
 /** The distinct role names a step's selectors name, in order. */
@@ -68,13 +146,19 @@ export function selectorsForTargeting(
   let firstRole: string | undefined;
   const kept = (selectors ?? []).filter((selector) => {
     if (selector.type === 'ip') return takesIps;
-    if (selector.type !== 'role') return true;
+    if (!isRoleSelector(selector)) return true;
     if (!takesRoles) return false;
     if (multiRole) return true;
+    // One role. Its first selector stays, and so does every further
+    // role_member selector of it (each names other devices); a repeated
+    // whole-role selector adds nothing and goes.
     const role = selectorRole(selector);
-    if (firstRole !== undefined || role === undefined) return false;
-    firstRole = role;
-    return true;
+    if (role === undefined) return false;
+    if (firstRole === undefined) {
+      firstRole = role;
+      return true;
+    }
+    return role === firstRole && selector.type === ROLE_MEMBER_SELECTOR;
   });
   return kept.length > 0 ? kept : undefined;
 }

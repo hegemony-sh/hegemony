@@ -697,7 +697,9 @@ subsystems:
       - .github/workflows/ruleset-drift.yml
       - .github/workflows/scorecard.yml
       - .github/workflows/semgrep.yml
+      - .github/workflows/stack-scan.yml
       - scripts/bump-version.sh
+      - scripts/stack_scan_targets.py
       - scripts/check_ruleset_drift.py
       - scripts/release/*
   - id: ui-design-system
@@ -768,6 +770,13 @@ subsystems:
       - fuzz/*
       - .github/workflows/fuzz_nightly.yml
       - .clusterfuzzlite/*
+  - id: performance-testing
+    docs:
+      - docs/development/performance-testing.md
+    watch:
+      - scripts/perf/*
+      - deploy/compose/docker-compose.perf.yml
+      - .github/workflows/perf.yml
 
 # Generated artifacts: freshness is enforced by task docs:verify-sync
 # (strictly stronger than the diff gate); listed here so they are not orphans
