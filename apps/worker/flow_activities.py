@@ -1712,7 +1712,7 @@ async def _narrow_role_member_targets(step_input: StepInput) -> _StepTargets | S
             names = ", ".join(match["ambiguous"][:5])
             return failed(
                 f"Target role '{role}': device name {names} is not unique",
-                f"Several devices of target role '{role}' are named {names}. Select "
+                f"Several devices of target role '{role}' are named {names}. Pick "
                 "them by id (for example from targets.<role>) instead of by name.",
             )
         if match["unknown"]:
