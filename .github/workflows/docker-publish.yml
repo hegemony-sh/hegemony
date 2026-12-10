@@ -351,6 +351,10 @@ jobs:
       - name: Report unfixable findings (non-blocking)
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        env:
+          # List what .trivyignore.yaml suppresses too: an accepted finding
+          # belongs on this record as much as an unfixable one.
+          TRIVY_SHOW_SUPPRESSED: "true"
         with:
           skip-setup-trivy: true
           trivyignores: .trivyignore.yaml

@@ -30,3 +30,41 @@ misconfigurations:
       credentials -- it formats packet metadata into JSON lines. Revisit by
       dropping to a non-root user with CAP_NET_ADMIN retained, which needs
       the ulogd2 socket and pidfile paths to be writable by that user.
+
+vulnerabilities:
+  # node-tar 7.5.22 as vendored inside npm in the dev UI image
+  # (deploy/compose/Dockerfile.ui). The only file that can match: no published
+  # image carries npm -- api, worker and scheduler are Python images and the
+  # shipped ui image serves the bundle from nginx (Dockerfile.ui.prod).
+  - id: CVE-2026-140229
+    paths: &npm-tar ["usr/local/lib/node_modules/npm/node_modules/tar/package.json"]
+    expired_at: 2027-03-07
+    statement: &npm-tar-statement >-
+      Dev image only: the dev UI container's npm installs the locked
+      dependencies (package-lock.json, integrity-checked) from the npm
+      registry into its volume, and extracts no other tarballs. Every fix is
+      in node-tar 8.0.x (one also in 7.5.24), and no npm release vendors it
+      yet: npm 11.21.3 and 12.2.3 both still require ^7.5.22. Replacing the
+      vendored copy with a major npm was not built against would trade a scan
+      finding for a broken npm install. Remove these entries, and raise
+      NPM_VERSION in Dockerfile.ui, once an npm release vendors tar 8.0.2 or
+      later; expired_at brings them back to the gate if that has not happened.
+  - {id: CVE-2026-140230, paths: *npm-tar, expired_at: 2027-03-07, statement: *npm-tar-statement}
+  - {id: CVE-2026-140231, paths: *npm-tar, expired_at: 2027-03-07, statement: *npm-tar-statement}
+  - {id: CVE-2026-140234, paths: *npm-tar, expired_at: 2027-03-07, statement: *npm-tar-statement}
+  - {id: CVE-2026-140235, paths: *npm-tar, expired_at: 2027-03-07, statement: *npm-tar-statement}
+  - {id: CVE-2026-140236, paths: *npm-tar, expired_at: 2027-03-07, statement: *npm-tar-statement}
+  - {id: CVE-2026-140238, paths: *npm-tar, expired_at: 2027-03-07, statement: *npm-tar-statement}
+  - {id: CVE-2026-140239, paths: *npm-tar, expired_at: 2027-03-07, statement: *npm-tar-statement}
+  - {id: CVE-2026-140240, paths: *npm-tar, expired_at: 2027-03-07, statement: *npm-tar-statement}
+  - {id: CVE-2026-140241, paths: *npm-tar, expired_at: 2027-03-07, statement: *npm-tar-statement}
+  - {id: CVE-2026-140242, paths: *npm-tar, expired_at: 2027-03-07, statement: *npm-tar-statement}
+  - {id: CVE-2026-140244, paths: *npm-tar, expired_at: 2027-03-07, statement: *npm-tar-statement}
+  - {id: CVE-2026-140245, paths: *npm-tar, expired_at: 2027-03-07, statement: *npm-tar-statement}
+  - {id: CVE-2026-140246, paths: *npm-tar, expired_at: 2027-03-07, statement: *npm-tar-statement}
+  - {id: CVE-2026-140247, paths: *npm-tar, expired_at: 2027-03-07, statement: *npm-tar-statement}
+  - {id: CVE-2026-140248, paths: *npm-tar, expired_at: 2027-03-07, statement: *npm-tar-statement}
+  - {id: CVE-2026-140249, paths: *npm-tar, expired_at: 2027-03-07, statement: *npm-tar-statement}
+  - {id: CVE-2026-140250, paths: *npm-tar, expired_at: 2027-03-07, statement: *npm-tar-statement}
+  - {id: CVE-2026-140251, paths: *npm-tar, expired_at: 2027-03-07, statement: *npm-tar-statement}
+  - {id: CVE-2026-140252, paths: *npm-tar, expired_at: 2027-03-07, statement: *npm-tar-statement}

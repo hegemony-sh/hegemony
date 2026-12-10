@@ -112,6 +112,9 @@ On dispatch:
 
    A green publish therefore means "nothing fixable outstanding", not "no
    CRITICAL/HIGH present" — the unfixable ones are in the non-blocking report.
+   So are the findings `.trivyignore.yaml` accepts: the report steps here and in
+   `ci-heavy.yml` set `TRIVY_SHOW_SUPPRESSED`, and `task security:trivy:images`
+   loads the same file, so a local scan and CI judge an image alike.
    If the gate fails, the untagged manifest is simply never promoted and is
    collected as an unreferenced blob.
 
@@ -171,11 +174,14 @@ Three kinds of repository release in sequence, and dependencies point one way:
                                                         (adopts the release)
 ```
 
-1. **A plugin repository releases** when a change merges there: its release
-   workflow verifies every package carries the tag's version, builds the
-   wheels, and publishes them with a `SHA256SUMS` under the tag `vX.Y.Z`.
-   Every package in one of those repositories carries the tag's version, the
-   *release version*. The SDK is the exception where it has its own version:
+1. **A plugin repository releases** when a maintainer starts its release
+   workflow. The workflow bumps only the packages with a releasable change
+   since the last release (and every plugin when the SDK changes), builds the
+   wheels, and publishes those with a `SHA256SUMS` under the tag `vX.Y.Z`.
+   Each package keeps the version of the release that last published it, and
+   its wheel stays in that release; the tag's version, the *release version*,
+   is the highest version a package carries, since every release publishes at
+   least one package at it. The SDK is the exception where it has its own version:
    `hegemony-step-sdk` changes its version only when its contract changes
    (see [Compatibility Rules](compatibility.md#step-sdk-versions)), so its
    version is not the tag.
@@ -205,7 +211,7 @@ each plugin repository the host is built against, one entry per repository:
 - `"ref"` records *what* was pinned: a tag, a branch or a SHA. Between
   releases it may be a branch or a merge commit while a feature is being
   integrated across repositories; **a release requires it to be the tag `v<release version>`**,
-  the version every package but the SDK carries.
+  the highest version a package but the SDK carries.
 - `"commit"` is the 40-hex commit that ref resolved to when it was pinned,
   and is what CI actually fetches (`.github/actions/checkout-siblings`), so a
   moving branch ref can never change what a pull request is tested against.
@@ -232,14 +238,14 @@ so it runs from a bare clone with `python3`:
 | Mode | Runs where | Checks |
 | --- | --- | --- |
 | `--check` | every pull request (CI *Python Checks*, `task release:manifest:check`) | the pins parse; the siblings are checked out at the pinned commits; the SDK and package versions are readable; the `pyproject.toml` version floors admit every pinned version. A ref that is not a release tag is a **warning**. No network. |
-| `build` | the release, from `scripts/bump-version.sh` (the semantic-release `prepareCmd`), before anything is committed or tagged | everything above as **errors**, plus: the ref is the tag `v<release version>`; `git ls-remote` shows that tag pointing at the pinned commit; the release under it publishes a wheel for every package, taken from its `SHA256SUMS`. Writes `hegemony-release.json`. |
+| `build` | the release, from `scripts/bump-version.sh` (the semantic-release `prepareCmd`), before anything is committed or tagged | everything above as **errors**, plus: the ref is the tag `v<release version>`; `git ls-remote` shows that tag pointing at the pinned commit; every package has a wheel in the release named after its own version (`v<package version>`), taken from that release's `SHA256SUMS`. Writes `hegemony-release.json`. |
 
 `build` collects every problem before failing, and each message names the
 repository, the pinned ref and commit, and the tag it expected, for example:
 
 ```text
 error: hegemony-inventory-plugins: ref '10fc1fcc…' is not the release tag v0.4.0
-       (the release version its packages carry, 0.4.0; hegemony-inventory-sdk is 0.4.0);
+       (the highest version its packages carry, 0.4.0; hegemony-inventory-sdk is 0.4.0);
        a release needs the pin at that tag
 error: hegemony-inventory-plugins: tag v0.4.0 does not exist in
        https://github.com/hegemony-sh/hegemony-inventory-plugins (pinned ref '10fc1fcc…',
@@ -1005,6 +1011,76 @@ workflows' `branches:` filters use would not match `3.x` here. `*.x` matches
   recorded in the file, so that semantic-release can push the maintenance
   release commit and tag with the App's token
 
+## Third-party images
+
+Hegemony's own images are scanned before each release (docker-publish) and
+every week (ci-heavy). The images a deployment runs beside them, such as
+Postgres, Temporal, Caddy, OpenBao and Keycloak, are scanned by
+`stack-scan.yml`:
+
+- **What it scans.** `scripts/stack_scan_targets.py` lists every compose
+  `image:` that is not ours, read by the same parser as the licence gate and
+  the bills of materials, so a new service is scanned without a workflow
+  change. A `${VAR:-default}` or `${VAR-default}` tag is scanned at its
+  default. The digest-pinned steps of the
+  [Temporal upgrade](../operations/temporal-upgrade.md) are left out: they
+  run once and never change.
+- **Which bytes.** Each tag is resolved first, with a pinned `crane`, to the
+  manifest digest for `linux/amd64`, the platform deployments run. Trivy then
+  scans `<repository>@<digest>` for that platform, so a tag that moves during
+  the run cannot change what was scanned. The step summary lists the image,
+  platform, digest and the number of findings for each. An image whose tag cannot
+  be resolved is reported as failed and uploads nothing.
+- **When.** Daily at 04:41 UTC (05:41 Prague time in winter), on every push to
+  `main` that touches `deploy/compose/`, and by hand (`workflow_dispatch`).
+- **What it reports.** Fixable CRITICAL and HIGH findings, the levels the
+  release gate blocks on, to code scanning (Security → Code scanning), one
+  category per image
+  (`stack-<image>`, the image name and tag variant without the version). An
+  alert opens when a finding first appears and closes on the first scan whose
+  results no longer contain it. That is usually a fix landing (a new tag
+  merged here, or an upstream rebuild of the same tag), but a vulnerability
+  database update can also drop a finding. The category does not include the
+  digest, so a rebuilt image keeps its alert history. Fixable MEDIUM findings
+  open no alert; the step summary counts them per image, beside the CRITICAL
+  and HIGH count. Findings never fail the job; an image that cannot be
+  resolved or scanned does.
+- **When an image changes category.** A new version keeps the category
+  (`caddy:2.11-alpine` to `caddy:2.12-alpine`), but a new variant or a
+  removed service does not (`caddy:2.11-alpine` to `caddy:2.11`). No scan
+  uploads to the old category again, so its alerts stay open. Delete the old
+  category's analyses, newest first; once the last one is gone, its alerts
+  go with it:
+
+  ```bash
+  gh api "repos/hegemony-sh/hegemony/code-scanning/analyses?tool_name=Trivy&per_page=100" \
+    --jq '.[] | select(.category == "stack-caddy-alpine/") | .id'
+  gh api -X DELETE "repos/hegemony-sh/hegemony/code-scanning/analyses/<id>?confirm_delete=true"
+  ```
+
+- **How a fix arrives.** Renovate checks container images daily (the first
+  package rule in `.github/renovate.json`). A new tag is proposed once its
+  one-week `minimumReleaseAge` is up, with two exceptions: a registry that
+  reports no release time (ghcr.io) lets a tag through at once
+  (`timestamp-optional`), and a vulnerability-alert update skips the wait.
+  Compose images are tag-only, so Renovate cannot see an upstream rebuild of
+  the same tag, and a deployment picks one up only on its next pull.
+- **Before you treat a closed alert as a deployed fix,** compare the digest
+  the scan that closed it lists in its step summary with the digest of the
+  image you run, for example for Postgres:
+
+  ```bash
+  docker image inspect --format '{{index .RepoDigests 0}}' postgres:15-alpine
+  ```
+
+  For a single-platform image that prints the same manifest digest the scan
+  lists. For a multi-platform image it prints the index digest; find the
+  `linux/amd64` entry under it with `docker buildx imagetools inspect`. Use
+  the digest from the job summary, not a fresh lookup of the tag: the tag may
+  have moved again since, to bytes nobody scanned.
+
+`task security:stack-scan` runs the same scan locally and prints the findings.
+
 ## CI Runners
 
 Every workflow that can run on our own hardware selects its runner through
@@ -1022,6 +1098,7 @@ repository, so leaving the variable unset costs nothing.
 | `ci-heavy.yml` (all jobs, docs-screenshots included) | `CI_RUNNER` |
 | `semgrep.yml` | `CI_RUNNER` |
 | `ruleset-drift.yml` | `CI_RUNNER` |
+| `stack-scan.yml` | `CI_RUNNER` |
 | `docker-publish.yml` | `CI_RUNNER` |
 | `release.yml`, `notify-demo` job | `CI_RUNNER` |
 | `release.yml`, `release` job | GitHub-hosted, always |
@@ -1030,8 +1107,8 @@ repository, so leaving the variable unset costs nothing.
 
 > **Fork pull requests.** The repository is public, so anyone can open a pull
 > request from a fork, and the workflows that start on a pull request —
-> `ci.yml`, `semgrep.yml` and, when it touches the ruleset files,
-> `ruleset-drift.yml` — run the version of the file the pull request carries.
+> `ci.yml`, `semgrep.yml` and, when they touch the files they watch,
+> `ruleset-drift.yml` and `stack-scan.yml` — run the version of the file the pull request carries.
 > On a self-hosted runner that is our own host. Either leave `CI_RUNNER`
 > unset, so every job runs on a GitHub-hosted runner, or keep the runners and
 > require approval for fork pull request workflows from all outside

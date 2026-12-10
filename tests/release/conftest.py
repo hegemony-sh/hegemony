@@ -59,6 +59,13 @@ class SiblingSpec:
     #: The SDK's own version, when it differs from the release version (the
     #: step SDK's does); ``None`` gives it the release version.
     sdk_version: str | None = None
+    #: Packages (by location) a later release left alone: each keeps the
+    #: version of the older release that published it.
+    older: dict[str, str] = field(default_factory=dict)
+
+    def package_version(self, location: str) -> str:
+        """The version the package at ``location`` carries."""
+        return self.older.get(location, self.version)
 
     @property
     def sdk_release(self) -> str:
@@ -67,7 +74,7 @@ class SiblingSpec:
 
     @property
     def tag(self) -> str:
-        """The release tag every package version corresponds to."""
+        """The release tag: the highest version a package carries."""
         return f"v{self.version}"
 
 
@@ -127,11 +134,20 @@ class Workspace:
                 lines.append(f"{group} = [\n" + "".join(f'    "{r}",\n' for r in items) + "]\n")
         self.pyproject.write_text("".join(lines), encoding="utf-8")
 
-    def sha256sums(self, repo: str) -> str:
-        """The ``SHA256SUMS`` text a release of ``repo`` would publish."""
+    def sha256sums(self, repo: str, tag: str | None = None) -> str:
+        """The ``SHA256SUMS`` text the release ``tag`` of ``repo`` (default: its tag) publishes.
+
+        A release publishes the packages at its own version; the pinned release
+        also publishes the SDK.
+        """
         spec = self.siblings[repo]
-        names = [wheel_name(spec.sdk, spec.sdk_release)]
-        names += [wheel_name(dist, spec.version) for dist in spec.packages.values()]
+        version = (tag or spec.tag).removeprefix("v")
+        names = [wheel_name(spec.sdk, spec.sdk_release)] if version == spec.version else []
+        names += [
+            wheel_name(dist, version)
+            for location, dist in spec.packages.items()
+            if spec.package_version(location) == version
+        ]
         return "".join(f"{digest_for(name)}  dist/{name}\n" for name in sorted(names))
 
 
@@ -182,7 +198,7 @@ def build_workspace(base: Path, siblings: list[SiblingSpec] | None = None) -> Wo
             package_dir = sibling / location
             package_dir.mkdir(parents=True)
             (package_dir / "pyproject.toml").write_text(
-                _pyproject(dist, spec.version), encoding="utf-8"
+                _pyproject(dist, spec.package_version(location)), encoding="utf-8"
             )
         _git(sibling, "init", "-q")
         _git(sibling, "add", ".")

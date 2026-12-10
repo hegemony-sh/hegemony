@@ -456,7 +456,7 @@ def place_checkout(sibling_root: Path, pin: Pin, url: str) -> None:
 def _check_release_version(sibling: Sibling) -> None:
     if sibling.expected_tag != sibling.pin.ref:
         raise BumpError(
-            f"{sibling.pin.repo}: tag {sibling.pin.ref} carries release version "
+            f"{sibling.pin.repo}: at tag {sibling.pin.ref} the highest package version is "
             f"{sibling.release_version}, so the release gate would expect {sibling.expected_tag}; "
             "this tag is not a usable release"
         )

@@ -25,8 +25,12 @@ import {
   type HandlerSchema,
 } from '../src/pages/FlowGraphEditor/handlerTypes';
 import {
+  roleDeviceValues,
+  roleSelectorsFor,
+  selectedRoleNames,
   selectorsForTargeting,
   toggleRole,
+  withRoleDevice,
   withStrandedTargetFields,
 } from '../src/pages/FlowGraphEditor/targetSelectors';
 
@@ -145,6 +149,64 @@ test.describe('withStrandedTargetFields @smoke', () => {
     expect(withStrandedTargetFields(handler, undefined)).toBe(handler);
     const takesNone = schema({ roles: false, ips: false }, [COMMAND_FIELD]);
     expect(withStrandedTargetFields(takesNone, [])).toBe(takesNone);
+  });
+});
+
+test.describe('role_member selectors @smoke', () => {
+  const member = (name: string, device: string) => ({ type: 'role_member', role: name, device });
+
+  test('a role narrowed to some devices still counts as a selected role', () => {
+    expect(selectedRoleNames([member('switches', '{{ loop.item }}'), role('core')])).toEqual([
+      'switches',
+      'core',
+    ]);
+    expect(roleDeviceValues([member('switches', '{{ loop.item }}'), role('core')])).toEqual({
+      switches: '{{ loop.item }}',
+    });
+  });
+
+  test('a device value turns a role into role_member, and a blank one back', () => {
+    const narrowed = withRoleDevice([role('switches'), IP], 'switches', '{{ loop.item }}');
+    expect(narrowed).toEqual([member('switches', '{{ loop.item }}'), IP]);
+    expect(withRoleDevice(narrowed, 'switches', '  ')).toEqual([role('switches'), IP]);
+  });
+
+  test('toggling roles keeps every selector of a role that stays', () => {
+    const both = [member('switches', 'nx-01'), member('switches', 'nx-02')];
+    expect(roleSelectorsFor(both, ['switches', 'peers'])).toEqual([...both, role('peers')]);
+    expect(roleSelectorsFor(both, ['peers'])).toEqual([role('peers')]);
+  });
+
+  test('editing a role with several role_member selectors changes only the first', () => {
+    const both = [member('switches', 'nx-01'), member('switches', 'nx-02')];
+    expect(roleDeviceValues(both)).toEqual({ switches: 'nx-01' });
+    expect(withRoleDevice(both, 'switches', 'nx-09')).toEqual([
+      member('switches', 'nx-09'),
+      member('switches', 'nx-02'),
+    ]);
+    expect(withRoleDevice(both, 'switches', '')).toEqual([role('switches')]);
+  });
+
+  test('a single-target handler keeps every selector of its one role', () => {
+    const both = [member('switches', 'nx-01'), member('switches', 'nx-02')];
+    expect(
+      selectorsForTargeting([...both, role('core')], { roles: true, ips: true, multiRole: false }),
+    ).toEqual(both);
+  });
+
+  test('a role named like an object property has no inherited device value', () => {
+    expect(roleDeviceValues([role('constructor'), role('toString')])).toEqual({});
+    expect(roleDeviceValues([member('constructor', 'nx-01')]).constructor).toBe('nx-01');
+  });
+
+  test('a single-target handler keeps one role_member like one role', () => {
+    expect(
+      selectorsForTargeting([member('switches', 'nx-01'), role('core')], {
+        roles: true,
+        ips: true,
+        multiRole: false,
+      }),
+    ).toEqual([member('switches', 'nx-01')]);
   });
 });
 

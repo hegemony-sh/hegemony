@@ -41,6 +41,7 @@ from packages.core.egress import (
 )
 from packages.core.enums import FlowGraphNodeType
 from packages.core.step_handlers.registry import get_handler_type, is_container_backed_handler
+from packages.core.targeting import selector_roles
 
 from ..schemas import FlowEgressPolicy, FlowNetworkPolicy
 
@@ -290,8 +291,7 @@ def _step_targeting(node: object) -> tuple[str, Mapping[str, bool], list[dict[st
 
 def _target_roles(selectors: list[dict[str, Any]]) -> list[str]:
     """The distinct role names a step's selectors name, in order."""
-    roles = (selector.get("role") for selector in selectors if selector.get("type") == "role")
-    return list(dict.fromkeys(role for role in roles if isinstance(role, str) and role))
+    return selector_roles(selectors)
 
 
 def step_target_errors(node: object) -> list[str]:

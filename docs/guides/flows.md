@@ -396,6 +396,13 @@ instead, so a step wired only to **done** does not run after a break.
   reach an outer one as `{{ loops.<loop_node_id>.index }}`.
   `{{ steps.X }}` reads the latest run of step X, so in a body it is the
   current or previous pass.
+- **One device per pass:** a step can target only the devices of a role
+  that a value names, chosen when the step runs. In the step's **Targets**,
+  select the role and fill **Devices of `<role>`**, or click **Use loop
+  item** for `{{ loop.item }}`. Loop over the role's device names with
+  `targets.switches | map(attribute='name') | list` and the body changes
+  one switch per pass; a Pause or an Approval in the body gives the wait
+  or the stop between switches. See [One device at a time](#one-device-at-a-time).
 - **Collect** gathers a value from each pass into
   `{{ steps.LOOP_ID.output.results }}`, in pass order.
 - **Break** is any edge from a body node to a node outside the body: the loop
@@ -430,6 +437,54 @@ A commit is refused when:
 A fork and its join may both sit inside a sequential loop body; the join then
 waits once per pass. A loop inside a fork branch counts as one arrival at the
 join, like a step.
+
+### One device at a time
+
+A step's target can name some devices of a role instead of all of them. In
+YAML this is a `role_member` selector:
+
+```yaml
+target_selectors:
+  - type: role_member
+    role: switches
+    device: "{{ loop.item }}"
+```
+
+- `device` is a device name or id, or a template that renders to one, to a
+  device record from `{{ targets.<role> }}`, or to a list of these. It
+  renders on the worker just before the step runs, with the names branch
+  and loop expressions see (`loop`, `loops`, `run.vars`, `steps`, `inputs`,
+  `vars`, `targets`). `secret()`, `env()` and `file()` do not exist there,
+  so choosing devices never reads secret material. A value that is one
+  whole `{{ ... }}` expression keeps its type, so it can return a list.
+- It picks only from the devices the run form bound to the role. A value
+  that names any other device, names none, names more than 500, or is
+  undefined (such as `loop.item` outside a loop) fails the step before it
+  connects to anything; secrets in the value are masked in the failure. A
+  string matches a device id first, then a name; a name that two devices of
+  the role share fails too, so select those by id. A `general.sleep` step
+  narrows its devices the same way. Nothing outside what the run was allowed can be reached.
+- `{{ device }}`, `{{ devices }}` and the handler see only the chosen
+  devices; `{{ targets.<role> }}` still lists the whole role. The step's
+  events say which devices each run of the step targeted.
+- Saving refuses a `role_member` selector on a node that is not a step, a
+  step that names the same role both whole and by device, and a `device`
+  template that does not compile. Flow validation
+  (`POST /flows/{id}/validate`) warns when a `device` reads `loop` or
+  `loops` on a step outside every loop body, where it would fail each run.
+- Outside a loop, name the devices another way: `{{ targets.switches[0] }}`
+  for the first device, `{{ targets.switches[1:] }}` for the rest,
+  `{{ steps.check.output.failed }}` for the ones an earlier step reported,
+  `{{ run.vars.NAME }}` or `{{ inputs.NAME }}`.
+- Evidence keeps its usual `<device>:<command>` names. `evidence.compare`
+  reads the artifacts of every pass of its pre- and post-check steps and
+  pairs them by device, newest first, so in pass N it compares devices 1 to
+  N again. To compare only this pass's device, set **Only artifacts
+  matching** to `{{ loop.item }}:*`.
+- A worker older than this selector does not know it and gives the step no
+  devices; a `netcli.*` step then fails with "No target devices configured"
+  instead of reaching the whole role. Upgrade the workers before you run
+  flows that use it.
 
 ### Limits
 

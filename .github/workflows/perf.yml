@@ -1,0 +1,269 @@
+# SPDX-FileCopyrightText: 2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Load test: start the whole stack on one runner, drive runs and API reads at
+# it, and report latency, start delay, throughput, and CPU and memory per
+# part of the stack, as tables and charts in the run summary (scripts/perf/).
+#
+# A GitHub-hosted runner is a shared 4-CPU machine with the database, Temporal,
+# the API, the workers and the load driver all on it. Its numbers move 20-50%
+# between identical runs, so this is a regression check with wide limits, not
+# a capacity figure. A manual run can pick a larger GitHub-hosted runner
+# (8 or 16 cores, billed per minute) to see how the stack scales with the
+# machine, or PERF_RUNNER can name a dedicated self-hosted runner.
+# See docs/development/performance-testing.md.
+#
+# Each run is compared with the last results of the same profile, worker
+# count and runner from main (an artifact of this workflow) and reports the
+# change. It fails on a broken profile limit, and, when max_regression is
+# set, on a tracked number that got worse than that fraction.
+#
+# On a pull request, the `plan` job picks what to run:
+# - the `perf:ramp` label: the ramp profile, to find the load limit of the
+#   pull request's code (again on each push while the label stays);
+# - otherwise, a change to the load test itself: the tiny profile, to prove
+#   the tooling still works before it merges;
+# - otherwise nothing.
+# Only people with write access can label, so only they can start a ramp.
+# Larger runners, billed per minute, are only for manual runs: pull requests
+# and the weekly run never use them. The weekly run uses PERF_RUNNER when it
+# is set; pull requests always use the standard hosted runner, never
+# PERF_RUNNER, as their code must not reach a machine that outlives the job.
+
+name: Perf
+
+on:
+  # No paths filter: GitHub applies one to label events too, so the label
+  # would do nothing on a pull request that does not touch these paths.
+  # The plan job filters instead.
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  schedule:
+    # Weekly, Wednesday 02:23 UTC: away from ci-heavy (Sunday) and the
+    # busy top of the hour.
+    - cron: "23 2 * * 3"
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: Load profile (scripts/perf/load.py)
+        type: choice
+        options: [smoke, ramp, stress, tiny]
+        default: smoke
+      workers:
+        description: Worker replicas
+        type: choice
+        options: ["1", "2", "4", "8"]
+        default: "2"
+      runner:
+        description: >-
+          Machine: standard (4 cores, free), or a larger GitHub-hosted runner
+          the organization set up as perf-8core or perf-16core (billed per minute)
+        type: choice
+        options: [standard, 8-core, 16-core]
+        default: standard
+      image_tag:
+        description: Test a published release (e.g. 1.0.3) instead of building this commit
+        required: false
+        default: ""
+      max_regression:
+        description: Fail when a tracked number is this fraction worse than main's last run (e.g. 0.5); empty only reports
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    name: Pick a profile
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      # The repository's own default; the job checks nothing out.
+      contents: read
+      # List the pull request's changed files.
+      pull-requests: read
+    outputs:
+      profile: ${{ steps.pick.outputs.profile }}
+    steps:
+      # Another label added while a run is going must not start, or cancel,
+      # anything: the label event only counts when it is this label.
+      - name: Detect load-test changes
+        id: filter
+        if: github.event.action != 'labeled'
+        uses: dorny/paths-filter@d1c1ffe0248fe513906c8e24db8ea791d46f8590 # v3.0.3
+        with:
+          filters: |
+            perf:
+              - 'scripts/perf/**'
+              - 'deploy/compose/docker-compose.perf.yml'
+              - '.github/workflows/perf.yml'
+      - name: Pick
+        id: pick
+        env:
+          ACTION: ${{ github.event.action }}
+          ADDED_LABEL: ${{ github.event.label.name }}
+          HAS_RAMP_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'perf:ramp') }}
+          PERF_CHANGED: ${{ steps.filter.outputs.perf }}
+        run: |
+          profile=""
+          if [ "$ACTION" = "labeled" ]; then
+            [ "$ADDED_LABEL" != "perf:ramp" ] || profile=ramp
+          elif [ "$HAS_RAMP_LABEL" = "true" ]; then
+            profile=ramp
+          elif [ "$PERF_CHANGED" = "true" ]; then
+            profile=tiny
+          fi
+          echo "profile=$profile" >>"$GITHUB_OUTPUT"
+          echo "profile: ${profile:-none, nothing to run}"
+
+  load:
+    needs: plan
+    # Runs for the schedule and a manual run (plan is skipped there), and on a
+    # pull request when plan picked a profile.
+    if: >-
+      !cancelled() && (github.event_name != 'pull_request'
+      || (needs.plan.result == 'success' && needs.plan.outputs.profile != ''))
+    name: >-
+      Load test (${{ inputs.profile || needs.plan.outputs.profile || 'smoke' }},
+      ${{ inputs.workers || '2' }} workers, ${{ inputs.runner || 'standard' }} runner)
+    # Here, not on the workflow: a run that starts nothing (another label) must
+    # not cancel one that is going. Manual runs with different inputs (say the
+    # same ramp on an 8-core and a 16-core runner) run side by side; the inputs
+    # are empty on a pull request and the schedule.
+    concurrency:
+      group: perf-${{ github.ref }}-${{ inputs.profile }}-${{ inputs.workers }}-${{ inputs.runner }}-${{ inputs.image_tag }}-${{ inputs.max_regression }}
+      cancel-in-progress: true
+    # A larger runner only when a manual run asks for one (inputs are empty
+    # on a pull request and the schedule); PERF_RUNNER never for a pull request.
+    runs-on: >-
+      ${{ (inputs.runner == '8-core' && 'perf-8core')
+      || (inputs.runner == '16-core' && 'perf-16core')
+      || (github.event_name != 'pull_request' && vars.PERF_RUNNER)
+      || 'ubuntu-latest' }}
+    # A ramp can take an hour on a machine that keeps up with every rate.
+    timeout-minutes: 120
+    permissions:
+      # Check out the code to build and test.
+      contents: read
+      # Read earlier runs' result artifacts for the baseline.
+      actions: read
+    env:
+      PROFILE: ${{ inputs.profile || needs.plan.outputs.profile || 'smoke' }}
+      HEGEMONY_PERF_WORKERS: ${{ inputs.workers || '2' }}
+      HEGEMONY_PERF_IMAGE_TAG: ${{ inputs.image_tag }}
+      MAX_REGRESSION: ${{ inputs.max_regression }}
+      HEGEMONY_PERF_DIR: ${{ github.workspace }}/.perf
+      # Results from a larger runner are kept under their own name, so each
+      # machine size is compared only with itself. The standard runner keeps
+      # the old name and its baselines.
+      RUNNER_SUFFIX: >-
+        ${{ (inputs.runner == '8-core' && '-8core')
+        || (inputs.runner == '16-core' && '-16core') || '' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      # Hosted runners start with about 14 GB free; the images need more.
+      - name: Free disk space
+        if: runner.environment == 'github-hosted'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@5a095e7a2014a4212f075830d4f7277575a9d098 # v7
+        with:
+          version: "0.9.28"
+
+      - name: Install the driver's dependencies
+        run: uv sync --frozen
+
+      - name: Start the stack
+        run: scripts/perf/stack.sh up
+
+      # The last results of this profile and worker count from main, if any
+      # are still kept. A missing baseline only means no comparison.
+      - name: Fetch the baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NAME: perf-${{ env.PROFILE }}-w${{ env.HEGEMONY_PERF_WORKERS }}${{ env.RUNNER_SUFFIX }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          # Only this repository's own main: a fork's branch may be named main
+          # too. Newest first; page on so an older kept baseline is not missed.
+          url=""
+          for page in 1 2 3 4 5; do
+            url="$(gh api "repos/$REPO/actions/artifacts?name=$NAME&per_page=100&page=$page" \
+              --jq "[.artifacts[] | select(.expired == false
+                and .workflow_run.head_branch == \"main\"
+                and .workflow_run.head_repository_id == .workflow_run.repository_id
+                and .workflow_run.id != $RUN_ID)][0].archive_download_url // empty")"
+            [ -z "$url" ] || break
+          done
+          if [ -z "$url" ]; then
+            echo "no baseline from main yet"
+            exit 0
+          fi
+          gh api "$url" >"$RUNNER_TEMP/baseline.zip"
+          unzip -o -q "$RUNNER_TEMP/baseline.zip" -d "$RUNNER_TEMP/baseline"
+          ls -l "$RUNNER_TEMP/baseline"
+
+      - name: Run the load test
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          RUNNER_SIZE: ${{ inputs.runner || 'standard' }}
+        run: |
+          set -euo pipefail
+          args=(--profile "$PROFILE" --out .perf/results.json --summary "$GITHUB_STEP_SUMMARY")
+          if [ -f "$RUNNER_TEMP/baseline/results.json" ]; then
+            args+=(--baseline "$RUNNER_TEMP/baseline/results.json")
+          fi
+          if [ -n "$MAX_REGRESSION" ]; then
+            args+=(--max-regression "$MAX_REGRESSION")
+          fi
+          status=0
+          uv run --frozen python -m scripts.perf.load "${args[@]}" || status=$?
+          echo "Runner: $RUNNER_ENVIRONMENT, $RUNNER_SIZE." >>"$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      # Kept whether the run passed or not: a failing run is the one to read.
+      - name: Keep the results
+        if: always() && hashFiles('.perf/results.json') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: perf-${{ env.PROFILE }}-w${{ env.HEGEMONY_PERF_WORKERS }}${{ env.RUNNER_SUFFIX }}
+          # Every number in the report, and the CPU and memory samples behind
+          # its charts.
+          path: .perf/results.json
+          retention-days: 90
+
+      - name: Logs on failure
+        if: failure()
+        run: |
+          {
+            scripts/perf/stack.sh ps || true
+            scripts/perf/stack.sh logs --tail=300 || true
+          } >.perf/compose-logs.txt 2>&1
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: failure()
+        with:
+          name: perf-compose-logs
+          path: .perf/compose-logs.txt
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Remove the stack
+        if: always()
+        run: scripts/perf/stack.sh down || true
