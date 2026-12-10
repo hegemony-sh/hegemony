@@ -79,9 +79,23 @@ async def _no_variables(org_id, *, allow_default_fallback=False) -> dict:
     return {}
 
 
-async def _run_step(handler: _CapturingHandler, step_input: StepInput):
+async def _unavailable(*_args: Any, **_kwargs: Any) -> None:
+    """A context fetch that failed: the ``_try_*`` helpers return ``None``."""
+    return None
+
+
+async def _run_step(
+    handler: _CapturingHandler,
+    step_input: StepInput,
+    *,
+    step_outputs=_fake_step_outputs,
+    attempt: int = 1,
+    maximum_attempts: int = 1,
+):
     fake_activity = MagicMock()
-    fake_activity.info.return_value = MagicMock(attempt=1)
+    fake_activity.info.return_value = MagicMock(
+        attempt=attempt, retry_policy=MagicMock(maximum_attempts=maximum_attempts)
+    )
     progress = MagicMock(status_code=201)
     client = MagicMock()
     client.post = AsyncMock(return_value=progress)
@@ -96,7 +110,9 @@ async def _run_step(handler: _CapturingHandler, step_input: StepInput):
             new=_fake_get_template_resolver,
         ),
         patch("apps.worker.flow_activities._fetch_step_outputs", new=_fake_step_outputs),
+        patch("apps.worker.flow_activities._try_fetch_step_outputs", new=step_outputs),
         patch("apps.worker.template_resolver._get_org_variables", new=_no_variables),
+        patch("apps.worker.template_resolver._try_get_org_variables", new=_no_variables),
         patch("apps.worker.flow_activities._get_http_client", return_value=client),
         patch(
             "apps.worker.flow_activities._emit_step_egress_report",
@@ -230,7 +246,9 @@ async def test_a_sleep_step_narrows_its_devices_and_rejects_an_unknown_one(monke
     monkeypatch.setattr(flow_activities, "_stamp_step_worker_id", _none)
     monkeypatch.setattr(flow_activities, "_announce_sleep", _none)
     monkeypatch.setattr(flow_activities, "_fetch_step_outputs", _fake_step_outputs)
+    monkeypatch.setattr(flow_activities, "_try_fetch_step_outputs", _fake_step_outputs)
     monkeypatch.setattr(template_resolver, "_get_org_variables", _no_variables)
+    monkeypatch.setattr(template_resolver, "_try_get_org_variables", _no_variables)
     monkeypatch.setattr(template_resolver, "_get_secret_backends", _no_backends)
     step_handler_registry.ensure_handlers_loaded()
 
@@ -341,3 +359,73 @@ async def test_an_undefined_name_in_a_record_fails_the_step_instead_of_raising()
 
     assert result.success is False
     assert result.summary == "Target role 'switches' has no device outside"
+
+
+@pytest.mark.asyncio
+async def test_step_outputs_the_api_could_not_serve_retry_the_activity():
+    """An empty stand-in for step outputs could fail the step for good or
+    pick other devices; while attempts remain, the activity raises to retry."""
+    from apps.worker.flow_activities import StepContextUnavailableError
+
+    handler = _CapturingHandler()
+
+    with pytest.raises(StepContextUnavailableError, match="step outputs"):
+        await _run_step(
+            handler,
+            _step_input("{{ steps.check.output.failed }}"),
+            step_outputs=_unavailable,
+            attempt=1,
+            maximum_attempts=3,
+        )
+    assert handler.ctx is None
+
+
+@pytest.mark.asyncio
+async def test_on_the_last_attempt_missing_step_outputs_fail_the_step():
+    handler = _CapturingHandler()
+
+    result, _ = await _run_step(
+        handler,
+        _step_input("{{ steps.check.output.failed }}"),
+        step_outputs=_unavailable,
+        attempt=3,
+        maximum_attempts=3,
+    )
+
+    assert result.success is False
+    assert result.summary == "Target devices: the run's step outputs could not be loaded"
+    assert handler.ctx is None
+
+
+@pytest.mark.asyncio
+async def test_a_value_that_reads_no_step_outputs_runs_without_them():
+    handler = _CapturingHandler()
+
+    result, _ = await _run_step(
+        handler,
+        _step_input("{{ loop.item }}", item="nx-02"),
+        step_outputs=_unavailable,
+        maximum_attempts=3,
+    )
+
+    assert result.success is True
+    assert [d["name"] for d in handler.ctx.get_target_devices()] == ["nx-02"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "device",
+    [
+        "{{ {'id': targets.switches[1].id}}}",
+        "{{ {'id': targets.switches[1].id, 'name': '}}'} }}",
+    ],
+)
+async def test_a_compact_record_expression_keeps_the_value_native(device):
+    """A literal's closing brace may touch ``}}``, and ``}}`` may sit in a
+    string: the value is still one whole expression and selects its device."""
+    handler = _CapturingHandler()
+
+    result, _ = await _run_step(handler, _step_input(device))
+
+    assert result.success is True
+    assert [d["name"] for d in handler.ctx.get_target_devices()] == ["nx-02"]
