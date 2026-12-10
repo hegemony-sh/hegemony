@@ -34,9 +34,12 @@ def material(tmp_path):
     commands = tmp_path / "bin"
     commands.mkdir()
     # These tests concern metadata, not certificate validation. Existing TLS
-    # material is current, so no key/certificate generation should be attempted.
+    # material is current and verifies, so no key/certificate generation should be
+    # attempted.
     openssl = commands / "openssl"
-    openssl.write_text('#!/bin/sh\n[ "$1" = x509 ] && [ "$2" = -checkend ]\n')
+    openssl.write_text(
+        '#!/bin/sh\ncase "$1 $2" in "x509 -checkend" | "verify -x509_strict") exit 0 ;; esac\nexit 1\n'
+    )
     openssl.chmod(0o755)
     env = {
         **os.environ,

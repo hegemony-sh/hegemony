@@ -61,7 +61,8 @@ For the compose service definitions and volumes, see
 1. **`openbao-prep` runs and exits.** It generates a 32-byte auto-unseal key and a
    CA plus server certificate, each only if not already present, then sets their
    ownership so OpenBao can read them. An operator who bind-mounts their own key
-   or certificates over those paths keeps them.
+   or certificates over those paths keeps them, except in the cases
+   [A CA without a key usage](#a-ca-without-a-key-usage) describes.
 2. **OpenBao starts** with integrated storage (Raft), a TLS listener on 8200, and
    the static seal. It **auto-unseals**, so it reaches a serving state without help.
 3. **Healthcheck passes** once `bao status` reports it unsealed. Note that a
@@ -205,6 +206,27 @@ monthly: two runs can be 31 days apart, longer than the 30-day renewal window.
 A certificate you supply yourself ([A real certificate](#1-a-real-certificate))
 has its own renewal process; after replacing the files, restart `openbao` the
 same way.
+
+### A CA without a key usage
+
+The API and worker run Python 3.14, which verifies TLS strictly: it rejects a
+CA that has no key usage extension, and every secret lookup then fails with
+`CA cert does not include key usage extension`. Earlier releases of
+`openbao-prep` generated such a CA. On its next run, `openbao-prep` re-signs
+its own CA (the one named `Hegemony Internal OpenBao CA`, with its key in the
+volume) with the same key and name, and issues a new server certificate. Run
+`task compose:openbao:renew-tls:prod` once to do that and restart `openbao`;
+the API and worker pick up the new CA on their next connection.
+
+`openbao-prep` cannot tell who made a CA. It re-signs any CA that has that
+name, has no key usage, and has its key in the volume. Any other CA you supply
+is left as it is. To keep your own CA unchanged, give it a different name, keep
+its key out of the volume, or give it
+`keyUsage = critical, keyCertSign, cRLSign`.
+
+With its CA key in the volume, `openbao-prep` also issues a new server
+certificate when the one in the volume does not match its key or fails strict
+verification. That repairs a run that stopped part way.
 
 ## Storage and volumes
 
