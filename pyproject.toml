@@ -103,7 +103,7 @@ api = [
     # worker-side. asyncssh/scrapli remain opt-in wheels.
     "hegemony-transport-netmiko>=0.59.2,<0.60.0",
     # Shared BFF session-ticket store for multi-replica deployments
-    "redis>=5.0",
+    "valkey>=6.1",
 ]
 worker = [
     "temporalio>=1.27.2",
@@ -209,7 +209,7 @@ dev = [
     # copy of the asyncssh mapping (apps/worker/ssh_policy.py).
     "hegemony-transport-support>=0.59.2,<0.60.0",
     # Shared BFF session-ticket store (same constraint as the api group)
-    "redis>=5.0",
+    "valkey>=6.1",
     # Security scanning
     "bandit>=1.7.0",
     "pip-audit>=2.7.0",

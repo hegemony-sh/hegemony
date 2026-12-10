@@ -409,7 +409,7 @@ the full list.
   ([SSH Host Keys](../features/ssh-host-keys.md#modes)).
 - Keep the admin consoles closed
   ([Temporal console](../deployment/production-hardening.md#temporal-console)).
-- With several API replicas, run a secured Redis for tickets and a rate
+- With several API replicas, run a secured Valkey for tickets and a rate
   limiter in front of the API
   ([Multi-replica deployments](../deployment/production-hardening.md#multi-replica-deployments)).
 - Keep time from NTP, ship the audit log and logs off the host, and back up

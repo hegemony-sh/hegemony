@@ -7,7 +7,7 @@
 
 One Python process uses at most one CPU, so more processes let the API use
 more of the machine. In dev the server reloads on code changes, which uvicorn
-does with one process only. In production several processes need the Redis
+does with one process only. In production several processes need the Valkey
 ticket store: an in-memory ticket made by one process is unknown to the
 others, so a live update stream would fail whenever it reached another one.
 """
@@ -58,16 +58,16 @@ def test_a_count_out_of_range_is_refused(value: int) -> None:
 
 
 def test_production_refuses_several_processes_with_in_memory_tickets() -> None:
-    with pytest.raises(ValidationError, match="HEGEMONY_BFF_TICKET_STORE='redis'"):
+    with pytest.raises(ValidationError, match="HEGEMONY_BFF_TICKET_STORE='valkey'"):
         _settings(**_PRODUCTION, api_workers=2)
 
 
-def test_production_takes_several_processes_with_the_redis_ticket_store() -> None:
+def test_production_takes_several_processes_with_the_valkey_ticket_store() -> None:
     settings = _settings(
         **_PRODUCTION,
         api_workers=4,
-        bff_ticket_store="redis",
-        bff_ticket_redis_url="redis://redis:6379/0",
+        bff_ticket_store="valkey",
+        HEGEMONY_BFF_TICKET_VALKEY_URL="valkey://valkey:6379/0",
     )
     assert settings.api_workers == 4
 
@@ -77,7 +77,7 @@ def test_production_takes_one_process_with_in_memory_tickets() -> None:
 
 
 def test_outside_production_in_memory_tickets_allow_several_processes() -> None:
-    """The load-test stack runs several processes without Redis (no SSE there)."""
+    """The load-test stack runs several processes without Valkey (no SSE there)."""
     assert (
         _settings(**_BASE, auth_disabled=True, environment="perf", api_workers=4).api_workers == 4
     )

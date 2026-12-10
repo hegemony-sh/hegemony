@@ -398,7 +398,7 @@ USES: tuple[Use, ...] = (
         SIGN_IN,
         "Event-stream tickets",
         "The browser trades its token for a ticket to open a live event "
-        "stream: 256 random bits, single use, valid 5 minutes. In Redis, a "
+        "stream: 256 random bits, single use, valid 5 minutes. In Valkey, a "
         "ticket's entry is named by an HKDF-SHA256 value derived from it, "
         "what it grants is encrypted with AES-256-GCM under a key derived "
         "from it, and the index of a user's tickets is named by a SHA-256 of "

@@ -16,7 +16,7 @@ from apps.api.auth.principal import Principal
 from apps.api.services import ticket_store as ticket_store_module
 from apps.api.services.ticket_store import (
     InMemoryTicketStore,
-    RedisTicketStore,
+    ValkeyTicketStore,
     _principal_from_json,
     _principal_to_json,
     _ticket_id_and_key,
@@ -34,7 +34,7 @@ def _principal(sub="user-1"):
     )
 
 
-class _DummyAsyncRedisClient:
+class _DummyAsyncValkeyClient:
     def __init__(self):
         self.closed = False
 
@@ -42,21 +42,21 @@ class _DummyAsyncRedisClient:
         self.closed = True
 
 
-def _install_fake_redis(
-    monkeypatch, *, captured: dict[str, object], client: _DummyAsyncRedisClient
+def _install_fake_valkey(
+    monkeypatch, *, captured: dict[str, object], client: _DummyAsyncValkeyClient
 ):
-    redis_pkg = types.ModuleType("redis")
-    redis_asyncio = types.ModuleType("redis.asyncio")
+    valkey_pkg = types.ModuleType("valkey")
+    valkey_asyncio = types.ModuleType("valkey.asyncio")
 
     def fake_from_url(url, **kwargs):
         captured["url"] = url
         captured["kwargs"] = kwargs
         return client
 
-    monkeypatch.setattr(redis_asyncio, "from_url", fake_from_url, raising=False)
-    monkeypatch.setattr(redis_pkg, "asyncio", redis_asyncio, raising=False)
-    monkeypatch.setitem(sys.modules, "redis", redis_pkg)
-    monkeypatch.setitem(sys.modules, "redis.asyncio", redis_asyncio)
+    monkeypatch.setattr(valkey_asyncio, "from_url", fake_from_url, raising=False)
+    monkeypatch.setattr(valkey_pkg, "asyncio", valkey_asyncio, raising=False)
+    monkeypatch.setitem(sys.modules, "valkey", valkey_pkg)
+    monkeypatch.setitem(sys.modules, "valkey.asyncio", valkey_asyncio)
 
 
 def test_principal_json_round_trip():
@@ -68,23 +68,23 @@ def test_principal_json_round_trip():
     assert set(restored.all_roles) == set(original.all_roles)
 
 
-def test_get_ticket_store_uses_default_redis_timeouts(monkeypatch):
+def test_get_ticket_store_uses_default_valkey_timeouts(monkeypatch):
     from packages.core.settings import reset_settings
 
     captured: dict[str, object] = {}
-    client = _DummyAsyncRedisClient()
-    _install_fake_redis(monkeypatch, captured=captured, client=client)
+    client = _DummyAsyncValkeyClient()
+    _install_fake_valkey(monkeypatch, captured=captured, client=client)
 
-    monkeypatch.setenv("HEGEMONY_BFF_TICKET_STORE", "redis")
-    monkeypatch.setenv("HEGEMONY_BFF_TICKET_REDIS_URL", "redis://redis:6379/0")
+    monkeypatch.setenv("HEGEMONY_BFF_TICKET_STORE", "valkey")
+    monkeypatch.setenv("HEGEMONY_BFF_TICKET_VALKEY_URL", "valkey://valkey:6379/0")
     reset_settings()
     ticket_store_module.reset_ticket_store()
 
     try:
         store = ticket_store_module.get_ticket_store()
 
-        assert isinstance(store, RedisTicketStore)
-        assert captured["url"] == "redis://redis:6379/0"
+        assert isinstance(store, ValkeyTicketStore)
+        assert captured["url"] == "valkey://valkey:6379/0"
         assert captured["kwargs"] == {
             "decode_responses": True,
             "socket_connect_timeout": 2.0,
@@ -95,24 +95,24 @@ def test_get_ticket_store_uses_default_redis_timeouts(monkeypatch):
         reset_settings()
 
 
-def test_get_ticket_store_uses_configured_redis_timeouts(monkeypatch):
+def test_get_ticket_store_uses_configured_valkey_timeouts(monkeypatch):
     from packages.core.settings import reset_settings
 
     captured: dict[str, object] = {}
-    client = _DummyAsyncRedisClient()
-    _install_fake_redis(monkeypatch, captured=captured, client=client)
+    client = _DummyAsyncValkeyClient()
+    _install_fake_valkey(monkeypatch, captured=captured, client=client)
 
-    monkeypatch.setenv("HEGEMONY_BFF_TICKET_STORE", "redis")
-    monkeypatch.setenv("HEGEMONY_BFF_TICKET_REDIS_URL", "redis://redis:6379/0")
-    monkeypatch.setenv("HEGEMONY_BFF_TICKET_REDIS_SOCKET_CONNECT_TIMEOUT_SECONDS", "1.25")
-    monkeypatch.setenv("HEGEMONY_BFF_TICKET_REDIS_SOCKET_TIMEOUT_SECONDS", "4.75")
+    monkeypatch.setenv("HEGEMONY_BFF_TICKET_STORE", "valkey")
+    monkeypatch.setenv("HEGEMONY_BFF_TICKET_VALKEY_URL", "valkey://valkey:6379/0")
+    monkeypatch.setenv("HEGEMONY_BFF_TICKET_VALKEY_SOCKET_CONNECT_TIMEOUT_SECONDS", "1.25")
+    monkeypatch.setenv("HEGEMONY_BFF_TICKET_VALKEY_SOCKET_TIMEOUT_SECONDS", "4.75")
     reset_settings()
     ticket_store_module.reset_ticket_store()
 
     try:
         store = ticket_store_module.get_ticket_store()
 
-        assert isinstance(store, RedisTicketStore)
+        assert isinstance(store, ValkeyTicketStore)
         assert captured["kwargs"] == {
             "decode_responses": True,
             "socket_connect_timeout": 1.25,
@@ -177,9 +177,9 @@ async def test_reset_ticket_store_clears_singleton_before_async_cleanup(monkeypa
         "get_settings",
         lambda: types.SimpleNamespace(
             bff_ticket_store="memory",
-            bff_ticket_redis_url="redis://unused:6379/0",
-            bff_ticket_redis_socket_connect_timeout_seconds=2.0,
-            bff_ticket_redis_socket_timeout_seconds=5.0,
+            bff_ticket_valkey_url="valkey://unused:6379/0",
+            bff_ticket_valkey_socket_connect_timeout_seconds=2.0,
+            bff_ticket_valkey_socket_timeout_seconds=5.0,
         ),
     )
 
@@ -265,8 +265,8 @@ class TestInMemoryTicketStore:
         assert await store.count_active("user-1") == 1
 
 
-class _FakeRedis:
-    """Minimal async Redis stand-in covering the commands the store uses."""
+class _FakeValkey:
+    """Minimal async Valkey stand-in covering the commands the store uses."""
 
     def __init__(self):
         self.strings: dict[str, str] = {}
@@ -367,16 +367,16 @@ class _FakeRedis:
         self.expires_at[key] = datetime.now(UTC).timestamp() + ttl_int
 
 
-def _redis_store():
-    store = RedisTicketStore.__new__(RedisTicketStore)
-    store._client = _FakeRedis()
+def _valkey_store():
+    store = ValkeyTicketStore.__new__(ValkeyTicketStore)
+    store._client = _FakeValkey()
     return store
 
 
-class TestRedisTicketStore:
+class TestValkeyTicketStore:
     @pytest.mark.asyncio
     async def test_put_consume_round_trip(self):
-        store = _redis_store()
+        store = _valkey_store()
         await store.put("t1", _principal(), ttl_seconds=60)
 
         principal = await store.consume("t1")
@@ -389,7 +389,7 @@ class TestRedisTicketStore:
 
     @pytest.mark.asyncio
     async def test_expired_ticket_not_consumable(self):
-        store = _redis_store()
+        store = _valkey_store()
         await store.put("t1", _principal(), ttl_seconds=60)
         ticket_key = f"hegemony:bff:ticket:{_ticket_id_and_key('t1')[0]}"
         store._client.expires_at[ticket_key] = datetime.now(UTC).timestamp() - 1
@@ -399,7 +399,7 @@ class TestRedisTicketStore:
 
     @pytest.mark.asyncio
     async def test_consume_removes_user_index_entry(self):
-        store = _redis_store()
+        store = _valkey_store()
         await store.put("t1", _principal(), ttl_seconds=60)
         assert await store.count_active("user-1") == 1
 
@@ -409,7 +409,7 @@ class TestRedisTicketStore:
 
     @pytest.mark.asyncio
     async def test_count_active_prunes_expired_index_entries(self):
-        store = _redis_store()
+        store = _valkey_store()
         await store.put("t1", _principal(), ttl_seconds=60)
         # Simulate an expired entry in the user index
         user_key = _user_index_key("user-1")
@@ -420,7 +420,7 @@ class TestRedisTicketStore:
 
     @pytest.mark.asyncio
     async def test_count_active_prunes_missing_ticket_entries(self):
-        store = _redis_store()
+        store = _valkey_store()
         user_key = _user_index_key("user-1")
         store._client.zsets[user_key] = {"t-stale": datetime.now(UTC).timestamp() + 60}
 
@@ -429,15 +429,15 @@ class TestRedisTicketStore:
 
     @pytest.mark.asyncio
     async def test_unknown_ticket_returns_none(self):
-        store = _redis_store()
+        store = _valkey_store()
 
         assert await store.consume("missing") is None
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("capped", [False, True], ids=["put", "put_if_below_limit"])
-    async def test_redis_holds_neither_the_ticket_nor_the_principal(self, capped: bool):
-        """Reading Redis gives no ticket to redeem, no principal to read, and no user id."""
-        store = _redis_store()
+    async def test_valkey_holds_neither_the_ticket_nor_the_principal(self, capped: bool):
+        """Reading Valkey gives no ticket to redeem, no principal to read, and no user id."""
+        store = _valkey_store()
         ticket = "t1-a-ticket-of-256-random-bits"
         if capped:
             assert await store.put_if_below_limit(ticket, _principal(), 60, max_active=5)
@@ -452,7 +452,7 @@ class TestRedisTicketStore:
 
     @pytest.mark.asyncio
     async def test_an_entry_that_does_not_open_is_refused(self):
-        store = _redis_store()
+        store = _valkey_store()
         await store.put("t1", _principal(), ttl_seconds=60)
         ticket_key = f"hegemony:bff:ticket:{_ticket_id_and_key('t1')[0]}"
         # Another ticket's entry moved under this ticket's name.
@@ -465,7 +465,7 @@ class TestRedisTicketStore:
     @pytest.mark.asyncio
     async def test_an_entry_in_the_old_clear_form_is_refused(self):
         """A principal written in clear, as before, is not taken at its word."""
-        store = _redis_store()
+        store = _valkey_store()
         ticket_key = f"hegemony:bff:ticket:{_ticket_id_and_key('t1')[0]}"
         store._client.strings[ticket_key] = _principal_to_json(_principal())
 
@@ -473,7 +473,7 @@ class TestRedisTicketStore:
 
     @pytest.mark.asyncio
     async def test_put_if_below_limit_enforces_cap(self):
-        store = _redis_store()
+        store = _valkey_store()
 
         assert await store.put_if_below_limit(
             "t1",
@@ -491,13 +491,13 @@ class TestRedisTicketStore:
 
     @pytest.mark.asyncio
     async def test_consume_cleanup_failure_does_not_strand_quota_entry(self, monkeypatch, caplog):
-        store = _redis_store()
+        store = _valkey_store()
         await store.put("t1", _principal(), ttl_seconds=60)
         original_zrem = store._client.zrem
 
         async def broken_zrem(key, member):
             del key, member
-            raise RuntimeError("redis is temporarily unavailable")
+            raise RuntimeError("valkey is temporarily unavailable")
 
         monkeypatch.setattr(store._client, "zrem", broken_zrem)
 

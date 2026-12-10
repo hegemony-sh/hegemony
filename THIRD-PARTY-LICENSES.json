@@ -557,10 +557,6 @@
       "license": "MIT",
       "source": "declared"
     },
-    "redis==8.0.0": {
-      "license": "MIT",
-      "source": "expression"
-    },
     "referencing==0.37.0": {
       "license": "MIT",
       "source": "expression"
@@ -660,6 +656,10 @@
     "uvloop==0.22.1": {
       "license": "Apache-2.0 OR MIT",
       "source": "reviewed"
+    },
+    "valkey==6.2.0": {
+      "license": "MIT",
+      "source": "classifier"
     },
     "virtualenv==21.15.2": {
       "license": "MIT",

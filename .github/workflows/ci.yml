@@ -1311,7 +1311,9 @@ jobs:
     # models, and the migrate command's handling of a database from before it
     # (tests/db/test_migration_baseline_postgresql.py), revision 003 moving a
     # stored file's metadata into columns and back
-    # (tests/db/test_stored_file_fields_migration_postgresql.py), and the platform's
+    # (tests/db/test_stored_file_fields_migration_postgresql.py), revision 006
+    # renaming the stored ticket store timeouts
+    # (tests/db/test_ticket_store_settings_migration_postgresql.py), and the platform's
     # autogenerate proposing nothing on the migrated database, as the models and
     # the migrations agree (tests/db/test_autogenerate_drift_postgresql.py; listed
     # last, it also sees any table the tests before it left). All skip
@@ -1394,6 +1396,7 @@ jobs:
             tests/db/test_run_tree_postgresql.py \
             tests/db/test_migration_baseline_postgresql.py \
             tests/db/test_stored_file_fields_migration_postgresql.py \
+            tests/db/test_ticket_store_settings_migration_postgresql.py \
             tests/db/test_autogenerate_drift_postgresql.py \
             -v --tb=short -p no:randomly | tee "$log"
           if grep -qiE "[0-9]+ (failed|error)" "$log"; then

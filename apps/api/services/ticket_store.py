@@ -12,17 +12,17 @@ instance receives the SSE request, so the store is pluggable:
 
 - ``memory`` (default): per-process dict; correct only for single-instance
   deployments.
-- ``redis``: shared store for load-balanced/multi-replica deployments.
-  Select with ``HEGEMONY_BFF_TICKET_STORE=redis`` and point
-    ``HEGEMONY_BFF_TICKET_REDIS_URL`` at your Redis instance. Optional
-    ``HEGEMONY_BFF_TICKET_REDIS_SOCKET_CONNECT_TIMEOUT_SECONDS`` and
-    ``HEGEMONY_BFF_TICKET_REDIS_SOCKET_TIMEOUT_SECONDS`` keep ticket
-    issuance/consumption fail-fast when Redis is unhealthy.
+- ``valkey``: shared store for load-balanced/multi-replica deployments.
+  Select with ``HEGEMONY_BFF_TICKET_STORE=valkey`` and point
+    ``HEGEMONY_BFF_TICKET_VALKEY_URL`` at your Valkey instance. Optional
+    ``HEGEMONY_BFF_TICKET_VALKEY_SOCKET_CONNECT_TIMEOUT_SECONDS`` and
+    ``HEGEMONY_BFF_TICKET_VALKEY_SOCKET_TIMEOUT_SECONDS`` keep ticket
+    issuance/consumption fail-fast when Valkey is unhealthy.
 
-Redis keeps neither a ticket nor what it grants in clear: an entry's name
+Valkey keeps neither a ticket nor what it grants in clear: an entry's name
 and the key that encrypts its principal are both derived from the ticket, and
 each user's index of tickets is named by a hash of the user's id, so reading
-Redis yields no ticket to use and no principal to read.
+Valkey yields no ticket to use and no principal to read.
 """
 
 import asyncio
@@ -47,14 +47,14 @@ from ..auth.principal import Principal
 
 logger = logging.getLogger(__name__)
 
-_REDIS_KEY_PREFIX = "hegemony:bff:ticket:"
-_REDIS_USER_PREFIX = "hegemony:bff:user:"
+_VALKEY_KEY_PREFIX = "hegemony:bff:ticket:"
+_VALKEY_USER_PREFIX = "hegemony:bff:user:"
 # Names the derivation and the payload format; also the AES-GCM associated data.
 _TICKET_CONTEXT = b"hegemony-bff-ticket:v1"
 _USER_INDEX_CONTEXT = b"hegemony-bff-user-index:v1"
 _SEALED_PREFIX = "v1:"
 _NONCE_BYTES = 12
-_REDIS_PUT_IF_BELOW_LIMIT_SCRIPT = """
+_VALKEY_PUT_IF_BELOW_LIMIT_SCRIPT = """
 local ticket_key = KEYS[1]
 local user_key = KEYS[2]
 local payload = ARGV[1]
@@ -63,23 +63,23 @@ local ticket = ARGV[3]
 local max_active = tonumber(ARGV[4])
 local ticket_key_prefix = ARGV[5]
 
-local now = redis.call('TIME')
+local now = server.call('TIME')
 local now_ts = tonumber(now[1]) + (tonumber(now[2]) / 1000000)
 
-redis.call('ZREMRANGEBYSCORE', user_key, '-inf', now_ts)
-local existing_tickets = redis.call('ZRANGE', user_key, 0, -1)
+server.call('ZREMRANGEBYSCORE', user_key, '-inf', now_ts)
+local existing_tickets = server.call('ZRANGE', user_key, 0, -1)
 for _, existing_ticket in ipairs(existing_tickets) do
-    if redis.call('EXISTS', ticket_key_prefix .. existing_ticket) == 0 then
-        redis.call('ZREM', user_key, existing_ticket)
+    if server.call('EXISTS', ticket_key_prefix .. existing_ticket) == 0 then
+        server.call('ZREM', user_key, existing_ticket)
     end
 end
-if redis.call('ZCARD', user_key) >= max_active then
+if server.call('ZCARD', user_key) >= max_active then
     return 0
 end
 
-redis.call('SET', ticket_key, payload, 'EX', ttl_seconds)
-redis.call('ZADD', user_key, now_ts + ttl_seconds, ticket)
-redis.call('EXPIRE', user_key, ttl_seconds)
+server.call('SET', ticket_key, payload, 'EX', ttl_seconds)
+server.call('ZADD', user_key, now_ts + ttl_seconds, ticket)
+server.call('EXPIRE', user_key, ttl_seconds)
 return 1
 """
 
@@ -123,7 +123,7 @@ def _principal_to_json(principal: Principal) -> str:
 
 
 def _ticket_id_and_key(ticket: str) -> tuple[str, bytes]:
-    """The Redis name of ``ticket``'s entry, and the key its principal is sealed with.
+    """The Valkey name of ``ticket``'s entry, and the key its principal is sealed with.
 
     Both come from the ticket (256 random bits) through HKDF, so neither gives
     the ticket back.
@@ -135,12 +135,12 @@ def _ticket_id_and_key(ticket: str) -> tuple[str, bytes]:
 
 
 def _user_index_key(sub: str) -> str:
-    """The Redis name of the index of ``sub``'s tickets: a SHA-256 of the id, not the id."""
-    return _REDIS_USER_PREFIX + hashlib.sha256(_USER_INDEX_CONTEXT + sub.encode()).hexdigest()
+    """The Valkey name of the index of ``sub``'s tickets: a SHA-256 of the id, not the id."""
+    return _VALKEY_USER_PREFIX + hashlib.sha256(_USER_INDEX_CONTEXT + sub.encode()).hexdigest()
 
 
 def _seal_principal(principal: Principal, key: bytes) -> str:
-    """``principal`` encrypted with AES-256-GCM under ``key``, as text for Redis."""
+    """``principal`` encrypted with AES-256-GCM under ``key``, as text for Valkey."""
     nonce = os.urandom(_NONCE_BYTES)
     sealed = AESGCM(key).encrypt(nonce, _principal_to_json(principal).encode(), _TICKET_CONTEXT)
     return _SEALED_PREFIX + base64.b64encode(nonce + sealed).decode("ascii")
@@ -226,8 +226,8 @@ class InMemoryTicketStore(TicketStore):
         return None
 
 
-class RedisTicketStore(TicketStore):
-    """Shared ticket store backed by Redis (for multi-instance deployments).
+class ValkeyTicketStore(TicketStore):
+    """Shared ticket store backed by Valkey (for multi-instance deployments).
 
     Layout, where ``<id>`` is derived from the ticket (:func:`_ticket_id_and_key`)
     and ``<user>`` from the principal's ``sub`` (:func:`_user_index_key`):
@@ -238,7 +238,7 @@ class RedisTicketStore(TicketStore):
       score on every put/count, and given a TTL so abandoned sets clean
       themselves up.
 
-    Requires Redis 6.2+ (uses GETDEL for atomic single-use consumption).
+    Requires Valkey 7.2+ (uses GETDEL for atomic single-use consumption).
     """
 
     def __init__(
@@ -249,13 +249,13 @@ class RedisTicketStore(TicketStore):
         socket_timeout: float,
     ) -> None:
         try:
-            import redis.asyncio as redis_asyncio
+            import valkey.asyncio as valkey_asyncio
         except ImportError as exc:  # pragma: no cover - import guard
             raise RuntimeError(
-                "HEGEMONY_BFF_TICKET_STORE=redis requires the 'redis' package. "
+                "HEGEMONY_BFF_TICKET_STORE=valkey requires the 'valkey' package. "
                 "Install the API dependencies (uv sync --extra api)."
             ) from exc
-        self._client: Any = redis_asyncio.from_url(
+        self._client: Any = valkey_asyncio.from_url(
             url,
             decode_responses=True,
             socket_connect_timeout=socket_connect_timeout,
@@ -263,12 +263,12 @@ class RedisTicketStore(TicketStore):
         )
 
     async def _prune_stale_user_index_entries(self, user_key: str) -> None:
-        """Drop expired or already-consumed tickets from a user's Redis index."""
+        """Drop expired or already-consumed tickets from a user's Valkey index."""
         now_ts = datetime.now(UTC).timestamp()
         await self._client.zremrangebyscore(user_key, "-inf", now_ts)
 
         for ticket in await self._client.zrange(user_key, 0, -1):
-            if not await self._client.exists(f"{_REDIS_KEY_PREFIX}{ticket}"):
+            if not await self._client.exists(f"{_VALKEY_KEY_PREFIX}{ticket}"):
                 await self._client.zrem(user_key, ticket)
 
     async def put(self, ticket: str, principal: Principal, ttl_seconds: int) -> None:
@@ -277,7 +277,7 @@ class RedisTicketStore(TicketStore):
         now_ts = datetime.now(UTC).timestamp()
         user_key = _user_index_key(principal.sub)
         await self._client.set(
-            f"{_REDIS_KEY_PREFIX}{ticket_id}",
+            f"{_VALKEY_KEY_PREFIX}{ticket_id}",
             _seal_principal(principal, key),
             ex=ttl_seconds,
         )
@@ -295,27 +295,27 @@ class RedisTicketStore(TicketStore):
         """Enforce the per-user cap and store the ticket atomically via a server-side Lua script."""
         ticket_id, key = _ticket_id_and_key(ticket)
         result = await self._client.eval(
-            _REDIS_PUT_IF_BELOW_LIMIT_SCRIPT,
+            _VALKEY_PUT_IF_BELOW_LIMIT_SCRIPT,
             2,
-            f"{_REDIS_KEY_PREFIX}{ticket_id}",
+            f"{_VALKEY_KEY_PREFIX}{ticket_id}",
             _user_index_key(principal.sub),
             _seal_principal(principal, key),
             ttl_seconds,
             ticket_id,
             max_active,
-            _REDIS_KEY_PREFIX,
+            _VALKEY_KEY_PREFIX,
         )
         return bool(result)
 
     async def consume(self, ticket: str) -> Principal | None:
         """Atomically GETDEL the ticket key, then best-effort remove it from the user's index."""
         ticket_id, key = _ticket_id_and_key(ticket)
-        payload = await self._client.getdel(f"{_REDIS_KEY_PREFIX}{ticket_id}")
+        payload = await self._client.getdel(f"{_VALKEY_KEY_PREFIX}{ticket_id}")
         if payload is None:
             return None
         principal = _open_principal(payload, key)
         if principal is None:
-            logger.warning("BFF ticket entry in Redis did not open; refusing the ticket")
+            logger.warning("BFF ticket entry in Valkey did not open; refusing the ticket")
             return None
         try:
             await self._client.zrem(_user_index_key(principal.sub), ticket_id)
@@ -336,7 +336,7 @@ class RedisTicketStore(TicketStore):
         return int(await self._client.zcard(user_key))
 
     async def aclose(self) -> None:
-        """Close the managed Redis client and its connection pool."""
+        """Close the managed Valkey client and its connection pool."""
         await self._client.aclose()
 
 
@@ -368,16 +368,16 @@ def get_ticket_store() -> TicketStore:
     if _store is None:
         settings = get_settings()
         backend = settings.bff_ticket_store.lower()
-        if backend == "redis":
+        if backend == "valkey":
             logger.info(
-                "BFF ticket store: redis (socket_connect_timeout=%ss, socket_timeout=%ss)",
-                settings.bff_ticket_redis_socket_connect_timeout_seconds,
-                settings.bff_ticket_redis_socket_timeout_seconds,
+                "BFF ticket store: valkey (socket_connect_timeout=%ss, socket_timeout=%ss)",
+                settings.bff_ticket_valkey_socket_connect_timeout_seconds,
+                settings.bff_ticket_valkey_socket_timeout_seconds,
             )
-            _store = RedisTicketStore(
-                settings.bff_ticket_redis_url,
-                socket_connect_timeout=settings.bff_ticket_redis_socket_connect_timeout_seconds,
-                socket_timeout=settings.bff_ticket_redis_socket_timeout_seconds,
+            _store = ValkeyTicketStore(
+                settings.bff_ticket_valkey_url,
+                socket_connect_timeout=settings.bff_ticket_valkey_socket_connect_timeout_seconds,
+                socket_timeout=settings.bff_ticket_valkey_socket_timeout_seconds,
             )
         else:
             logger.info("BFF ticket store: in-memory (single-instance only)")
