@@ -429,7 +429,8 @@ stored in a pluggable backend (`apps/api/services/ticket_store.py`):
   runs in production.
 - `HEGEMONY_BFF_TICKET_STORE=valkey` — shared storage for load-balanced
   deployments. Set `HEGEMONY_BFF_TICKET_VALKEY_URL` (e.g.,
-  `valkey://valkey:6379/0`; requires Valkey 7.2+). Valkey keeps each ticket
+  `valkey://valkey:6379/0`). It needs Valkey 7.2 or later; CI tests the store
+  on 7.2 and 9.2. Run a release Valkey still supports. Valkey keeps each ticket
   only under a name derived from it, with what the ticket grants encrypted
   under a key derived from it, and names each user's index of tickets by a
   hash of the user's ID rather than the ID. Reading Valkey yields no usable

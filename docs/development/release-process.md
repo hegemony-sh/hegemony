@@ -159,7 +159,9 @@ to that bot account.
 The PostgreSQL CI job explicitly runs the Git inventory schema-concurrency
 regression alongside the shared inventory schema-cache tests. Keep new
 PostgreSQL-only tests in that job's file list so the default SQLite suite does
-not silently skip their coverage.
+not silently skip their coverage. The Valkey CI job does the same for the
+shared session-ticket store, on the oldest (7.2) and the newest (9.2) Valkey
+release the docs support; it fails when its tests skip.
 
 ## Release train: plugins → host → demo
 
