@@ -145,6 +145,29 @@ class ResourceSampler:
         out, _ = await proc.communicate()
         return out.decode()
 
+    async def api_processes(self) -> int | None:
+        """How many server processes the stack's API container runs; None when unknown.
+
+        Read from the container rather than taken from the setting: an image
+        from before ``HEGEMONY_API_WORKERS`` runs one process whatever it is set to.
+        """
+        if shutil.which("docker") is None:
+            return None
+        ids = (
+            await self._docker(
+                "ps",
+                "-q",
+                "--filter",
+                f"label=com.docker.compose.project={self.project}",
+                "--filter",
+                "label=com.docker.compose.service=api",
+            )
+        ).split()
+        if len(ids) != 1:
+            return None
+        out = await self._docker("top", ids[0], "-eo", "args")
+        return count_server_processes(out) if out.strip() else None
+
     async def run(self, stop: asyncio.Event) -> None:
         """Sample until ``stop`` is set."""
         if shutil.which("docker") is None:
@@ -186,6 +209,17 @@ class ResourceSampler:
                 print("resource sampler: no containers of the stack found", file=sys.stderr)
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(stop.wait(), timeout=self.interval)
+
+
+def count_server_processes(top_output: str) -> int:
+    """Server processes in an API container, from ``docker top ... -eo args``.
+
+    With more than one, uvicorn starts each as a child through
+    ``multiprocessing.spawn``; with one, it serves from its own process and
+    starts no child.
+    """
+    children = sum(1 for line in top_output.splitlines() if "spawn_main" in line)
+    return max(children, 1)
 
 
 def _avg(values: list[float]) -> float | None:
@@ -246,6 +280,7 @@ def summarize_samples(samples: list[dict[str, Any]], api_processes: int = 1) -> 
         "containers": containers,
         "busiest": busiest,
         "fullest": fullest_process(containers, api_processes),
+        "api_processes": max(api_processes, 1),
     }
 
 

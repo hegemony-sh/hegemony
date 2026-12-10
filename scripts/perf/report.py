@@ -99,7 +99,11 @@ def _profile_line(meta: dict[str, Any]) -> str:
         parts.append("bursts of " + ", ".join(str(b) for b in meta["ramp_bursts"]))
     parts.append(f"{meta['readers']} readers")
     if meta.get("api_processes"):
-        parts.append(f"{meta['api_processes']} API processes")
+        processes = f"{meta['api_processes']} API processes"
+        requested = meta.get("api_processes_requested")
+        if requested and requested != meta["api_processes"]:
+            processes += f" ({requested} asked for; the image runs {meta['api_processes']})"
+        parts.append(processes)
     machine = meta.get("machine") or {}
     if machine.get("cpus"):
         model = f" ({machine['cpu_model']})" if machine.get("cpu_model") else ""
@@ -167,6 +171,14 @@ def fullest_cell(resources: dict[str, Any]) -> str:
     )
 
 
+def _one_api_process_may_be_full(resources: dict[str, Any]) -> bool:
+    """Whether one of several API processes could have been full, given their total."""
+    if resources.get("api_processes", 1) < 2:
+        return False
+    api = resources["containers"].get("api") or {}
+    return (api.get("avg_cpus") or 0.0) >= FULL_PROCESS_SHARE
+
+
 def limit_cause(resources: dict[str, Any]) -> str:
     """One sentence on what ran out at the rate the stack fell behind."""
     machine = resources["machine"]["avg_cpu_pct"]
@@ -189,6 +201,16 @@ def limit_cause(resources: dict[str, Any]) -> str:
         )
         if fullest["name"] == "api":
             verdict += " More API processes (`HEGEMONY_API_WORKERS`) would likely raise the limit."
+    elif _one_api_process_may_be_full(resources):
+        # The average hides an uneven spread: the kernel hands each connection
+        # to one process, so one can be full while the others idle.
+        processes = resources["api_processes"]
+        verdict = (
+            f"No part was clearly full, but the API's {processes} processes together used "
+            "at least one CPU, and the kernel spreads connections unevenly: one of them "
+            "may have been full. If not, the limit is elsewhere (Temporal's history "
+            "shards, a lock, or waiting on the database)."
+        )
     else:
         verdict = (
             "Neither the machine nor a Python process was full: the limit is elsewhere "

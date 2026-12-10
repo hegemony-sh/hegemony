@@ -257,6 +257,7 @@ def _at_limit(
         "busiest": "temporal" if temporal_cpus >= api_cpus else "api",
         "containers": containers,
         "fullest": resources.fullest_process(containers, api_processes),
+        "api_processes": api_processes,
     }
 
 
@@ -271,8 +272,9 @@ def test_limit_cause_tells_a_full_machine_from_a_full_process() -> None:
 
 
 def test_a_process_count_widens_what_the_api_can_use() -> None:
-    # 1.9 CPUs over 4 processes is under half full; over 2 it is full.
-    assert "limit is elsewhere" in report.limit_cause(_at_limit(30, 1.2, 1.9, api_processes=4))
+    # 1.9 CPUs over 4 processes is under half full on average; over 2 it is full.
+    four = report.limit_cause(_at_limit(30, 1.2, 1.9, api_processes=4))
+    assert "`api` was full" not in four
     assert "`api` was full" in report.limit_cause(_at_limit(30, 1.2, 1.9, api_processes=2))
     cell = report.fullest_cell(_at_limit(30, 1.2, 1.9, api_processes=4))
     assert cell == "api 48% of 4 CPUs"
@@ -436,3 +438,54 @@ def test_reading_runs_back_survives_dropped_connections(monkeypatch: pytest.Monk
     calls = -100  # never answers within the attempts
     with pytest.raises(SystemExit, match="in 6 attempts"):
         asyncio.run(read())
+
+
+def test_an_average_under_full_does_not_clear_several_api_processes() -> None:
+    # The kernel spreads connections unevenly: 1.0, 0.3, 0.3 and 0.3 CPUs
+    # average 48%, yet one process is full. At least one CPU in total means
+    # one may be; under it, none can be.
+    uneven = report.limit_cause(_at_limit(30, 1.2, 1.9, api_processes=4))
+    assert "one of them may have been full" in uneven
+    idle = report.limit_cause(_at_limit(30, 1.2, 0.5, api_processes=4))
+    assert "Neither the machine nor a Python process was full" in idle
+    # One process: its own share decides, as before.
+    assert "may have been full" not in report.limit_cause(_at_limit(25, 1.4, 0.5))
+
+
+@pytest.mark.parametrize(
+    ("top", "expected"),
+    [
+        # One process: uvicorn serves from its own and starts no child.
+        ("COMMAND\npython -m apps.api.run\n", 1),
+        (
+            "COMMAND\n"
+            "python -m apps.api.run\n"
+            "python -c from multiprocessing.resource_tracker import main;main(6)\n"
+            "python -c from multiprocessing.spawn import spawn_main; spawn_main(tracker_fd=7, "
+            "pipe_handle=9) --multiprocessing-fork\n"
+            "python -c from multiprocessing.spawn import spawn_main; spawn_main(tracker_fd=7, "
+            "pipe_handle=13) --multiprocessing-fork\n",
+            2,
+        ),
+    ],
+)
+def test_the_api_process_count_is_read_from_the_container(top: str, expected: int) -> None:
+    assert resources.count_server_processes(top) == expected
+
+
+def test_the_header_says_when_the_image_ran_fewer_processes_than_asked() -> None:
+    meta = {
+        "description": "Ramp",
+        "steps": 5,
+        "step_seconds": 6,
+        "steady_seconds": 0,
+        "burst_runs": 0,
+        "ramp_rates": [],
+        "ramp_bursts": [],
+        "readers": 4,
+        "api_processes": 1,
+        "api_processes_requested": 4,
+    }
+    line = report._profile_line(meta)  # noqa: SLF001
+    assert "1 API processes (4 asked for; the image runs 1)" in line
+    assert "asked for" not in report._profile_line({**meta, "api_processes_requested": 1})  # noqa: SLF001

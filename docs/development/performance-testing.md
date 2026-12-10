@@ -102,7 +102,9 @@ machine is idle; Temporal and PostgreSQL spread over many cores and have no
 such ceiling. The report names, in order: a nearly full machine (75% or
 more), else a Python part at 90% or more of the CPUs its processes can use,
 else neither, which points at Temporal's history shards, a lock or database
-waits. A ramp fails only if even its first rate is too much: the limit it
+waits. With several API processes the report only sees their total, and the
+kernel hands each connection to one of them, unevenly. So when they used at
+least one CPU together, it says that one of them may have been full. A ramp fails only if even its first rate is too much: the limit it
 finds is the result.
 
 The bursts work the same way. A burst never counts as falling behind for a
@@ -252,8 +254,10 @@ costs a little more.
 - **Errors**: read the `perf-compose-logs` artifact of the failed run.
 
 With a published release (`image_tag`) older than `HEGEMONY_API_WORKERS`, the
-API runs one process whatever **api_workers** says.
+API runs one process whatever **api_workers** says. The load test counts the
+processes in the API container and judges by that count; the report's first
+line names both when they differ.
 
 For several API processes or replicas, see
 [Multi-replica deployments](../deployment/production-hardening.md#multi-replica-deployments):
-session tickets need Redis, and webhook rate limits count per replica.
+session tickets need Valkey, and webhook rate limits count per replica.

@@ -523,6 +523,16 @@ async def run_test(
     # failed with "Server disconnected" (seen after bursts on a hosted runner).
     limits = httpx.Limits(max_connections=None, max_keepalive_connections=100, keepalive_expiry=2.0)
     sampler = ResourceSampler()
+    requested_processes = api_processes
+    measured = await sampler.api_processes()
+    if measured is not None and measured != api_processes:
+        print(
+            f"API runs {measured} processes, not the {api_processes} asked for "
+            "(an image from before HEGEMONY_API_WORKERS runs one); judging by "
+            f"{measured}",
+            file=sys.stderr,
+        )
+        api_processes = measured
     sampler_stop = asyncio.Event()
     sampler_task = asyncio.create_task(sampler.run(sampler_stop))
     runs: dict[str, Any] = {}
@@ -585,6 +595,7 @@ async def run_test(
             "base_url": base_url,
             "machine": machine_info(),
             "api_processes": api_processes,
+            "api_processes_requested": requested_processes,
             **asdict(p),
         },
         "http": http,

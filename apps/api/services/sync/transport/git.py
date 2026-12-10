@@ -14,6 +14,7 @@ category rather than matching on Git's output.
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import hashlib
 import json
 import logging
@@ -49,6 +50,7 @@ _MAX_ENTRY_NAME = 200
 
 CACHE_TTL = timedelta(minutes=5)
 INDEX_FILENAME = "index.json"
+INDEX_LOCK_FILENAME = "index.json.lock"
 LOCK_TIMEOUT_SECONDS = 30
 LOCK_STALE_SECONDS = 60
 
@@ -141,6 +143,56 @@ class CacheEntry:
         return _CM(self)
 
 
+class _IndexLock:
+    """Serialises the cache index's read, change and write, across processes too.
+
+    Every API process shares the cache directory, so an ``asyncio.Lock`` alone
+    lets two processes overwrite each other's changes to the index. This one
+    also holds an exclusive ``flock`` on a file beside the index. It polls
+    without blocking, like the other cache locks, so a cancelled request never
+    leaves a thread holding the lock.
+    """
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+        self._local = asyncio.Lock()
+        self._fd: int | None = None
+
+    async def __aenter__(self) -> None:
+        await self._local.acquire()
+        try:
+            fd = os.open(str(self._path), os.O_CREAT | os.O_RDWR, 0o600)
+            try:
+                deadline = asyncio.get_running_loop().time() + LOCK_TIMEOUT_SECONDS
+                while True:
+                    try:
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except BlockingIOError:
+                        if asyncio.get_running_loop().time() > deadline:
+                            raise TimeoutError(
+                                f"Timed out waiting for lock: {self._path}"
+                            ) from None
+                        await asyncio.sleep(0.02)
+            except BaseException:
+                os.close(fd)
+                raise
+            self._fd = fd
+        except BaseException:
+            self._local.release()
+            raise
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        fd, self._fd = self._fd, None
+        try:
+            if fd is not None:
+                with suppress(OSError):
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                os.close(fd)
+        finally:
+            self._local.release()
+
+
 class GitCache:
     """The on-disk cache of repository working trees.
 
@@ -154,7 +206,7 @@ class GitCache:
         self.cache_dir = Path(base)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.index_path = self.cache_dir / INDEX_FILENAME
-        self._index_lock = asyncio.Lock()
+        self._index_lock = _IndexLock(self.cache_dir / INDEX_LOCK_FILENAME)
         # ensure index exists
         if not self.index_path.exists():
             self._write_index({})
@@ -168,10 +220,17 @@ class GitCache:
             return {}
 
     def _write_index(self, data: dict) -> None:
-        tmp = self.index_path.with_suffix(".tmp")
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(data, f)
-        os.replace(tmp, self.index_path)
+        # A temporary file of its own, so two processes writing at once (the
+        # first write, before any lock) never rename each other's file away.
+        fd, tmp = tempfile.mkstemp(dir=self.cache_dir, prefix=INDEX_FILENAME + ".", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(data, f)
+            os.replace(tmp, self.index_path)
+        except BaseException:
+            with suppress(OSError):
+                os.remove(tmp)
+            raise
 
     @staticmethod
     def _canonical_branch(branch: str) -> str:
