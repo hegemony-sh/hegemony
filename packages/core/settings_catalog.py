@@ -91,6 +91,7 @@ _GROUP_FIELDS: dict[str, tuple[str, ...]] = {
         "environment",
         "log_level",
         "port",
+        "api_workers",
         "cors_origins",
         "api_base_url",
         "api_external_url",
@@ -275,6 +276,7 @@ _ENV_ONLY: dict[str, EnvOnlyReason] = {
     # Read before the database is reachable, or to reach it.
     "environment": "bootstrap",
     "port": "bootstrap",
+    "api_workers": "bootstrap",
     "database_url": "bootstrap",
     "db_pool_size": "bootstrap",
     "db_max_overflow": "bootstrap",

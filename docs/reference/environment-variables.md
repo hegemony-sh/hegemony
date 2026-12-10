@@ -21,6 +21,7 @@ Example env files live in `deploy/compose/.env.dev.example` and `deploy/compose/
 | `OTEL_TRACES_EXPORTER` | str | (empty) | Set to console to print trace spans to standard output when OTEL_EXPORTER_OTLP_ENDPOINT is unset; any other value sends none. Env: OTEL_TRACES_EXPORTER |
 | `OTEL_PYTHON_FASTAPI_EXCLUDED_URLS` | str | (empty) | Comma-separated request paths the API leaves out of traces, added to its own list (health checks, heartbeats, maintenance ticks and file download links). Env: OTEL_PYTHON_FASTAPI_EXCLUDED_URLS (or OTEL_PYTHON_EXCLUDED_URLS) |
 | `HEGEMONY_PORT` | int | `8000` | TCP port the API process binds to |
+| `HEGEMONY_API_WORKERS` | int (≥ 1, ≤ 64) | `1` | Number of API server processes. One Python process uses at most one CPU, so more processes let the API use more of the machine. They share the port, and the kernel hands each new connection to one of them. Each process keeps its own database pool (HEGEMONY_DB_POOL_SIZE plus HEGEMONY_DB_MAX_OVERFLOW), and, like several replicas, needs HEGEMONY_BFF_TICKET_STORE='redis' in production. Ignored in dev, where the API reloads on code changes. Env: HEGEMONY_API_WORKERS |
 | `HEGEMONY_CORS_ORIGINS` | str | `http://localhost:5173,http://localhost:3000` | Comma-separated list of allowed CORS origins. Use '*' only in dev. |
 | `HEGEMONY_DATABASE_URL` | str | (empty) | Async PostgreSQL connection URL (postgresql+asyncpg://...) |
 | `HEGEMONY_DB_POOL_SIZE` | int | `20` | Number of connections to keep open persistently in the pool |

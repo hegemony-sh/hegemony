@@ -109,6 +109,19 @@ class Settings(BaseSettings):
         default=8000,
         description="TCP port the API process binds to",
     )
+    api_workers: int = Field(
+        default=1,
+        ge=1,
+        le=64,
+        description=(
+            "Number of API server processes. One Python process uses at most one CPU, so "
+            "more processes let the API use more of the machine. They share the port, and "
+            "the kernel hands each new connection to one of them. Each process keeps its "
+            "own database pool (HEGEMONY_DB_POOL_SIZE plus HEGEMONY_DB_MAX_OVERFLOW), and, "
+            "like several replicas, needs HEGEMONY_BFF_TICKET_STORE='redis' in production. "
+            "Ignored in dev, where the API reloads on code changes. Env: HEGEMONY_API_WORKERS"
+        ),
+    )
 
     # CORS origins (comma-separated list or * for dev)
     cors_origins: str = Field(
@@ -1578,6 +1591,18 @@ class Settings(BaseSettings):
             raise ValueError(
                 "HEGEMONY_BFF_TICKET_REDIS_URL is required when HEGEMONY_BFF_TICKET_STORE='redis'. "
                 "Example: redis://redis:6379/0"
+            )
+        # Several API processes never see each other's in-memory tickets, so
+        # SSE sign-ins would fail whenever a stream lands on another process.
+        if (
+            self.api_workers > 1
+            and self.bff_ticket_store.lower() == "memory"
+            and self.environment.lower() in ("prod", "production")
+        ):
+            raise ValueError(
+                "HEGEMONY_API_WORKERS above 1 needs HEGEMONY_BFF_TICKET_STORE='redis' in "
+                "production: each API process keeps its own in-memory tickets, so a live "
+                "update stream would fail whenever it reaches another process."
             )
 
         # Production: require PAT pepper for HMAC-based PAT hashing

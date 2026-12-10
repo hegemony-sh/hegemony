@@ -37,6 +37,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import sys
 import time
 from collections import defaultdict
@@ -508,7 +509,9 @@ async def ramp(s: Session, sleep_total: float) -> dict[str, Any]:
     }
 
 
-async def run_test(base_url: str, profile_name: str, timeout: float) -> dict[str, Any]:
+async def run_test(
+    base_url: str, profile_name: str, timeout: float, api_processes: int = 1
+) -> dict[str, Any]:
     """Run every phase the profile sizes and return the results."""
     p = PROFILES[profile_name]
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
@@ -571,7 +574,7 @@ async def run_test(base_url: str, profile_name: str, timeout: float) -> dict[str
     sampler_stop.set()
     await sampler_task
 
-    by_phase = summarize_by_phase(sampler.samples)
+    by_phase = summarize_by_phase(sampler.samples, api_processes)
     if ramp_results:
         for item in ramp_results["steps"] + ramp_results["bursts"]:
             item["resources"] = by_phase.get(item["phase"])
@@ -581,6 +584,7 @@ async def run_test(base_url: str, profile_name: str, timeout: float) -> dict[str
             "started": stamp,
             "base_url": base_url,
             "machine": machine_info(),
+            "api_processes": api_processes,
             **asdict(p),
         },
         "http": http,
@@ -590,7 +594,7 @@ async def run_test(base_url: str, profile_name: str, timeout: float) -> dict[str
             "note": sampler.note,
             "samples": sampler.samples,
             "by_phase": by_phase,
-            "overall": summarize_samples(sampler.samples),
+            "overall": summarize_samples(sampler.samples, api_processes),
         },
     }
 
@@ -610,9 +614,18 @@ def main(argv: list[str] | None = None) -> int:
         "fraction (e.g. 0.5); without it the comparison only reports",
     )
     parser.add_argument("--timeout", type=float, default=60.0, help="per-request timeout (s)")
+    parser.add_argument(
+        "--api-processes",
+        type=int,
+        default=int(os.environ.get("HEGEMONY_PERF_API_WORKERS") or 1),
+        help="API server processes the stack runs, to judge how full the API is "
+        "(default: HEGEMONY_PERF_API_WORKERS, else 1)",
+    )
     args = parser.parse_args(argv)
 
-    results = asyncio.run(run_test(args.base_url, args.profile, args.timeout))
+    results = asyncio.run(
+        run_test(args.base_url, args.profile, args.timeout, max(args.api_processes, 1))
+    )
 
     problems = check_limits(results, PROFILES[args.profile])
     rows = None

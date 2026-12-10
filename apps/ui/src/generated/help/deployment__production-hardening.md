@@ -443,6 +443,21 @@ stored in a pluggable backend (`apps/api/services/ticket_store.py`):
   `HEGEMONY_BFF_TICKET_REDIS_SOCKET_TIMEOUT_SECONDS=5.0`); tune them only if
   your network path legitimately needs longer before declaring Redis unhealthy.
 
+Several API processes in one container (`HEGEMONY_API_WORKERS`, default 1)
+are the same case. One Python process uses at most one CPU, so more processes
+let one API container use more of the machine. They share the port, and the
+kernel hands each new connection to one of them, so a long-lived connection
+stays with one process and the spread is uneven. Each process keeps its own
+in-memory state, as a replica does:
+
+- In production the API refuses to start with more than one process and the
+  `memory` ticket store; use `redis`.
+- Each process keeps its own database pool: processes (times replicas) times
+  `HEGEMONY_DB_POOL_SIZE` plus `HEGEMONY_DB_MAX_OVERFLOW` (50 by default) must
+  stay below PostgreSQL's `max_connections`.
+- Webhook rate limits count per process, as they do per replica.
+- In dev the API reloads on code changes and runs one process.
+
 [Extensions](../features/extensions.md) follow their switch in every
 replica. A switch notifies every replica through PostgreSQL when it commits,
 and each one also checks every `HEGEMONY_EXTENSION_RECONCILE_SECONDS`

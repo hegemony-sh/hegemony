@@ -205,6 +205,9 @@ def test_resource_summary_names_single_services_and_adds_up_replicas() -> None:
     assert containers["api"]["avg_cpus"] == pytest.approx(0.7)
     # The two workers together outweigh the API, though neither does alone.
     assert summary["busiest"] == "worker (all)"
+    # But the API, one process, is the fullest: 0.7 of its one CPU.
+    assert summary["fullest"]["name"] == "api"
+    assert summary["fullest"]["share"] == pytest.approx(0.7)
     assert summary["machine"]["avg_cpu_pct"] == 50
 
 
@@ -241,19 +244,64 @@ def test_requests_the_driver_sends_match_the_api_schemas(profile: str) -> None:
     RunCreate.model_validate({"flow_id": "00000000-0000-0000-0000-000000000001", "name": "s-1"})
 
 
-def _at_limit(machine_pct: float, busiest_cpus: float) -> dict[str, Any]:
+def _at_limit(
+    machine_pct: float, temporal_cpus: float, api_cpus: float, api_processes: int = 1
+) -> dict[str, Any]:
+    containers = {
+        "temporal": {"avg_cpus": temporal_cpus},
+        "api": {"avg_cpus": api_cpus},
+        "postgres-temporal": {"avg_cpus": 0.5},
+    }
     return {
         "machine": {"avg_cpu_pct": machine_pct},
-        "busiest": "temporal",
-        "containers": {"temporal": {"avg_cpus": busiest_cpus}},
+        "busiest": "temporal" if temporal_cpus >= api_cpus else "api",
+        "containers": containers,
+        "fullest": resources.fullest_process(containers, api_processes),
     }
 
 
-def test_limit_cause_tells_a_full_machine_from_one_busy_part() -> None:
-    assert "machine's CPU is close to full" in report.limit_cause(_at_limit(80, 0.8))
-    one_part = report.limit_cause(_at_limit(40, 1.0))
-    assert "`temporal` used about a whole CPU" in one_part
-    assert "limit is elsewhere" in report.limit_cause(_at_limit(40, 0.3))
+def test_limit_cause_tells_a_full_machine_from_a_full_process() -> None:
+    assert "machine's CPU is close to full" in report.limit_cause(_at_limit(80, 0.8, 0.5))
+    # Temporal uses the most CPUs, but the API's one process is the one full.
+    full_api = report.limit_cause(_at_limit(25, 1.4, 0.98))
+    assert "`api` was full: it is the likely bottleneck" in full_api
+    assert "HEGEMONY_API_WORKERS" in full_api
+    # Temporal spreads over many cores: a whole CPU of it is no verdict.
+    assert "limit is elsewhere" in report.limit_cause(_at_limit(25, 1.4, 0.5))
+
+
+def test_a_process_count_widens_what_the_api_can_use() -> None:
+    # 1.9 CPUs over 4 processes is under half full; over 2 it is full.
+    assert "limit is elsewhere" in report.limit_cause(_at_limit(30, 1.2, 1.9, api_processes=4))
+    assert "`api` was full" in report.limit_cause(_at_limit(30, 1.2, 1.9, api_processes=2))
+    cell = report.fullest_cell(_at_limit(30, 1.2, 1.9, api_processes=4))
+    assert cell == "api 48% of 4 CPUs"
+
+
+def test_each_worker_replica_counts_as_one_process() -> None:
+    containers = {
+        "worker-1": {"avg_cpus": 0.95},
+        "worker-2": {"avg_cpus": 0.4},
+        "worker (all)": {"avg_cpus": 1.35},
+        "temporal": {"avg_cpus": 2.0},
+    }
+    fullest = resources.fullest_process(containers)
+    assert fullest is not None
+    assert (fullest["name"], fullest["processes"]) == ("worker-1", 1)
+
+
+@pytest.mark.parametrize(
+    ("cpuinfo", "model"),
+    [
+        (
+            "processor\t: 0\nmodel name\t: AMD EPYC  7763 64-Core Processor\n",
+            "AMD EPYC 7763 64-Core Processor",
+        ),
+        ("processor\t: 0\nBogoMIPS\t: 50.00\n", None),
+    ],
+)
+def test_the_cpu_model_comes_from_cpuinfo(cpuinfo: str, model: str | None) -> None:
+    assert resources.cpu_model(cpuinfo) == model
 
 
 def test_a_phase_is_judged_on_its_own_refused_starts_and_missing_runs() -> None:
