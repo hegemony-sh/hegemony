@@ -37,7 +37,7 @@ here, not in the docs.
 
 ## Webhooks
 
-- [ ] **Redis-backed webhook rate limiting** - Replace the in-memory per-endpoint token bucket so rate limits hold across horizontally scaled API instances
+- [ ] **Valkey-backed webhook rate limiting** - Replace the in-memory per-endpoint token bucket so rate limits hold across horizontally scaled API instances
 - [ ] **Webhook metrics** - Prometheus counters/histogram for webhook requests, signature failures, dedupe hits, and trigger duration (`hegemony_webhook_*`)
 - [ ] **Webhook payload mapping + schema validation** - Configurable payload-to-run-input mapping rules (use `payload_mapping_json`), JSON Schema validation of inbound payloads, and dry-run mapping checks in `POST /webhooks/{id}/test`
 - [ ] **Webhook approval callbacks and hardening** - Approve/reject waiting runs via inbound webhook (ServiceNow/Jira/ChatOps), maintenance-window schedule toggling, `mtls` auth mode, delivery replay endpoint, and signature-failure circuit breaker

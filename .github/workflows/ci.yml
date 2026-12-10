@@ -1311,7 +1311,9 @@ jobs:
     # models, and the migrate command's handling of a database from before it
     # (tests/db/test_migration_baseline_postgresql.py), revision 003 moving a
     # stored file's metadata into columns and back
-    # (tests/db/test_stored_file_fields_migration_postgresql.py), and the platform's
+    # (tests/db/test_stored_file_fields_migration_postgresql.py), revision 006
+    # renaming the stored ticket store timeouts
+    # (tests/db/test_ticket_store_settings_migration_postgresql.py), and the platform's
     # autogenerate proposing nothing on the migrated database, as the models and
     # the migrations agree (tests/db/test_autogenerate_drift_postgresql.py; listed
     # last, it also sees any table the tests before it left). All skip
@@ -1394,6 +1396,7 @@ jobs:
             tests/db/test_run_tree_postgresql.py \
             tests/db/test_migration_baseline_postgresql.py \
             tests/db/test_stored_file_fields_migration_postgresql.py \
+            tests/db/test_ticket_store_settings_migration_postgresql.py \
             tests/db/test_autogenerate_drift_postgresql.py \
             -v --tb=short -p no:randomly | tee "$log"
           if grep -qiE "[0-9]+ (failed|error)" "$log"; then
@@ -1421,6 +1424,99 @@ jobs:
         run: |
           if [ -n "${POSTGRES_CONTAINER:-}" ]; then
             docker rm -f "$POSTGRES_CONTAINER" >/dev/null 2>&1 || true
+          fi
+
+  valkey-tests:
+    name: Valkey Tests (session tickets, Valkey ${{ matrix.valkey }})
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    needs: [changes]
+    if: ${{ !cancelled() && (github.event_name == 'push' || needs.changes.outputs.python == 'true') }}
+    permissions:
+      contents: read
+    # The shared session-ticket store against a real server
+    # (tests/api/test_ticket_store_valkey.py): single use, the per-user cap,
+    # expiry, and nothing in clear. The docs promise Valkey 7.2 or later, so
+    # the oldest and the newest supported release both run. The test step
+    # refuses a run in which the tests skipped.
+    strategy:
+      fail-fast: false
+      matrix:
+        valkey: ["7.2", "9.2"]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@5a095e7a2014a4212f075830d4f7277575a9d098 # v7
+        with:
+          version: "0.9.28"
+
+      - name: Install dependencies
+        run: uv sync --frozen --all-extras
+
+      # Self-hosted runners share one Docker daemon across jobs, so the
+      # container name carries the run id and the version, and the host port
+      # is ephemeral.
+      - name: Start Valkey
+        env:
+          VALKEY_VERSION: ${{ matrix.valkey }}
+        run: |
+          set -euo pipefail
+          name="valkey-tests-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${VALKEY_VERSION}"
+          docker rm -f "$name" >/dev/null 2>&1 || true
+          # Named before the readiness wait, so the log and cleanup steps find
+          # the container even when it never answers.
+          echo "VALKEY_CONTAINER=$name" >> "$GITHUB_ENV"
+          docker run -d --name "$name" -p 127.0.0.1::6379 "valkey/valkey:${VALKEY_VERSION}"
+          port=$(docker port "$name" 6379/tcp | head -n1 | sed 's/.*://')
+          for _ in $(seq 1 30); do
+            if docker exec "$name" valkey-cli ping 2>/dev/null | grep -q PONG; then break; fi
+            sleep 1
+          done
+          docker exec "$name" valkey-cli ping | grep -q PONG
+          echo "HEGEMONY_TEST_VALKEY_URL=valkey://127.0.0.1:${port}/15" >> "$GITHUB_ENV"
+
+      - name: Valkey tests
+        env:
+          HEGEMONY_AUTH_DISABLED: "true"
+        run: |
+          set -euo pipefail
+          test -n "${HEGEMONY_TEST_VALKEY_URL:-}"
+          log="${RUNNER_TEMP:-/tmp}/valkey-tests.log"
+          uv run pytest tests/api/test_ticket_store_valkey.py \
+            -v --tb=short -p no:randomly | tee "$log"
+          if grep -qiE "[0-9]+ (failed|error)" "$log"; then
+            echo "::error::Valkey tests reported failures"
+            exit 1
+          fi
+          if grep -qiE "[0-9]+ skipped" "$log"; then
+            echo "::error::Valkey tests were skipped; the server was not picked up"
+            exit 1
+          fi
+          if ! grep -qE "[0-9]+ passed" "$log"; then
+            echo "::error::Valkey tests did not run"
+            exit 1
+          fi
+
+      - name: Show server logs on failure
+        if: failure()
+        run: |
+          if [ -n "${VALKEY_CONTAINER:-}" ]; then
+            docker logs "$VALKEY_CONTAINER" 2>&1 | tail -n 50
+          fi
+
+      - name: Remove the server container
+        if: always()
+        run: |
+          if [ -n "${VALKEY_CONTAINER:-}" ]; then
+            docker rm -f "$VALKEY_CONTAINER" >/dev/null 2>&1 || true
           fi
 
   typecheck-ui:
@@ -1707,6 +1803,7 @@ jobs:
         objectstore-compat,
         registry-compat,
         postgres-tests,
+        valkey-tests,
         typecheck-ui,
         audit-ui,
         ui-image-headers,

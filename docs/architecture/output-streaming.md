@@ -40,7 +40,7 @@ is `output` and whose `attrs.stream` is `stdout` or `stderr`. Device steps
 add `attrs.device_name` and `attrs.command`; device ids are UUIDs only. The
 Logs tab keys on that shape, not on the handler, and the Events tab leaves
 output events out. Log data goes through PostgreSQL only: no pub/sub, no
-Redis.
+Valkey.
 
 The browser keeps the last 50,000 lines
 (`HEGEMONY_UI_MAX_TERMINAL_LINES` at UI build time changes it). The durable

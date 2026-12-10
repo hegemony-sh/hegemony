@@ -427,19 +427,38 @@ stored in a pluggable backend (`apps/api/services/ticket_store.py`):
   instance are invisible to others, causing intermittent SSE auth failures
   behind a load balancer. The API logs a startup warning when this backend
   runs in production.
-- `HEGEMONY_BFF_TICKET_STORE=redis` — shared storage for load-balanced
-  deployments. Set `HEGEMONY_BFF_TICKET_REDIS_URL` (e.g.,
-  `redis://redis:6379/0`; requires Redis 6.2+). Redis keeps each ticket
+- `HEGEMONY_BFF_TICKET_STORE=valkey` — shared storage for load-balanced
+  deployments. Set `HEGEMONY_BFF_TICKET_VALKEY_URL` (e.g.,
+  `valkey://valkey:6379/0`). It needs Valkey 7.2 or later; CI tests the store
+  on 7.2 and 9.2. Run a release Valkey still supports. Valkey keeps each ticket
   only under a name derived from it, with what the ticket grants encrypted
   under a key derived from it, and names each user's index of tickets by a
-  hash of the user's ID rather than the ID. Reading Redis yields no usable
-  ticket, but writing to it could still plant one, so protect the Redis
+  hash of the user's ID rather than the ID. Reading Valkey yields no usable
+  ticket, but writing to it could still plant one, so protect the Valkey
   instance like a session store: network-isolate it and enable
   authentication.
-  The API uses fail-fast Redis timeouts by default
-  (`HEGEMONY_BFF_TICKET_REDIS_SOCKET_CONNECT_TIMEOUT_SECONDS=2.0`,
-  `HEGEMONY_BFF_TICKET_REDIS_SOCKET_TIMEOUT_SECONDS=5.0`); tune them only if
-  your network path legitimately needs longer before declaring Redis unhealthy.
+  The API uses fail-fast Valkey timeouts by default
+  (`HEGEMONY_BFF_TICKET_VALKEY_SOCKET_CONNECT_TIMEOUT_SECONDS=2.0`,
+  `HEGEMONY_BFF_TICKET_VALKEY_SOCKET_TIMEOUT_SECONDS=5.0`); tune them only if
+  your network path legitimately needs longer before declaring Valkey unhealthy.
+
+Several API processes in one container (`HEGEMONY_API_WORKERS`, default 1)
+are the same case. One Python process uses at most one CPU, so more processes
+let one API container use more of the machine. They share the port, and the
+kernel hands each new connection to one of them, so a long-lived connection
+stays with one process and the spread is uneven. Each process keeps its own
+in-memory state, as a replica does:
+
+- In production the API refuses to start with more than one process and the
+  `memory` ticket store; use `valkey`.
+- Each process keeps its own database pool, and one more connection that
+  listens for extension switches: processes (times replicas) times
+  `HEGEMONY_DB_POOL_SIZE` plus `HEGEMONY_DB_MAX_OVERFLOW` plus one (51 by
+  default) must stay below PostgreSQL's `max_connections`, with room left for
+  the worker, the scheduler and migrations. This holds only for a positive
+  pool size and an overflow of 0 or more: an overflow of -1 sets no limit.
+- Webhook rate limits count per process, as they do per replica.
+- In dev the API reloads on code changes and runs one process.
 
 [Extensions](../features/extensions.md) follow their switch in every
 replica. A switch notifies every replica through PostgreSQL when it commits,
@@ -1000,8 +1019,8 @@ Before going to production, confirm:
       Compose container name, or a `HEGEMONY_WORKER_ID` you set
 - [ ] Nothing from the demo repository (its overlays, `.env.demo` or
       sample identities) is part of the deployment
-- [ ] Single API replica, or `HEGEMONY_BFF_TICKET_STORE=redis` with a
-      secured Redis instance
+- [ ] Single API replica, or `HEGEMONY_BFF_TICKET_STORE=valkey` with a
+      secured Valkey instance
 - [ ] Git inventory repositories have controlled write access
 - [ ] [Step handlers in the images](#step-handlers-in-the-images) reviewed:
       flows that call `http.request` or `netbox.*` have an Egress Policy, and

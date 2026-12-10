@@ -1289,7 +1289,7 @@ def test_working_tree_only_files_are_ignored(tmp_path: Path) -> None:
         "services:\n  db:\n    image: postgres:15-alpine\n", encoding="utf-8"
     )
     (compose / "docker-compose.override.yml").write_text(
-        "services:\n  cache:\n    image: redis:7-alpine\n", encoding="utf-8"
+        "services:\n  cache:\n    image: valkey/valkey:8-alpine\n", encoding="utf-8"
     )
     (compose / ".local" / "scratch.yml").write_text(
         "services:\n  x:\n    image: memcached:1\n", encoding="utf-8"

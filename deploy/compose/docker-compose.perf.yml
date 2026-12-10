@@ -7,10 +7,13 @@
 # Load-test overlay, for the prod base file only. scripts/perf/stack.sh applies
 # it; it is not a SERVICES overlay, because no deployment should run with it.
 #
-# It does two things:
+# It does four things:
 # - publishes the API on loopback, so the load driver on the host reaches it
 #   without the UI proxy in between;
-# - sets how many worker replicas run, so a test can compare 1, 2 and 4.
+# - sets how many API processes run (HEGEMONY_API_WORKERS);
+# - sets how many worker replicas run, so a test can compare 1, 2 and 4;
+# - raises PostgreSQL's connection limit to fit every API process's pool
+#   (scripts/perf/stack.sh works it out).
 #
 # The stack it belongs to runs with authentication off (see
 # docs/development/performance-testing.md), so the port is bound to 127.0.0.1
@@ -20,6 +23,11 @@ services:
   api:
     ports:
       - "127.0.0.1:${HEGEMONY_PERF_API_PORT:-18000}:8000"
+    environment:
+      HEGEMONY_API_WORKERS: ${HEGEMONY_PERF_API_WORKERS:-1}
+
+  postgres-app:
+    command: ["postgres", "-c", "max_connections=${HEGEMONY_PERF_PG_MAX_CONNECTIONS:-100}"]
 
   worker:
     deploy:

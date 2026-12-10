@@ -21,6 +21,7 @@
 #   HEGEMONY_PERF_IMAGE_TAG  run published GHCR images of this release (e.g. 1.0.3)
 #                            instead of building this checkout
 #   HEGEMONY_PERF_WORKERS    worker replicas (default 2)
+#   HEGEMONY_PERF_API_WORKERS  API server processes (default 1)
 #   HEGEMONY_PERF_API_PORT   loopback port for the API (default 18000)
 #   HEGEMONY_PERF_EXTRA_FILES  more compose files to apply last, space-separated
 #                            (e.g. deploy/compose/docker-compose.otel.yml)
@@ -38,6 +39,24 @@ case "$PERF_DIR" in /*) ;; *) PERF_DIR="$PWD/$PERF_DIR" ;; esac
 ENV_FILE="$PERF_DIR/.env.perf"
 PROJECT="hegemony-perf"
 export HEGEMONY_PERF_WORKERS="${HEGEMONY_PERF_WORKERS:-2}"
+export HEGEMONY_PERF_API_WORKERS="${HEGEMONY_PERF_API_WORKERS:-1}"
+case "$HEGEMONY_PERF_API_WORKERS" in
+  '' | *[!0-9]*)
+    echo "HEGEMONY_PERF_API_WORKERS must be a whole number from 1 to 64" >&2
+    exit 2
+    ;;
+esac
+# Drop leading zeros as text before any arithmetic: Bash takes a leading zero
+# as octal (08 fails, 010 is 8) and wraps a number too long for 64 bits.
+api_workers="${HEGEMONY_PERF_API_WORKERS#"${HEGEMONY_PERF_API_WORKERS%%[!0]*}"}"
+if [ -z "$api_workers" ] || [ "${#api_workers}" -gt 2 ] || [ "$api_workers" -gt 64 ]; then
+  echo "HEGEMONY_PERF_API_WORKERS must be a whole number from 1 to 64" >&2
+  exit 2
+fi
+export HEGEMONY_PERF_API_WORKERS="$api_workers"
+# Each API process keeps up to 51 database connections (pool 20, overflow 30
+# and the extension listener); leave room for migrations and psql on top.
+export HEGEMONY_PERF_PG_MAX_CONNECTIONS=$((HEGEMONY_PERF_API_WORKERS * 51 + 50))
 export HEGEMONY_PERF_API_PORT="${HEGEMONY_PERF_API_PORT:-18000}"
 # The base file reads the services' env file from this variable.
 export HEGEMONY_COMPOSE_ENV_FILE="$ENV_FILE"
@@ -107,7 +126,7 @@ case "$cmd" in
     fi
     compose run --rm migrate
     compose up -d --wait --wait-timeout 600 "${SERVICES[@]}"
-    echo "API: http://127.0.0.1:$HEGEMONY_PERF_API_PORT ($HEGEMONY_PERF_WORKERS worker replicas)"
+    echo "API: http://127.0.0.1:$HEGEMONY_PERF_API_PORT ($HEGEMONY_PERF_API_WORKERS API processes, $HEGEMONY_PERF_WORKERS worker replicas)"
     ;;
   down)
     compose down -v --remove-orphans

@@ -17,6 +17,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import subprocess
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -205,6 +208,9 @@ def test_resource_summary_names_single_services_and_adds_up_replicas() -> None:
     assert containers["api"]["avg_cpus"] == pytest.approx(0.7)
     # The two workers together outweigh the API, though neither does alone.
     assert summary["busiest"] == "worker (all)"
+    # But the API, one process, is the fullest: 0.7 of its one CPU.
+    assert summary["fullest"]["name"] == "api"
+    assert summary["fullest"]["share"] == pytest.approx(0.7)
     assert summary["machine"]["avg_cpu_pct"] == 50
 
 
@@ -241,19 +247,66 @@ def test_requests_the_driver_sends_match_the_api_schemas(profile: str) -> None:
     RunCreate.model_validate({"flow_id": "00000000-0000-0000-0000-000000000001", "name": "s-1"})
 
 
-def _at_limit(machine_pct: float, busiest_cpus: float) -> dict[str, Any]:
+def _at_limit(
+    machine_pct: float, temporal_cpus: float, api_cpus: float, api_processes: int = 1
+) -> dict[str, Any]:
+    containers = {
+        "temporal": {"avg_cpus": temporal_cpus},
+        "api": {"avg_cpus": api_cpus},
+        "postgres-temporal": {"avg_cpus": 0.5},
+    }
     return {
         "machine": {"avg_cpu_pct": machine_pct},
-        "busiest": "temporal",
-        "containers": {"temporal": {"avg_cpus": busiest_cpus}},
+        "busiest": "temporal" if temporal_cpus >= api_cpus else "api",
+        "containers": containers,
+        "fullest": resources.fullest_process(containers, api_processes),
+        "api_processes": api_processes,
     }
 
 
-def test_limit_cause_tells_a_full_machine_from_one_busy_part() -> None:
-    assert "machine's CPU is close to full" in report.limit_cause(_at_limit(80, 0.8))
-    one_part = report.limit_cause(_at_limit(40, 1.0))
-    assert "`temporal` used about a whole CPU" in one_part
-    assert "limit is elsewhere" in report.limit_cause(_at_limit(40, 0.3))
+def test_limit_cause_tells_a_full_machine_from_a_full_process() -> None:
+    assert "machine's CPU is close to full" in report.limit_cause(_at_limit(80, 0.8, 0.5))
+    # Temporal uses the most CPUs, but the API's one process is the one full.
+    full_api = report.limit_cause(_at_limit(25, 1.4, 0.98))
+    assert "`api` was full: it is the likely bottleneck" in full_api
+    assert "HEGEMONY_API_WORKERS" in full_api
+    # Temporal spreads over many cores: a whole CPU of it is no verdict.
+    assert "limit is elsewhere" in report.limit_cause(_at_limit(25, 1.4, 0.5))
+
+
+def test_a_process_count_widens_what_the_api_can_use() -> None:
+    # 1.9 CPUs over 4 processes is under half full on average; over 2 it is full.
+    four = report.limit_cause(_at_limit(30, 1.2, 1.9, api_processes=4))
+    assert "`api` was full" not in four
+    assert "`api` was full" in report.limit_cause(_at_limit(30, 1.2, 1.9, api_processes=2))
+    cell = report.fullest_cell(_at_limit(30, 1.2, 1.9, api_processes=4))
+    assert cell == "api 48% of 4 CPUs"
+
+
+def test_each_worker_replica_counts_as_one_process() -> None:
+    containers = {
+        "worker-1": {"avg_cpus": 0.95},
+        "worker-2": {"avg_cpus": 0.4},
+        "worker (all)": {"avg_cpus": 1.35},
+        "temporal": {"avg_cpus": 2.0},
+    }
+    fullest = resources.fullest_process(containers)
+    assert fullest is not None
+    assert (fullest["name"], fullest["processes"]) == ("worker-1", 1)
+
+
+@pytest.mark.parametrize(
+    ("cpuinfo", "model"),
+    [
+        (
+            "processor\t: 0\nmodel name\t: AMD EPYC  7763 64-Core Processor\n",
+            "AMD EPYC 7763 64-Core Processor",
+        ),
+        ("processor\t: 0\nBogoMIPS\t: 50.00\n", None),
+    ],
+)
+def test_the_cpu_model_comes_from_cpuinfo(cpuinfo: str, model: str | None) -> None:
+    assert resources.cpu_model(cpuinfo) == model
 
 
 def test_a_phase_is_judged_on_its_own_refused_starts_and_missing_runs() -> None:
@@ -388,3 +441,108 @@ def test_reading_runs_back_survives_dropped_connections(monkeypatch: pytest.Monk
     calls = -100  # never answers within the attempts
     with pytest.raises(SystemExit, match="in 6 attempts"):
         asyncio.run(read())
+
+
+def test_an_average_under_full_does_not_clear_several_api_processes() -> None:
+    # The kernel spreads connections unevenly: 1.0, 0.3, 0.3 and 0.3 CPUs
+    # average 48%, yet one process is full. 90% of one CPU or more in total
+    # means one may be full (the same 90% that counts a process as full);
+    # under it, none is.
+    uneven = report.limit_cause(_at_limit(30, 1.2, 1.9, api_processes=4))
+    assert "one of them may have been full" in uneven
+    near_one = report.limit_cause(_at_limit(30, 1.2, 0.95, api_processes=4))
+    assert "90% or more of one CPU" in near_one
+    idle = report.limit_cause(_at_limit(30, 1.2, 0.5, api_processes=4))
+    assert "Neither the machine nor a Python process was full" in idle
+    # One process: its own share decides, as before.
+    assert "may have been full" not in report.limit_cause(_at_limit(25, 1.4, 0.5))
+
+
+@pytest.mark.parametrize(
+    ("top", "expected"),
+    [
+        # One process: uvicorn serves from its own and starts no child.
+        ("COMMAND\npython -m apps.api.run\n", 1),
+        (
+            "COMMAND\n"
+            "python -m apps.api.run\n"
+            "python -c from multiprocessing.resource_tracker import main;main(6)\n"
+            "python -c from multiprocessing.spawn import spawn_main; spawn_main(tracker_fd=7, "
+            "pipe_handle=9) --multiprocessing-fork\n"
+            "python -c from multiprocessing.spawn import spawn_main; spawn_main(tracker_fd=7, "
+            "pipe_handle=13) --multiprocessing-fork\n",
+            2,
+        ),
+    ],
+)
+def test_the_api_process_count_is_read_from_the_container(top: str, expected: int) -> None:
+    assert resources.count_server_processes(top) == expected
+
+
+def test_the_header_says_when_the_image_ran_fewer_processes_than_asked() -> None:
+    meta = {
+        "description": "Ramp",
+        "steps": 5,
+        "step_seconds": 6,
+        "steady_seconds": 0,
+        "burst_runs": 0,
+        "ramp_rates": [],
+        "ramp_bursts": [],
+        "readers": 4,
+        "api_processes": 1,
+        "api_processes_requested": 4,
+    }
+    line = report._profile_line(meta)  # noqa: SLF001
+    assert "1 API processes (4 asked for; the image runs 1)" in line
+    assert "asked for" not in report._profile_line({**meta, "api_processes_requested": 1})  # noqa: SLF001
+
+
+_STACK = Path(__file__).resolve().parents[2] / "scripts" / "perf" / "stack.sh"
+
+
+def _stack_env(tmp_path: Path, api_workers: str) -> subprocess.CompletedProcess[str]:
+    """Run stack.sh with a stand-in docker that prints what compose would get."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    docker = bin_dir / "docker"
+    docker.write_text(
+        "#!/usr/bin/env bash\n"
+        'echo "workers=$HEGEMONY_PERF_API_WORKERS pg=$HEGEMONY_PERF_PG_MAX_CONNECTIONS"\n'
+    )
+    docker.chmod(0o755)
+    perf_dir = tmp_path / "perf"
+    perf_dir.mkdir()
+    (perf_dir / ".env.perf").write_text("")
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "HEGEMONY_PERF_DIR": str(perf_dir),
+        "HEGEMONY_PERF_API_WORKERS": api_workers,
+    }
+    return subprocess.run(
+        ["bash", str(_STACK), "compose", "config"],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+@pytest.mark.parametrize(
+    ("asked", "workers"),
+    [("1", 1), ("4", 4), ("08", 8), ("010", 10), ("64", 64), ("0064", 64)],
+)
+def test_the_stack_reads_the_api_process_count_as_decimal(
+    tmp_path: Path, asked: str, workers: int
+) -> None:
+    # Bash would take 08 as bad octal and 010 as 8.
+    result = _stack_env(tmp_path, asked)
+    assert result.returncode == 0, result.stderr
+    assert f"workers={workers} pg={workers * 51 + 50}" in result.stdout
+
+
+@pytest.mark.parametrize("asked", ["0", "00", "two", "-1", "65", "100", "18446744073709551617"])
+def test_the_stack_refuses_an_api_process_count_outside_1_to_64(tmp_path: Path, asked: str) -> None:
+    result = _stack_env(tmp_path, asked)
+    assert result.returncode == 2
+    assert "whole number from 1 to 64" in result.stderr

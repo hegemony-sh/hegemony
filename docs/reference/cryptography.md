@@ -141,7 +141,7 @@ The worker and the scheduler each log in to Keycloak with their own client secre
 
 ### Event-stream tickets
 
-The browser trades its token for a ticket to open a live event stream: 256 random bits, single use, valid 5 minutes. In Redis, a ticket's entry is named by an HKDF-SHA256 value derived from it, what it grants is encrypted with AES-256-GCM under a key derived from it, and the index of a user's tickets is named by a SHA-256 of the user's id.
+The browser trades its token for a ticket to open a live event stream: 256 random bits, single use, valid 5 minutes. In Valkey, a ticket's entry is named by an HKDF-SHA256 value derived from it, what it grants is encrypted with AES-256-GCM under a key derived from it, and the index of a user's tickets is named by a SHA-256 of the user's id.
 
 - **Algorithms:** HKDF-SHA256 (quantum-resistant), AES-256-GCM (quantum-resistant), SHA-256 (quantum-resistant)
 - **Implemented by:** Python secrets and hashlib; cryptography 50 (HKDF, AESGCM)

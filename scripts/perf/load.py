@@ -37,6 +37,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import sys
 import time
 from collections import defaultdict
@@ -508,7 +509,9 @@ async def ramp(s: Session, sleep_total: float) -> dict[str, Any]:
     }
 
 
-async def run_test(base_url: str, profile_name: str, timeout: float) -> dict[str, Any]:
+async def run_test(
+    base_url: str, profile_name: str, timeout: float, api_processes: int = 1
+) -> dict[str, Any]:
     """Run every phase the profile sizes and return the results."""
     p = PROFILES[profile_name]
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
@@ -520,6 +523,16 @@ async def run_test(base_url: str, profile_name: str, timeout: float) -> dict[str
     # failed with "Server disconnected" (seen after bursts on a hosted runner).
     limits = httpx.Limits(max_connections=None, max_keepalive_connections=100, keepalive_expiry=2.0)
     sampler = ResourceSampler()
+    requested_processes = api_processes
+    measured = await sampler.api_processes()
+    if measured is not None and measured != api_processes:
+        print(
+            f"API runs {measured} processes, not the {api_processes} asked for "
+            "(an image from before HEGEMONY_API_WORKERS runs one); judging by "
+            f"{measured}",
+            file=sys.stderr,
+        )
+        api_processes = measured
     sampler_stop = asyncio.Event()
     sampler_task = asyncio.create_task(sampler.run(sampler_stop))
     runs: dict[str, Any] = {}
@@ -571,7 +584,7 @@ async def run_test(base_url: str, profile_name: str, timeout: float) -> dict[str
     sampler_stop.set()
     await sampler_task
 
-    by_phase = summarize_by_phase(sampler.samples)
+    by_phase = summarize_by_phase(sampler.samples, api_processes)
     if ramp_results:
         for item in ramp_results["steps"] + ramp_results["bursts"]:
             item["resources"] = by_phase.get(item["phase"])
@@ -581,6 +594,8 @@ async def run_test(base_url: str, profile_name: str, timeout: float) -> dict[str
             "started": stamp,
             "base_url": base_url,
             "machine": machine_info(),
+            "api_processes": api_processes,
+            "api_processes_requested": requested_processes,
             **asdict(p),
         },
         "http": http,
@@ -590,7 +605,7 @@ async def run_test(base_url: str, profile_name: str, timeout: float) -> dict[str
             "note": sampler.note,
             "samples": sampler.samples,
             "by_phase": by_phase,
-            "overall": summarize_samples(sampler.samples),
+            "overall": summarize_samples(sampler.samples, api_processes),
         },
     }
 
@@ -610,9 +625,18 @@ def main(argv: list[str] | None = None) -> int:
         "fraction (e.g. 0.5); without it the comparison only reports",
     )
     parser.add_argument("--timeout", type=float, default=60.0, help="per-request timeout (s)")
+    parser.add_argument(
+        "--api-processes",
+        type=int,
+        default=int(os.environ.get("HEGEMONY_PERF_API_WORKERS") or 1),
+        help="API server processes the stack runs, to judge how full the API is "
+        "(default: HEGEMONY_PERF_API_WORKERS, else 1)",
+    )
     args = parser.parse_args(argv)
 
-    results = asyncio.run(run_test(args.base_url, args.profile, args.timeout))
+    results = asyncio.run(
+        run_test(args.base_url, args.profile, args.timeout, max(args.api_processes, 1))
+    )
 
     problems = check_limits(results, PROFILES[args.profile])
     rows = None

@@ -95,10 +95,17 @@ A ramp step counts as more than the stack can take when any of these holds
 
 The ramp stops at the first such step, and the report leads with the highest
 rate it kept up with, why the next rate failed, how busy the machine was at
-that rate and which part of the stack used the most CPU. If that part is near
-a whole CPU or more while the machine still has room, it is the bottleneck,
-not the machine. A ramp fails only if even its first rate is too much: the
-limit it finds is the result.
+that rate, which part of the stack used the most CPU, and how full the
+fullest Python process was. A Python process (the API's, a worker's) uses at
+most one CPU however many the machine has, so it can be full while the
+machine is idle; Temporal and PostgreSQL spread over many cores and have no
+such ceiling. The report names, in order: a nearly full machine (75% or
+more), else a Python part at 90% or more of the CPUs its processes can use,
+else neither, which points at Temporal's history shards, a lock or database
+waits. With several API processes the report only sees their total, and the
+kernel hands each connection to one of them, unevenly. So when they used at
+least one CPU together, it says that one of them may have been full. A ramp fails only if even its first rate is too much: the limit it
+finds is the result.
 
 The bursts work the same way. A burst never counts as falling behind for a
 long start delay, because a queue is the point of a burst; it fails when its
@@ -131,6 +138,7 @@ Actions → **Perf** → **Run workflow**. The inputs:
 
 - **profile**: `smoke`, `ramp`, `stress` or `tiny`;
 - **workers**: 1, 2, 4 or 8 worker replicas;
+- **api_workers**: 1, 2 or 4 API server processes (`HEGEMONY_API_WORKERS`);
 - **runner**: `standard` (the free 4-CPU hosted runner), `8-core` or
   `16-core` (larger hosted runners, see below);
 - **image_tag**: a published release (for example `1.0.3`) to test instead of
@@ -142,7 +150,8 @@ Actions → **Perf** → **Run workflow**. The inputs:
 
 The report is in the run's summary. The results, with every CPU and memory
 sample, are kept as an artifact (`perf-<profile>-w<workers>`, `results.json`;
-`-8core` or `-16core` is added for a larger runner) for 90 days; the next run
+`-8core` or `-16core` is added for a larger runner, `-api<n>` for more API
+processes) for 90 days; the next run
 with the same inputs uses the newest one from this repository's `main` (not a
 fork's) as its baseline, so each machine size is compared only with itself.
 Manual runs with different inputs run side by side, so the same ramp can run
@@ -178,8 +187,9 @@ and memory.
   that runner size costs. Check GitHub's current prices.
 - Only a manual run uses them. Pull requests stay on the free runner; the
   weekly run uses `PERF_RUNNER` when it is set, and the free runner otherwise.
-- With 16 CPUs, try more worker replicas too (4 or 8): on the standard runner
-  more replicas did not help, as the machine was already full.
+- With 16 CPUs, try more API processes and worker replicas too: on 8 and 16
+  cores the limit stayed where the free runner's was, with the machine mostly
+  idle and the API's one process full.
 
 For a machine you run yourself, register a dedicated self-hosted runner and
 set the repository variable `PERF_RUNNER` to its label. Manual runs with
@@ -203,6 +213,7 @@ task perf:down                 # remove the stack and its volumes
 | --- | --- | --- |
 | `HEGEMONY_PERF_IMAGE_TAG` | (empty: build this checkout) | Run a published release instead |
 | `HEGEMONY_PERF_WORKERS` | `2` | Worker replicas |
+| `HEGEMONY_PERF_API_WORKERS` | `1` | API server processes (`HEGEMONY_API_WORKERS`); PostgreSQL's `max_connections` is raised to fit their pools |
 | `HEGEMONY_PERF_API_PORT` | `18000` | Loopback port the API is published on |
 | `HEGEMONY_PERF_DIR` | `.perf` | Where the generated env file lives |
 | `HEGEMONY_PERF_EXTRA_FILES` | (empty) | More compose files to apply, e.g. `deploy/compose/docker-compose.otel.yml` for traces |
@@ -235,12 +246,18 @@ costs a little more.
   Add worker replicas, or check Temporal's own CPU.
 - **Overhead grows**: each step costs more. Look at the API's internal routes
   (the workers report every step through them) and the database.
-- **Run-start latency grows**: the API or the database is the limit. Each API
-  replica keeps up to 50 database connections (`HEGEMONY_DB_POOL_SIZE` 20 plus
-  `HEGEMONY_DB_MAX_OVERFLOW` 30); compare that with PostgreSQL's
-  `max_connections` before adding replicas.
+- **Run-start latency grows**: the API or the database is the limit. If the
+  fullest process is `api` near 100%, raise `HEGEMONY_API_WORKERS`. Each API
+  process keeps up to 51 database connections (`HEGEMONY_DB_POOL_SIZE` 20,
+  `HEGEMONY_DB_MAX_OVERFLOW` 30 and one extension listener); compare that with PostgreSQL's
+  `max_connections` before adding processes or replicas.
 - **Errors**: read the `perf-compose-logs` artifact of the failed run.
 
-For several API replicas, see
+With a published release (`image_tag`) older than `HEGEMONY_API_WORKERS`, the
+API runs one process whatever **api_workers** says. The load test counts the
+processes in the API container and judges by that count; the report's first
+line names both when they differ.
+
+For several API processes or replicas, see
 [Multi-replica deployments](../deployment/production-hardening.md#multi-replica-deployments):
-session tickets need Redis, and webhook rate limits count per replica.
+session tickets need Valkey, and webhook rate limits count per replica.

@@ -84,7 +84,11 @@ def _proc_cpu_times() -> tuple[int, int] | None:
 
 
 def machine_info() -> dict[str, Any]:
-    """CPU count and memory of the machine the stack runs on."""
+    """CPU count, CPU model and memory of the machine the stack runs on.
+
+    Hosted runners of one size differ in speed by up to twice; the model
+    tells two runs on different hardware apart.
+    """
     mem_total = None
     try:
         for line in Path("/proc/meminfo").read_text(encoding="ascii").splitlines():
@@ -92,7 +96,21 @@ def machine_info() -> dict[str, Any]:
                 mem_total = int(line.split()[1]) / 1024 / 1024
     except OSError:
         pass
-    return {"cpus": os.cpu_count(), "memory_gib": mem_total}
+    return {"cpus": os.cpu_count(), "cpu_model": cpu_model(), "memory_gib": mem_total}
+
+
+def cpu_model(cpuinfo: str | None = None) -> str | None:
+    """The CPU's model name from ``/proc/cpuinfo``, or None where it has none."""
+    if cpuinfo is None:
+        try:
+            cpuinfo = Path("/proc/cpuinfo").read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return None
+    for line in cpuinfo.splitlines():
+        key, _, value = line.partition(":")
+        if key.strip() == "model name" and value.strip():
+            return " ".join(value.split())
+    return None
 
 
 def _proc_mem_used_gib() -> float | None:
@@ -126,6 +144,29 @@ class ResourceSampler:
         )
         out, _ = await proc.communicate()
         return out.decode()
+
+    async def api_processes(self) -> int | None:
+        """How many server processes the stack's API container runs; None when unknown.
+
+        Read from the container rather than taken from the setting: an image
+        from before ``HEGEMONY_API_WORKERS`` runs one process whatever it is set to.
+        """
+        if shutil.which("docker") is None:
+            return None
+        ids = (
+            await self._docker(
+                "ps",
+                "-q",
+                "--filter",
+                f"label=com.docker.compose.project={self.project}",
+                "--filter",
+                "label=com.docker.compose.service=api",
+            )
+        ).split()
+        if len(ids) != 1:
+            return None
+        out = await self._docker("top", ids[0], "-eo", "args")
+        return count_server_processes(out) if out.strip() else None
 
     async def run(self, stop: asyncio.Event) -> None:
         """Sample until ``stop`` is set."""
@@ -170,18 +211,31 @@ class ResourceSampler:
                 await asyncio.wait_for(stop.wait(), timeout=self.interval)
 
 
+def count_server_processes(top_output: str) -> int:
+    """Server processes in an API container, from ``docker top ... -eo args``.
+
+    With more than one, uvicorn starts each as a child through
+    ``multiprocessing.spawn``; with one, it serves from its own process and
+    starts no child.
+    """
+    children = sum(1 for line in top_output.splitlines() if "spawn_main" in line)
+    return max(children, 1)
+
+
 def _avg(values: list[float]) -> float | None:
     return sum(values) / len(values) if values else None
 
 
-def summarize_samples(samples: list[dict[str, Any]]) -> dict[str, Any]:
+def summarize_samples(samples: list[dict[str, Any]], api_processes: int = 1) -> dict[str, Any]:
     """Average and peak CPU and memory, per service and for the machine.
 
     A service with one container is named without its replica number
     (``api``). A service with several keeps a row per replica and gets an
     ``(all)`` row adding them up, so one row says what all the workers cost.
     The busiest service is picked from the single services and the ``(all)``
-    rows, so it names a part of the platform, not one replica.
+    rows, so it names a part of the platform, not one replica. The fullest
+    process (:func:`fullest_process`) is picked from the containers, as each
+    worker replica is a process of its own.
     """
     cpus: dict[str, list[float]] = defaultdict(list)
     mems: dict[str, list[float]] = defaultdict(list)
@@ -225,12 +279,51 @@ def summarize_samples(samples: list[dict[str, Any]]) -> dict[str, Any]:
         },
         "containers": containers,
         "busiest": busiest,
+        "fullest": fullest_process(containers, api_processes),
+        "api_processes": max(api_processes, 1),
     }
 
 
-def summarize_by_phase(samples: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+def summarize_by_phase(
+    samples: list[dict[str, Any]], api_processes: int = 1
+) -> dict[str, dict[str, Any]]:
     """:func:`summarize_samples` for each phase, in the order the phases ran."""
     phases: dict[str, list[dict[str, Any]]] = {}
     for sample in samples:
         phases.setdefault(sample["phase"], []).append(sample)
-    return {phase: summarize_samples(items) for phase, items in phases.items()}
+    return {phase: summarize_samples(items, api_processes) for phase, items in phases.items()}
+
+
+# Parts that run as Python processes. One such process uses at most one CPU,
+# however many the machine has, so it can be full while the machine is idle.
+# The API runs as HEGEMONY_API_WORKERS processes in one container; every
+# other container here is one process. Temporal and PostgreSQL use many
+# threads or processes and have no such ceiling.
+SINGLE_PROCESS_PARTS = ("api", "worker", "scheduler")
+
+
+def fullest_process(
+    containers: dict[str, dict[str, Any]], api_processes: int = 1
+) -> dict[str, Any] | None:
+    """The Python container closest to the CPUs its processes can use.
+
+    ``share`` is its average CPUs over the number of processes it runs: 1.0
+    means each process was busy all the time. With several API processes the
+    share is their average; the kernel spreads connections, not requests, so
+    one of them may be fuller.
+    """
+    best: dict[str, Any] | None = None
+    for name, figures in containers.items():
+        base = re.sub(r"-\d+$", "", name)
+        if base not in SINGLE_PROCESS_PARTS or figures.get("avg_cpus") is None:
+            continue
+        processes = max(api_processes, 1) if base == "api" else 1
+        share = figures["avg_cpus"] / processes
+        if best is None or share > best["share"]:
+            best = {
+                "name": name,
+                "cpus": figures["avg_cpus"],
+                "processes": processes,
+                "share": share,
+            }
+    return best

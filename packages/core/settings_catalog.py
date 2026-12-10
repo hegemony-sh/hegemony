@@ -91,6 +91,7 @@ _GROUP_FIELDS: dict[str, tuple[str, ...]] = {
         "environment",
         "log_level",
         "port",
+        "api_workers",
         "cors_origins",
         "api_base_url",
         "api_external_url",
@@ -127,9 +128,9 @@ _GROUP_FIELDS: dict[str, tuple[str, ...]] = {
         "pat_pepper_previous",
         "pat_max_lifetime_days",
         "bff_ticket_store",
-        "bff_ticket_redis_url",
-        "bff_ticket_redis_socket_connect_timeout_seconds",
-        "bff_ticket_redis_socket_timeout_seconds",
+        "bff_ticket_valkey_url",
+        "bff_ticket_valkey_socket_connect_timeout_seconds",
+        "bff_ticket_valkey_socket_timeout_seconds",
     ),
     "organizations": (
         "default_org_slug",
@@ -275,6 +276,7 @@ _ENV_ONLY: dict[str, EnvOnlyReason] = {
     # Read before the database is reachable, or to reach it.
     "environment": "bootstrap",
     "port": "bootstrap",
+    "api_workers": "bootstrap",
     "database_url": "bootstrap",
     "db_pool_size": "bootstrap",
     "db_max_overflow": "bootstrap",
@@ -312,7 +314,7 @@ _ENV_ONLY: dict[str, EnvOnlyReason] = {
     "registry_host": "deployment",
     "s3_endpoint_url": "deployment",
     "bff_ticket_store": "deployment",
-    "bff_ticket_redis_url": "deployment",
+    "bff_ticket_valkey_url": "deployment",
     "openbao_internal_enabled": "deployment",
     "s3_internal_enabled": "deployment",
     # Keys and credentials that protect what the database holds.
@@ -375,8 +377,8 @@ _SECURITY: frozenset[str] = frozenset(
 _RESTART_REQUIRED: frozenset[str] = frozenset(
     {
         "keycloak_jwks_cache_ttl",
-        "bff_ticket_redis_socket_connect_timeout_seconds",
-        "bff_ticket_redis_socket_timeout_seconds",
+        "bff_ticket_valkey_socket_connect_timeout_seconds",
+        "bff_ticket_valkey_socket_timeout_seconds",
         "bootstrap_enabled",
         "bootstrap_enable_schedules",
         "extensions_enable",
