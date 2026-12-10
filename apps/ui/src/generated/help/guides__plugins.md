@@ -33,6 +33,24 @@ Expand any registered type to see its description, capabilities, and
 configuration fields - useful when filling in provider or destination
 forms elsewhere in Settings.
 
+## Plugins shipped with Hegemony
+
+The API and worker images already carry the first-party plugins, at the
+versions the platform release pins:
+
+| Group | Shipped |
+|---|---|
+| Step handlers | Every `hegemony-steps-*` package from `hegemony-step-plugins` |
+| Inventory providers | NetBox and Git (API image only, where providers run) |
+| Notification transports | Email, Shoutrrr and outgoing webhook, with the Shoutrrr and webhook presets |
+| Secret backends | Vault/OpenBao, CyberArk Conjur, Infisical, Doppler and 1Password |
+| Probes | The `hegemony-probe-net` checks |
+| Device transports | netmiko, scrapli and asyncssh |
+
+The two Bitwarden secret backends are not shipped: each needs one of
+Bitwarden's own command-line tools (`bw` or `bws`) in the image, under that
+tool's licence. Install them as described below.
+
 ## This page is read-only
 
 Plugins are not installed or removed here. They are installed as Python

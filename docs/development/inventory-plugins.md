@@ -89,13 +89,12 @@ described in [the release process](release-process.md#release-train-plugins--hos
 
 ## Development Rules
 
-- Do not add external provider packages to the default Hegemony install
-  path.
-- Do not add external provider packages to the runtime dependencies in
-  Hegemony's `pyproject.toml`; keep them in the plugin repository and install
-  released wheels in deployments that need them. The one provider named there
-  is `hegemony-inventory-netbox`, in the `dev` dependency group, for the
-  integration tests.
+- The first-party providers, `hegemony-inventory-netbox` and
+  `hegemony-inventory-git`, ship in the API image: they are in the `api` extra
+  of Hegemony's `pyproject.toml`, at the version the plugin pin releases. A
+  provider does nothing until an admin adds a provider of its type.
+- Do not add third-party provider packages to the runtime dependencies; install
+  their released wheels in the deployments that need them.
 - Make provider implementation changes in `../hegemony-inventory-plugins`.
 - Keep Hegemony integration and parity tests in this repository.
 - Keep provider unit tests and release smoke tests in
@@ -104,22 +103,18 @@ described in [the release process](release-process.md#release-train-plugins--hos
 ## Docker Install Workflow
 
 Hegemony's API, worker and scheduler images install the inventory SDK from
-PyPI, at the version and hashes `uv.lock` records. No provider implementation
-is installed in those images.
+PyPI, at the version and hashes `uv.lock` records. The API image also installs
+the NetBox and Git providers the same way.
 
-The API process discovers and runs inventory provider plugins. Install selected
-provider wheels into each API container's `/opt/venv` as `root`, then restart the
-API so entry points are loaded. Do not use `--system`; Hegemony runs from
+The API process discovers and runs inventory provider plugins. To add another
+provider, or a different release of a shipped one, install its wheel into each
+API container's `/opt/venv` as `root`, then restart the API so entry points are
+loaded. Do not use `--system`; Hegemony runs from
 `/opt/venv`. The SDK wheel is already present in Hegemony images, so provider
 installs can use `--no-deps`.
 
-Production deployments that need external inventory providers should install
-released provider wheels from `hegemony-inventory-plugins`. Development
-deployments can install the same release wheels or locally built wheels from a
-sibling `hegemony-inventory-plugins/dist/` directory.
-
-Hegemony images that do not need external inventory providers should not
-install provider wheels at all.
+Development deployments can install locally built wheels from a sibling
+`hegemony-inventory-plugins/dist/` directory in place of the shipped ones.
 
 See the
 [`hegemony-inventory-plugins` install guide](https://github.com/hegemony-sh/hegemony-inventory-plugins#install-from-a-release)
