@@ -17,6 +17,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import subprocess
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -446,6 +449,8 @@ def test_an_average_under_full_does_not_clear_several_api_processes() -> None:
     # one may be; under it, none can be.
     uneven = report.limit_cause(_at_limit(30, 1.2, 1.9, api_processes=4))
     assert "one of them may have been full" in uneven
+    near_one = report.limit_cause(_at_limit(30, 1.2, 0.95, api_processes=4))
+    assert "90% or more of one CPU" in near_one
     idle = report.limit_cause(_at_limit(30, 1.2, 0.5, api_processes=4))
     assert "Neither the machine nor a Python process was full" in idle
     # One process: its own share decides, as before.
@@ -489,3 +494,54 @@ def test_the_header_says_when_the_image_ran_fewer_processes_than_asked() -> None
     line = report._profile_line(meta)  # noqa: SLF001
     assert "1 API processes (4 asked for; the image runs 1)" in line
     assert "asked for" not in report._profile_line({**meta, "api_processes_requested": 1})  # noqa: SLF001
+
+
+_STACK = Path(__file__).resolve().parents[2] / "scripts" / "perf" / "stack.sh"
+
+
+def _stack_env(tmp_path: Path, api_workers: str) -> subprocess.CompletedProcess[str]:
+    """Run stack.sh with a stand-in docker that prints what compose would get."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    docker = bin_dir / "docker"
+    docker.write_text(
+        "#!/usr/bin/env bash\n"
+        'echo "workers=$HEGEMONY_PERF_API_WORKERS pg=$HEGEMONY_PERF_PG_MAX_CONNECTIONS"\n'
+    )
+    docker.chmod(0o755)
+    perf_dir = tmp_path / "perf"
+    perf_dir.mkdir()
+    (perf_dir / ".env.perf").write_text("")
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "HEGEMONY_PERF_DIR": str(perf_dir),
+        "HEGEMONY_PERF_API_WORKERS": api_workers,
+    }
+    return subprocess.run(
+        ["bash", str(_STACK), "compose", "config"],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+@pytest.mark.parametrize(
+    ("asked", "workers"),
+    [("1", 1), ("4", 4), ("08", 8), ("010", 10)],
+)
+def test_the_stack_reads_the_api_process_count_as_decimal(
+    tmp_path: Path, asked: str, workers: int
+) -> None:
+    # Bash would take 08 as bad octal and 010 as 8.
+    result = _stack_env(tmp_path, asked)
+    assert result.returncode == 0, result.stderr
+    assert f"workers={workers} pg={workers * 51 + 50}" in result.stdout
+
+
+@pytest.mark.parametrize("asked", ["0", "00", "two", "-1"])
+def test_the_stack_refuses_an_api_process_count_below_one(tmp_path: Path, asked: str) -> None:
+    result = _stack_env(tmp_path, asked)
+    assert result.returncode == 2
+    assert "whole number from 1" in result.stderr

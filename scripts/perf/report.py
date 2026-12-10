@@ -207,7 +207,7 @@ def limit_cause(resources: dict[str, Any]) -> str:
         processes = resources["api_processes"]
         verdict = (
             f"No part was clearly full, but the API's {processes} processes together used "
-            "at least one CPU, and the kernel spreads connections unevenly: one of them "
+            "90% or more of one CPU, and the kernel spreads connections unevenly: one of them "
             "may have been full. If not, the limit is elsewhere (Temporal's history "
             "shards, a lock, or waiting on the database)."
         )

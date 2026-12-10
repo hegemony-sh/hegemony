@@ -1471,6 +1471,9 @@ jobs:
           set -euo pipefail
           name="valkey-tests-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${VALKEY_VERSION}"
           docker rm -f "$name" >/dev/null 2>&1 || true
+          # Named before the readiness wait, so the log and cleanup steps find
+          # the container even when it never answers.
+          echo "VALKEY_CONTAINER=$name" >> "$GITHUB_ENV"
           docker run -d --name "$name" -p 127.0.0.1::6379 "valkey/valkey:${VALKEY_VERSION}"
           port=$(docker port "$name" 6379/tcp | head -n1 | sed 's/.*://')
           for _ in $(seq 1 30); do
@@ -1478,7 +1481,6 @@ jobs:
             sleep 1
           done
           docker exec "$name" valkey-cli ping | grep -q PONG
-          echo "VALKEY_CONTAINER=$name" >> "$GITHUB_ENV"
           echo "HEGEMONY_TEST_VALKEY_URL=valkey://127.0.0.1:${port}/15" >> "$GITHUB_ENV"
 
       - name: Valkey tests
@@ -1801,6 +1803,7 @@ jobs:
         objectstore-compat,
         registry-compat,
         postgres-tests,
+        valkey-tests,
         typecheck-ui,
         audit-ui,
         ui-image-headers,

@@ -41,14 +41,21 @@ PROJECT="hegemony-perf"
 export HEGEMONY_PERF_WORKERS="${HEGEMONY_PERF_WORKERS:-2}"
 export HEGEMONY_PERF_API_WORKERS="${HEGEMONY_PERF_API_WORKERS:-1}"
 case "$HEGEMONY_PERF_API_WORKERS" in
-  '' | *[!0-9]* | 0)
+  '' | *[!0-9]*)
     echo "HEGEMONY_PERF_API_WORKERS must be a whole number from 1" >&2
     exit 2
     ;;
 esac
-# Each API process keeps up to 50 database connections (pool 20 plus
-# overflow 30); leave room for migrations and psql on top.
-export HEGEMONY_PERF_PG_MAX_CONNECTIONS=$((HEGEMONY_PERF_API_WORKERS * 50 + 50))
+# Read as decimal: Bash takes a leading zero as octal, so 08 would fail and
+# 010 would be 8.
+HEGEMONY_PERF_API_WORKERS=$((10#$HEGEMONY_PERF_API_WORKERS))
+if [ "$HEGEMONY_PERF_API_WORKERS" -lt 1 ]; then
+  echo "HEGEMONY_PERF_API_WORKERS must be a whole number from 1" >&2
+  exit 2
+fi
+# Each API process keeps up to 51 database connections (pool 20, overflow 30
+# and the extension listener); leave room for migrations and psql on top.
+export HEGEMONY_PERF_PG_MAX_CONNECTIONS=$((HEGEMONY_PERF_API_WORKERS * 51 + 50))
 export HEGEMONY_PERF_API_PORT="${HEGEMONY_PERF_API_PORT:-18000}"
 # The base file reads the services' env file from this variable.
 export HEGEMONY_COMPOSE_ENV_FILE="$ENV_FILE"

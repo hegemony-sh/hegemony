@@ -207,9 +207,12 @@ class GitCache:
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.index_path = self.cache_dir / INDEX_FILENAME
         self._index_lock = _IndexLock(self.cache_dir / INDEX_LOCK_FILENAME)
-        # ensure index exists
-        if not self.index_path.exists():
-            self._write_index({})
+        # Create the index only when there is none. Never overwrite: another
+        # API process may already have written entries to it.
+        with suppress(FileExistsError):
+            fd = os.open(str(self.index_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write("{}")
 
     def _read_index(self) -> dict:
         try:

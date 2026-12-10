@@ -23,6 +23,8 @@ _BASE: dict[str, Any] = {
     "database_url": "postgresql+asyncpg://test:test@localhost/test",
     "temporal_host": "temporal:7233",
     "auth_disabled": True,
+    # Read only the environment the test sets, never a developer's .env file.
+    "_env_file": None,
 }
 _OLD_PREFIX = "HEGEMONY_BFF_TICKET_REDIS_"
 _NEW_PREFIX = "HEGEMONY_BFF_TICKET_VALKEY_"

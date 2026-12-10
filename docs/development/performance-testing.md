@@ -248,8 +248,8 @@ costs a little more.
   (the workers report every step through them) and the database.
 - **Run-start latency grows**: the API or the database is the limit. If the
   fullest process is `api` near 100%, raise `HEGEMONY_API_WORKERS`. Each API
-  process keeps up to 50 database connections (`HEGEMONY_DB_POOL_SIZE` 20 plus
-  `HEGEMONY_DB_MAX_OVERFLOW` 30); compare that with PostgreSQL's
+  process keeps up to 51 database connections (`HEGEMONY_DB_POOL_SIZE` 20,
+  `HEGEMONY_DB_MAX_OVERFLOW` 30 and one extension listener); compare that with PostgreSQL's
   `max_connections` before adding processes or replicas.
 - **Errors**: read the `perf-compose-logs` artifact of the failed run.
 

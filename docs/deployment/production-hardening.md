@@ -451,9 +451,11 @@ in-memory state, as a replica does:
 
 - In production the API refuses to start with more than one process and the
   `memory` ticket store; use `valkey`.
-- Each process keeps its own database pool: processes (times replicas) times
-  `HEGEMONY_DB_POOL_SIZE` plus `HEGEMONY_DB_MAX_OVERFLOW` (50 by default) must
-  stay below PostgreSQL's `max_connections`.
+- Each process keeps its own database pool, and one more connection that
+  listens for extension switches: processes (times replicas) times
+  `HEGEMONY_DB_POOL_SIZE` plus `HEGEMONY_DB_MAX_OVERFLOW` plus one (51 by
+  default) must stay below PostgreSQL's `max_connections`, with room left for
+  the worker, the scheduler and migrations.
 - Webhook rate limits count per process, as they do per replica.
 - In dev the API reloads on code changes and runs one process.
 
