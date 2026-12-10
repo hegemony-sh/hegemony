@@ -71,8 +71,9 @@ _JINJA_DELIMITERS = (("{{", "}}"), ("{%", "%}"))
 _JINJA_EXPRESSION_PATTERN = re.compile(r"^\{\{((?:(?!\}\}).)*)\}\}$", re.DOTALL)
 
 # Lexes with Jinja's default syntax, which every Hegemony template environment
-# uses. Lexing reads delimiters only: no names are looked up, nothing runs.
-_LEX_ENV = Environment(autoescape=False)
+# uses. Lexing reads delimiters only: no names are looked up, nothing runs or
+# renders, so autoescape has no effect here (it is on only to satisfy Bandit).
+_LEX_ENV = Environment(autoescape=True)
 
 #: Token types that end a single ``{{ ... }}`` expression or sit outside one.
 _NOT_INSIDE_ONE_EXPRESSION = frozenset(
