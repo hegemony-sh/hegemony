@@ -292,7 +292,7 @@ services:
   # Open it on demand with `task compose:temporal:ui:dev`, then close it again; see
   # docs/operations/temporal-admin-access.md.
   temporal-ui:
-    image: temporalio/ui:2.26.2
+    image: temporalio/ui:2.59.0
     profiles: ["temporal-ui"]
     restart: "no"
     depends_on:
