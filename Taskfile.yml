@@ -364,10 +364,11 @@ tasks:
       - scripts/perf/stack.sh up
 
   perf:run:
-    desc: "Run a load profile against the perf stack (PROFILE=tiny|smoke|stress|ramp, default smoke)"
+    desc: "Run a load profile against the perf stack (PROFILE=tiny|smoke|stress|ramp, default smoke; HEGEMONY_PERF_API_PORT as for perf:up)"
     cmds:
       - >-
         uv run python -m scripts.perf.load --profile {{.PROFILE | default "smoke"}}
+        --base-url "http://127.0.0.1:${HEGEMONY_PERF_API_PORT:-18000}"
         --out .perf/results.json {{.CLI_ARGS}}
 
   perf:down:

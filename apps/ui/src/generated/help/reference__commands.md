@@ -70,7 +70,7 @@ Hegemony uses [Task](https://taskfile.dev/) as the canonical command runner: if 
 | `task test:cron-compat` | Test cron expression compatibility between cronsim (backend) and cronstrue (frontend) |
 | `task test:cron-compat:strict` | Test cron compatibility (fail on validation mismatches) |
 | `task perf:up` | Start the throwaway load-test stack (auth off, API on 127.0.0.1:18000; HEGEMONY_PERF_IMAGE_TAG to use a release) |
-| `task perf:run` | Run a load profile against the perf stack (PROFILE=tiny\|smoke\|stress\|ramp, default smoke) |
+| `task perf:run` | Run a load profile against the perf stack (PROFILE=tiny\|smoke\|stress\|ramp, default smoke; HEGEMONY_PERF_API_PORT as for perf:up) |
 | `task perf:down` | Remove the load-test stack and its volumes |
 | `task py:vulture` | Find dead Python code (vulture) |
 | `task api:openapi:lint` | Lint OpenAPI schema (Spectral) |
