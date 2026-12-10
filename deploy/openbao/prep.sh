@@ -137,6 +137,16 @@ if [ ! -s "$SERVER_CERT_FILE" ] || [ ! -s "$SERVER_KEY_FILE" ] || [ ! -s "$CA_CE
 elif ! openssl x509 -checkend "$RENEW_WITHIN_SECONDS" -noout -in "$SERVER_CERT_FILE" >/dev/null 2>&1; then
     needs_cert=1
     log "certificate expires soon - renewing"
+elif [ -s "$CA_KEY_FILE" ] && { \
+    [ "$(openssl x509 -in "$SERVER_CERT_FILE" -noout -pubkey 2>/dev/null)" \
+        != "$(openssl pkey -in "$SERVER_KEY_FILE" -pubout 2>/dev/null)" ] \
+    || ! openssl verify -x509_strict -CAfile "$CA_CERT_FILE" "$SERVER_CERT_FILE" >/dev/null 2>&1; }; then
+    # Only with a CA key here, so a replacement can be issued: a pair an operator
+    # supplies with their CA kept offline is theirs to fix. Catches a run that stopped
+    # between repairing the CA and replacing the certificate, or between the two moves
+    # below, and a certificate issued before this script set its extensions.
+    needs_cert=1
+    log "the server certificate does not match its key or fails strict verification - reissuing"
 fi
 
 if [ "$needs_cert" -eq 1 ]; then
@@ -159,15 +169,20 @@ if [ "$needs_cert" -eq 1 ]; then
         "basicConstraints=critical,CA:FALSE" "keyUsage=critical,digitalSignature,keyEncipherment" \
         "subjectKeyIdentifier=hash" "authorityKeyIdentifier=keyid" > "$ext_file"
 
+    # Key and certificate are written beside the live pair and only then moved over it,
+    # so a run that stops part way leaves the old pair whole. The check above repairs
+    # the one gap left, between the two moves.
     csr_file=$(mktemp)
     openssl req -newkey rsa:2048 -sha256 -nodes \
-        -keyout "$SERVER_KEY_FILE" -out "$csr_file" \
+        -keyout "${SERVER_KEY_FILE}.new" -out "$csr_file" \
         -subj "/CN=${CERT_CN}" >/dev/null 2>&1
     openssl x509 -req -in "$csr_file" -sha256 \
         -CA "$CA_CERT_FILE" -CAkey "$CA_KEY_FILE" -CAcreateserial \
         -days "$CERT_DAYS" -extfile "$ext_file" \
-        -out "$SERVER_CERT_FILE" >/dev/null 2>&1
+        -out "${SERVER_CERT_FILE}.new" >/dev/null 2>&1
     rm -f "$csr_file" "$ext_file"
+    mv -f "${SERVER_KEY_FILE}.new" "$SERVER_KEY_FILE"
+    mv -f "${SERVER_CERT_FILE}.new" "$SERVER_CERT_FILE"
     log "certificate issued"
     # OpenBao reads its certificate only when it starts, and Compose does not restart a
     # running server because this one-shot ran again. On a first boot it has not started

@@ -155,3 +155,65 @@ def test_operator_ca_is_left_alone(tmp_path):
 
     assert "re-sign" not in result.stdout
     assert (tls / "ca.crt").read_bytes() == before
+
+
+def _matches_key(tls):
+    cert = _openssl("x509", "-in", "server.crt", "-noout", "-pubkey", cwd=tls).stdout
+    key = _openssl("pkey", "-in", "server.key", "-pubout", cwd=tls).stdout
+    return cert == key
+
+
+def test_issuance_that_fails_part_way_is_finished_by_the_next_run(tmp_path):
+    tls = tmp_path / "tls"
+    _legacy_material(tls)
+    old_cert = (tls / "server.crt").read_bytes()
+    old_key = (tls / "server.key").read_bytes()
+    # An openssl that repairs the CA and writes the new key, then fails to sign the
+    # server certificate: prep stops after the CA is fixed, before the pair is.
+    commands = tmp_path / "bin"
+    commands.mkdir()
+    real = shutil.which("openssl")
+    failing = commands / "openssl"
+    failing.write_text(
+        f'#!/bin/sh\nif [ "$1" = x509 ] && [ "$2" = -req ]; then exit 1; fi\nexec {real} "$@"\n'
+    )
+    failing.chmod(0o755)
+    env = {
+        **os.environ,
+        "SEAL_DIR": str(tmp_path / "seal"),
+        "TLS_DIR": str(tls),
+        "OPENBAO_UID": str(os.getuid()),
+        "OPENBAO_GID": str(os.getgid()),
+        "PATH": f"{commands}:{os.environ['PATH']}",
+    }
+    stopped = subprocess.run(["sh", str(PREP)], env=env, capture_output=True, text=True)
+    assert stopped.returncode != 0
+    # The live pair is still the old one, whole.
+    assert (tls / "server.crt").read_bytes() == old_cert
+    assert (tls / "server.key").read_bytes() == old_key
+    failing.unlink()
+
+    _run_prep(tmp_path)
+
+    # Whether the next run keeps the old pair or issues a new one, it leaves a key and
+    # certificate that belong together and chain to the repaired CA.
+    assert _matches_key(tls)
+    verified = _strict_verify(tls)
+    assert verified.returncode == 0, verified.stdout + verified.stderr
+
+
+def test_a_key_left_without_its_certificate_is_reissued(tmp_path):
+    _run_prep(tmp_path)
+    tls = tmp_path / "tls"
+    # A run stopped between moving the new key into place and moving its certificate.
+    result = _openssl("genpkey", "-algorithm", "RSA", "-out", "server.key", cwd=tls)
+    assert result.returncode == 0, result.stderr
+    assert not _matches_key(tls)
+
+    result = _run_prep(tmp_path)
+
+    assert "reissuing" in result.stdout
+    assert _matches_key(tls)
+    assert _strict_verify(tls).returncode == 0
+    # A sound pair is kept on the next run.
+    assert "certificate is current" in _run_prep(tmp_path).stdout
