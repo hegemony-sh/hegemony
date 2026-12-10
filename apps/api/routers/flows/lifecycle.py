@@ -3494,7 +3494,39 @@ def _loop_structure_errors(
             "consider reducing max_iterations or body size to keep run history small"
         )
 
+    in_loop_body = set().union(*(runtime.get_loop_body(h.get("id", "")) for h in loop_heads))
+    warnings.extend(_role_member_outside_loop_warnings(nodes, in_loop_body))
+
     return errors, warnings
+
+
+#: ``loop.`` / ``loops.`` (or ``loop[``) as a name in a template, not inside another word.
+_LOOP_NAME_RE = re.compile(r"(?<![\w.])loops?\s*[.\[]")
+
+
+def _role_member_outside_loop_warnings(
+    nodes: list[dict[str, Any]], in_loop_body: set[str]
+) -> list[str]:
+    """Warn about ``role_member`` devices that read ``loop`` outside any loop body.
+
+    Outside a loop ``loop`` and ``loops`` are undefined, so such a step fails
+    every time it runs. A warning, not an error: the value may sit behind a
+    ``default`` filter or an ``is defined`` test that makes it safe.
+    """
+    warnings: list[str] = []
+    for node in nodes:
+        node_id = node.get("id", "")
+        if node_id in in_loop_body:
+            continue
+        selectors = node.get("target_selectors")
+        for selector in role_member_selectors(selectors if isinstance(selectors, list) else []):
+            if _LOOP_NAME_RE.search(str(selector.get("device", ""))):
+                warnings.append(
+                    f"Node '{node_id}': the device of target role "
+                    f"'{selector.get('role')}' reads loop values, but the step is not "
+                    "inside a loop body; it fails when it runs"
+                )
+    return warnings
 
 
 def _duplicate_edge_errors(edges: list[Any]) -> list[str]:

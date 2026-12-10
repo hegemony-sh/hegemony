@@ -464,7 +464,13 @@ target_selectors:
   events say which devices each run of the step targeted.
 - Saving refuses a `role_member` selector on a node that is not a step, a
   step that names the same role both whole and by device, and a `device`
-  template that does not compile.
+  template that does not compile. Flow validation
+  (`POST /flows/{id}/validate`) warns when a `device` reads `loop` or
+  `loops` on a step outside every loop body, where it would fail each run.
+- Outside a loop, name the devices another way: `{{ targets.switches[0] }}`
+  for the first device, `{{ targets.switches[1:] }}` for the rest,
+  `{{ steps.check.output.failed }}` for the ones an earlier step reported,
+  `{{ run.vars.NAME }}` or `{{ inputs.NAME }}`.
 - Evidence keeps its usual `<device>:<command>` names. `evidence.compare`
   reads the artifacts of every pass of its pre- and post-check steps and
   pairs them by device, newest first, so in pass N it compares devices 1 to

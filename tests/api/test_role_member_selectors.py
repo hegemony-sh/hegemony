@@ -117,3 +117,104 @@ def test_bad_device_templates_are_refused(device, expected):
     errors = _role_member_selector_errors("change", node, STEP)
     assert len(errors) == 1
     assert expected in errors[0]
+
+
+def _rolling_graph(*, outside_device: str) -> dict:
+    """A for-each loop whose body narrows a role per pass, plus a step after it."""
+    member = {"type": "role_member", "role": "switches"}
+    return {
+        "start_node_id": "start",
+        "nodes": [
+            {"id": "start", "type": "start", "name": "Start"},
+            {
+                "id": "each",
+                "type": "loop",
+                "name": "Each switch",
+                "loop_mode": "for_each",
+                "items_expr": "targets.switches | map(attribute='name') | list",
+                "max_iterations": 10,
+            },
+            {
+                "id": "inside",
+                "type": "step",
+                "name": "Inside",
+                "handler": "netcli.execute",
+                "params": {"commands": ["show version"]},
+                "target_selectors": [{**member, "device": "{{ loop.item }}"}],
+            },
+            {"id": "le", "type": "loop_end", "name": "End", "loop_ref": "each"},
+            {
+                "id": "after",
+                "type": "step",
+                "name": "After",
+                "handler": "netcli.execute",
+                "params": {"commands": ["show version"]},
+                "target_selectors": [{**member, "device": outside_device}],
+            },
+            {"id": "done", "type": "terminal", "name": "Done", "terminal_status": "success"},
+        ],
+        "edges": [
+            {"id": "e1", "source": "start", "source_outcome": "start", "target": "each"},
+            {"id": "e2", "source": "each", "source_outcome": "iterate", "target": "inside"},
+            {"id": "e3", "source": "inside", "source_outcome": "success", "target": "le"},
+            {"id": "e4", "source": "each", "source_outcome": "done", "target": "after"},
+            {"id": "e5", "source": "after", "source_outcome": "success", "target": "done"},
+        ],
+    }
+
+
+async def _validation_warnings(db_session, graph: dict) -> list[str]:
+    from uuid import uuid4
+
+    from apps.api.models import FlowDefinition
+    from apps.api.routers.flows.lifecycle import validate_flow
+
+    flow = FlowDefinition(
+        id=uuid4(),
+        name=f"rolling-{uuid4().hex[:8]}",
+        definition_json={"version": "2.0", "inputs": {}, "graph": graph},
+        version=1,
+    )
+    db_session.add(flow)
+    await db_session.flush()
+    return (await validate_flow(flow.id, db_session)).warnings
+
+
+@pytest.mark.asyncio
+async def test_validation_warns_when_loop_item_is_read_outside_a_loop(db_session):
+    warnings = await _validation_warnings(
+        db_session, _rolling_graph(outside_device="{{ loop.item }}")
+    )
+
+    loop_warnings = [w for w in warnings if "reads loop values" in w]
+    assert loop_warnings == [
+        "Node 'after': the device of target role 'switches' reads loop values, but the "
+        "step is not inside a loop body; it fails when it runs"
+    ]
+
+
+@pytest.mark.asyncio
+async def test_validation_does_not_warn_for_other_values_outside_a_loop(db_session):
+    warnings = await _validation_warnings(
+        db_session, _rolling_graph(outside_device="{{ targets.switches[0] }}")
+    )
+
+    assert not [w for w in warnings if "reads loop values" in w]
+
+
+@pytest.mark.parametrize(
+    ("device", "warned"),
+    [
+        ("{{ loop.item }}", True),
+        ("{{ loops.each.item }}", True),
+        ("{{ loop['item'] }}", True),
+        ("{{ run.vars.loop_item }}", False),
+        ("{{ steps.loop.output.x }}", False),
+        ("nx-01", False),
+    ],
+)
+def test_loop_reference_detection(device, warned):
+    from apps.api.routers.flows.lifecycle import _role_member_outside_loop_warnings
+
+    node = {"id": "n", "target_selectors": [_member(device)]}
+    assert bool(_role_member_outside_loop_warnings([node], set())) is warned
