@@ -10,13 +10,15 @@
 # A GitHub-hosted runner is a shared 4-CPU machine with the database, Temporal,
 # the API, the workers and the load driver all on it. Its numbers move 20-50%
 # between identical runs, so this is a regression check with wide limits, not
-# a capacity figure. Point PERF_RUNNER at a dedicated self-hosted runner for
-# numbers worth quoting. See docs/development/performance-testing.md.
+# a capacity figure. A manual run can pick a larger GitHub-hosted runner
+# (8 or 16 cores, billed per minute) to see how the stack scales with the
+# machine, or PERF_RUNNER can name a dedicated self-hosted runner.
+# See docs/development/performance-testing.md.
 #
-# Each run is compared with the last results of the same profile and worker
-# count from main (an artifact of this workflow) and reports the change. It
-# fails on a broken profile limit, and, when max_regression is set, on a
-# tracked number that got worse than that fraction.
+# Each run is compared with the last results of the same profile, worker
+# count and runner from main (an artifact of this workflow) and reports the
+# change. It fails on a broken profile limit, and, when max_regression is
+# set, on a tracked number that got worse than that fraction.
 #
 # On a pull request, the `plan` job picks what to run:
 # - the `perf:ramp` label: the ramp profile, to find the load limit of the
@@ -25,8 +27,10 @@
 #   the tooling still works before it merges;
 # - otherwise nothing.
 # Only people with write access can label, so only they can start a ramp.
-# Pull requests always run on a hosted runner, never PERF_RUNNER: their code
-# must not reach a machine that outlives the job.
+# Larger runners, billed per minute, are only for manual runs: pull requests
+# and the weekly run never use them. The weekly run uses PERF_RUNNER when it
+# is set; pull requests always use the standard hosted runner, never
+# PERF_RUNNER, as their code must not reach a machine that outlives the job.
 
 name: Perf
 
@@ -50,8 +54,15 @@ on:
       workers:
         description: Worker replicas
         type: choice
-        options: ["1", "2", "4"]
+        options: ["1", "2", "4", "8"]
         default: "2"
+      runner:
+        description: >-
+          Machine: standard (4 cores, free), or a larger GitHub-hosted runner
+          the organization set up as perf-8core or perf-16core (billed per minute)
+        type: choice
+        options: [standard, 8-core, 16-core]
+        default: standard
       image_tag:
         description: Test a published release (e.g. 1.0.3) instead of building this commit
         required: false
@@ -122,13 +133,21 @@ jobs:
       || (needs.plan.result == 'success' && needs.plan.outputs.profile != ''))
     name: >-
       Load test (${{ inputs.profile || needs.plan.outputs.profile || 'smoke' }},
-      ${{ inputs.workers || '2' }} workers)
+      ${{ inputs.workers || '2' }} workers, ${{ inputs.runner || 'standard' }} runner)
     # Here, not on the workflow: a run that starts nothing (another label) must
-    # not cancel one that is going.
+    # not cancel one that is going. Manual runs with different inputs (say the
+    # same ramp on an 8-core and a 16-core runner) run side by side; the inputs
+    # are empty on a pull request and the schedule.
     concurrency:
-      group: perf-${{ github.ref }}
+      group: perf-${{ github.ref }}-${{ inputs.profile }}-${{ inputs.workers }}-${{ inputs.runner }}-${{ inputs.image_tag }}-${{ inputs.max_regression }}
       cancel-in-progress: true
-    runs-on: ${{ github.event_name != 'pull_request' && vars.PERF_RUNNER || 'ubuntu-latest' }}
+    # A larger runner only when a manual run asks for one (inputs are empty
+    # on a pull request and the schedule); PERF_RUNNER never for a pull request.
+    runs-on: >-
+      ${{ (inputs.runner == '8-core' && 'perf-8core')
+      || (inputs.runner == '16-core' && 'perf-16core')
+      || (github.event_name != 'pull_request' && vars.PERF_RUNNER)
+      || 'ubuntu-latest' }}
     # A ramp can take an hour on a machine that keeps up with every rate.
     timeout-minutes: 120
     permissions:
@@ -142,6 +161,12 @@ jobs:
       HEGEMONY_PERF_IMAGE_TAG: ${{ inputs.image_tag }}
       MAX_REGRESSION: ${{ inputs.max_regression }}
       HEGEMONY_PERF_DIR: ${{ github.workspace }}/.perf
+      # Results from a larger runner are kept under their own name, so each
+      # machine size is compared only with itself. The standard runner keeps
+      # the old name and its baselines.
+      RUNNER_SUFFIX: >-
+        ${{ (inputs.runner == '8-core' && '-8core')
+        || (inputs.runner == '16-core' && '-16core') || '' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -171,7 +196,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          NAME: perf-${{ env.PROFILE }}-w${{ env.HEGEMONY_PERF_WORKERS }}
+          NAME: perf-${{ env.PROFILE }}-w${{ env.HEGEMONY_PERF_WORKERS }}${{ env.RUNNER_SUFFIX }}
           RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
@@ -197,6 +222,7 @@ jobs:
       - name: Run the load test
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          RUNNER_SIZE: ${{ inputs.runner || 'standard' }}
         run: |
           set -euo pipefail
           args=(--profile "$PROFILE" --out .perf/results.json --summary "$GITHUB_STEP_SUMMARY")
@@ -208,7 +234,7 @@ jobs:
           fi
           status=0
           uv run --frozen python -m scripts.perf.load "${args[@]}" || status=$?
-          echo "Runner: $RUNNER_ENVIRONMENT." >>"$GITHUB_STEP_SUMMARY"
+          echo "Runner: $RUNNER_ENVIRONMENT, $RUNNER_SIZE." >>"$GITHUB_STEP_SUMMARY"
           exit "$status"
 
       # Kept whether the run passed or not: a failing run is the one to read.
@@ -216,7 +242,7 @@ jobs:
         if: always() && hashFiles('.perf/results.json') != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: perf-${{ env.PROFILE }}-w${{ env.HEGEMONY_PERF_WORKERS }}
+          name: perf-${{ env.PROFILE }}-w${{ env.HEGEMONY_PERF_WORKERS }}${{ env.RUNNER_SUFFIX }}
           # Every number in the report, and the CPU and memory samples behind
           # its charts.
           path: .perf/results.json
