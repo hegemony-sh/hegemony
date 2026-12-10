@@ -42,17 +42,18 @@ export HEGEMONY_PERF_WORKERS="${HEGEMONY_PERF_WORKERS:-2}"
 export HEGEMONY_PERF_API_WORKERS="${HEGEMONY_PERF_API_WORKERS:-1}"
 case "$HEGEMONY_PERF_API_WORKERS" in
   '' | *[!0-9]*)
-    echo "HEGEMONY_PERF_API_WORKERS must be a whole number from 1" >&2
+    echo "HEGEMONY_PERF_API_WORKERS must be a whole number from 1 to 64" >&2
     exit 2
     ;;
 esac
-# Read as decimal: Bash takes a leading zero as octal, so 08 would fail and
-# 010 would be 8.
-HEGEMONY_PERF_API_WORKERS=$((10#$HEGEMONY_PERF_API_WORKERS))
-if [ "$HEGEMONY_PERF_API_WORKERS" -lt 1 ]; then
-  echo "HEGEMONY_PERF_API_WORKERS must be a whole number from 1" >&2
+# Drop leading zeros as text before any arithmetic: Bash takes a leading zero
+# as octal (08 fails, 010 is 8) and wraps a number too long for 64 bits.
+api_workers="${HEGEMONY_PERF_API_WORKERS#"${HEGEMONY_PERF_API_WORKERS%%[!0]*}"}"
+if [ -z "$api_workers" ] || [ "${#api_workers}" -gt 2 ] || [ "$api_workers" -gt 64 ]; then
+  echo "HEGEMONY_PERF_API_WORKERS must be a whole number from 1 to 64" >&2
   exit 2
 fi
+export HEGEMONY_PERF_API_WORKERS="$api_workers"
 # Each API process keeps up to 51 database connections (pool 20, overflow 30
 # and the extension listener); leave room for migrations and psql on top.
 export HEGEMONY_PERF_PG_MAX_CONNECTIONS=$((HEGEMONY_PERF_API_WORKERS * 51 + 50))

@@ -529,7 +529,7 @@ def _stack_env(tmp_path: Path, api_workers: str) -> subprocess.CompletedProcess[
 
 @pytest.mark.parametrize(
     ("asked", "workers"),
-    [("1", 1), ("4", 4), ("08", 8), ("010", 10)],
+    [("1", 1), ("4", 4), ("08", 8), ("010", 10), ("64", 64), ("0064", 64)],
 )
 def test_the_stack_reads_the_api_process_count_as_decimal(
     tmp_path: Path, asked: str, workers: int
@@ -540,8 +540,8 @@ def test_the_stack_reads_the_api_process_count_as_decimal(
     assert f"workers={workers} pg={workers * 51 + 50}" in result.stdout
 
 
-@pytest.mark.parametrize("asked", ["0", "00", "two", "-1"])
-def test_the_stack_refuses_an_api_process_count_below_one(tmp_path: Path, asked: str) -> None:
+@pytest.mark.parametrize("asked", ["0", "00", "two", "-1", "65", "100", "18446744073709551617"])
+def test_the_stack_refuses_an_api_process_count_outside_1_to_64(tmp_path: Path, asked: str) -> None:
     result = _stack_env(tmp_path, asked)
     assert result.returncode == 2
-    assert "whole number from 1" in result.stderr
+    assert "whole number from 1 to 64" in result.stderr

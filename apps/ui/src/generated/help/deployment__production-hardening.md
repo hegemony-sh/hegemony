@@ -457,7 +457,8 @@ in-memory state, as a replica does:
   listens for extension switches: processes (times replicas) times
   `HEGEMONY_DB_POOL_SIZE` plus `HEGEMONY_DB_MAX_OVERFLOW` plus one (51 by
   default) must stay below PostgreSQL's `max_connections`, with room left for
-  the worker, the scheduler and migrations.
+  the worker, the scheduler and migrations. This holds only for a positive
+  pool size and an overflow of 0 or more: an overflow of -1 sets no limit.
 - Webhook rate limits count per process, as they do per replica.
 - In dev the API reloads on code changes and runs one process.
 

@@ -18,7 +18,9 @@ Pins the contract that:
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -713,3 +715,32 @@ def test_api_processes_sharing_the_cache_lose_no_index_change(tmp_path) -> None:
     index = git_transport.json.loads((cache_dir / "index.json").read_text(encoding="utf-8"))
     assert index == {"count": 300}
     assert not list(cache_dir.glob("*.tmp"))
+
+
+def _cache_in(tmp_path, monkeypatch) -> GitCache:
+    monkeypatch.setattr(
+        git_transport,
+        "get_settings",
+        lambda: type("S", (), {"git_cache_dir": str(tmp_path / "cache")})(),
+    )
+    return GitCache()
+
+
+def test_a_new_cache_creates_an_empty_index(tmp_path, monkeypatch) -> None:
+    cache = _cache_in(tmp_path, monkeypatch)
+    assert json.loads(cache.index_path.read_text(encoding="utf-8")) == {}
+
+
+def test_a_starting_process_keeps_the_index_another_one_just_wrote(tmp_path, monkeypatch) -> None:
+    # Two API processes start together. Both find no index; process A then
+    # records a clone before process B gets to set up its own view. B must not
+    # replace A's index with an empty one.
+    index = tmp_path / "cache" / "index.json"
+    index.parent.mkdir(parents=True)
+    index.write_text(json.dumps({"entry": {"size": 1}}), encoding="utf-8")
+    real_exists = Path.exists
+    monkeypatch.setattr(Path, "exists", lambda self: False if self == index else real_exists(self))
+
+    _cache_in(tmp_path, monkeypatch)
+
+    assert json.loads(index.read_text(encoding="utf-8")) == {"entry": {"size": 1}}
