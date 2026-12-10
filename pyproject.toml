@@ -58,10 +58,14 @@ api = [
     "google-re2>=1.1",
     # Secret-backend SDK + core Vault backend. The API needs them for backend-type
     # metadata/validation and secrets CRUD/test; the worker resolves at dispatch time.
-    # Auto-installed (the host ships no in-tree backend code); other backends are opt-in.
+    # Auto-installed (the host ships no in-tree backend code), with the HTTP-only
+    # backends (Conjur, Infisical, Doppler); the others (1Password, Bitwarden) are opt-in.
     # hvac is pulled transitively by the vault wheel.
-    "hegemony-secret-sdk>=0.3.8,<0.4.0",
-    "hegemony-secret-vault>=0.3.8,<0.4.0",
+    "hegemony-secret-sdk>=0.7.1,<0.8.0",
+    "hegemony-secret-vault>=0.7.1,<0.8.0",
+    "hegemony-secret-conjur>=0.7.1,<0.8.0",
+    "hegemony-secret-infisical>=0.7.1,<0.8.0",
+    "hegemony-secret-doppler>=0.9.0,<0.10.0",
     # Extensions shipped with the platform (extensions/), each off until a
     # platform admin turns it on in Settings -> Extensions. The registry
     # extension runs inside the API only.
@@ -121,10 +125,13 @@ worker = [
     # aiosmtplib/httpx are pulled transitively by the core transports wheel.
     "hegemony-notification-sdk>=0.3.5,<0.4.0",
     "hegemony-notification-core-transports>=0.3.5,<0.4.0",
-    # Secret-backend SDK + core Vault backend (just-in-time template resolution).
+    # Secret-backend SDK + the backends the API ships (just-in-time template resolution).
     # hvac is pulled transitively by the vault wheel.
-    "hegemony-secret-sdk>=0.3.8,<0.4.0",
-    "hegemony-secret-vault>=0.3.8,<0.4.0",
+    "hegemony-secret-sdk>=0.7.1,<0.8.0",
+    "hegemony-secret-vault>=0.7.1,<0.8.0",
+    "hegemony-secret-conjur>=0.7.1,<0.8.0",
+    "hegemony-secret-infisical>=0.7.1,<0.8.0",
+    "hegemony-secret-doppler>=0.9.0,<0.10.0",
     # Step-handler wheels (step execution; one per namespace; vendor wheels opt-in).
     "hegemony-steps-general>=0.59.2,<0.60.0",
     "hegemony-steps-probe>=0.59.2,<0.60.0",
