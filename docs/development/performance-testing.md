@@ -45,6 +45,7 @@ outlives the job, and never a larger runner, which is billed. Adding another lab
 | Most in flight | The most runs of a phase created but not yet finished at one moment. A run lasts 30 s, so at 3 runs/s about 90 are in flight: the open workflows, timers and database rows the stack holds at once. |
 | Makespan | From the first run created to the last run finished, per phase. For a burst, it is how fast the stack clears a queue. |
 | Runs/min | Finished runs per minute over the phase's makespan, so an average that includes the wait for the last runs: with 30 s runs, a healthy 1.5 runs/s steady phase of 120 s shows about 72, not 90. Compare it between runs of one profile; the ramp's finished runs/s is the saturation measure. |
+| Cleared runs/s | In the bursts table, the burst's finished runs per second over its makespan: runs/min divided by 60. A burst that timed out counts only the runs that finished. |
 | Finished runs/s | In a ramp step, runs finished per second between the first and last finish. It matches the start rate while the stack keeps up; when it falls behind, it is what the stack can actually finish. |
 | CPU and memory | Sampled about every 4 s throughout: each part of the stack (`docker stats`, in CPUs, so 1.5 is one and a half cores) and the whole machine (`/proc`, in % of all CPUs). Worker replicas are also added up as `worker (all)`. |
 
