@@ -93,7 +93,44 @@ ensure_owner "${OPENBAO_UID}:${OPENBAO_GID}" "$SEAL_KEY_FILE"
 
 # --- TLS material -------------------------------------------------------------------
 
+CA_SUBJECT="/CN=Hegemony Internal OpenBao CA"
+
+# The CA's extensions in a config file of their own, so the result does not depend on
+# the image's openssl.cnf. Python 3.13 and later verify TLS strictly: they reject a CA
+# without a key usage extension, and with it every connection from the API and worker.
+write_ca_config() {
+    config=$(mktemp)
+    printf '%s\n' "[req]" "distinguished_name = dn" "prompt = no" "[dn]" "[v3_ca]" \
+        "basicConstraints = critical,CA:TRUE" "keyUsage = critical,keyCertSign,cRLSign" \
+        "subjectKeyIdentifier = hash" "authorityKeyIdentifier = keyid:always" > "$config"
+    echo "$config"
+}
+
 needs_cert=0
+
+# A CA this script generated before it set a key usage: re-sign it with its own key and
+# name, so certificates it issued still chain to it, then issue a new server
+# certificate. Only this script's own CA, and only when its key is here: a CA an
+# operator supplies is theirs to replace.
+if [ -s "$CA_KEY_FILE" ] && [ -s "$CA_CERT_FILE" ] \
+    && [ "$(openssl x509 -in "$CA_CERT_FILE" -noout -subject -nameopt RFC2253 2>/dev/null)" \
+        = "subject=${CA_SUBJECT#/}" ] \
+    && [ -z "$(openssl x509 -in "$CA_CERT_FILE" -noout -ext keyUsage 2>/dev/null)" ]; then
+    log "the CA has no key usage extension, which strict TLS clients reject - re-signing it"
+    ca_config=$(write_ca_config)
+    if openssl req -x509 -new -key "$CA_KEY_FILE" -sha256 \
+        -config "$ca_config" -extensions v3_ca -days "$CA_DAYS" \
+        -subj "$CA_SUBJECT" -out "${CA_CERT_FILE}.new" >/dev/null 2>&1 \
+        && mv -f "${CA_CERT_FILE}.new" "$CA_CERT_FILE"; then
+        needs_cert=1
+        log "CA re-signed with its existing key"
+    else
+        rm -f "${CA_CERT_FILE}.new"
+        log "WARNING: could not re-sign ${CA_CERT_FILE}; Python clients will reject it" >&2
+    fi
+    rm -f "$ca_config"
+fi
+
 if [ ! -s "$SERVER_CERT_FILE" ] || [ ! -s "$SERVER_KEY_FILE" ] || [ ! -s "$CA_CERT_FILE" ]; then
     needs_cert=1
     log "no usable certificate found"
@@ -105,17 +142,22 @@ fi
 if [ "$needs_cert" -eq 1 ]; then
     if [ ! -s "$CA_KEY_FILE" ] || [ ! -s "$CA_CERT_FILE" ]; then
         log "generating a CA"
+        ca_config=$(write_ca_config)
         openssl req -x509 -newkey rsa:4096 -sha256 -nodes \
-            -days "$CA_DAYS" \
+            -config "$ca_config" -extensions v3_ca -days "$CA_DAYS" \
             -keyout "$CA_KEY_FILE" -out "$CA_CERT_FILE" \
-            -subj "/CN=Hegemony Internal OpenBao CA" >/dev/null 2>&1
+            -subj "$CA_SUBJECT" >/dev/null 2>&1
+        rm -f "$ca_config"
     fi
 
     log "issuing a server certificate for ${CERT_CN} (${CERT_SANS})"
     ext_file=$(mktemp)
     # Kept in a file rather than a process substitution: this runs under POSIX sh.
-    printf 'subjectAltName=%s\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n' \
-        "$CERT_SANS" > "$ext_file"
+    # Key usage and both key identifiers: strict verifiers (Python 3.13 and later, for
+    # one) reject a chain that lacks them.
+    printf '%s\n' "subjectAltName=${CERT_SANS}" "extendedKeyUsage=serverAuth" \
+        "basicConstraints=critical,CA:FALSE" "keyUsage=critical,digitalSignature,keyEncipherment" \
+        "subjectKeyIdentifier=hash" "authorityKeyIdentifier=keyid" > "$ext_file"
 
     csr_file=$(mktemp)
     openssl req -newkey rsa:2048 -sha256 -nodes \

@@ -206,6 +206,19 @@ A certificate you supply yourself ([A real certificate](#1-a-real-certificate))
 has its own renewal process; after replacing the files, restart `openbao` the
 same way.
 
+### A CA without a key usage
+
+The API and worker run Python 3.14, which verifies TLS strictly: it rejects a
+CA that has no key usage extension, and every secret lookup then fails with
+`CA cert does not include key usage extension`. Earlier releases of
+`openbao-prep` generated such a CA. On its next run, `openbao-prep` re-signs
+its own CA (the one named `Hegemony Internal OpenBao CA`, with its key in the
+volume) with the same key and name, and issues a new server certificate. Run
+`task compose:openbao:renew-tls:prod` once to do that and restart `openbao`;
+the API and worker pick up the new CA on their next connection. A CA you
+supply yourself is never changed: give it
+`keyUsage = critical, keyCertSign, cRLSign`.
+
 ## Storage and volumes
 
 One volume per trust boundary, so no container holds more than it needs:
