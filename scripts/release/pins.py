@@ -12,9 +12,12 @@ Three facts about a plugin repository live in three places and have to agree:
   to when it was pinned. CI's ``checkout-siblings`` action fetches the commit.
 * The sibling checkout at ``../<repo>`` carries the packages and their versions:
   the SDK under ``packages/`` and every distributable wheel under ``plugins/``,
-  ``transports/`` and ``probes/``. Every package but the SDK carries the
-  release version, the tag ``vX.Y.Z``; the SDK may carry its own version
-  (hegemony-step-sdk does, and changes it only when its contract changes).
+  ``transports/`` and ``probes/``. A plugin repository releases only the
+  packages that changed, so each package carries the version of the release
+  that last published it, and the tag ``vX.Y.Z`` is the highest of them (every
+  release publishes at least one package at its own version). The SDK may
+  carry its own version outside that rule (hegemony-step-sdk does, and changes
+  it only when its contract changes).
 * ``pyproject.toml`` declares a compatible range for each of those packages,
   ``hegemony-<pkg>>=X.Y.Z,<X.(Y+1).0``. ``[tool.uv.sources]`` overrides them
   with the editable checkouts, so uv never enforces the ranges: they are the
@@ -44,9 +47,9 @@ SDK_DIR = "packages"
 PACKAGE_DIRS = ("plugins", "transports", "probes")
 
 SHA1_RE = re.compile(r"^[0-9a-f]{40}$")
-#: Plugin repositories tag releases ``vX.Y.Z``; every package in the repository
-#: except, possibly, the SDK carries that version (their release workflow
-#: verifies it before publishing).
+#: Plugin repositories tag releases ``vX.Y.Z``; the highest version a package
+#: other than, possibly, the SDK carries is the tag's (their release workflow
+#: publishes at least one package at the tag's version).
 TAG_RE = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 _SPECIFIER_RE = re.compile(r"^(>=|<=|==|!=|~=|>|<)\s*(.+)$")
@@ -175,8 +178,8 @@ class Sibling:
     root: Path
     sdk: Package
     packages: tuple[Package, ...]
-    #: The version every package but the SDK carries: the release the tag names.
-    #: The SDK's when the repository ships nothing else.
+    #: The release the tag names: the highest version a package but the SDK
+    #: carries. The SDK's when the repository ships nothing else.
     release_version: str
 
     @property
@@ -208,9 +211,10 @@ def read_sibling(pin: Pin, root: Path) -> Sibling:
     """Read the SDK and packages of the sibling checkout at ``root``.
 
     Every distribution under ``packages/`` besides the SDK counts as an ordinary
-    package, so the version floors and the wheel check cover it as well. Those
-    packages must all carry one version, the release version; the SDK may carry
-    its own.
+    package, so the version floors and the wheel check cover it as well. Each
+    carries the version of the release that last published it; the highest of
+    them is the release version, the one the tag names. The SDK may carry its
+    own.
     """
     if not root.is_dir():
         raise ReleaseTrainError(
@@ -242,13 +246,7 @@ def read_sibling(pin: Pin, root: Path) -> Sibling:
     packages.extend(package for package in sdks if package is not sdk)
     packages.sort(key=lambda package: package.key)
     versions = sorted({package.version for package in packages}, key=parse_version)
-    if len(versions) > 1:
-        names = ", ".join(f"{package.name} {package.version}" for package in packages)
-        raise ReleaseTrainError(
-            f"{pin.repo}: the packages disagree about the release version (every package "
-            f"but the SDK carries the release tag's version): {names}"
-        )
-    release_version = versions[0] if versions else sdk.version
+    release_version = versions[-1] if versions else sdk.version
     return Sibling(
         pin=pin,
         root=root,

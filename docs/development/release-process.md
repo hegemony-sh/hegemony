@@ -174,11 +174,14 @@ Three kinds of repository release in sequence, and dependencies point one way:
                                                         (adopts the release)
 ```
 
-1. **A plugin repository releases** when a change merges there: its release
-   workflow verifies every package carries the tag's version, builds the
-   wheels, and publishes them with a `SHA256SUMS` under the tag `vX.Y.Z`.
-   Every package in one of those repositories carries the tag's version, the
-   *release version*. The SDK is the exception where it has its own version:
+1. **A plugin repository releases** when a maintainer starts its release
+   workflow. The workflow bumps only the packages with a releasable change
+   since the last release (and every plugin when the SDK changes), builds the
+   wheels, and publishes those with a `SHA256SUMS` under the tag `vX.Y.Z`.
+   Each package keeps the version of the release that last published it, and
+   its wheel stays in that release; the tag's version, the *release version*,
+   is the highest version a package carries, since every release publishes at
+   least one package at it. The SDK is the exception where it has its own version:
    `hegemony-step-sdk` changes its version only when its contract changes
    (see [Compatibility Rules](compatibility.md#step-sdk-versions)), so its
    version is not the tag.
@@ -208,7 +211,7 @@ each plugin repository the host is built against, one entry per repository:
 - `"ref"` records *what* was pinned: a tag, a branch or a SHA. Between
   releases it may be a branch or a merge commit while a feature is being
   integrated across repositories; **a release requires it to be the tag `v<release version>`**,
-  the version every package but the SDK carries.
+  the highest version a package but the SDK carries.
 - `"commit"` is the 40-hex commit that ref resolved to when it was pinned,
   and is what CI actually fetches (`.github/actions/checkout-siblings`), so a
   moving branch ref can never change what a pull request is tested against.
@@ -235,14 +238,14 @@ so it runs from a bare clone with `python3`:
 | Mode | Runs where | Checks |
 | --- | --- | --- |
 | `--check` | every pull request (CI *Python Checks*, `task release:manifest:check`) | the pins parse; the siblings are checked out at the pinned commits; the SDK and package versions are readable; the `pyproject.toml` version floors admit every pinned version. A ref that is not a release tag is a **warning**. No network. |
-| `build` | the release, from `scripts/bump-version.sh` (the semantic-release `prepareCmd`), before anything is committed or tagged | everything above as **errors**, plus: the ref is the tag `v<release version>`; `git ls-remote` shows that tag pointing at the pinned commit; the release under it publishes a wheel for every package, taken from its `SHA256SUMS`. Writes `hegemony-release.json`. |
+| `build` | the release, from `scripts/bump-version.sh` (the semantic-release `prepareCmd`), before anything is committed or tagged | everything above as **errors**, plus: the ref is the tag `v<release version>`; `git ls-remote` shows that tag pointing at the pinned commit; every package has a wheel in the release named after its own version (`v<package version>`), taken from that release's `SHA256SUMS`. Writes `hegemony-release.json`. |
 
 `build` collects every problem before failing, and each message names the
 repository, the pinned ref and commit, and the tag it expected, for example:
 
 ```text
 error: hegemony-inventory-plugins: ref '10fc1fcc…' is not the release tag v0.4.0
-       (the release version its packages carry, 0.4.0; hegemony-inventory-sdk is 0.4.0);
+       (the highest version its packages carry, 0.4.0; hegemony-inventory-sdk is 0.4.0);
        a release needs the pin at that tag
 error: hegemony-inventory-plugins: tag v0.4.0 does not exist in
        https://github.com/hegemony-sh/hegemony-inventory-plugins (pinned ref '10fc1fcc…',

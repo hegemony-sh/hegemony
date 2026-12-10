@@ -364,16 +364,30 @@ def _sibling_root(root: Path, repo: str) -> Path:
 
 
 def _packages_entry(
-    sibling: Sibling, owner: str, sums: dict[str, str] | None, report: Report
+    sibling: Sibling,
+    owner: str,
+    sums_of: Callable[[str], dict[str, str] | None] | None,
+    report: Report,
 ) -> list[dict[str, Any]]:
+    """The manifest's package list, each wheel taken from the release that published it.
+
+    A plugin repository releases only the packages that changed, so a package
+    at an older version than the tag's is in the release named after its own
+    version. ``sums_of`` answers a tag's parsed ``SHA256SUMS``, or ``None`` when
+    the lookup failed (already reported); ``None`` itself skips the wheel check.
+    """
     entries: list[dict[str, Any]] = []
     for package in sibling.packages:
         entry: dict[str, Any] = {"name": package.name, "version": package.version}
-        if sums is not None:
+        if sums_of is not None:
+            tag = f"v{package.version}"
+            sums = sums_of(tag)
+            if sums is None:
+                continue
             found = wheel_for(package.name, package.version, sums)
             if found is None:
                 report.errors.append(
-                    f"{sibling.pin.repo}: release {sibling.expected_tag} publishes no wheel for "
+                    f"{sibling.pin.repo}: release {tag} publishes no wheel for "
                     f"{package.name} {package.version} ({package.location}); {SUMS_ASSET} lists "
                     f"{', '.join(sorted(sums)) or 'nothing'}"
                 )
@@ -381,11 +395,32 @@ def _packages_entry(
             wheel_name, digest = found
             entry["wheel"] = (
                 f"https://github.com/{owner}/{sibling.pin.repo}/releases/download/"
-                f"{sibling.expected_tag}/{wheel_name}"
+                f"{tag}/{wheel_name}"
             )
             entry["sha256"] = digest
         entries.append(entry)
     return entries
+
+
+def _release_sums(
+    resolver: Resolver, owner: str, repo: str, report: Report
+) -> Callable[[str], dict[str, str] | None]:
+    """A lookup of each release's ``SHA256SUMS``, fetched once per tag.
+
+    A failed lookup is reported once and answers ``None`` from then on.
+    """
+    cache: dict[str, dict[str, str] | None] = {}
+
+    def sums_of(tag: str) -> dict[str, str] | None:
+        if tag not in cache:
+            try:
+                cache[tag] = parse_sha256sums(resolver.sha256sums(owner, repo, tag))
+            except ResolverError as exc:
+                report.errors.append(f"{repo}: {exc}")
+                cache[tag] = None
+        return cache[tag]
+
+    return sums_of
 
 
 def inspect(
@@ -445,7 +480,7 @@ def inspect(
         if not ref_is_release_tag:
             message = (
                 f"{pin.repo}: ref {pin.ref!r} is not the release tag {tag} "
-                f"(the release version its packages carry, {sibling.release_version}; "
+                f"(the highest version its packages carry, {sibling.release_version}; "
                 f"{sibling.sdk.name} is {sibling.sdk.version})"
             )
             if build:
@@ -459,7 +494,7 @@ def inspect(
                     message + "; fine between releases, a release will need the tag"
                 )
 
-        sums: dict[str, str] | None = None
+        sums_of: Callable[[str], dict[str, str] | None] | None = None
         if build:
             assert resolver is not None
             try:
@@ -481,18 +516,18 @@ def inspect(
                         "the released commit"
                     )
             if remote is not None and remote == pin.commit:
-                try:
-                    sums = parse_sha256sums(resolver.sha256sums(owner, pin.repo, tag))
-                except ResolverError as exc:
-                    report.errors.append(f"{pin.repo}: {exc}")
-                    sums = None
+                sums_of = _release_sums(resolver, owner, pin.repo, report)
+                # The pinned release must publish its SHA256SUMS even when no
+                # package's wheel is looked up in it (a repository that ships
+                # only its SDK); the lookup is cached for the packages below.
+                sums_of(tag)
 
         plugins.append(
             {
                 "repo": pin.repo,
                 "tag": tag,
                 "commit": pin.commit,
-                "packages": _packages_entry(sibling, owner, sums, report),
+                "packages": _packages_entry(sibling, owner, sums_of, report),
             }
         )
         report.notes.append(
