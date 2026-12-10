@@ -122,6 +122,9 @@ docker-compose.override.yml
 # Local development credentials and data (OpenBao seal key, TLS material)
 deploy/compose/.local/
 
+# Load-test stack env file and results (scripts/perf/stack.sh)
+.perf/
+
 # Demo plugin wheels (fetched from releases or built from sibling checkouts)
 deploy/compose/plugin-wheels/
 

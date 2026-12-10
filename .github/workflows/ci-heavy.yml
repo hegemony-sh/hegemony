@@ -748,6 +748,10 @@ jobs:
       - name: Report unfixable in API image (non-blocking)
         if: ${{ !cancelled() && steps.build_api.outcome == 'success' }}
         uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        env:
+          # List what .trivyignore.yaml suppresses too: an accepted finding
+          # belongs on this record as much as an unfixable one.
+          TRIVY_SHOW_SUPPRESSED: "true"
         with:
           skip-setup-trivy: true
           trivyignores: .trivyignore.yaml
@@ -789,6 +793,10 @@ jobs:
       - name: Report unfixable in Worker image (non-blocking)
         if: ${{ !cancelled() && steps.build_worker.outcome == 'success' }}
         uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        env:
+          # List what .trivyignore.yaml suppresses too: an accepted finding
+          # belongs on this record as much as an unfixable one.
+          TRIVY_SHOW_SUPPRESSED: "true"
         with:
           skip-setup-trivy: true
           trivyignores: .trivyignore.yaml
@@ -827,6 +835,10 @@ jobs:
       - name: Report unfixable in Scheduler image (non-blocking)
         if: ${{ !cancelled() && steps.build_scheduler.outcome == 'success' }}
         uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        env:
+          # List what .trivyignore.yaml suppresses too: an accepted finding
+          # belongs on this record as much as an unfixable one.
+          TRIVY_SHOW_SUPPRESSED: "true"
         with:
           skip-setup-trivy: true
           trivyignores: .trivyignore.yaml
@@ -892,6 +904,10 @@ jobs:
       - name: Report unfixable in UI image (non-blocking)
         if: ${{ !cancelled() && steps.build_ui.outcome == 'success' }}
         uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        env:
+          # List what .trivyignore.yaml suppresses too: an accepted finding
+          # belongs on this record as much as an unfixable one.
+          TRIVY_SHOW_SUPPRESSED: "true"
         with:
           skip-setup-trivy: true
           trivyignores: .trivyignore.yaml
@@ -917,6 +933,10 @@ jobs:
       - name: Report unfixable in UI Prod image (non-blocking)
         if: ${{ !cancelled() && steps.build_ui_prod.outcome == 'success' }}
         uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        env:
+          # List what .trivyignore.yaml suppresses too: an accepted finding
+          # belongs on this record as much as an unfixable one.
+          TRIVY_SHOW_SUPPRESSED: "true"
         with:
           skip-setup-trivy: true
           trivyignores: .trivyignore.yaml

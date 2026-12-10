@@ -56,7 +56,7 @@ class FakeResolver:
 
     def sha256sums(self, owner: str, repo: str, tag: str) -> str:
         self.calls.append(("sha256sums", owner, repo, tag))
-        return self.workspace.sha256sums(repo)
+        return self.workspace.sha256sums(repo, tag)
 
 
 class NetworkForbidden:
@@ -269,6 +269,27 @@ def test_build_reports_a_failed_lookup_without_stopping(workspace: Workspace) ->
     ]
     # The other sibling was still fully resolved.
     assert ("sha256sums", "hegemony-sh", "hegemony-step-plugins", "v0.3.1") in resolver.calls
+
+
+def test_build_rejects_a_missing_release_of_an_sdk_only_repository(tmp_path: Path) -> None:
+    """The pinned release is checked even when no package's wheel is looked up in it."""
+    workspace = build_workspace(
+        tmp_path,
+        [SiblingSpec("hegemony-notification-plugins", "hegemony-notification-sdk", "0.3.5")],
+    )
+    workspace.write_pyproject({"dependencies": ["hegemony-notification-sdk>=0.3.5,<0.4.0"]})
+    resolver = FakeResolver(workspace)
+
+    def no_release(owner: str, repo: str, tag: str) -> str:
+        raise ResolverError(f"{owner}/{repo}: no release {tag}")
+
+    resolver.sha256sums = no_release  # type: ignore[method-assign]
+    report = inspect(workspace.root, build=True, resolver=resolver, version="3.2.0")
+
+    assert report.errors == [
+        "hegemony-notification-plugins: hegemony-sh/hegemony-notification-plugins: "
+        "no release v0.3.5"
+    ]
 
 
 def test_a_sibling_at_the_wrong_commit_fails_both_modes(workspace: Workspace) -> None:
@@ -520,16 +541,80 @@ def test_an_sdk_with_its_own_version_does_not_name_the_tag(tmp_path: Path) -> No
     assert {package["version"] for package in steps["packages"]} == {"0.56.0"}
 
 
-def test_packages_that_disagree_about_the_release_version_are_refused(tmp_path: Path) -> None:
-    workspace = _own_version_sdk(tmp_path)
-    stale = tmp_path / "hegemony-step-plugins" / "plugins" / "steps_general" / "pyproject.toml"
-    stale.write_text(
-        '[project]\nname = "hegemony-steps-general"\nversion = "0.55.0"\n', encoding="utf-8"
+def _independent_versions(tmp_path: Path) -> Workspace:
+    """Secret plugins at v0.8.0, where only one plugin changed since v0.7.1."""
+    workspace = build_workspace(
+        tmp_path,
+        [
+            SiblingSpec(
+                "hegemony-secret-plugins",
+                "hegemony-secret-sdk",
+                "0.8.0",
+                {
+                    "plugins/secret_vault": "hegemony-secret-vault",
+                    "plugins/secret_bitwarden_sm": "hegemony-secret-bitwarden-sm",
+                },
+                sdk_version="0.7.1",
+                older={"plugins/secret_vault": "0.7.1"},
+            )
+        ],
     )
-    [pin] = load_pins(workspace.pins_path)
+    workspace.write_pyproject(
+        {
+            "dependencies": ["hegemony-secret-sdk>=0.7.1,<0.8.0"],
+            "api": [
+                "hegemony-secret-vault>=0.7.1,<0.8.0",
+                "hegemony-secret-bitwarden-sm>=0.8.0,<0.9.0",
+            ],
+        }
+    )
+    return workspace
 
-    with pytest.raises(ReleaseTrainError, match=r"disagree about the release version"):
-        read_sibling(pin, tmp_path / "hegemony-step-plugins")
+
+def test_packages_keep_the_version_of_the_release_that_published_them(tmp_path: Path) -> None:
+    """A release publishes only what changed: the tag is the highest package version."""
+    workspace = _independent_versions(tmp_path)
+    [pin] = load_pins(workspace.pins_path)
+    sibling = read_sibling(pin, tmp_path / "hegemony-secret-plugins")
+
+    assert sibling.release_version == "0.8.0"
+    assert sibling.expected_tag == "v0.8.0"
+    assert check_floors(workspace.pyproject, pinned_versions([sibling])) == []
+
+
+def test_build_takes_each_wheel_from_the_release_that_published_it(tmp_path: Path) -> None:
+    workspace = _independent_versions(tmp_path)
+    resolver = FakeResolver(workspace)
+
+    report = inspect(workspace.root, build=True, resolver=resolver, version="3.2.0")
+
+    assert report.ok, report.errors
+    assert report.manifest is not None
+    [secrets] = report.manifest["plugins"]
+    assert secrets["tag"] == "v0.8.0"
+    base = "https://github.com/hegemony-sh/hegemony-secret-plugins/releases/download"
+    assert {package["name"]: package["wheel"] for package in secrets["packages"]} == {
+        "hegemony-secret-bitwarden-sm": (
+            f"{base}/v0.8.0/{wheel_name('hegemony-secret-bitwarden-sm', '0.8.0')}"
+        ),
+        "hegemony-secret-vault": f"{base}/v0.7.1/{wheel_name('hegemony-secret-vault', '0.7.1')}",
+    }
+    # Each release's SHA256SUMS is fetched once.
+    fetched = [call[3] for call in resolver.calls if call[0] == "sha256sums"]
+    assert sorted(fetched) == ["v0.7.1", "v0.8.0"]
+
+
+def test_build_names_the_older_release_that_lacks_a_wheel(tmp_path: Path) -> None:
+    workspace = _independent_versions(tmp_path)
+    resolver = FakeResolver(workspace)
+    resolver.sha256sums = lambda owner, repo, tag: (  # type: ignore[method-assign]
+        "" if tag == "v0.7.1" else workspace.sha256sums(repo, tag)
+    )
+
+    report = inspect(workspace.root, build=True, resolver=resolver, version="3.2.0")
+
+    [error] = report.errors
+    assert "release v0.7.1 publishes no wheel for hegemony-secret-vault 0.7.1" in error
 
 
 # --- the real resolver's parsing ---------------------------------------------------

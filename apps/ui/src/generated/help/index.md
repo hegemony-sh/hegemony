@@ -127,6 +127,7 @@ Conventions, tooling, and design records for contributors.
 - [Extension Development](development/extensions.md)
 - [Fuzzing](development/fuzzing.md)
 - [Inventory Plugin Development](development/inventory-plugins.md)
+- [Performance Testing](development/performance-testing.md)
 - [Personal Access Tokens (PATs)](development/api-tokens.md)
 - [Release Process](development/release-process.md)
 - [Software Bill of Materials](development/sbom.md)

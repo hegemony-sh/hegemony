@@ -349,6 +349,24 @@ tasks:
     cmds:
       - uv run python scripts/cron_compat_compare.py --fail-on-mismatch
 
+  # ---------- Load tests (docs/development/performance-testing.md) ----------
+  perf:up:
+    desc: "Start the throwaway load-test stack (auth off, API on 127.0.0.1:18000; HEGEMONY_PERF_IMAGE_TAG to use a release)"
+    cmds:
+      - scripts/perf/stack.sh up
+
+  perf:run:
+    desc: "Run a load profile against the perf stack (PROFILE=tiny|smoke|stress|ramp, default smoke)"
+    cmds:
+      - >-
+        uv run python -m scripts.perf.load --profile {{.PROFILE | default "smoke"}}
+        --out .perf/results.json {{.CLI_ARGS}}
+
+  perf:down:
+    desc: Remove the load-test stack and its volumes
+    cmds:
+      - scripts/perf/stack.sh down
+
   # ---------- Code Quality ----------
   py:vulture:
     desc: Find dead Python code (vulture)
@@ -596,22 +614,29 @@ tasks:
 
   security:trivy:images:
     desc: Scan Docker images for vulnerabilities (trivy via Docker, requires built images)
+    # The same exception list CI loads. Trivy reads only a plain .trivyignore by
+    # itself, never the .yaml form, so it is named explicitly.
     cmds:
       - >-
-        docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.69.0
-        image hegemony-api:test --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed
+        docker run --rm -v /var/run/docker.sock:/var/run/docker.sock
+        -v {{.USER_WORKING_DIR}}/.trivyignore.yaml:/.trivyignore.yaml:ro aquasec/trivy:0.69.0
+        image --ignorefile /.trivyignore.yaml hegemony-api:test --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed
       - >-
-        docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.69.0
-        image hegemony-worker:test --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed
+        docker run --rm -v /var/run/docker.sock:/var/run/docker.sock
+        -v {{.USER_WORKING_DIR}}/.trivyignore.yaml:/.trivyignore.yaml:ro aquasec/trivy:0.69.0
+        image --ignorefile /.trivyignore.yaml hegemony-worker:test --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed
       - >-
-        docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.69.0
-        image hegemony-scheduler:test --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed
+        docker run --rm -v /var/run/docker.sock:/var/run/docker.sock
+        -v {{.USER_WORKING_DIR}}/.trivyignore.yaml:/.trivyignore.yaml:ro aquasec/trivy:0.69.0
+        image --ignorefile /.trivyignore.yaml hegemony-scheduler:test --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed
       - >-
-        docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.69.0
-        image hegemony-ui:test --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed
+        docker run --rm -v /var/run/docker.sock:/var/run/docker.sock
+        -v {{.USER_WORKING_DIR}}/.trivyignore.yaml:/.trivyignore.yaml:ro aquasec/trivy:0.69.0
+        image --ignorefile /.trivyignore.yaml hegemony-ui:test --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed
       - >-
-        docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.69.0
-        image hegemony/ui:prod --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed
+        docker run --rm -v /var/run/docker.sock:/var/run/docker.sock
+        -v {{.USER_WORKING_DIR}}/.trivyignore.yaml:/.trivyignore.yaml:ro aquasec/trivy:0.69.0
+        image --ignorefile /.trivyignore.yaml hegemony/ui:prod --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed
 
   security:stack-scan:
     desc: Scan the third-party images a deployment runs for fixable vulnerabilities (trivy via Docker; what stack-scan.yml runs daily)
