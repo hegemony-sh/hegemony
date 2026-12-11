@@ -448,12 +448,12 @@ class TestBFFTicketFlow:
         """Verify both ticket store backends are available."""
         from apps.api.services.ticket_store import (
             InMemoryTicketStore,
-            RedisTicketStore,
             TicketStore,
+            ValkeyTicketStore,
         )
 
         assert issubclass(InMemoryTicketStore, TicketStore)
-        assert issubclass(RedisTicketStore, TicketStore)
+        assert issubclass(ValkeyTicketStore, TicketStore)
 
 
 # =============================================================================

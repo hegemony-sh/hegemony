@@ -88,13 +88,13 @@ def test_secret_names(name: str, secret: bool) -> None:
     ("value", "expected"),
     [
         ("postgresql+asyncpg://hg:s3cret@db:5432/hg", "postgresql+asyncpg://hg:***@db:5432/hg"),
-        ("redis://:pw@redis:6379/0", "redis://:***@redis:6379/0"),
+        ("valkey://:pw@valkey:6379/0", "valkey://:***@valkey:6379/0"),
         ("http://a:1@x,https://b:2@y", "http://a:***@x,https://b:***@y"),
         (
             "postgresql+asyncpg://hegemony:strong,db-password@db:5432/hegemony",
             "postgresql+asyncpg://hegemony:***@db:5432/hegemony",
         ),
-        ("redis://u:p@ss@redis:6379/0", "redis://u:***@redis:6379/0"),
+        ("valkey://u:p@ss@valkey:6379/0", "valkey://u:***@valkey:6379/0"),
         ("http://a,b:secret@host", "http://a,b:***@host"),
         ("http://host:8080/x,http://u:p@y/z", "http://host:8080/x,http://u:***@y/z"),
         ("http://user@host/path", "http://user@host/path"),

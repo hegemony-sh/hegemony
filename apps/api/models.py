@@ -44,6 +44,7 @@ from packages.core.defaults import (
 )
 from packages.core.enums import (
     ApprovalKind,
+    ApprovalSource,
     ApprovalStatus,
     ArtifactKind,
     AuditOutcome,
@@ -1103,6 +1104,11 @@ class Run(AuditMixin, SoftDeleteMixin, OrgScopedMixin, Base):
     # Pause/resume state
     is_paused: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     paused_at: Mapped[datetime | None] = mapped_column(DateTimeTZ, nullable=True)
+    # Step mode: the run pauses before each step node until it is turned off
+    # (POST /runs?step_mode=true, DELETE /runs/{id}/step-mode).
+    step_mode: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
 
     # Execution affinity (shared-workspace pinning). Set once at run start when
     # the run contains any shared/explicit step. Identifies the worker host that
@@ -1728,6 +1734,22 @@ class ApprovalRequest(OrgScopedMixin, Base):
     )
     # The id of the option picked, for a decided decision request
     chosen_option: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    # Who decides: a person in Hegemony ("internal") or an external system
+    # through an approval provider ("external", see packages/core/approval_providers.py).
+    source: Mapped[str] = mapped_column(
+        String(16),
+        default=ApprovalSource.INTERNAL.value,
+        server_default=text("'internal'"),
+        nullable=False,
+    )
+    # The approval provider id of an external request (e.g. "jira")
+    external_provider: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # The provider's reference to its ticket and a link to it (never secrets)
+    external_ref: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    external_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # When the worker last checked the provider, and the error it reported (null: none)
+    external_checked_at: Mapped[datetime | None] = mapped_column(DateTimeTZ, nullable=True)
+    external_error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     # Relationships
     run: Mapped["Run"] = relationship("Run", back_populates="approval_requests")
@@ -1739,6 +1761,15 @@ class ApprovalRequest(OrgScopedMixin, Base):
         Index("ix_approval_requests_org_status", "org_id", "status"),
         # A run's approvals (the run detail, the worker), and the cascade when a run goes.
         Index("ix_approval_requests_run_id", "run_id"),
+        CheckConstraint(
+            "source IN ('internal', 'external')",
+            name="ck_approval_requests_source",
+        ),
+        # An external request names its provider; an internal one has none.
+        CheckConstraint(
+            "(source = 'external') = (external_provider IS NOT NULL)",
+            name="ck_approval_requests_external_provider",
+        ),
     )
 
     @property

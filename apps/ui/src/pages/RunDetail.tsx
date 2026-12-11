@@ -17,10 +17,12 @@ import {
   cancelRun,
   pauseRun,
   resumeRun,
+  turnOffRunStepMode,
   moveRunWindow,
   startRunWindowNow,
   updateRun,
   submitApprovalDecision,
+  overrideExternalApproval,
   getFlow,
   getFlowVersion,
   downloadAllRunArtifacts,
@@ -34,6 +36,7 @@ import type {
   FlowGraphDefinition,
 } from '../api/contract';
 import { Button } from '@/components/ui/button';
+import { usePermissions } from '@/auth';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   Dialog,
@@ -44,7 +47,11 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
-import { ApprovalDialog, type ApprovalData } from '@/components/ApprovalDialog';
+import {
+  ApprovalDialog,
+  externalApprovalFields,
+  type ApprovalData,
+} from '@/components/ApprovalDialog';
 import { buildApprovalDecisionRequest, type ApprovalDecisionAction } from '@/lib/approvalDecision';
 import {
   RunHeader,
@@ -105,6 +112,9 @@ export default function RunDetailPage() {
   const [expandedArtifact, setExpandedArtifact] = useState<string | null>(null);
   const [downloadingArtifacts, setDownloadingArtifacts] = useState(false);
   const [actionLoading, setActionLoading] = useState<'cancel' | 'pause' | 'resume' | null>(null);
+  const [continuing, setContinuing] = useState(false);
+  const { can } = usePermissions();
+  const mayDebugRuns = can('DELETE', '/runs/{run_id}/step-mode');
 
   // Run name editing
   const [isEditingName, setIsEditingName] = useState(false);
@@ -486,6 +496,22 @@ export default function RunDetailPage() {
     }
   };
 
+  // Continue to end: step mode off, then resume. In that order, so the step
+  // the run paused before is not followed by another pause.
+  const handleContinueToEnd = async () => {
+    if (!runId) return;
+    setContinuing(true);
+    try {
+      await turnOffRunStepMode(runId);
+      await resumeRun(runId);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to continue the run');
+    } finally {
+      await loadRunDetail();
+      setContinuing(false);
+    }
+  };
+
   const handleDownloadAllArtifacts = useCallback(async () => {
     if (!runId || downloadingArtifacts) return;
     setDownloadingArtifacts(true);
@@ -507,6 +533,22 @@ export default function RunDetailPage() {
 
     await submitApprovalDecision(
       runId,
+      selectedApprovalId,
+      buildApprovalDecisionRequest(decision, comment, option),
+    );
+    setSelectedApprovalId(null);
+    await loadRunDetail();
+  };
+
+  // An admin deciding an external approval here instead of in its system.
+  const handleApprovalOverride = async (
+    decision: ApprovalDecisionAction,
+    comment: string,
+    option?: string,
+  ) => {
+    if (!selectedApprovalId) return;
+
+    await overrideExternalApproval(
       selectedApprovalId,
       buildApprovalDecisionRequest(decision, comment, option),
     );
@@ -580,6 +622,25 @@ export default function RunDetailPage() {
     return { message, timeoutSeconds, pausedAt: pauseStepRun.started_at ?? null };
   })();
 
+  // Step mode: the step the run paused before, from step mode's own pause
+  // event. A pause or resume by a person after it means this pause is not
+  // that one, so the search stops there. The milestone history comes first:
+  // the run detail holds only the newest events, and output from a step
+  // still running in another branch can push the pause event out of them.
+  const stepModeNextStep = (() => {
+    if (!run.step_mode || run.status !== 'PAUSED') return null;
+    for (const source of [visibleEvents, events]) {
+      for (let i = source.length - 1; i >= 0; i--) {
+        const attrs = source[i].attrs as Record<string, unknown> | undefined;
+        if (attrs?.milestone === 'step_mode_pause') {
+          return typeof attrs.next_step_name === 'string' ? attrs.next_step_name : null;
+        }
+        if (attrs && 'actor' in attrs) return null;
+      }
+    }
+    return null;
+  })();
+
   // Waiting-for-window banners: the waits the API reports, from the waiting
   // step runs themselves (not from the event log, which may not be loaded
   // yet and lags a moved window).
@@ -600,6 +661,7 @@ export default function RunDetailPage() {
         kind: selectedApproval.kind,
         options: selectedApproval.options,
         chosen_option: selectedApproval.chosen_option,
+        ...externalApprovalFields(selectedApproval),
       }
     : null;
 
@@ -631,6 +693,15 @@ export default function RunDetailPage() {
             pausedAt={pausedInfo.pausedAt}
             resuming={actionLoading === 'resume'}
             onResume={handleResume}
+            stepMode={
+              run.step_mode
+                ? {
+                    nextStepName: stepModeNextStep,
+                    continuing,
+                    onContinue: mayDebugRuns ? () => void handleContinueToEnd() : undefined,
+                  }
+                : undefined
+            }
           />
         )}
 
@@ -817,9 +888,13 @@ export default function RunDetailPage() {
       {/* Approval Review Dialog */}
       <ApprovalDialog
         approval={approvalDialogData}
-        open={showApprovalDialog}
+        // A run poll drops an approval decided elsewhere (Jira, another
+        // person) from the pending list; the dialog closes with it rather
+        // than staying open with nothing to decide.
+        open={showApprovalDialog && !!approvalDialogData}
         onOpenChange={setShowApprovalDialog}
         onDecision={handleApprovalDecision}
+        onOverride={handleApprovalOverride}
         hideRunLink={true}
       />
     </div>

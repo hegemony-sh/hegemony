@@ -250,7 +250,7 @@ export function renderReadOnlyValue(field: FieldSchema, value: unknown): React.R
     if (entries.length === 0) {
       return <EmptyValue />;
     }
-    if (field.type === 'env-vars') {
+    if (field.type === 'env-vars' || field.type === 'key-value') {
       return (
         <ul className="space-y-0.5 font-mono text-xs">
           {entries.map(([key, entryValue]) => (

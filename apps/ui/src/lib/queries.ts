@@ -27,6 +27,7 @@ import {
   getOrgHealth,
   getPlatformHealth,
   getSystemVersion,
+  listApprovalProviders,
   getRunFilterOptions,
   listFlows,
   listDevices,
@@ -119,6 +120,8 @@ export const queryKeys = {
   platformHealth: ['platform', 'health'] as const,
   // Not org-keyed: the release is the same for every organization.
   systemVersion: ['system', 'version'] as const,
+  // Not org-keyed: providers are the plugins installed on the platform.
+  approvalProviders: ['approvals', 'providers'] as const,
   runs: (params?: RunListParams) => ['runs', params ?? {}] as const,
   runsDeleted: (params?: RunListParams) => ['runs', 'deleted', params ?? {}] as const,
   runFilterOptions: (deletedOnly: boolean, topLevel = false) =>
@@ -259,6 +262,19 @@ export function useSystemVersion() {
     staleTime: 5 * 60 * 1000,
     refetchInterval: 5 * 60 * 1000,
     refetchIntervalInBackground: false,
+  });
+}
+
+/**
+ * The approval providers installed (Jira, ...): their titles, config schemas
+ * and poll limits. They change only with a deploy, so they are never refetched.
+ */
+export function useApprovalProviders(enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.approvalProviders,
+    queryFn: listApprovalProviders,
+    staleTime: Number.POSITIVE_INFINITY,
+    enabled,
   });
 }
 
@@ -865,7 +881,8 @@ export function useCreateRun() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: (request: CreateRunRequest) => createRun(request),
+    mutationFn: ({ request, stepMode }: { request: CreateRunRequest; stepMode?: boolean }) =>
+      createRun(request, { stepMode }),
     onSuccess: () => {
       // Invalidate runs list to show new run
       queryClient.invalidateQueries({ queryKey: ['runs'] });

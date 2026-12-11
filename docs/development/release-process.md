@@ -159,7 +159,9 @@ to that bot account.
 The PostgreSQL CI job explicitly runs the Git inventory schema-concurrency
 regression alongside the shared inventory schema-cache tests. Keep new
 PostgreSQL-only tests in that job's file list so the default SQLite suite does
-not silently skip their coverage.
+not silently skip their coverage. The Valkey CI job does the same for the
+shared session-ticket store, on the oldest (7.2) and the newest (9.2) Valkey
+release the docs support; it fails when its tests skip.
 
 ## Release train: plugins → host → demo
 
@@ -1150,7 +1152,10 @@ name: `ci.yml`'s object store gateway would clash with another, and its
 `ui-image-headers` job could check an image another run built.
 `scripts/check-pq-tls.py`, run by `ci.yml`'s `pq-tls-proxy` job and the
 weekly image scan, names its containers and network at random for each run,
-for the same reason.
+for the same reason. `scripts/check-openbao-tls-lifecycle.py`, run by the
+`openbao-tls-lifecycle` job, names its compose project at random and gives the
+OpenBao network a random subnet, since the overlay's default subnet would clash
+with a stack already running on the host.
 
 The runners share the host's CPU as well, and that is what sets the pace of
 `ci.yml`'s Playwright job (`e2e-ui`). Its four browser workers finish the

@@ -51,6 +51,7 @@ How individual subsystems behave, including the parts you configure once and the
 - [Connectivity Monitors](features/connectivity-monitor.md)
 - [Container Registries](features/container-registries.md)
 - [Extensions](features/extensions.md)
+- [External Approvals](features/external-approvals.md)
 - [File Repository Storage and Connections](features/file-repositories.md)
 - [Flow Interface Builder](features/flow-interface-builder.md)
 - [Flow Run Limits](features/run-limits.md)
@@ -65,6 +66,7 @@ How individual subsystems behave, including the parts you configure once and the
 - [SSH Host Keys](features/ssh-host-keys.md)
 - [Schedules](features/schedules.md)
 - [Secrets Management](features/secrets.md)
+- [Step Mode](features/step-mode.md)
 - [Trusted CAs](features/trusted-cas.md)
 - [Webhooks](features/webhooks.md)
 

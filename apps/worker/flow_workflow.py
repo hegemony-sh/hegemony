@@ -14,6 +14,7 @@ This workflow executes a FlowDefinition by:
 
 import asyncio
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
@@ -43,6 +44,7 @@ with workflow.unsafe.imports_passed_through():
         create_approval_request,
         dispatch_notification,
         emit_run_event,
+        external_approval_setting,
         pause_run_monitors,
         record_notification_event,
         resume_run_monitors,
@@ -56,7 +58,10 @@ with workflow.unsafe.imports_passed_through():
         GraphRuntime,
         case_outcome,
     )
-    from .graph_engine.engine import GraphExecutionEngine
+    from .graph_engine.engine import (
+        _PATCH_TIMED_OUT_APPROVAL_TAKES_KEPT_DECISION,
+        GraphExecutionEngine,
+    )
     from .graph_engine.state import GraphExecutionState
 
 logger = logging.getLogger(__name__)
@@ -111,6 +116,9 @@ class FlowInput:
     # Flow-level network policy (definition_json["network_policy"], absent when
     # inert). Steps intersect it with their own egress params at dispatch.
     network_policy: dict[str, Any] | None = None
+    # Step mode: the run pauses before each step node, and a resume runs one
+    # step. Set only for hand-started runs by a caller with ``run:debug``.
+    step_mode: bool = False
 
     def __post_init__(self):
         if self.resolved_inputs is None:
@@ -150,6 +158,15 @@ class FlowExecutionWorkflow:
         # (see apps/worker/wait_window_step.py).
         self._window_moves: list[dict[str, Any]] = []
         self._window_start_now = False
+        # Step mode (FlowInput.step_mode): on until the step_mode_off signal.
+        # The run pauses before each step node; a resume of such a pause lets
+        # exactly one step start (_step_budget) before the next pause.
+        self._step_mode = False
+        # Set by step_mode_off for good, so a signal that arrives before
+        # run() starts is not undone by run() reading the input.
+        self._step_mode_turned_off = False
+        self._step_mode_paused = False
+        self._step_budget = 0
 
     @workflow.signal
     async def pause(self, payload: dict[str, Any] | None = None) -> None:
@@ -174,10 +191,40 @@ class FlowExecutionWorkflow:
 
     @workflow.signal
     async def resume(self) -> None:
-        """Signal to resume a paused workflow."""
+        """Signal to resume a paused workflow.
+
+        In step mode, resuming a pause that step mode made lets one step
+        start; the run pauses again before the step after it.
+        """
         workflow.logger.info("Received resume signal")
         self._is_paused = False
+        if self._step_mode_paused:
+            self._step_mode_paused = False
+            self._step_budget = 1
         # Note: Monitor resume will happen in _wait_if_paused when it exits
+
+    @workflow.signal
+    async def step_mode_off(self) -> None:
+        """Signal to turn step mode off: later steps run without pausing.
+
+        A pause step mode already made stays until the resume signal.
+        """
+        workflow.logger.info("Received step_mode_off signal")
+        self._step_mode = False
+        self._step_mode_turned_off = True
+
+    def _step_mode_holds(self) -> bool:
+        """Whether step mode pauses the run before the step about to start.
+
+        Consumes the one step a resume allowed, so the caller must start the
+        step when this returns False.
+        """
+        if not self._step_mode:
+            return False
+        if self._step_budget > 0:
+            self._step_budget -= 1
+            return False
+        return True
 
     @workflow.signal
     async def window_update(self, payload: dict[str, Any]) -> None:
@@ -439,10 +486,14 @@ class FlowExecutionWorkflow:
             org_id=flow_input.org_id or "",
             org_slug=flow_input.org_slug or "",
             kind="decision" if step.get("options") else "approval",
+            external_provider=(external_approval_setting(step) or {}).get("provider"),
         )
 
     async def _execute_approval_step(
-        self, step: dict[str, Any], flow_input: FlowInput
+        self,
+        step: dict[str, Any],
+        flow_input: FlowInput,
+        start_watch: Callable[[str, int | None], Any] | None = None,
     ) -> dict[str, Any]:
         """Execute an approval step (control.approval handler).
 
@@ -452,6 +503,11 @@ class FlowExecutionWorkflow:
         3. Emits event "Run is pending approval"
         4. Waits for approval_decision signal (or timeout)
         5. Returns result based on decision
+
+        ``start_watch(approval_id, timeout_seconds)`` starts the
+        ``flow.approval_watch`` step when an external system decides the
+        approval (the engine passes it); the watch is cancelled as soon as the
+        wait ends, however it ends.
 
         Returns:
             dict with success, error, and optional failed_at_step_id
@@ -574,6 +630,7 @@ class FlowExecutionWorkflow:
         # Wait for approval decision signal (with optional timeout)
         wait_timeout = timedelta(seconds=timeout_seconds) if timeout_seconds else timedelta(days=7)
 
+        watch = start_watch(approval_output.approval_id, timeout_seconds) if start_watch else None
         try:
             await workflow.wait_condition(
                 lambda: self._approval_decision is not None,
@@ -585,7 +642,7 @@ class FlowExecutionWorkflow:
             workflow.logger.warning(f"Approval step {step_id} timed out after {actual_timeout}")
 
             # Update approval status to EXPIRED
-            await workflow.execute_activity(
+            expiry = await workflow.execute_activity(
                 update_approval_status,
                 args=[
                     approval_output.approval_id,
@@ -597,51 +654,68 @@ class FlowExecutionWorkflow:
                 retry_policy=RetryPolicy(maximum_attempts=3),
             )
 
-            # Mark step FAILED
-            await workflow.execute_activity(
-                update_step_status,
-                args=[step_run_id, StepStatus.FAILED.value, "Approval timed out", None],
-                start_to_close_timeout=timedelta(seconds=20),
-                retry_policy=RetryPolicy(maximum_attempts=3),
-            )
+            # The approval was decided before it timed out, but its signal never
+            # arrived: the API kept that decision and sent it back. Act on it
+            # instead of failing the step.
+            if isinstance(expiry, dict) and workflow.patched(
+                _PATCH_TIMED_OUT_APPROVAL_TAKES_KEPT_DECISION
+            ):
+                workflow.logger.info(
+                    f"Approval step {step_id} timed out on a decision it never heard; "
+                    "acting on the saved decision"
+                )
+                self._approval_decision = expiry
+            else:
+                # Mark step FAILED
+                await workflow.execute_activity(
+                    update_step_status,
+                    args=[step_run_id, StepStatus.FAILED.value, "Approval timed out", None],
+                    start_to_close_timeout=timedelta(seconds=20),
+                    retry_policy=RetryPolicy(maximum_attempts=3),
+                )
 
-            # Emit timeout event
-            await workflow.execute_activity(
-                emit_run_event,
-                args=[
-                    run_id,
-                    step_run_id,
-                    step_id,
-                    tags.get("phase"),
-                    "error",
-                    f"Approval '{title}' timed out after {actual_timeout}",
-                    {"approval_id": approval_output.approval_id},
-                    None,
-                    None,
-                ],
-                start_to_close_timeout=timedelta(seconds=20),
-                retry_policy=RetryPolicy(maximum_attempts=3),
-            )
+                # Emit timeout event
+                await workflow.execute_activity(
+                    emit_run_event,
+                    args=[
+                        run_id,
+                        step_run_id,
+                        step_id,
+                        tags.get("phase"),
+                        "error",
+                        f"Approval '{title}' timed out after {actual_timeout}",
+                        {"approval_id": approval_output.approval_id},
+                        None,
+                        None,
+                    ],
+                    start_to_close_timeout=timedelta(seconds=20),
+                    retry_policy=RetryPolicy(maximum_attempts=3),
+                )
 
-            # Update run status to FAILED
-            result: UpdateRunStatusOutput = await workflow.execute_activity(
-                update_run_status,
-                args=[run_id, RunStatus.FAILED.value, "Approval timed out", step_id],
-                start_to_close_timeout=timedelta(seconds=20),
-                retry_policy=RetryPolicy(maximum_attempts=3),
-            )
-            await self._dispatch_notifications_if_needed(run_id, result.notification)
+                # Update run status to FAILED
+                result: UpdateRunStatusOutput = await workflow.execute_activity(
+                    update_run_status,
+                    args=[run_id, RunStatus.FAILED.value, "Approval timed out", step_id],
+                    start_to_close_timeout=timedelta(seconds=20),
+                    retry_policy=RetryPolicy(maximum_attempts=3),
+                )
+                await self._dispatch_notifications_if_needed(run_id, result.notification)
 
-            # Clear approval state (monitors stay stopped - run is failing)
-            self._pending_approval_id = None
-            self._approval_decision = None
-            self._monitors_paused = False
+                # Clear approval state (monitors stay stopped - run is failing)
+                self._pending_approval_id = None
+                self._approval_decision = None
+                self._monitors_paused = False
 
-            return {
-                "success": False,
-                "failed_at_step_id": step_id,
-                "error": "Approval timed out",
-            }
+                return {
+                    "success": False,
+                    "failed_at_step_id": step_id,
+                    "error": "Approval timed out",
+                }
+
+        finally:
+            # The approval is settled (decided, or timed out): stop checking.
+            if watch is not None and not watch.done():
+                watch.cancel()
 
         # Decision received - process it
         decision = self._approval_decision
@@ -1414,4 +1488,5 @@ class FlowExecutionWorkflow:
         self._org_id = flow_input.org_id
         self._org_slug = flow_input.org_slug
         self._shared_org_slug = flow_input.shared_org_slug
+        self._step_mode = flow_input.step_mode and not self._step_mode_turned_off
         return await self._run_graph(flow_input)

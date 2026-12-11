@@ -465,6 +465,39 @@ async def post_run_event(run_id: str, event: dict[str, Any]) -> None:
             raise RuntimeError(f"the API did not record the run event (HTTP {resp.status_code})")
 
 
+async def report_external_approval_check(approval_id: str, report: dict[str, Any]) -> str | None:
+    """Report one check of an external approval; return the approval's status after it.
+
+    ``POST /internal/approvals/{approval_id}/external-check``. None when the
+    approval does not exist. Raises ``RuntimeError`` for any other refusal,
+    and ``ValueError`` for an id that is not a UUID (which could change the
+    URL's path).
+    """
+    approval_id = str(UUID(str(approval_id)))
+    settings = get_settings()
+    async with httpx.AsyncClient(base_url=settings.api_base_url.rstrip("/")) as client:
+        resp = await _post_json_with_transient_retries(
+            client,
+            f"/internal/approvals/{approval_id}/external-check",
+            payload=report,
+            timeout=30,
+        )
+        if resp.status_code == 404:
+            return None
+        if resp.status_code != 200:
+            raise RuntimeError(
+                f"the API did not record the approval check (HTTP {resp.status_code})"
+            )
+        try:
+            status = resp.json().get("status")
+        except (ValueError, AttributeError) as exc:
+            raise RuntimeError("the API's answer to the approval check was not understood") from exc
+        if not isinstance(status, str) or not status:
+            # None means "no such approval" and ends the watch: this must not.
+            raise RuntimeError("the API's answer to the approval check named no status")
+        return status
+
+
 async def cancel_internal_run(run_id: str) -> bool:
     """Best-effort cancellation for a child run."""
     if not run_id or not run_id.strip():

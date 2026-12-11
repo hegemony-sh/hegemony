@@ -580,6 +580,12 @@ holds, when that one option is more dangerous than the rest of the route:
 | `/flows/{id}/attachments…`, `POST /flows/{id}/commit` | `flow_attachment:manage`, `flow:commit` (editor) | Changing or publishing attachments a step with host-access options mounts |
 | `POST /runs` | `run:trigger` (operator) | `?force=true`, which starts a run of a flow that [refuses manual runs](../features/manual-run-control.md) |
 
+`POST /runs?step_mode=true`, which starts a run in
+[step mode](../features/step-mode.md), is narrowed another way: the handler
+checks the `run:debug` action through the registry (the action of
+`DELETE /runs/{run_id}/step-mode`), so it follows that action's policy and its
+overrides instead of a fixed role.
+
 These are deliberately not separate actions: splitting the route would mean an
 editor who may create flows could not create ordinary ones, and the registry
 would grow an action per dangerous field. They check `principal.has_role("admin")`
@@ -799,6 +805,11 @@ This ensures:
   or git sync
 - Approvers cannot create runs they then approve
 - Only admins have full access (for emergency situations)
+
+An approval decided by an external system (see
+[External approvals](../features/external-approvals.md)) is decided there,
+not by `approver`: deciding one in Hegemony needs `approval:override`, which
+only admins hold by default.
 
 ---
 

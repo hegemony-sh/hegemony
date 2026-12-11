@@ -827,6 +827,12 @@ Use these semantic tokens (defined in `src/index.css` using `oklch()` color spac
 }
 ```
 
+The Logs tab's terminal colors are tokens too: `--ansi-red`, `--ansi-green`,
+`--ansi-yellow`, `--ansi-blue`, `--ansi-magenta`, `--ansi-cyan` and their
+`--ansi-bright-*` pairs (`text-ansi-red` and so on), with a lighter shade on the
+dark theme. Use them only for colors that come from a program's output
+(`apps/ui/src/lib/ansi.ts`).
+
 **Rules:**
 
 - Never hardcode colors

@@ -71,6 +71,7 @@ jobs:
       ui_e2e: ${{ steps.filter_e2e.outcome == 'failure' && 'true' || steps.filter_e2e.outputs.ui_e2e }}
       ui_headers: ${{ steps.filter.outcome == 'failure' && 'true' || steps.filter.outputs.ui_headers }}
       pq_tls: ${{ steps.filter.outcome == 'failure' && 'true' || steps.filter.outputs.pq_tls }}
+      openbao_tls: ${{ steps.filter.outcome == 'failure' && 'true' || steps.filter.outputs.openbao_tls }}
       api_contract: ${{ steps.filter.outcome == 'failure' && 'true' || steps.filter.outputs.api_contract }}
       docs: ${{ steps.filter.outcome == 'failure' && 'true' || steps.filter.outputs.docs }}
       docs_sources: ${{ steps.filter.outcome == 'failure' && 'true' || steps.filter.outputs.docs_sources }}
@@ -184,6 +185,14 @@ jobs:
               - 'deploy/compose/https/Caddyfile'
               - 'deploy/compose/Dockerfile.ui.prod'
               - 'scripts/check-pq-tls.py'
+              - '.github/workflows/ci.yml'
+            # What decides how the bundled OpenBao's certificate is issued,
+            # renewed and reloaded, and the live check and job themselves.
+            openbao_tls:
+              - 'deploy/openbao/prep.sh'
+              - 'deploy/openbao/config.hcl'
+              - 'deploy/compose/docker-compose.openbao-internal.yml'
+              - 'scripts/check-openbao-tls-lifecycle.py'
               - '.github/workflows/ci.yml'
             # Everything that meets the bundled object store on the wire: the
             # S3 client, the bucket bootstrap, the object-key builder in the
@@ -468,7 +477,7 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install uv
-        uses: astral-sh/setup-uv@5a095e7a2014a4212f075830d4f7277575a9d098 # v7
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
         with:
           version: "0.9.28"
 
@@ -564,7 +573,7 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install uv
-        uses: astral-sh/setup-uv@5a095e7a2014a4212f075830d4f7277575a9d098 # v7
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
         with:
           version: "0.9.28"
 
@@ -661,7 +670,7 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install uv
-        uses: astral-sh/setup-uv@5a095e7a2014a4212f075830d4f7277575a9d098 # v7
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
         with:
           version: "0.9.28"
 
@@ -747,7 +756,7 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install uv
-        uses: astral-sh/setup-uv@5a095e7a2014a4212f075830d4f7277575a9d098 # v7
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
         with:
           version: "0.9.28"
 
@@ -927,7 +936,7 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install uv
-        uses: astral-sh/setup-uv@5a095e7a2014a4212f075830d4f7277575a9d098 # v7
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
         with:
           version: "0.9.28"
 
@@ -1041,7 +1050,7 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install uv
-        uses: astral-sh/setup-uv@5a095e7a2014a4212f075830d4f7277575a9d098 # v7
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
         with:
           version: "0.9.28"
 
@@ -1321,7 +1330,9 @@ jobs:
     # migrations: DDL rollback, the migrate lock and the registry's renamed table
     # (tests/db/test_extension_migrations_postgresql.py), a run's finished
     # event written once when two paths end the run together
-    # (tests/db/test_run_events_postgresql.py), two decisions on one approval at
+    # (tests/db/test_run_events_postgresql.py), a step-mode pause the worker
+    # records while a resume is still committing, which waits for the resume's
+    # row lock (tests/db/test_step_mode_resume_postgresql.py), two decisions on one approval at
     # once, where the second waits for the first's row lock and then changes
     # nothing (tests/api/test_approval_decision_race.py, whose SQLite cases also
     # run in the suite above), the recursive child-run queries
@@ -1330,7 +1341,9 @@ jobs:
     # models, and the migrate command's handling of a database from before it
     # (tests/db/test_migration_baseline_postgresql.py), revision 003 moving a
     # stored file's metadata into columns and back
-    # (tests/db/test_stored_file_fields_migration_postgresql.py), and the platform's
+    # (tests/db/test_stored_file_fields_migration_postgresql.py), revision 006
+    # renaming the stored ticket store timeouts
+    # (tests/db/test_ticket_store_settings_migration_postgresql.py), and the platform's
     # autogenerate proposing nothing on the migrated database, as the models and
     # the migrations agree (tests/db/test_autogenerate_drift_postgresql.py; listed
     # last, it also sees any table the tests before it left). All skip
@@ -1348,7 +1361,7 @@ jobs:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install uv
-        uses: astral-sh/setup-uv@5a095e7a2014a4212f075830d4f7277575a9d098 # v7
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
         with:
           version: "0.9.28"
 
@@ -1407,12 +1420,14 @@ jobs:
             tests/db/test_platform_extensions_postgresql.py \
             tests/db/test_extension_migrations_postgresql.py \
             tests/db/test_run_events_postgresql.py \
+            tests/db/test_step_mode_resume_postgresql.py \
             tests/db/test_internal_idempotency_postgresql.py \
             tests/api/test_approval_decision_race.py \
             tests/db/test_flow_yaml_apply_race_postgresql.py \
             tests/db/test_run_tree_postgresql.py \
             tests/db/test_migration_baseline_postgresql.py \
             tests/db/test_stored_file_fields_migration_postgresql.py \
+            tests/db/test_ticket_store_settings_migration_postgresql.py \
             tests/db/test_autogenerate_drift_postgresql.py \
             -v --tb=short -p no:randomly | tee "$log"
           if grep -qiE "[0-9]+ (failed|error)" "$log"; then
@@ -1440,6 +1455,99 @@ jobs:
         run: |
           if [ -n "${POSTGRES_CONTAINER:-}" ]; then
             docker rm -f "$POSTGRES_CONTAINER" >/dev/null 2>&1 || true
+          fi
+
+  valkey-tests:
+    name: Valkey Tests (session tickets, Valkey ${{ matrix.valkey }})
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    needs: [changes]
+    if: ${{ !cancelled() && (github.event_name == 'push' || needs.changes.outputs.python == 'true') }}
+    permissions:
+      contents: read
+    # The shared session-ticket store against a real server
+    # (tests/api/test_ticket_store_valkey.py): single use, the per-user cap,
+    # expiry, and nothing in clear. The docs promise Valkey 7.2 or later, so
+    # the oldest and the newest supported release both run. The test step
+    # refuses a run in which the tests skipped.
+    strategy:
+      fail-fast: false
+      matrix:
+        valkey: ["7.2", "9.2"]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          version: "0.9.28"
+
+      - name: Install dependencies
+        run: uv sync --frozen --all-extras
+
+      # Self-hosted runners share one Docker daemon across jobs, so the
+      # container name carries the run id and the version, and the host port
+      # is ephemeral.
+      - name: Start Valkey
+        env:
+          VALKEY_VERSION: ${{ matrix.valkey }}
+        run: |
+          set -euo pipefail
+          name="valkey-tests-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${VALKEY_VERSION}"
+          docker rm -f "$name" >/dev/null 2>&1 || true
+          # Named before the readiness wait, so the log and cleanup steps find
+          # the container even when it never answers.
+          echo "VALKEY_CONTAINER=$name" >> "$GITHUB_ENV"
+          docker run -d --name "$name" -p 127.0.0.1::6379 "valkey/valkey:${VALKEY_VERSION}"
+          port=$(docker port "$name" 6379/tcp | head -n1 | sed 's/.*://')
+          for _ in $(seq 1 30); do
+            if docker exec "$name" valkey-cli ping 2>/dev/null | grep -q PONG; then break; fi
+            sleep 1
+          done
+          docker exec "$name" valkey-cli ping | grep -q PONG
+          echo "HEGEMONY_TEST_VALKEY_URL=valkey://127.0.0.1:${port}/15" >> "$GITHUB_ENV"
+
+      - name: Valkey tests
+        env:
+          HEGEMONY_AUTH_DISABLED: "true"
+        run: |
+          set -euo pipefail
+          test -n "${HEGEMONY_TEST_VALKEY_URL:-}"
+          log="${RUNNER_TEMP:-/tmp}/valkey-tests.log"
+          uv run pytest tests/api/test_ticket_store_valkey.py \
+            -v --tb=short -p no:randomly | tee "$log"
+          if grep -qiE "[0-9]+ (failed|error)" "$log"; then
+            echo "::error::Valkey tests reported failures"
+            exit 1
+          fi
+          if grep -qiE "[0-9]+ skipped" "$log"; then
+            echo "::error::Valkey tests were skipped; the server was not picked up"
+            exit 1
+          fi
+          if ! grep -qE "[0-9]+ passed" "$log"; then
+            echo "::error::Valkey tests did not run"
+            exit 1
+          fi
+
+      - name: Show server logs on failure
+        if: failure()
+        run: |
+          if [ -n "${VALKEY_CONTAINER:-}" ]; then
+            docker logs "$VALKEY_CONTAINER" 2>&1 | tail -n 50
+          fi
+
+      - name: Remove the server container
+        if: always()
+        run: |
+          if [ -n "${VALKEY_CONTAINER:-}" ]; then
+            docker rm -f "$VALKEY_CONTAINER" >/dev/null 2>&1 || true
           fi
 
   typecheck-ui:
@@ -1582,6 +1690,26 @@ jobs:
       - name: Remove the image
         if: always()
         run: docker image rm -f "$IMAGE" >/dev/null 2>&1 || true
+
+  # Static tests pin how renewal is wired; this watches it happen. The bundled
+  # OpenBao runs with a one-day certificate and a renewal window longer than
+  # that, so openbao-certs renews on every check, and the job waits until the
+  # running server serves two renewed certificates under the same CA, without
+  # a restart. See scripts/check-openbao-tls-lifecycle.py.
+  openbao-tls-lifecycle:
+    name: OpenBao TLS lifecycle (renewal and reload)
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    needs: [changes]
+    if: ${{ !cancelled() && (github.event_name == 'push' || needs.changes.outputs.openbao_tls == 'true') }}
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Renew, reload and verify
+        run: python3 scripts/check-openbao-tls-lifecycle.py
 
   pq-tls-proxy:
     name: Post-quantum TLS (HTTPS overlay)
@@ -1726,10 +1854,12 @@ jobs:
         objectstore-compat,
         registry-compat,
         postgres-tests,
+        valkey-tests,
         typecheck-ui,
         audit-ui,
         ui-image-headers,
         pq-tls-proxy,
+        openbao-tls-lifecycle,
         e2e-ui,
         e2e-ui-coverage,
       ]

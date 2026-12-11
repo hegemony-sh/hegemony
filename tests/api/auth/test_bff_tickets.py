@@ -96,7 +96,7 @@ async def test_ticket_creation_returns_503_when_store_backend_is_unavailable(mon
 
         async def put_if_below_limit(self, ticket, principal, ttl_seconds, max_active):
             del ticket, principal, ttl_seconds, max_active
-            raise TimeoutError("redis timed out")
+            raise TimeoutError("valkey timed out")
 
         async def consume(self, ticket):
             del ticket
@@ -120,7 +120,7 @@ async def test_ticket_creation_returns_503_when_store_backend_is_unavailable(mon
 @pytest.mark.asyncio
 async def test_ticket_creation_returns_503_when_store_construction_fails(monkeypatch):
     def broken_store():
-        raise TimeoutError("redis timed out during client creation")
+        raise TimeoutError("valkey timed out during client creation")
 
     monkeypatch.setattr(bff, "get_ticket_store", broken_store)
     monkeypatch.setattr(bff, "get_settings", lambda: SimpleNamespace(auth_disabled=False))
@@ -144,7 +144,7 @@ async def test_ticket_validation_returns_503_when_store_backend_is_unavailable(m
 
         async def consume(self, ticket):
             del ticket
-            raise OSError("redis connection dropped")
+            raise OSError("valkey connection dropped")
 
         async def count_active(self, user_sub):
             del user_sub

@@ -31,8 +31,8 @@ def test_memory_ticket_store_warning_in_production_like_environments(
     [
         ("memory", "dev"),
         ("memory", "qa"),
-        ("redis", "staging"),
-        ("redis", "prod"),
+        ("valkey", "staging"),
+        ("valkey", "prod"),
     ],
 )
 def test_memory_ticket_store_warning_skips_non_matching_cases(

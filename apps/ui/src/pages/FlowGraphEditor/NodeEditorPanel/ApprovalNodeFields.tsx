@@ -9,7 +9,8 @@
  * Who may approve, what they are told, and what happens if nobody answers in
  * time - the expiry path is a real outcome edge, not an error. A decision
  * node is the same human gate with named options instead of approve/reject,
- * so it shares these fields and adds its option list.
+ * so it shares these fields and adds its option list. Either can instead be
+ * decided by an external system (see ExternalApprovalFields).
  */
 
 import { useState } from 'react';
@@ -22,6 +23,7 @@ import { getApprovalNodeDefaults } from '@/api/client';
 import type { FlowGraphNodeData, ApprovalNodeData, DecisionNodeData } from '../types';
 import { NotificationTemplateFields } from './NotificationTemplateFields';
 import { DecisionOptionsField } from './DecisionOptionsField';
+import { ExternalApprovalFields } from './ExternalApprovalFields';
 import { NodeIdOverrideField, NodeNameField, useAutoNodeIdState } from './shared';
 import { FieldLabel, ReadOnlyBoolean, ReadOnlyText, useReadOnlyMode } from './readOnly';
 
@@ -32,12 +34,18 @@ export function ApprovalNodeFields({
   allNodeIds,
   onUpdate,
   onRenameNode,
+  flowId,
+  definitionOverride,
 }: {
   nodeId: string;
   data: ApprovalNodeData | DecisionNodeData;
   allNodeIds: string[];
   onUpdate: (nodeId: string, updates: Partial<FlowGraphNodeData>) => void;
   onRenameNode: (nodeId: string, newNodeId: string) => void;
+  /** For the provider fields' variable picker (flow inputs, earlier steps' outputs). */
+  flowId?: string;
+  /** In-memory flow definition, so unsaved steps' outputs are offered. Memoized. */
+  definitionOverride?: Record<string, unknown>;
 }) {
   const [advancedExpanded, setAdvancedExpanded] = useState(false);
   const readOnly = useReadOnlyMode();
@@ -135,6 +143,16 @@ export function ApprovalNodeFields({
           onChange={(options) => onUpdate(nodeId, { options })}
         />
       )}
+
+      <ExternalApprovalFields
+        params={data.params}
+        isDecision={isDecision}
+        flowId={flowId}
+        nodeId={nodeId}
+        definitionOverride={definitionOverride}
+        config={data.config}
+        onChange={(updates) => onUpdate(nodeId, updates)}
+      />
 
       <div className="space-y-1.5 pt-2 border-t">
         <button

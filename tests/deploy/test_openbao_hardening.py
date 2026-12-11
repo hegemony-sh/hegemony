@@ -21,6 +21,7 @@ container. See docs/features/openbao-internal.md for the pre-flight.
 
 from __future__ import annotations
 
+import hashlib
 import re
 import subprocess
 from pathlib import Path
@@ -262,12 +263,137 @@ def test_api_and_worker_read_credentials_read_only() -> None:
             assert "openbao-creds:/run/secrets:ro" in mounts, f"{base}:{name}"
 
 
+# --- certificate renewal (issue 11) -----------------------------------------------
+
+
+def test_the_server_reloads_a_renewed_certificate_on_its_own() -> None:
+    """Without this a renewed certificate sits on disk while the old one expires.
+
+    OpenBao otherwise reads its certificate only at start or on a SIGHUP, and
+    nothing in this stack can send one: the server drops every capability and no
+    container has the Docker socket.
+    """
+    listener = _read(OPENBAO_DIR / "config.hcl").split('listener "tcp"')[1].split("\n}")[0]
+    assert re.search(r"^\s*tls_auto_reload\s*=\s*true\s*$", listener, re.M), listener
+    interval = re.search(r'^\s*tls_auto_reload_interval\s*=\s*"([^"]+)"', listener, re.M)
+    assert interval, "set the poll interval explicitly"
+    # OpenBao refuses anything under 5s; anything over a day wastes the renewal margin.
+    assert 5 <= _duration_seconds(interval.group(1)) <= 86400
+
+
+def test_a_config_change_recreates_the_running_server() -> None:
+    """config.hcl is a bind mount; Compose does not recreate a container for that.
+
+    Without this an upgraded stack keeps running the configuration it started with:
+    openbao-certs renews the files, and a server without tls_auto_reload never loads
+    them. A label is part of what Compose compares, so tying it to the file's hash
+    makes the next `up` recreate openbao whenever the file changes.
+    """
+    labels = _services(OVERLAY)["openbao"]["labels"]
+    config = (OPENBAO_DIR / "config.hcl").read_bytes().replace(b"\r\n", b"\n")
+    expected = hashlib.sha256(config).hexdigest()[:12]
+    assert labels["sh.hegemony.openbao.config-sha256"] == expected, (
+        "config.hcl changed: set the openbao label sh.hegemony.openbao.config-sha256 to "
+        f"{expected!r} (sha256sum deploy/openbao/config.hcl | cut -c1-12)"
+    )
+
+
+def test_tls_auto_reload_needs_the_openbao_release_that_has_it() -> None:
+    """tls_auto_reload arrived in OpenBao 2.7.0; an older image refuses the config."""
+    for name, service in _services(OVERLAY).items():
+        image = str(service.get("image", ""))
+        if image.startswith("openbao/openbao:"):
+            major, minor = (int(part) for part in image.split(":")[1].split(".")[:2])
+            assert (major, minor) >= (2, 7), f"{name}: {image} predates tls_auto_reload"
+
+
+def test_prep_and_the_renewer_use_the_same_lifetimes() -> None:
+    """A renewal must issue what first boot issued, and judge it by the same window."""
+    services = _services(OVERLAY)
+    for name in ("OPENBAO_TLS_CERT_DAYS", "OPENBAO_TLS_RENEW_WITHIN_SECONDS", "OPENBAO_TLS_SANS"):
+        assert (
+            services["openbao-prep"]["environment"][name]
+            == services["openbao-certs"]["environment"][name]
+        ), name
+
+
+def test_a_long_lived_service_renews_the_certificate() -> None:
+    """Renewal must run on its own, also after a host reboot.
+
+    openbao-prep is a true one-shot (see test_restart_policies.py), so the daemon
+    never starts it at boot. Something with `restart: unless-stopped` has to run
+    the renewal, or the certificate quietly expires a year after the first start.
+    """
+    certs = _services(OVERLAY)["openbao-certs"]
+    assert certs["restart"] == "unless-stopped"
+    assert certs["init"] is True, "a shell loop as PID 1 ignores SIGTERM"
+    assert certs["environment"]["OPENBAO_PREP_SCOPE"] == "tls"
+    loop = "".join(certs["entrypoint"])
+    assert "/openbao/prep.sh" in loop
+    assert "while" in loop and "sleep" in loop
+    interval = int(_compose_default(certs["environment"]["OPENBAO_TLS_CHECK_INTERVAL_SECONDS"]))
+    # The renewal window is 30 days; a check interval anywhere near it could miss it.
+    assert 0 < interval <= 7 * 86400
+    assert certs["depends_on"]["openbao-prep"]["condition"] == "service_completed_successfully"
+
+
+def test_the_renewal_service_holds_the_ca_key_and_nothing_else() -> None:
+    """It is the second container with the CA private key, so it gets the least.
+
+    No seal key (test_only_openbao_can_read_the_seal_key covers that), no network,
+    no credentials, and only the capabilities needed to rewrite the server key.
+    """
+    certs = _services(OVERLAY)["openbao-certs"]
+    mounts = sorted(str(v) for v in certs["volumes"])
+    assert mounts == [
+        "../openbao/prep.sh:/openbao/prep.sh:ro",
+        "openbao-ca:/openbao/ca",
+        "openbao-tls:/openbao/tls",
+    ]
+    assert certs["network_mode"] == "none"
+    assert "networks" not in certs and "ports" not in certs
+    assert certs["cap_drop"] == ["ALL"]
+    assert set(certs["cap_add"]) <= {"CHOWN", "DAC_OVERRIDE", "FOWNER"}
+    assert "no-new-privileges:true" in certs["security_opt"]
+    assert certs["read_only"] is True
+
+
+def test_an_expiring_certificate_turns_the_renewal_service_unhealthy() -> None:
+    """The warning before expiry: visible in `docker compose ps`, gating nothing."""
+    services = _services(OVERLAY)
+    certs = services["openbao-certs"]
+    check = " ".join(certs["healthcheck"]["test"])
+    assert "-checkend" in check
+    assert "/openbao/tls/server.crt" in check
+    assert "/openbao/tls/ca.crt" in check
+    env = certs["environment"]
+    warn = int(_compose_default(env["OPENBAO_TLS_WARN_WITHIN_SECONDS"]))
+    renew = int(_compose_default(env["OPENBAO_TLS_RENEW_WITHIN_SECONDS"]))
+    # Inside the renewal window, so the warning means renewal did not happen.
+    assert 0 < warn < renew
+    # A late certificate must not take the stack down before it actually expires.
+    for name, service in services.items():
+        assert "openbao-certs" not in service.get("depends_on", {}), (
+            f"{name} must not gate on openbao-certs: its health is a warning only"
+        )
+
+
 def _holders(services: dict, volume: str) -> list[str]:
     return [
         name
         for name, service in services.items()
         if any(str(v).startswith(f"{volume}:") for v in service.get("volumes", []))
     ]
+
+
+def test_only_the_signing_containers_mount_the_ca_key() -> None:
+    """The CA key can mint certificates OpenBao's clients trust.
+
+    It used to sit in openbao-tls, which openbao-init and openbao-token mount as
+    root, so they could read it. Its own volume keeps it with the two containers
+    that sign, neither of which serves requests.
+    """
+    assert sorted(_holders(_services(OVERLAY), "openbao-ca")) == ["openbao-certs", "openbao-prep"]
 
 
 def test_bootstrap_creds_stay_with_the_init_container() -> None:
@@ -569,3 +695,34 @@ def test_the_api_uses_transit_keys_but_cannot_manage_them() -> None:
     assert 'path "sys/mounts/transit"' in bootstrap
     script = _read(OPENBAO_DIR / "bootstrap.sh")
     assert "ensure_transit_mount\n" in script
+
+
+def test_ci_watches_a_renewal_reach_the_running_server() -> None:
+    """The static tests above pin the wiring; this job proves the lifecycle live."""
+    ci = _read(REPO_ROOT / ".github" / "workflows" / "ci.yml")
+    job = re.split(
+        r"\n  [a-z][\w-]*:\n", ci.split("\n  openbao-tls-lifecycle:\n", 1)[1], maxsplit=1
+    )[0]
+    assert "run: python3 scripts/check-openbao-tls-lifecycle.py" in job
+    assert "needs.changes.outputs.openbao_tls == 'true'" in job
+    watched = ci.split("            openbao_tls:\n", 1)[1].split(":\n", 1)[0]
+    for path in (
+        "deploy/openbao/prep.sh",
+        "deploy/openbao/config.hcl",
+        "deploy/compose/docker-compose.openbao-internal.yml",
+        "scripts/check-openbao-tls-lifecycle.py",
+    ):
+        assert f"              - '{path}'" in watched, path
+    gate = ci.split("\n  ci:\n", 1)[1]
+    assert "openbao-tls-lifecycle," in gate.split("]", 1)[0], "the CI gate must wait for the job"
+
+
+def test_the_lifecycle_check_runs_the_real_overlay_with_short_lifetimes() -> None:
+    """Short lifetimes come in through the overlay's own variables, nothing else."""
+    script = _read(REPO_ROOT / "scripts" / "check-openbao-tls-lifecycle.py")
+    assert 'OVERLAY = COMPOSE_DIR / "docker-compose.openbao-internal.yml"' in script
+    certs_env = _services(OVERLAY)["openbao-certs"]["environment"]
+    for name in re.findall(r'"(OPENBAO_TLS_[A-Z_]+)":', script):
+        assert name in certs_env, f"{name} is not a variable openbao-certs reads"
+    # Nothing under deploy/openbao is swapped out: the reload is the production one.
+    assert '"openbao" /' not in script and "deploy/openbao" not in script

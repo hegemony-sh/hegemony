@@ -166,16 +166,32 @@ def _uvicorn_server_options() -> dict:
     }
 
 
+def _process_options(environment: str, api_workers: int) -> dict:
+    """How many API processes run, and whether they reload on code changes.
+
+    In dev the API reloads on code changes, which uvicorn does with one
+    process only, so ``HEGEMONY_API_WORKERS`` is ignored there. Elsewhere
+    uvicorn starts that many processes on one shared socket; each runs the
+    app's lifespan (its own database pool and background loops).
+    """
+    reload = environment == "dev"
+    return {"reload": reload, "workers": 1 if reload else api_workers}
+
+
 def main() -> None:
     """Run the API server."""
-    # Determine reload mode based on environment.
-    reload = settings.environment == "dev"
+    options = _process_options(settings.environment, settings.api_workers)
+    if options["reload"] and settings.api_workers > 1:
+        logging.getLogger(__name__).warning(
+            "HEGEMONY_API_WORKERS=%d ignored in dev: the reloading server runs one process",
+            settings.api_workers,
+        )
 
     uvicorn.run(
         "apps.api.main:app",
         host="0.0.0.0",  # nosec B104 - binding to all interfaces required for container deployments
         port=settings.port,
-        reload=reload,
+        **options,
         **_uvicorn_server_options(),
     )
 

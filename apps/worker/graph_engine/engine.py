@@ -16,6 +16,7 @@ import asyncio
 import contextlib
 import logging
 from collections import deque
+from collections.abc import Callable
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any, cast
 
@@ -43,7 +44,9 @@ from packages.core.step_tags import node_tags
 
 from ..flow_activities import (
     APPROVAL_HANDLER,
+    APPROVAL_WATCH_HANDLER,
     DECISION_HANDLER,
+    DEFAULT_APPROVAL_WAIT_SECONDS,
     SLEEP_HANDLER_ID,
     ApprovalInput,
     ApprovalOutput,
@@ -60,14 +63,17 @@ from ..flow_activities import (
     StepOutput,
     UpdateRunStatusOutput,
     approval_prompt_defaults,
+    approval_watch_params,
     build_approval_meta_json,
     create_approval_request,
     create_step_run,
     emit_run_event,
+    emit_run_event_strict,
     evaluate_branch,
     evaluate_loop,
     evaluate_set_vars,
     execute_step,
+    external_approval_setting,
     finish_sleep_step,
     persist_run_vars,
     prepare_sleep_step,
@@ -165,6 +171,13 @@ _PATCH_UNTIL_JOIN_MONITOR_START_RESULT = "until-join-monitor-start-result"
 # monitor recorded it — failed — rather than marking it a success. A run that
 # met such a join before the patch replays — and carries on — as it recorded.
 _PATCH_JOIN_KEEPS_ENDED_MONITOR_STATUS = "join-keeps-ended-monitor-status"
+
+# Workflow patch: an approval that times out on a decision the API kept (it
+# was decided, but its signal never arrived) acts on that decision instead of
+# expiring: the API answers the expiry with 409 and the saved decision. Both
+# the blocking approval (flow_workflow) and a parked branch use it. A run that
+# timed out this way before the patch replays as it ran: its step failed.
+_PATCH_TIMED_OUT_APPROVAL_TAKES_KEPT_DECISION = "timed-out-approval-takes-kept-decision"
 
 # Workflow patch: a general.sleep step waits on a durable workflow timer
 # between two short activities (prepare_sleep_step renders and checks its
@@ -273,6 +286,58 @@ CONTAINER_STEP_HEARTBEAT_TIMEOUT_SECONDS = 120
 #: (and with it the worker's heartbeats) is not taken for a dead worker, and far
 #: shorter than step timeouts that run to hours.
 STEP_HEARTBEAT_TIMEOUT_SECONDS = 600
+
+
+#: Heartbeat timeout of a ``flow.approval_watch`` step. The step heartbeats every
+#: 10 s; a cancel is delivered with a heartbeat, at most every 80% of this.
+APPROVAL_WATCH_HEARTBEAT_TIMEOUT_SECONDS = 120
+
+
+#: First pause before a watch that ended on its own starts again; it doubles
+#: up to :data:`APPROVAL_WATCH_RESTART_MAX_SECONDS`.
+APPROVAL_WATCH_RESTART_SECONDS = 60
+APPROVAL_WATCH_RESTART_MAX_SECONDS = 1800
+
+
+def watch_failure(result: Any) -> str | None:
+    """Why a finished watch run failed, or None when it ended with the approval decided.
+
+    ``result`` is the step's output, or the exception its activity raised.
+    """
+    if isinstance(result, BaseException):
+        return str(result) or type(result).__name__
+    if getattr(result, "success", True):
+        return None
+    return getattr(result, "error", None) or "the watch step failed"
+
+
+async def _keep_watching(start: Callable[[], Any], approval_id: str) -> None:
+    """Run an approval's watch until it ends with a decision, or the workflow cancels it.
+
+    Temporal retries the watch activity when it raises, but a watch step can
+    also fail and return (its templates could not be resolved while the API
+    was away, its provider is not installed on this worker). The approval
+    still waits, so the watch starts again after a pause that doubles, up to
+    half an hour, with a warning each time. The workflow cancels this task
+    when the approval ends; the cancel reaches the running watch activity.
+    """
+    delay = APPROVAL_WATCH_RESTART_SECONDS
+    while True:
+        try:
+            result: Any = await start()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # the activity failed for good (retries exhausted)
+            result = exc
+        failure = watch_failure(result)
+        if failure is None:
+            return
+        workflow.logger.warning(
+            f"External approval watch ended without a decision (approval_id={approval_id}): "
+            f"{failure}. Starting it again in {delay} s; the approval still waits."
+        )
+        await workflow.sleep(delay)
+        delay = min(delay * 2, APPROVAL_WATCH_RESTART_MAX_SECONDS)
 
 
 class GraphExecutionEngine:
@@ -481,6 +546,23 @@ class GraphExecutionEngine:
                     # Skip group nodes (visual only)
                     if node_type == NODE_TYPE_GROUP:
                         continue
+
+                    # Step mode: pause before each step node. The node goes
+                    # back to the front of the queue before any visit,
+                    # execution or trigger count is taken, and the next pass
+                    # parks on the pause like any other. Steps already in
+                    # the batch still start. An arrival the trigger limit
+                    # absorbs below runs nothing, so it neither pauses nor
+                    # takes the one step a resume allowed.
+                    if (
+                        node_type == NODE_TYPE_STEP
+                        and self.flow_input.step_mode
+                        and not self._trigger_limit_absorbs(state, node_id, token)
+                        and wf._step_mode_holds()
+                    ):
+                        state.ready_queue.appendleft((node_id, token))
+                        await self._pause_for_step_mode(node_id, node)
+                        break
 
                     # Break: a token that still carries a loop frame but was
                     # routed to a node outside that loop's body has exited the
@@ -2415,7 +2497,17 @@ class GraphExecutionEngine:
         Returns:
             Outcome string (approved/rejected/expired/cancelled).
         """
-        result = await self.wf._execute_approval_step(step, self.flow_input)
+        if external_approval_setting(step) is None:
+            result = await self.wf._execute_approval_step(step, self.flow_input)
+        else:
+            node_id = step.get("step_id") or ""
+            result = await self.wf._execute_approval_step(
+                step,
+                self.flow_input,
+                start_watch=lambda approval_id, timeout: self._start_approval_watch(
+                    step, node_id, None, approval_id, timeout
+                ),
+            )
         if result.get("outcome"):
             # A decision: the option picked, or why there was none.
             return str(result["outcome"])
@@ -2908,6 +3000,7 @@ class GraphExecutionEngine:
                 org_id=self.flow_input.org_id or "",
                 org_slug=self.flow_input.org_slug or "",
                 kind="decision" if step.get("options") else "approval",
+                external_provider=(external_approval_setting(step) or {}).get("provider"),
             )
 
             approval_tasks.append(
@@ -2987,6 +3080,11 @@ class GraphExecutionEngine:
                 params["timeout_seconds"],
             )
             self._note_approval_deadline(state, approval_id)
+            watch = self._start_approval_watch(
+                step, _node_id, token, approval_id, params["timeout_seconds"]
+            )
+            if watch is not None:
+                state.approval_watches[approval_id] = watch
 
         # Phase 3: Emit all events and update statuses concurrently
         event_tasks = []
@@ -3140,6 +3238,71 @@ class GraphExecutionEngine:
             heartbeat_timeout=self._get_activity_heartbeat_timeout(handler_name, step_timeout),
             retry_policy=RetryPolicy(maximum_attempts=max_attempts),
         )
+
+    def _start_approval_watch(
+        self,
+        step: dict[str, Any],
+        node_id: str,
+        token: Token | None,
+        approval_id: str,
+        timeout_seconds: int | None,
+    ) -> Any | None:
+        """Start the ``flow.approval_watch`` step for an externally decided approval.
+
+        Returns the task that runs the watch (and starts it again if it ends
+        on its own), or None when a person decides the approval. The watch runs next to the approval's wait, under its step
+        run, and is not tracked as branch work: the approval's own wait
+        decides when the branch moves on, and the caller cancels the watch
+        when the approval ends. Each check happens inside this one activity,
+        so a long wait adds nothing to the run's history.
+
+        Histories recorded before external approvals existed never reach
+        this (their nodes have no ``external`` setting), so no patch marker
+        is needed.
+        """
+        external = external_approval_setting(step)
+        if external is None:
+            return None
+        watch_step = {
+            **step,
+            "handler": APPROVAL_WATCH_HANDLER,
+            "config": {},
+            "params": approval_watch_params(
+                external,
+                approval_id,
+                "decision" if step.get("options") else "approval",
+                step.get("options"),
+            ),
+        }
+        # The watch lasts as long as the approval can wait, plus a margin;
+        # the workflow cancels it as soon as the approval ends.
+        watch_timeout = (timeout_seconds or DEFAULT_APPROVAL_WAIT_SECONDS) + 300
+        step_input = self._build_step_input(watch_step, node_id, step["name"], token)
+        step_input.timeout_seconds = watch_timeout
+        task_queue = self._resolve_step_task_queue(node_id)
+
+        def start() -> Any:
+            return workflow.start_activity(
+                execute_step,
+                step_input,
+                task_queue=task_queue,
+                start_to_close_timeout=timedelta(seconds=watch_timeout + 30),
+                # Short, so the cancel sent when the approval ends reaches the
+                # watch within about a minute (the SDK delivers it with a heartbeat).
+                heartbeat_timeout=timedelta(seconds=APPROVAL_WATCH_HEARTBEAT_TIMEOUT_SECONDS),
+                # A worker that dies mid-watch: the heartbeat timeout notices and
+                # a retry carries on checking. The watch never decides on its
+                # own, so retrying until the approval ends is always safe.
+                retry_policy=RetryPolicy(
+                    initial_interval=timedelta(seconds=10),
+                    maximum_interval=timedelta(minutes=5),
+                    maximum_attempts=0,
+                ),
+            )
+
+        # A watch that ends on its own while the approval waits starts again
+        # (_keep_watching); nobody awaits the task, the caller cancels it.
+        return asyncio.create_task(_keep_watching(start, approval_id))
 
     async def _run_durable_sleep(
         self, step_input: StepInput, node_id: str, step_timeout: int
@@ -3502,6 +3665,55 @@ class GraphExecutionEngine:
     # Completion and cleanup helpers
     # -------------------------------------------------------------------------
 
+    def _trigger_limit_absorbs(
+        self, state: GraphExecutionState, node_id: str, token: Token | None
+    ) -> bool:
+        """Whether the trigger limit absorbs this arrival, so the node does not run."""
+        trigger_limit = self.runtime.get_trigger_limit(node_id)
+        if trigger_limit <= 0:
+            return False
+        return state.trigger_counts.get(self._state_key(node_id, token), 0) >= trigger_limit
+
+    async def _pause_for_step_mode(self, node_id: str, node: dict[str, Any]) -> None:
+        """Pause the run before a step, as step mode asks (``FlowInput.step_mode``).
+
+        The run goes PAUSED as a pause step makes it, so the resume endpoint
+        lets the next step start. The event names that step for the run
+        page. No run.paused notification is sent: someone is stepping
+        through the run, and a message for every step would be noise.
+        """
+        wf = self.wf
+        wf._is_paused = True
+        wf._step_mode_paused = True
+        node_name = node.get("name", node_id)
+        workflow.logger.info(f"Step mode: pausing before step {node_id}")
+        # Both strict, and the event first. The resume endpoint accepts only a
+        # run recorded as paused, so a lost status write would leave the run
+        # parked with nothing to wake it. And it reads the event to tell that
+        # step mode made the pause, so the event must exist before a resume can.
+        await workflow.execute_activity(
+            emit_run_event_strict,
+            args=[
+                self.run_id,
+                node_id,
+                node_tags(node).get("phase"),
+                f"Step mode: paused before step '{node_name}'",
+                {
+                    "milestone": "step_mode_pause",
+                    "next_step_id": node_id,
+                    "next_step_name": node_name,
+                },
+            ],
+            start_to_close_timeout=timedelta(seconds=20),
+            retry_policy=STRICT_RETRY,
+        )
+        await workflow.execute_activity(
+            set_run_status_strict,
+            args=[self.run_id, RunStatus.PAUSED.value],
+            start_to_close_timeout=timedelta(seconds=20),
+            retry_policy=STRICT_RETRY,
+        )
+
     async def _fail_max_executions(self, state: GraphExecutionState) -> dict[str, Any]:
         """Fail the run due to max executions exceeded."""
         run_id = self.run_id
@@ -3766,7 +3978,11 @@ class GraphExecutionEngine:
                     retry_policy=RetryPolicy(maximum_attempts=3),
                 )
 
-        # Clear the pending approvals
+        # Clear the pending approvals, stopping the watches of external ones
+        for watch in state.approval_watches.values():
+            if not watch.done():
+                watch.cancel()
+        state.approval_watches.clear()
         state.pending_approval_branches.clear()
         state.approval_deadlines.clear()
 
@@ -3835,12 +4051,26 @@ class GraphExecutionEngine:
                 f"after {timeout_seconds} seconds"
             )
 
-            await workflow.execute_activity(
+            expiry = await workflow.execute_activity(
                 update_approval_status,
                 args=[approval_id, "EXPIRED", "system", "Timed out"],
                 start_to_close_timeout=timedelta(seconds=10),
                 retry_policy=RetryPolicy(maximum_attempts=3),
             )
+            if isinstance(expiry, dict) and workflow.patched(
+                _PATCH_TIMED_OUT_APPROVAL_TAKES_KEPT_DECISION
+            ):
+                # The approval was decided before it timed out, but its signal
+                # never arrived: the API kept that decision and sent it back.
+                # Park the branch again, without a deadline, and hand the
+                # decision to _process_approval_decisions like a signal.
+                workflow.logger.info(
+                    f"Approval {approval_id} timed out on a decision it never heard; "
+                    "acting on the saved decision"
+                )
+                state.track_pending_approval(approval_id, step, p_token, timeout_seconds)
+                self.wf._parallel_approval_decisions[approval_id] = expiry
+                continue
             await workflow.execute_activity(
                 update_step_status,
                 args=[

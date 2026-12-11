@@ -5,12 +5,14 @@
 
 """Approvals are audited on every path, and scheduler entries carry the schedule's org."""
 
+import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 from fastapi import BackgroundTasks, HTTPException
+from fastapi.responses import JSONResponse
 from sqlalchemy import select
 
 from apps.api.audit_coverage import get_route_policy
@@ -116,38 +118,63 @@ async def test_worker_update_records_the_decision_with_a_real_before_state(db_se
     assert row.details_json["changes"]["decided_by"] == {"from": None, "to": "worker"}
 
 
+_SAVED_DECISIONS = {
+    ApprovalStatus.APPROVED: ({}, {"decision": "approve"}),
+    ApprovalStatus.REJECTED: ({}, {"decision": "reject"}),
+    ApprovalStatus.DECIDED: (
+        {
+            "kind": "decision",
+            "meta_json": {
+                "options": [{"id": "go", "label": "Go"}, {"id": "stop", "label": "Stop"}]
+            },
+            "chosen_option": "stop",
+        },
+        {"decision": "choose", "option": "stop", "option_label": "Stop"},
+    ),
+}
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize("decided", [ApprovalStatus.APPROVED, ApprovalStatus.REJECTED])
+@pytest.mark.parametrize("decided", list(_SAVED_DECISIONS))
 @pytest.mark.parametrize("change", [ApprovalStatus.EXPIRED, ApprovalStatus.CANCELLED])
 async def test_worker_update_never_replaces_a_decision(db_session, default_org, decided, change):
     """The workflow timed out on a decision whose signal it never received.
 
     The decision was saved, so its Expired (or Cancelled) must not replace it:
     the request is refused and the row, and the audit log, stay as they were.
+    The answer carries the saved decision as its signal, for the workflow to
+    act on instead.
     """
+    columns, signal = _SAVED_DECISIONS[decided]
     run = _run(default_org.id)
-    approval = _approval(run, status=decided, decided_by="alice", decision_comment="ok")
+    approval = _approval(run, status=decided, decided_by="alice", decision_comment="ok", **columns)
     db_session.add_all([run, approval])
     await db_session.commit()
 
     tasks = BackgroundTasks()
-    with pytest.raises(HTTPException) as excinfo:
-        await update_approval_request_internal(
-            approval_id=approval.id,
-            payload=UpdateApprovalPayload(
-                status=change,
-                decided_at=datetime.now(UTC),
-                decided_by="system",
-                decision_comment="Timed out",
-            ),
-            background_tasks=tasks,
-            db=db_session,
-        )
-
-    assert excinfo.value.status_code == 409
-    assert excinfo.value.detail == (
-        f"Approval is already decided (current status: {decided.value})"
+    response = await update_approval_request_internal(
+        approval_id=approval.id,
+        payload=UpdateApprovalPayload(
+            status=change,
+            decided_at=datetime.now(UTC),
+            decided_by="system",
+            decision_comment="Timed out",
+        ),
+        background_tasks=tasks,
+        db=db_session,
     )
+
+    assert isinstance(response, JSONResponse)
+    assert response.status_code == 409
+    assert json.loads(response.body) == {
+        "detail": f"Approval is already decided (current status: {decided.value})",
+        "decision": {
+            "approval_id": str(approval.id),
+            "actor": "alice",
+            "comment": "ok",
+            **signal,
+        },
+    }
     assert tasks.tasks == []
     await db_session.refresh(approval)
     assert (approval.status, approval.decided_by, approval.decision_comment) == (
@@ -251,8 +278,9 @@ async def test_both_decision_routes_record_the_same_shape(db_session, default_or
     db_session.add_all([run_a, run_b, approval_a, approval_b])
     await db_session.commit()
 
-    monkeypatch.setattr(runs_router, "get_temporal_client", _fake_temporal())
-    monkeypatch.setattr(approvals_router, "get_temporal_client", _fake_temporal())
+    monkeypatch.setattr(
+        "apps.api.services.approval_decisions.get_temporal_client", _fake_temporal()
+    )
 
     await runs_router.submit_approval_decision(
         run_id=run_a.id,

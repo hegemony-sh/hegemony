@@ -46,8 +46,8 @@ names the role that would unlock them. See the
 | Node | What it does |
 |---|---|
 | Step | Runs a handler - a CLI command, an API call, a container, a check. Each step has **Success** and **Failure** outputs so you decide both paths. |
-| Approval | Pauses the run until someone approves or rejects (outputs: Approved, Rejected, Expired). See [approvals](approvals.md). |
-| Decision | Pauses the run until someone picks one of the step's options (one output per option, plus Expired). See [decision steps](approvals.md#decision-steps). |
+| Approval | Pauses the run until someone approves or rejects (outputs: Approved, Rejected, Expired), or until an external system such as Jira decides (**Decided by**). See [approvals](approvals.md). |
+| Decision | Pauses the run until someone picks one of the step's options (one output per option, plus Expired), or until an external system picks one. See [decision steps](approvals.md#decision-steps). |
 | Pause | Waits for a person to resume the run, optionally with a timeout. |
 | Wait for window | Holds the run until the maintenance window picked in the run form opens (outputs: Success, and Failure when the window was missed). See [maintenance windows](../features/maintenance-windows.md). |
 | Branch | Routes by rules (if/elif/else) or by matching one expression's value (switch). Cases are checked in order; unmatched tokens take **Else**. |

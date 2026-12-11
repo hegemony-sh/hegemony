@@ -3149,6 +3149,9 @@ class ApprovalInput:
     org_slug: str = ""
     # "approval" (approve/reject) or "decision" (pick one of meta_json["options"])
     kind: str = "approval"
+    # The approval provider deciding it (node ``params.external.provider``), or
+    # None for a person in Hegemony.
+    external_provider: str | None = None
 
 
 APPROVAL_HANDLER = "control.approval"
@@ -3156,6 +3159,51 @@ APPROVAL_HANDLER = "control.approval"
 
 DECISION_HANDLER = "control.decision"
 """Handler of a decision node: pick one of the node's options."""
+
+APPROVAL_WATCH_HANDLER = "flow.approval_watch"
+"""Hidden step that checks an external approval provider (``hegemony-steps-flow``)."""
+
+#: How long an approval waits when its node sets no timeout (the workflow's default).
+DEFAULT_APPROVAL_WAIT_SECONDS = 7 * 24 * 3600
+
+
+def external_approval_setting(step: dict[str, Any]) -> dict[str, Any] | None:
+    """The node's ``params.external`` when an approval provider decides it, else None.
+
+    ``{"provider": id, "config": {...}, "poll_interval_seconds": n}``. The API
+    checked it when the flow was saved; a node without a provider id is an
+    ordinary approval.
+    """
+    params = {**(step.get("config") or {}), **(step.get("params") or {})}
+    external = params.get("external")
+    if isinstance(external, dict) and isinstance(external.get("provider"), str):
+        return external if external["provider"] else None
+    return None
+
+
+def approval_watch_params(
+    external: dict[str, Any], approval_id: str, kind: str, options: list[Any] | None
+) -> JsonDict:
+    """Settings of the ``flow.approval_watch`` step for one external approval.
+
+    The provider's settings stay as the node wrote them: the step renders
+    them on the worker like any step's, so templates and secret references
+    never resolve in the workflow.
+    """
+    return {
+        "approval_id": approval_id,
+        "provider": external["provider"],
+        "poll_interval_seconds": external.get("poll_interval_seconds"),
+        "provider_config": dict(external.get("config") or {}),
+        "approval": {
+            "kind": kind,
+            "options": [
+                {"id": str(o["id"]), "label": str(o.get("label") or o["id"])}
+                for o in (options or [])
+                if isinstance(o, dict) and o.get("id")
+            ],
+        },
+    }
 
 
 def approval_prompt_defaults(step: dict[str, Any]) -> tuple[str, str]:
@@ -3418,7 +3466,9 @@ class WindowWaitApiError(RuntimeError):
     """The API did not take a maintenance-window call; the activity retries."""
 
 
-async def _window_wait_call(method: str, endpoint: str, payload: JsonDict) -> JsonDict:
+async def _window_wait_call(
+    method: str, endpoint: str, payload: JsonDict, *, ok_status: int = 200
+) -> JsonDict:
     """Call the API for a maintenance-window wait, raising when it did not work.
 
     The other status activities return ``False`` on a failure and the run
@@ -3438,7 +3488,7 @@ async def _window_wait_call(method: str, endpoint: str, payload: JsonDict) -> Js
         _record_http_metrics(endpoint, method, None, time.monotonic() - start_time, False)
         raise WindowWaitApiError(f"{method} {endpoint} failed: {type(exc).__name__}") from exc
     status_code = response.status_code
-    success = status_code == 200
+    success = status_code == ok_status
     _record_http_metrics(endpoint, method, status_code, time.monotonic() - start_time, success)
     if success:
         try:
@@ -3465,6 +3515,27 @@ async def set_run_status_strict(run_id: str, status: str) -> UpdateRunStatusOutp
     return UpdateRunStatusOutput(
         success=True, notification=notification if isinstance(notification, dict) else None
     )
+
+
+@activity.defn
+async def emit_run_event_strict(
+    run_id: str, step_id: str | None, phase: str | None, message: str, attrs: JsonDict
+) -> bool:
+    """Record a run log event, or raise so the activity is retried.
+
+    For an event the API decides on, not only shows: a step-mode pause's
+    event tells the resume endpoint that step mode made the pause.
+    ``emit_run_event`` returns ``False`` on a failure, which no retry policy
+    sees.
+    """
+    activity.logger.info(f"Emitting event (strict): run_id={run_id}, message={message}")
+    await _window_wait_call(
+        "POST",
+        f"/internal/runs/{run_id}/events",
+        {"step_id": step_id, "phase": phase, "kind": "log", "message": message, "attrs": attrs},
+        ok_status=201,
+    )
+    return True
 
 
 @dataclass
@@ -3631,6 +3702,8 @@ async def create_approval_request(approval_input: ApprovalInput) -> ApprovalOutp
                 "timeout_seconds": approval_input.timeout_seconds,
                 "meta_json": meta_json,
                 "kind": approval_input.kind,
+                "source": "external" if approval_input.external_provider else "internal",
+                "external_provider": approval_input.external_provider,
             },
             timeout=30,  # Longer timeout for approval creation
         )
@@ -3654,13 +3727,25 @@ async def create_approval_request(approval_input: ApprovalInput) -> ApprovalOutp
         raise
 
 
+def _kept_decision(response: Any, approval_id: str) -> dict[str, Any] | None:
+    """The saved decision a 409 from the approval update carries, if it is one for ``approval_id``."""
+    try:
+        body = response.json()
+    except ValueError:
+        return None
+    decision = body.get("decision") if isinstance(body, dict) else None
+    if not isinstance(decision, dict) or decision.get("approval_id") != approval_id:
+        return None
+    return decision
+
+
 @activity.defn
 async def update_approval_status(
     approval_id: str,
     status: str,
     decided_by: str | None = None,
     comment: str | None = None,
-) -> bool:
+) -> bool | dict[str, Any]:
     """Update an approval request status.
 
     Used primarily for timeout/expiry or cancellation.
@@ -3672,7 +3757,9 @@ async def update_approval_status(
         comment: Decision comment (optional).
 
     Returns:
-        True if successful.
+        True if successful. For an approval already decided (the API kept the
+        decision, 409), the ``approval_decision`` signal of that decision, so a
+        workflow that timed out without hearing it acts on it; False otherwise.
     """
     activity.logger.info(f"Updating approval status: approval_id={approval_id}, status={status}")
 
@@ -3695,12 +3782,16 @@ async def update_approval_status(
             endpoint, "PATCH", response.status_code, time.monotonic() - start_time, success
         )
         if response.status_code == 409:
-            # A person decided this approval, but the workflow never received the
-            # decision. The API keeps the decision rather than overwrite it.
+            # The approval was decided, but the workflow never received the
+            # decision. The API keeps the decision rather than overwrite it, and
+            # sends it back for the workflow to act on.
             activity.logger.warning(
                 f"Approval {approval_id} was already decided; kept its decision instead of "
                 f"setting {status}"
             )
+            decision = _kept_decision(response, approval_id)
+            if decision is not None:
+                return decision
         return success
     except Exception as e:
         _record_http_metrics(endpoint, "PATCH", None, time.monotonic() - start_time, False)

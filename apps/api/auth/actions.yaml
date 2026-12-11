@@ -152,6 +152,13 @@ approval:view:
 approval:decide:
   policy: approver
   description: Approve or reject an approval request.
+approval:override:
+  policy: admin
+  description: >-
+    Decide in Hegemony an approval that an external system (Jira, ServiceNow)
+    decides, overriding it; only through POST /approvals/{approval_id}/override
+    (the decision routes refuse an external approval). Recorded as an
+    override.
 
 # -----------------------------------------------------------------------------
 # Inventory: sites, devices, providers, generic objects
@@ -265,6 +272,9 @@ run:trigger:
 run:control:
   policy: operator
   description: Cancel, pause, resume and rename runs; soft-delete and restore them.
+run:debug:
+  policy: operator
+  description: Start runs in step mode, which pause before each step, and turn step mode off.
 run:purge:
   policy: admin
   description: Permanently delete runs.

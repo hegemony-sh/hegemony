@@ -38,6 +38,7 @@ anchors:
       - docs/guides/runs.md
       - docs/features/manual-run-control.md
       - docs/features/maintenance-windows.md
+      - docs/features/step-mode.md
     watch:
       - apps/ui/src/pages/Runs.tsx
       - apps/ui/src/pages/RunFlowForm.tsx
@@ -189,6 +190,7 @@ ui_routes:
       - docs/features/run-limits.md
       - docs/features/manual-run-control.md
       - docs/features/maintenance-windows.md
+      - docs/features/external-approvals.md
       # Bundling the generated catalog makes the guides' relative links to it
       # resolve inside the Help drawer instead of pointing at the docs site.
       - docs/reference/step-handlers.md

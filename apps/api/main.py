@@ -464,7 +464,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         logger.warning(
             "BFF session tickets use the in-memory store, which only supports a single "
             "API instance. Running multiple API replicas will cause intermittent SSE "
-            "auth failures. Set HEGEMONY_BFF_TICKET_STORE=redis for multi-replica "
+            "auth failures. Set HEGEMONY_BFF_TICKET_STORE=valkey for multi-replica "
             "deployments. See docs/deployment/production-hardening.md."
         )
 

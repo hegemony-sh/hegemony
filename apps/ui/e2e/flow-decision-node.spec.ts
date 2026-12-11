@@ -70,7 +70,22 @@ function decisionFlow() {
 
 type SaveCapture = { get: () => SavedGraph | null; clear: () => void };
 
-async function mockFlowRoutes(page: Page): Promise<SaveCapture> {
+type NodeShape = SavedGraph['nodes'][number];
+
+/** Serves decisionFlow(), its decision node first passed through `pick` when given. */
+async function mockFlowRoutes(
+  page: Page,
+  pick?: (node: NodeShape) => NodeShape,
+): Promise<SaveCapture> {
+  const base = decisionFlow();
+  const flow = pick
+    ? {
+        graph: {
+          ...base.graph,
+          nodes: base.graph.nodes.map((n): NodeShape => (n.id === 'pick' ? pick(n) : n)),
+        },
+      }
+    : base;
   await page.route('**/api/flows/*/versioning-info', (route) =>
     route.fulfill({
       status: 200,
@@ -89,7 +104,7 @@ async function mockFlowRoutes(page: Page): Promise<SaveCapture> {
     if (method === 'GET') {
       route.fulfill({
         status: 200,
-        json: { ...mockData.flows.preChangeChecks, definition_json: decisionFlow() },
+        json: { ...mockData.flows.preChangeChecks, definition_json: flow },
       });
       return;
     }
@@ -204,6 +219,114 @@ test.describe('Decision node', () => {
     await page.getByRole('button', { name: 'Delete option 1' }).click();
     graph = await save(page, saved);
     expect(pickEdges(graph)).toEqual(['case:keep->end_fail', 'expired->end_fail']);
+  });
+
+  test('Jira can decide the node: its settings land in params.external', async ({ page }) => {
+    const saved = await mockFlowRoutes(page);
+    await openFlowEditor(page);
+
+    await graphNode(page, 'pick').dblclick({ position: { x: 30, y: 10 } });
+    await expect(page.getByRole('heading', { name: 'Edit decision' })).toBeVisible();
+
+    const decidedBy = page.getByRole('combobox', { name: 'Decided by' });
+    await expect(decidedBy).toHaveText('People in Hegemony');
+    await decidedBy.click();
+    await page.getByRole('option', { name: 'Jira' }).click();
+
+    const fields = page.getByTestId('external-approval-fields');
+    await fields.getByLabel(/Jira URL/).fill('https://jira.example.com');
+    await fields.getByLabel(/API Token/).fill("{{ secret('vault://orgs/acme/secrets/jira') }}");
+    await fields.getByLabel(/Issue Key/).fill('OPS-42');
+    // Username shows only for Basic authentication, the default.
+    await expect(fields.getByLabel(/Username/)).toBeVisible();
+    await fields.getByLabel(/Check every/).fill('10');
+    await expect(
+      fields.getByText('Jira is checked no more often than every 15 seconds.'),
+    ).toBeVisible();
+    await fields.getByLabel(/Check every/).fill('120');
+    // A list of statuses is one per line, saved as a list; a status name may
+    // hold spaces.
+    await fields.getByLabel(/Approve Statuses/).fill('Approved\n\nReady for Change');
+    await fields.getByLabel(/Approve Statuses/).blur();
+    await fields.getByLabel(/Option Statuses/).fill('Ready for Change=a\nRejected=b');
+    await fields.getByLabel(/Option Statuses/).blur();
+    // An invalid interval stays visible with an error and keeps the saved one.
+    await fields.getByLabel(/Check every/).fill('0');
+    await expect(fields.getByText(/Enter a whole number of seconds/)).toBeVisible();
+    await expect(fields.getByLabel(/Check every/)).toHaveValue('0');
+
+    let graph = await save(page, saved);
+    expect(graph.nodes.find((n) => n.id === 'pick')?.params).toEqual({
+      external: {
+        provider: 'jira',
+        config: {
+          url: 'https://jira.example.com',
+          api_token: "{{ secret('vault://orgs/acme/secrets/jira') }}",
+          issue_key: 'OPS-42',
+          approve_statuses: ['Approved', 'Ready for Change'],
+          option_statuses: { 'Ready for Change': 'a', Rejected: 'b' },
+        },
+        poll_interval_seconds: 120,
+      },
+    });
+
+    // Back to people: the external setting goes away.
+    await decidedBy.click();
+    await page.getByRole('option', { name: 'People in Hegemony' }).click();
+    await expect(fields.getByLabel(/Issue Key/)).toHaveCount(0);
+    graph = await save(page, saved);
+    expect(graph.nodes.find((n) => n.id === 'pick')?.params ?? {}).toEqual({});
+  });
+
+  test('an older config.external is shown, and moved to params on edit', async ({ page }) => {
+    const saved = await mockFlowRoutes(page, (pick) => ({
+      ...pick,
+      config: {
+        keep: 'me',
+        external: { provider: 'jira', config: { issue_key: 'OPS-7' } },
+      },
+    }));
+    await openFlowEditor(page);
+
+    await graphNode(page, 'pick').dblclick({ position: { x: 30, y: 10 } });
+    const decidedBy = page.getByRole('combobox', { name: 'Decided by' });
+    await expect(decidedBy).toHaveText('Jira');
+    const fields = page.getByTestId('external-approval-fields');
+    await expect(fields.getByLabel(/Issue Key/)).toHaveValue('OPS-7');
+
+    // People decide now: neither params nor config may keep Jira deciding.
+    await decidedBy.click();
+    await page.getByRole('option', { name: 'People in Hegemony' }).click();
+    const graph = await save(page, saved);
+    const pick = graph.nodes.find((n) => n.id === 'pick');
+    expect(pick?.params ?? {}).toEqual({});
+    expect(pick?.config).toEqual({ keep: 'me' });
+  });
+
+  test("the provider fields' variable picker knows the flow", async ({ page }) => {
+    await mockFlowRoutes(page);
+    // The picker asks for the variables of this flow, drawn from the graph in
+    // the editor, so earlier steps' outputs can be offered for the issue key.
+    let contextBody: Record<string, unknown> | null = null;
+    await page.route('**/api/variable-contexts', async (route) => {
+      if (route.request().method() !== 'POST') return route.fallback();
+      contextBody = route.request().postDataJSON() as Record<string, unknown>;
+      await route.fulfill({ status: 200, json: { scopes: [] } });
+    });
+    await openFlowEditor(page);
+
+    await graphNode(page, 'pick').dblclick({ position: { x: 30, y: 10 } });
+    await page.getByRole('combobox', { name: 'Decided by' }).click();
+    await page.getByRole('option', { name: 'Jira' }).click();
+    const fields = page.getByTestId('external-approval-fields');
+    await fields.getByLabel('Insert variable').first().click();
+
+    await expect.poll(() => contextBody).not.toBeNull();
+    expect(contextBody).toMatchObject({
+      flow_id: mockData.flows.preChangeChecks.id,
+      node_id: 'pick',
+    });
+    expect(contextBody!.definition_json).toBeTruthy();
   });
 
   test('a duplicate id is refused and the option keeps its id', async ({ page }) => {

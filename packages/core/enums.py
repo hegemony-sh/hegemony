@@ -392,6 +392,19 @@ class ApprovalStatus(str, Enum):
     CANCELLED = "CANCELLED"
 
 
+class ApprovalSource(str, Enum):
+    """Who decides an approval request.
+
+    INTERNAL: a person in Hegemony (the approval node's default).
+    EXTERNAL: an external system through an approval provider (Jira,
+    ServiceNow); the worker checks it on a schedule. An admin may still
+    override it in Hegemony (``approval:override``).
+    """
+
+    INTERNAL = "internal"
+    EXTERNAL = "external"
+
+
 class ApprovalKind(str, Enum):
     """What a person is asked on a human gate.
 
