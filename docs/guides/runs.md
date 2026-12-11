@@ -184,7 +184,8 @@ tabs:
   the execution graph.
 - **Logs** - the merged, timestamped output stream of all steps. Filter by
   step or device, toggle stdout/stderr, timestamps, and line wrapping, and
-  use **Copy** to grab the full log.
+  use **Copy** to grab the full log. Colored container output (Ansible's,
+  for example) keeps its colors; **Copy** gives plain text.
 - **Events** - a milestone feed (step started/finished, decisions taken)
   without the raw container output. The first line says how the run started
   and who or what started it, for example *Run started manually by alice*,

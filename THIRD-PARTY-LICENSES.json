@@ -185,11 +185,11 @@
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-steps-ansible==0.60.0": {
+    "hegemony-steps-ansible==0.61.0": {
       "license": "AGPL-3.0-or-later AND MIT",
       "source": "expression"
     },
-    "hegemony-steps-container==0.60.0": {
+    "hegemony-steps-container==0.61.0": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
@@ -205,7 +205,7 @@
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-steps-git==0.60.0": {
+    "hegemony-steps-git==0.61.0": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
@@ -249,7 +249,7 @@
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-steps-tf==0.60.0": {
+    "hegemony-steps-tf==0.61.0": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
