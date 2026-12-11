@@ -13114,7 +13114,7 @@
                     "internal"
                 ],
                 "summary": "Report External Approval Check",
-                "description": "The worker's watcher reports one check of an external approval.\n\nRecords the ticket reference and link, when it was checked and the\ncheck's error, every time. With a verdict and the approval still pending,\ndecides it as a person's decision would (audit entry, workflow signal,\nnotification) and answers ``applied: true``. A verdict on an approval no\nlonger pending changes nothing (``applied: false``). 404 for an unknown\napproval, 409 for one decided in Hegemony, 403 for a report from a step\nrun other than the approval's own, 422 for a verdict that does not fit\nits kind or options.",
+                "description": "The worker's watcher reports one check of an external approval.\n\nRecords the ticket reference and link, when it was checked and the\ncheck's error, every time. With a verdict and the approval still pending,\ndecides it as a person's decision would (audit entry, workflow signal,\nnotification) and answers ``applied: true``. A verdict on an approval no\nlonger pending changes nothing (``applied: false``). A verdict that does\nnot fit its kind or options is not applied either: it is recorded as the\ncheck's permanent error (``applied: false``), so the approval shows why it\nstill waits. 404 for an unknown approval, 409 for one decided in\nHegemony, 403 for a report from a step run other than the approval's own.",
                 "operationId": "report_external_approval_check_internal_approvals__approval_id__external_check_post",
                 "parameters": [
                     {

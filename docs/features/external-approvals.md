@@ -59,6 +59,12 @@ each further error of the same kind. The watch keeps checking:
   access to it) five times slower, at most every 15 minutes, so a fix made
   in the external system is picked up without restarting the run.
 
+A decision the approval cannot take is not applied either: a rejection of a
+decision node (a decision takes only one of its options), or an option the
+node does not offer. The API keeps it on the approval as a permanent error
+that names the answer and why it does not fit, so the approval shows why it
+still waits.
+
 The approval's own timeout ends the wait as for any approval, and its
 expiry is recorded and notified as usual.
 

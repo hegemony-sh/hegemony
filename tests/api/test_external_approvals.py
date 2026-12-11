@@ -23,6 +23,7 @@ import pytest
 from fastapi import BackgroundTasks, HTTPException
 from pydantic import BaseModel, ValidationError
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from apps.api.auth.principal import Principal
 from apps.api.models import ApprovalRequest, AuditLog, Run, RunEvent, StepRun
@@ -465,16 +466,93 @@ async def test_a_delivered_decision_is_not_sent_again(db_session, default_org, s
         (ApprovalKind.DECISION, {"state": "decided", "option": "ghost"}),
     ],
 )
-async def test_a_verdict_that_does_not_fit_is_422(db_session, default_org, signals, kind, verdict):
-    _, approval = await _seed(db_session, default_org.id, kind=kind)
+async def test_a_verdict_that_does_not_fit_is_recorded_not_applied(
+    db_session, default_org, signals, kind, verdict
+):
+    """Refusing the report would leave the watch retrying unseen; the approval says why."""
+    run, approval = await _seed(db_session, default_org.id, kind=kind)
+    run_id = run.id
 
-    with pytest.raises(HTTPException) as refused:
-        await _report(db_session, approval.id, _check(ref="OPS-9", verdict=verdict))
+    result = await _report(db_session, approval.id, _check(ref="OPS-9", verdict=verdict))
 
-    assert refused.value.status_code == 422
+    assert (result.status, result.applied) == (ApprovalStatus.PENDING, False)
     row = await _row(db_session, approval.id)
-    assert (row.status, row.external_ref) == (ApprovalStatus.PENDING, "OPS-7")
+    assert (row.status, row.external_ref) == (ApprovalStatus.PENDING, "OPS-9")
+    assert row.external_error is not None
+    assert row.external_error.startswith(f"{PROVIDER} answered '{verdict['state']}'")
+    assert row.meta_json["external_error_permanent"] is True
     assert signals == []
+    assert await _audit(db_session, approval.id) == []
+    [event] = [e for e in await _events(db_session, run_id) if (e.attrs or {}).get("approval_id")]
+    assert event.attrs["error_permanent"] is True
+
+    # The same answer again adds nothing to the run log.
+    await _report(db_session, approval.id, _check(ref="OPS-9", verdict=verdict))
+    assert (
+        len([e for e in await _events(db_session, run_id) if (e.attrs or {}).get("approval_id")])
+        == 1
+    )
+
+
+async def test_a_rejected_decision_is_recorded_not_applied(db_session, default_org, signals):
+    """A decision takes only an option: a provider's rejection of it is shown, not applied."""
+    _, approval = await _seed(db_session, default_org.id, kind=ApprovalKind.DECISION)
+
+    result = await _report(db_session, approval.id, _check(verdict={"state": "rejected"}))
+
+    assert result.applied is False
+    row = await _row(db_session, approval.id)
+    assert row.status == ApprovalStatus.PENDING
+    assert row.external_error is not None and "'rejected'" in row.external_error
+    assert "choose" in row.external_error
+    assert signals == []
+
+
+async def test_a_check_keeps_an_override_committed_since_it_read_the_row(
+    db_engine, db_session, default_org, monkeypatch, provider
+):
+    """The report rewrites meta_json whole: it must not drop an override's undelivered mark."""
+    run, approval = await _seed(db_session, default_org.id)
+    sessions = async_sessionmaker(db_engine, expire_on_commit=False, class_=AsyncSession)
+
+    async with sessions() as reporter, sessions() as approver:
+        # The report's session read the approval while it was still pending.
+        stale = await reporter.get(ApprovalRequest, approval.id)
+        assert stale is not None and stale.status == ApprovalStatus.PENDING
+
+        # An admin overrides it meanwhile, and the signal fails.
+        sent: list[dict] = []
+        outage = {"on": True}
+
+        async def _signal(_name, payload):
+            if outage["on"]:
+                raise RuntimeError("temporal unreachable")
+            sent.append(payload)
+
+        async def _client():
+            return SimpleNamespace(get_workflow_handle=lambda _wf: SimpleNamespace(signal=_signal))
+
+        monkeypatch.setattr("apps.api.services.approval_decisions.get_temporal_client", _client)
+        with pytest.raises(HTTPException):
+            await _person_decides("override", run, approval, default_org, "admin", approver)
+
+        # The report flips the error to permanent, which rewrites meta_json. It
+        # re-sends the override only if the undelivered mark survived that.
+        outage["on"] = False
+        result = await report_external_approval_check(
+            approval_id=approval.id,
+            payload=_check(
+                step_run_id=stale.step_run_id, error="no such ticket", error_permanent=True
+            ),
+            background_tasks=BackgroundTasks(),
+            db=reporter,
+        )
+
+    assert result.status == ApprovalStatus.APPROVED
+    assert [s["actor"] for s in sent] == ["admin"]
+    row = await _row(db_session, approval.id)
+    assert row.meta_json["external_signal_sent"] is True
+    assert row.meta_json["external_error_permanent"] is True
 
 
 # ============================================================

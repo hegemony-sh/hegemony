@@ -17,8 +17,11 @@ once each, so a repeated error does not flood it.
 A report with a verdict decides a pending approval exactly as a person's
 decision does (:mod:`apps.api.services.approval_decisions`): the same
 race-safe UPDATE, an audit entry, the workflow signal and the notification.
-The decider is recorded as ``<provider>:<actor>``. A verdict on an approval
-that is no longer pending changes nothing: the watcher only stops. The one
+The decider is recorded as ``<provider>:<actor>``. A verdict that does not
+fit the approval (a rejection of a decision, an option it does not offer) is
+not applied: it is recorded as the check's permanent error, so people see why
+the approval still waits. A verdict on an approval that is no longer pending
+changes nothing: the watcher only stops. The one
 exception is a decision whose workflow signal failed, the provider's or an
 admin's override: the next report sends the saved decision again
 (:func:`_redeliver_decision`).
@@ -37,7 +40,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from packages.core.enums import ApprovalStatus, EventKind
 
 from ..models import ApprovalRequest, Run
-from ..schemas import ApprovalDecisionRequest, ExternalApprovalCheckPayload
+from ..schemas import (
+    MAX_EXTERNAL_ERROR_LENGTH,
+    ApprovalDecisionRequest,
+    ExternalApprovalCheckPayload,
+)
 from .approval_decisions import (
     EXTERNAL_SIGNAL_SENT_META_KEY,
     decide_pending_approval,
@@ -86,7 +93,11 @@ def _as_utc(value):
 def _verdict_request(
     approval: ApprovalRequest, payload: ExternalApprovalCheckPayload
 ) -> ApprovalDecisionRequest | None:
-    """The verdict as a decision request for ``approval``; 422 when it does not fit."""
+    """The verdict as a decision request for ``approval``; HTTPException when it does not fit.
+
+    :func:`record_external_check` records the exception's detail as the
+    check's error rather than answering with it.
+    """
     verdict = payload.verdict
     if verdict is None:
         return None
@@ -110,11 +121,10 @@ async def _note_error_change(
     *,
     previous_error: str | None,
     previous_permanent: bool,
-    payload: ExternalApprovalCheckPayload,
+    error: str | None,
+    permanent: bool,
 ) -> None:
     """Append a run event when the check's error state changed; nothing on a repeat."""
-    error = payload.error
-    permanent = bool(error) and payload.error_permanent
     provider = approval.external_provider
     attrs = {
         "approval_id": str(approval.id),
@@ -207,8 +217,13 @@ async def record_external_check(
     """Record one check of an external ``approval`` and apply its verdict if it has one.
 
     409 for an approval a person in Hegemony decides, 403 for a report from
-    any step run but the approval's own, 422 for a verdict that
-    does not fit the approval's kind or options (nothing is written then).
+    any step run but the approval's own (nothing is written then). A verdict
+    that does not fit the approval's kind or options is not applied: it is
+    recorded as the check's permanent error, and the approval still waits.
+
+    The row is re-read under a lock before it is written: an override that
+    commits meanwhile is seen (its undelivered-decision mark in ``meta_json``
+    is kept), and the override's own write waits for this one.
     """
     if not is_external(approval):
         raise HTTPException(
@@ -221,8 +236,32 @@ async def record_external_check(
         raise HTTPException(
             status_code=403, detail="This report does not come from the approval's own step"
         )
+    # meta_json is rewritten whole below: read the row as it is now, and keep
+    # a concurrent decision's write waiting until this one commits.
+    await db.refresh(approval, with_for_update=True)
     pending = approval.status == ApprovalStatus.PENDING
-    request = _verdict_request(approval, payload) if pending else None
+    request: ApprovalDecisionRequest | None = None
+    error = payload.error
+    permanent = bool(error) and payload.error_permanent
+    if pending:
+        try:
+            request = _verdict_request(approval, payload)
+        except HTTPException as refused:
+            # Applying it would fail on every check. Say so on the approval,
+            # where people look, instead of refusing the report: the watch
+            # cannot tell a refusal from an outage and would retry unseen.
+            verdict_state = payload.verdict.state if payload.verdict else "verdict"
+            error = (
+                f"{approval.external_provider} answered '{verdict_state}', which this "
+                f"approval cannot take: {refused.detail}"
+            )[:MAX_EXTERNAL_ERROR_LENGTH]
+            permanent = True
+            logger.warning(
+                "External approval verdict not applied: approval=%s provider=%s (%s)",
+                approval.id,
+                approval.external_provider,
+                refused.detail,
+            )
 
     # Bookkeeping, committed on its own: it stands whatever the verdict does.
     previous_error = approval.external_error
@@ -232,8 +271,7 @@ async def record_external_check(
     if payload.url is not None:
         approval.external_url = payload.url
     approval.external_checked_at = _as_utc(payload.checked_at)
-    approval.external_error = payload.error
-    permanent = bool(payload.error) and payload.error_permanent
+    approval.external_error = error
     if permanent != previous_permanent:
         approval.meta_json = {**(approval.meta_json or {}), ERROR_PERMANENT_META_KEY: permanent}
     await _note_error_change(
@@ -241,7 +279,8 @@ async def record_external_check(
         approval,
         previous_error=previous_error,
         previous_permanent=previous_permanent,
-        payload=payload,
+        error=error,
+        permanent=permanent,
     )
     await db.commit()
 

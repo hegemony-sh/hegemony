@@ -218,6 +218,20 @@ async def decide_pending_approval(
     else:
         raise ValueError("decide_pending_approval needs a principal or an actor_name")
     before_state = approval_snapshot(approval)
+    meta_update: dict[str, Any] = {}
+    if is_external(approval):
+        # An external approval's decision is undelivered until its signal gets
+        # through; the watch's next report re-sends it until then. meta_json
+        # is written whole, so merge into the row as it is now, locked: a
+        # check report writing it at the same moment either commits first
+        # (and is kept) or waits for this decision.
+        current_meta = await db.scalar(
+            select(ApprovalRequest.meta_json)
+            .where(ApprovalRequest.id == approval.id)
+            .with_for_update()
+        )
+        base_meta = current_meta if isinstance(current_meta, dict) else approval.meta_json
+        meta_update["meta_json"] = {**(base_meta or {}), EXTERNAL_SIGNAL_SENT_META_KEY: False}
     result = await db.execute(
         update(ApprovalRequest)
         .where(
@@ -233,18 +247,7 @@ async def decide_pending_approval(
             decided_by=decided_by,
             decision_comment=comment,
             chosen_option=chosen_option,
-            # An external approval's decision is undelivered until its signal
-            # gets through; the watch's next report re-sends it until then.
-            **(
-                {
-                    "meta_json": {
-                        **(approval.meta_json or {}),
-                        EXTERNAL_SIGNAL_SENT_META_KEY: False,
-                    }
-                }
-                if is_external(approval)
-                else {}
-            ),
+            **meta_update,
         )
         .returning(ApprovalRequest.id)
         # Copies the new values onto ``approval`` only when its row was
