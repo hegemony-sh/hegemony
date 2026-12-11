@@ -92,6 +92,9 @@ A manual run an admin forced past a flow that
 [refuses them](manual-run-control.md) carries `manual_run_override` beside its
 `trigger_source`; the key is present only when the override was used, so
 searching for it finds exactly those runs.
+A run started in [step mode](step-mode.md) carries `step_mode` there the same
+way, and turning step mode off is recorded as `run.step_mode_off` (an
+`update`, with `step_mode` in the states before and after).
 A run waiting for its [maintenance window](maintenance-windows.md) records
 `run.window_moved` (an `update`, with the new window in its details) when
 someone moves the window, and `run.window_started_early` (a `start`) when
