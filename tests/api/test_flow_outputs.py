@@ -56,6 +56,25 @@ def test_flow_outputs_preserve_native_whole_expression_values():
     assert outputs["summary"] == "INC-42"
 
 
+def test_a_compact_record_expression_stays_native():
+    """A ``}}`` that closes a literal does not end the expression early."""
+    outputs = evaluate_flow_outputs(
+        run=_run(),
+        definition_json={
+            "outputs": {
+                "ticket": {
+                    "label": "Ticket",
+                    "type": "object",
+                    "expression": "{{ {'id': steps['create'].output.id}}}",
+                },
+            }
+        },
+        step_outputs={"create": {"output": {"id": "42"}}},
+    )
+
+    assert outputs["ticket"] == {"id": "42"}
+
+
 def test_flow_outputs_stringify_native_values_for_string_outputs():
     outputs = evaluate_flow_outputs(
         run=_run(),
