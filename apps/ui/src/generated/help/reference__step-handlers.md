@@ -49,7 +49,7 @@ Run an Ansible playbook against the step's target devices, with the inventory an
 | `forks` | integer, or empty | `null` | Forks — How many hosts Ansible works on in parallel (--forks). Unset, the playbook's ansible.cfg decides (Ansible's default is 5). |
 | `verbosity` | integer | `0` | Verbosity — Ansible verbosity: 0 is normal, 1-4 add -v to -vvvv. |
 | `ansible_core_version` | enum: default, 2.19, 2.21 | `"default"` | ansible-core version — The ansible-core series to run: default (ansible-core 2.19 today; a new minor release of the plugins may move it), 2.19 or 2.21. Name a series to stay on it across plugin upgrades; patch releases of that series still arrive. The step output names the exact version that ran (ansible_version). |
-| `image` | string | `"ghcr.io/hegemony-sh/ansible-runner:0.60"` | Execution image — Container image with ansible-playbook and the collections the playbook needs. The default has ansible-core 2.19, or the series ansible-core version names; an image of your own replaces that setting, so set only one. The step output names the version that ran (ansible_version). Any Ansible execution environment image works. |
+| `image` | string | `"ghcr.io/hegemony-sh/ansible-runner:0.61"` | Execution image — Container image with ansible-playbook and the collections the playbook needs. The default has ansible-core 2.19, or the series ansible-core version names; an image of your own replaces that setting, so set only one. The step output names the version that ran (ansible_version). Any Ansible execution environment image works. |
 | `cache_image` | boolean | `true` | Cache image — Keep a copy of the pulled image in the platform registry, under this organization, and use it on later runs. A tag is still checked against the image's registry by digest, and the copy serves when that registry is unreachable. Turn off for an image that must come straight from its registry every time. No effect when the platform runs no registry. |
 
 ## `container.build`
@@ -213,7 +213,7 @@ Commit an earlier step's evidence to a Git repository when it changed.
 | `author_name` | string | `"Hegemony"` | Author Name — The commit's author and committer name. Defaults to Hegemony. |
 | `author_email` | string | `"hegemony@localhost"` | Author Email — The commit's author and committer email. Defaults to hegemony@localhost. |
 | `trusted_cas` | boolean | `false` | Trust the organization's CAs — Let git trust the organization's trusted CAs (Settings, Trusted CAs) as well as the public ones, for a Git server whose certificate a private CA signed. |
-| `image` | string | `"ghcr.io/hegemony-sh/git-runner:0.60"` | Execution image — Container image with git and /bin/sh. Change it only to pull the default image from a mirror. |
+| `image` | string | `"ghcr.io/hegemony-sh/git-runner:0.61"` | Execution image — Container image with git and /bin/sh. Change it only to pull the default image from a mirror. |
 | `cache_image` | boolean | `true` | Cache image — Keep a copy of the pulled image in the platform registry, under this organization, and use it on later runs. No effect when the platform runs no registry. |
 
 ## `http.request`
@@ -905,7 +905,7 @@ Plan an OpenTofu or Terraform configuration from the flow's attachments and repo
 | `lock_timeout` | string | `"300s"` | Lock timeout — How long to wait for the state lock (-lock-timeout), e.g. 300s or 5m. |
 | `state_encryption_key` | string | `""` | State encryption key — OpenTofu only: secret reference of a passphrase (16+ characters). State and saved plans are then encrypted by OpenTofu before they are written anywhere. |
 | `opentofu_version` | enum: default, 1.12, 1.13 | `"default"` | OpenTofu version — The OpenTofu series to run: default (OpenTofu 1.12 today; a new minor release of the plugins may move it), 1.12 or 1.13. Name a series to stay on it across plugin upgrades; patch releases of that series still arrive. The step output names the exact version that ran (tool_version). The apply step uses the same one. |
-| `image` | string | `""` | Image — Container image with the tool, run as root with a POSIX sh. Leave empty for the engine's default: ghcr.io/hegemony-sh/opentofu-runner:0.60 (OpenTofu 1.12, or the series OpenTofu version names) for OpenTofu, hashicorp/terraform (Terraform 1.16) for Terraform. An image replaces OpenTofu version, so set only one. The step output names the version that ran (tool_version). |
+| `image` | string | `""` | Image — Container image with the tool, run as root with a POSIX sh. Leave empty for the engine's default: ghcr.io/hegemony-sh/opentofu-runner:0.61 (OpenTofu 1.12, or the series OpenTofu version names) for OpenTofu, hashicorp/terraform (Terraform 1.16) for Terraform. An image replaces OpenTofu version, so set only one. The step output names the version that ran (tool_version). |
 | `cache_image` | boolean | `true` | Cache image — Keep a copy of the pulled image in the platform registry, under this organization, and use it on later runs. A tag is still checked against the image's registry by digest, and the copy serves when that registry is unreachable. Turn off for an image that must come straight from its registry every time. No effect when the platform runs no registry. |
 
 ## Internal handlers

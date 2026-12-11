@@ -12,6 +12,7 @@
  * - Per-step device dropdowns (filter a multi-device step to specific devices)
  * - Run-wide device filter (filter per device across all steps)
  * - stdout/stderr stream toggle checkboxes
+ * - ANSI colors in the output (copied as plain text)
  * - Copy visible output to clipboard
  * - Auto-scroll with "Jump to bottom" button
  * - Indicator for output the live buffer dropped past its cap
@@ -34,6 +35,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import type { TerminalLine } from '../lib/useRunEventStream';
 import { formatTime } from '../lib/formatters';
+import { ansiClassName, parseAnsi, stripAnsi } from '../lib/ansi';
 
 // Step colors — auto-assigned based on insertion order
 const STEP_COLORS = [
@@ -46,6 +48,25 @@ const STEP_COLORS = [
   { bg: 'bg-orange-500', text: 'text-orange-400', label: 'text-orange-300' },
   { bg: 'bg-teal-500', text: 'text-teal-400', label: 'text-teal-300' },
 ];
+
+/** One line of output with its ANSI colors applied and other escapes dropped. */
+function AnsiText({ text }: { text: string }) {
+  const segments = useMemo(() => parseAnsi(text), [text]);
+  return (
+    <>
+      {segments.map((segment, i) => {
+        const className = ansiClassName(segment.style);
+        return className ? (
+          <span key={i} className={className}>
+            {segment.text}
+          </span>
+        ) : (
+          segment.text
+        );
+      })}
+    </>
+  );
+}
 
 export interface StepInfo {
   /** Step-RUN id (one entry per StepRun, not per graph node). */
@@ -261,7 +282,7 @@ export function UnifiedTerminal({
     const text = visibleLines
       .map((l) => {
         const ts = showTimestamps && l.ts ? `${formatTs(l.ts)} ` : '';
-        return `${ts}[${lineLabel(l)}] ${l.text}`;
+        return `${ts}[${lineLabel(l)}] ${stripAnsi(l.text)}`;
       })
       .join('\n');
     return copy(text);
@@ -613,7 +634,7 @@ export function UnifiedTerminal({
                 <span className={`${colors?.label || 'text-muted-foreground'} mr-2 select-none`}>
                   [{lineLabel(line)}]
                 </span>
-                {line.text}
+                <AnsiText text={line.text} />
               </div>
             );
           })}
