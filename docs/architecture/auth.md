@@ -800,6 +800,11 @@ This ensures:
 - Approvers cannot create runs they then approve
 - Only admins have full access (for emergency situations)
 
+An approval decided by an external system (see
+[External approvals](../features/external-approvals.md)) is decided there,
+not by `approver`: deciding one in Hegemony needs `approval:override`, which
+only admins hold by default.
+
 ---
 
 ## Operating Modes
