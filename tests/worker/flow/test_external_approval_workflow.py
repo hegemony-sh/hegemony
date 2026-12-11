@@ -148,8 +148,12 @@ def _single_gate(external: dict[str, Any] | None) -> FlowInput:
     )
 
 
-def _gate_beside_a_step(external: dict[str, Any] | None) -> FlowInput:
-    """The gate on one branch of a fork, so the engine parks it as a branch approval."""
+def _gate_in_a_fork(external: dict[str, Any] | None) -> FlowInput:
+    """The gate on one branch of a fork, so the engine parks it as a branch approval.
+
+    The sibling waits at the join, so the run reaches no terminal before the
+    approval is decided.
+    """
     step = {
         "id": "work",
         "type": "step",
@@ -158,13 +162,47 @@ def _gate_beside_a_step(external: dict[str, Any] | None) -> FlowInput:
         "config": {},
     }
     return _flow(
-        [_approval_node(external), step],
         [
-            ("start", "start", "gate"),
-            ("start", "start", "work"),
-            ("gate", "approved", "end"),
+            {"id": "fork", "type": "fork", "name": "Fork"},
+            _approval_node(external),
+            step,
+            {"id": "join", "type": "join", "name": "Join", "join_mode": "all"},
+        ],
+        [
+            ("start", "start", "fork"),
+            ("fork", "fork", "gate"),
+            ("fork", "fork", "work"),
+            ("gate", "approved", "join"),
             ("gate", "rejected", "end_fail"),
-            ("work", "success", "end"),
+            ("work", "success", "join"),
+            ("join", "joined", "end"),
+        ],
+    )
+
+
+def _gate_after_a_step_in_a_fork(external: dict[str, Any] | None) -> FlowInput:
+    """The gate reached later on a branch, after a step of its own."""
+
+    def noop(node_id: str) -> dict[str, Any]:
+        return {"id": node_id, "type": "step", "name": node_id, "handler": "general.noop"}
+
+    return _flow(
+        [
+            {"id": "fork", "type": "fork", "name": "Fork"},
+            noop("prepare"),
+            _approval_node(external),
+            noop("work"),
+            {"id": "join", "type": "join", "name": "Join", "join_mode": "all"},
+        ],
+        [
+            ("start", "start", "fork"),
+            ("fork", "fork", "prepare"),
+            ("fork", "fork", "work"),
+            ("prepare", "success", "gate"),
+            ("gate", "approved", "join"),
+            ("gate", "rejected", "end_fail"),
+            ("work", "success", "join"),
+            ("join", "joined", "end"),
         ],
     )
 
@@ -209,7 +247,7 @@ async def _run(env, flow_input: FlowInput, fake: _ApprovalPlatform, *, decide: b
         return [event.event_type for event in history.events]
 
 
-@pytest.mark.parametrize("build", [_single_gate, _gate_beside_a_step])
+@pytest.mark.parametrize("build", [_single_gate, _gate_in_a_fork, _gate_after_a_step_in_a_fork])
 async def test_external_approval_runs_its_watch_until_decided(env, platform, build) -> None:
     fake = _ApprovalPlatform()
 
@@ -231,7 +269,7 @@ async def test_external_approval_runs_its_watch_until_decided(env, platform, bui
     assert EventType.EVENT_TYPE_ACTIVITY_TASK_CANCEL_REQUESTED in events
 
 
-@pytest.mark.parametrize("build", [_single_gate, _gate_beside_a_step])
+@pytest.mark.parametrize("build", [_single_gate, _gate_in_a_fork, _gate_after_a_step_in_a_fork])
 async def test_a_person_decided_approval_runs_no_watch(env, platform, build) -> None:
     fake = _ApprovalPlatform()
 
@@ -242,7 +280,7 @@ async def test_a_person_decided_approval_runs_no_watch(env, platform, build) -> 
     assert not [p for p in fake.payloads("execute_step") if p["handler"] == APPROVAL_WATCH_HANDLER]
 
 
-@pytest.mark.parametrize("build", [_single_gate, _gate_beside_a_step])
+@pytest.mark.parametrize("build", [_single_gate, _gate_in_a_fork, _gate_after_a_step_in_a_fork])
 async def test_a_watch_that_fails_starts_again_while_the_approval_waits(
     env, platform, build
 ) -> None:
