@@ -16,9 +16,12 @@
 # See docs/deployment/log-shipping.md.
 #
 # What this costs: the collector runs as root (Docker's log files are root's,
-# mode 0640) with a read-only view of every container's log on the host. Docker's
-# socket is not mounted, and lines from containers outside this stack are
-# dropped before export.
+# mode 0640) with a read-only view of /var/lib/docker/containers. That folder
+# holds more than logs: each container's config.v2.json carries its whole
+# environment, so the collector can read every secret passed by environment,
+# this stack's env file included, for every container on the host. Treat the
+# collector as holding the platform's secrets. Docker's socket is not mounted,
+# and lines from containers outside this stack are dropped before export.
 
 services:
   otel-collector:

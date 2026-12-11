@@ -208,13 +208,20 @@ resource attributes and the severity as the record's own.
 ## Security
 
 - **The collector runs as root** with the overlay, because Docker's log files
-  are readable by root only. It gets the logs directory read-only and no
-  Docker socket, so it can read logs but not control containers.
-- **The logs directory holds every container on the host.** The collector
-  drops lines without this stack's labels and project name, but it can read
-  them. Where other
-  workloads share the host, run the stack on a host of its own or ship from
-  Docker's daemon instead.
+  are readable by root only. It gets `/var/lib/docker/containers` read-only
+  and no Docker socket, so it cannot control containers.
+- **That folder holds every container's environment, not only its log.** Each
+  container's `config.v2.json` there lists its environment variables, so the
+  collector can read every secret passed that way: this stack's env file
+  (database passwords, client secrets and the rest) and those of every other
+  container on the host. The `include` pattern limits what the collector ships,
+  not what it can read. Treat the collector as holding the platform's secrets:
+  keep its image pinned, keep its OTLP ports (4317, 4318) off public networks,
+  and run the stack on a host of its own. Passing secrets as files
+  (`/run/secrets/`) instead of environment variables keeps them out of that
+  folder.
+- **It can read other workloads' logs.** The collector drops lines without
+  this stack's labels and project name, but it can read them.
 - **Use TLS** (`syslog.yaml`, an `https` HEC or OTLP endpoint) wherever the
   logs leave a trusted network. Logs name users, devices and client addresses
   (see [Personal data](personal-data.md)).
