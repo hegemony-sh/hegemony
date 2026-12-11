@@ -276,3 +276,39 @@ def test_a_second_ca_key_left_in_the_tls_volume_is_reported_not_used(
     assert "is still in the TLS volume" in result.stderr
     assert legacy.read_text() == "some other key"
     assert _ca_key(env).read_bytes() == in_use
+
+
+def test_a_certificate_that_cannot_be_written_leaves_the_old_pair(
+    env: dict[str, str], tmp_path: Path
+) -> None:
+    """Key and certificate go in together or not at all.
+
+    Publishing the key and then failing on the certificate (a read-only mount)
+    used to leave a new key beside the old certificate: a pair OpenBao cannot
+    load at its next start.
+    """
+    assert _run(env).returncode == 0
+    before = {n: _tls(env, n).read_bytes() for n in ("server.key", "server.crt")}
+    commands = tmp_path / "bin"
+    mv = commands / "mv"
+    mv.write_text('#!/bin/sh\necho "mv: Device or resource busy" >&2\nexit 1\n')
+    mv.chmod(0o755)
+    real_cp = shutil.which("cp")
+    assert real_cp is not None
+    cp = commands / "cp"
+    cp.write_text(
+        "#!/bin/sh\n"
+        "for last; do :; done\n"
+        'case "$last" in */server.crt) echo "cp: Read-only file system" >&2; exit 1 ;; esac\n'
+        f'exec "{real_cp}" "$@"\n'
+    )
+    cp.chmod(0o755)
+    for name in ("server.key", "server.crt"):
+        _tls(env, name).chmod(0o600)
+
+    result = _run(env, OPENBAO_PREP_SCOPE="tls", OPENBAO_TLS_RENEW_WITHIN_SECONDS=ALWAYS_DUE)
+
+    assert result.returncode == 1
+    assert "put the previous key back" in result.stderr
+    assert {n: _tls(env, n).read_bytes() for n in before} == before
+    assert not [p for p in Path(env["TLS_DIR"]).iterdir() if p.name.startswith(".server.")]

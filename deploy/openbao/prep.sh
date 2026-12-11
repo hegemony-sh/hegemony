@@ -92,13 +92,16 @@ ensure_mode() {
 }
 
 # Rename a staged file over its final path. A file bind-mounted on its own cannot be
-# renamed over (EBUSY), so fall back to rewriting it in place: not atomic, but OpenBao
-# ignores a pair that does not load and retries on its next poll.
+# renamed over (EBUSY), so fall back to copying it in place, which keeps the target's
+# inode, owner and mode: not atomic, but OpenBao ignores a pair that does not load and
+# retries on its next poll. Returns non-zero, rather than exiting, so the caller can
+# undo the half of a pair it already published.
 publish() {
-    if ! mv -f "$1" "$2" 2>/dev/null; then
-        cat "$1" >"$2"
-        rm -f "$1"
+    if mv -f "$1" "$2" 2>/dev/null; then
+        return 0
     fi
+    cp "$1" "$2" || return 1
+    rm -f "$1"
 }
 
 ensure_owner() {
@@ -239,7 +242,8 @@ if [ "$needs_cert" -eq 1 ]; then
     new_cert=$(mktemp "${TLS_DIR}/.server.crt.XXXXXX")
     ext_file=$(mktemp)
     csr_file=$(mktemp)
-    trap 'rm -f "$new_key" "$new_cert" "$ext_file" "$csr_file"' EXIT
+    old_key=""
+    trap 'rm -f "$new_key" "$new_cert" "$ext_file" "$csr_file" "$old_key"' EXIT
     # Kept in a file rather than a process substitution: this runs under POSIX sh.
     printf 'subjectAltName=%s\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n' \
         "$CERT_SANS" > "$ext_file"
@@ -256,9 +260,28 @@ if [ "$needs_cert" -eq 1 ]; then
     ensure_mode 400 "$new_key"
     ensure_owner "${OPENBAO_UID}:${OPENBAO_GID}" "$new_key"
     ensure_mode 444 "$new_cert"
-    publish "$new_key" "$SERVER_KEY_FILE"
-    publish "$new_cert" "$SERVER_CERT_FILE"
-    rm -f "$csr_file" "$ext_file"
+    # The key and certificate go in as a pair or not at all. Keep the current key aside,
+    # and if the certificate cannot be written (a read-only mount, say), put it back:
+    # a new key with the old certificate is a pair OpenBao cannot load at its next start.
+    if [ -s "$SERVER_KEY_FILE" ]; then
+        old_key=$(mktemp "${TLS_DIR}/.server.key.old.XXXXXX")
+        cp -p "$SERVER_KEY_FILE" "$old_key"
+    fi
+    if ! publish "$new_key" "$SERVER_KEY_FILE"; then
+        echo "${LOG_NAME}: ERROR: could not write ${SERVER_KEY_FILE}; nothing changed" >&2
+        exit 1
+    fi
+    if ! publish "$new_cert" "$SERVER_CERT_FILE"; then
+        if [ -n "$old_key" ] && publish "$old_key" "$SERVER_KEY_FILE"; then
+            echo "${LOG_NAME}: ERROR: could not write ${SERVER_CERT_FILE}; put the previous" \
+                "key back, so the pair on disk is unchanged" >&2
+        else
+            echo "${LOG_NAME}: ERROR: could not write ${SERVER_CERT_FILE}, and could not put" \
+                "the previous key back; ${SERVER_KEY_FILE} no longer matches it" >&2
+        fi
+        exit 1
+    fi
+    rm -f "$csr_file" "$ext_file" "$old_key"
     trap - EXIT
     log "certificate issued"
     # OpenBao polls its certificate files (tls_auto_reload in config.hcl), so a running
