@@ -71,6 +71,7 @@ jobs:
       ui_e2e: ${{ steps.filter_e2e.outcome == 'failure' && 'true' || steps.filter_e2e.outputs.ui_e2e }}
       ui_headers: ${{ steps.filter.outcome == 'failure' && 'true' || steps.filter.outputs.ui_headers }}
       pq_tls: ${{ steps.filter.outcome == 'failure' && 'true' || steps.filter.outputs.pq_tls }}
+      openbao_tls: ${{ steps.filter.outcome == 'failure' && 'true' || steps.filter.outputs.openbao_tls }}
       api_contract: ${{ steps.filter.outcome == 'failure' && 'true' || steps.filter.outputs.api_contract }}
       docs: ${{ steps.filter.outcome == 'failure' && 'true' || steps.filter.outputs.docs }}
       docs_sources: ${{ steps.filter.outcome == 'failure' && 'true' || steps.filter.outputs.docs_sources }}
@@ -184,6 +185,14 @@ jobs:
               - 'deploy/compose/https/Caddyfile'
               - 'deploy/compose/Dockerfile.ui.prod'
               - 'scripts/check-pq-tls.py'
+              - '.github/workflows/ci.yml'
+            # What decides how the bundled OpenBao's certificate is issued,
+            # renewed and reloaded, and the live check and job themselves.
+            openbao_tls:
+              - 'deploy/openbao/prep.sh'
+              - 'deploy/openbao/config.hcl'
+              - 'deploy/compose/docker-compose.openbao-internal.yml'
+              - 'scripts/check-openbao-tls-lifecycle.py'
               - '.github/workflows/ci.yml'
             # Everything that meets the bundled object store on the wire: the
             # S3 client, the bucket bootstrap, the object-key builder in the
@@ -1660,6 +1669,26 @@ jobs:
         if: always()
         run: docker image rm -f "$IMAGE" >/dev/null 2>&1 || true
 
+  # Static tests pin how renewal is wired; this watches it happen. The bundled
+  # OpenBao runs with a one-day certificate and a renewal window longer than
+  # that, so openbao-certs renews on every check, and the job waits until the
+  # running server serves two renewed certificates under the same CA, without
+  # a restart. See scripts/check-openbao-tls-lifecycle.py.
+  openbao-tls-lifecycle:
+    name: OpenBao TLS lifecycle (renewal and reload)
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    needs: [changes]
+    if: ${{ !cancelled() && (github.event_name == 'push' || needs.changes.outputs.openbao_tls == 'true') }}
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Renew, reload and verify
+        run: python3 scripts/check-openbao-tls-lifecycle.py
+
   pq-tls-proxy:
     name: Post-quantum TLS (HTTPS overlay)
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
@@ -1808,6 +1837,7 @@ jobs:
         audit-ui,
         ui-image-headers,
         pq-tls-proxy,
+        openbao-tls-lifecycle,
         e2e-ui,
         e2e-ui-coverage,
       ]
