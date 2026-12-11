@@ -9856,7 +9856,7 @@
                     "runs"
                 ],
                 "summary": "Resume Run",
-                "description": "Resume a paused workflow.\n\nThis sends a resume signal to the workflow and updates the DB state.",
+                "description": "Resume a paused workflow.\n\nThis sends a resume signal to the workflow and updates the DB state.\n\nThe run's row stays locked from the read to the commit. The signal goes\nout before the commit, and in step mode the worker may run its one step\nand record its next pause in that time; its status write waits for the\nlock, so it lands after this RUNNING instead of being overwritten by it.",
                 "operationId": "resume_run_runs__run_id__resume_post",
                 "security": [
                     {

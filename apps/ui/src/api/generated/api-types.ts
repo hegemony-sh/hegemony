@@ -2211,6 +2211,11 @@ export interface paths {
      * @description Resume a paused workflow.
      *
      *     This sends a resume signal to the workflow and updates the DB state.
+     *
+     *     The run's row stays locked from the read to the commit. The signal goes
+     *     out before the commit, and in step mode the worker may run its one step
+     *     and record its next pause in that time; its status write waits for the
+     *     lock, so it lands after this RUNNING instead of being overwritten by it.
      */
     post: operations['resume_run_runs__run_id__resume_post'];
     delete?: never;
