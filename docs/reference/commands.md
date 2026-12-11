@@ -175,8 +175,9 @@ Compose tasks live in `deploy/compose/Taskfile.yml` and are invoked through the 
 | `task compose:objectstore:ui:prod` | Open the prod object store browser on 127.0.0.1 (Ctrl-C closes it) |
 | `task compose:openbao:ui:dev` | Open the dev OpenBao UI on 127.0.0.1 (needs a token; Ctrl-C closes it) |
 | `task compose:openbao:token:dev` | Print a short-lived OpenBao UI token for the dev stack (hegemony-api policy) |
-| `task compose:openbao:renew-tls:dev` | Renew the bundled OpenBao certificate if it expires within 30 days, then restart OpenBao |
-| `task compose:openbao:renew-tls:prod` | Renew the bundled OpenBao certificate if it expires within 30 days, then restart OpenBao |
+| `task compose:openbao:renew-tls:dev` | Renew the bundled OpenBao certificate now if it expires within 30 days |
+| `task compose:openbao:tls-lifecycle` | Watch the bundled OpenBao certificate renew and reload live, with short lifetimes |
+| `task compose:openbao:renew-tls:prod` | Renew the bundled OpenBao certificate now if it expires within 30 days |
 | `task compose:temporal:upgrade:dev` | Step the dev Temporal databases through the releases in between (from 1.24) |
 | `task compose:temporal:upgrade:prod` | Step the prod Temporal databases through the releases in between (from 1.24) |
 | `task compose:temporal:ui:dev` | Open the dev Temporal console on 127.0.0.1 (unauthenticated, every org; Ctrl-C closes it) |
