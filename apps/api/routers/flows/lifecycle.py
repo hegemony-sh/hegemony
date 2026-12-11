@@ -36,6 +36,7 @@ from apps.worker.flow_graph_runtime import (
     OUTCOME_SET_VARS_ERROR,
     OUTCOME_SUCCESS,
 )
+from packages.core.approval_providers import validate_external_approval
 from packages.core.enums import (
     BranchMode,
     FlowGraphNodeType,
@@ -2754,6 +2755,36 @@ def _is_misplaced_decision_handler(node: dict[str, Any]) -> bool:
     )
 
 
+def _external_approval_errors(node_id: str, node: dict[str, Any]) -> list[str]:
+    """Problems with an approval or decision node's ``params.external`` (an approval provider).
+
+    A node without it is decided by a person in Hegemony. With it, the
+    provider must be installed and its settings valid
+    (:func:`packages.core.approval_providers.validate_external_approval`): a
+    flow committed with an unknown provider could never be decided.
+    """
+    if node.get("type") == FlowGraphNodeType.DECISION.value:
+        kind = "decision"
+    elif (
+        node.get("type") == FlowGraphNodeType.APPROVAL.value
+        or node.get("handler") == "control.approval"
+    ):
+        kind = "approval"
+    else:
+        return []
+    # The worker reads ``config`` overlaid by ``params``
+    # (apps/worker/flow_activities.external_approval_setting): check the same.
+    config, params = node.get("config"), node.get("params")
+    merged = {
+        **(config if isinstance(config, dict) else {}),
+        **(params if isinstance(params, dict) else {}),
+    }
+    external = merged.get("external")
+    if external is None:
+        return []
+    return [f"Node '{node_id}': {e}" for e in validate_external_approval(external, kind=kind)]
+
+
 def _decision_outcome_names(node: dict[str, Any]) -> list[str]:
     """All legal source_outcome values for a decision node: options + expired + cancelled."""
     options = node.get("options") or []
@@ -3594,6 +3625,11 @@ def _control_flow_commit_errors(definition: dict[str, Any] | None) -> list[str]:
         for n in nodes
         for error in _role_member_selector_errors(n.get("id") or "", n, str(n.get("type") or ""))
     ]
+    # So is who decides an approval: a node naming an unknown approval provider
+    # could never be decided.
+    member_errors.extend(
+        error for n in nodes for error in _external_approval_errors(n.get("id") or "", n)
+    )
     control_types = {
         FlowGraphNodeType.BRANCH.value,
         FlowGraphNodeType.DECISION.value,
@@ -3918,6 +3954,7 @@ async def _validate_flow_definition(
                 errors.extend(_decision_node_errors(node_id, node, out_edges, nodes_by_id))
             elif _is_misplaced_decision_handler(node):
                 errors.append(_MISPLACED_DECISION_HANDLER_ERROR.format(node_id=node_id))
+            errors.extend(_external_approval_errors(node_id, node))
             if _is_wait_window_node(node):
                 window_errors, window_warnings = _wait_window_node_problems(
                     node_id, node, window_inputs

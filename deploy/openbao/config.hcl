@@ -40,6 +40,15 @@ listener "tcp" {
   tls_cert_file   = "/openbao/tls/server.crt"
   tls_key_file    = "/openbao/tls/server.key"
   tls_min_version = "tls12"
+
+  # Load a renewed certificate without a restart. openbao-certs renews the server
+  # certificate on a timer, and OpenBao otherwise reads it only at start (or on a
+  # SIGHUP, which nothing in this stack can send: the container drops every capability
+  # and nothing has the Docker socket). OpenBao polls both files and swaps them in when
+  # their contents change; a pair that does not load is ignored and retried on the next
+  # poll, so the old certificate keeps serving meanwhile. Needs OpenBao 2.7.0 or newer.
+  tls_auto_reload          = true
+  tls_auto_reload_interval = "1m"
 }
 
 # Static-key auto-unseal. The alternative — Shamir with the unseal key parked in a

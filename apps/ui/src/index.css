@@ -80,6 +80,18 @@ body {
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-strong-accent: var(--strong-accent);
+  --color-ansi-red: var(--ansi-red);
+  --color-ansi-green: var(--ansi-green);
+  --color-ansi-yellow: var(--ansi-yellow);
+  --color-ansi-blue: var(--ansi-blue);
+  --color-ansi-magenta: var(--ansi-magenta);
+  --color-ansi-cyan: var(--ansi-cyan);
+  --color-ansi-bright-red: var(--ansi-bright-red);
+  --color-ansi-bright-green: var(--ansi-bright-green);
+  --color-ansi-bright-yellow: var(--ansi-bright-yellow);
+  --color-ansi-bright-blue: var(--ansi-bright-blue);
+  --color-ansi-bright-magenta: var(--ansi-bright-magenta);
+  --color-ansi-bright-cyan: var(--ansi-bright-cyan);
 }
 
 /* Light theme (fallback) */
@@ -125,6 +137,19 @@ body {
   --sidebar-border: oklch(92.2% 0 0deg);
   --sidebar-ring: oklch(70.8% 0 0deg);
   --strong-accent: #ff543a;
+  /* ANSI colors in step output (Logs tab), dark enough for a light background */
+  --ansi-red: oklch(50.5% 0.213 27.518deg);
+  --ansi-green: oklch(52.7% 0.154 150.069deg);
+  --ansi-yellow: oklch(55.4% 0.135 66.442deg);
+  --ansi-blue: oklch(48.8% 0.243 264.376deg);
+  --ansi-magenta: oklch(51.8% 0.253 323.949deg);
+  --ansi-cyan: oklch(52% 0.105 223.128deg);
+  --ansi-bright-red: oklch(57.7% 0.245 27.325deg);
+  --ansi-bright-green: oklch(62.7% 0.194 149.214deg);
+  --ansi-bright-yellow: oklch(68.1% 0.162 75.834deg);
+  --ansi-bright-blue: oklch(54.6% 0.245 262.881deg);
+  --ansi-bright-magenta: oklch(59.1% 0.293 322.896deg);
+  --ansi-bright-cyan: oklch(60.9% 0.126 221.723deg);
   --grid-glow-primary: oklch(66% 0.3 280deg / 50%);
   --grid-glow-secondary: oklch(66% 0.2 190deg / 50%);
   --grid-line: oklch(56% 0.11 286deg / 15%);
@@ -179,6 +204,19 @@ body {
   --sidebar-border: oklch(100% 0 0deg / 10%);
   --sidebar-ring: oklch(55.6% 0 0deg);
   --strong-accent: #ff543a;
+  /* ANSI colors in step output (Logs tab), light enough for a dark background */
+  --ansi-red: oklch(70.4% 0.191 22.216deg);
+  --ansi-green: oklch(79.2% 0.209 151.711deg);
+  --ansi-yellow: oklch(85.2% 0.199 91.936deg);
+  --ansi-blue: oklch(70.7% 0.165 254.624deg);
+  --ansi-magenta: oklch(74% 0.238 322.16deg);
+  --ansi-cyan: oklch(78.9% 0.154 211.53deg);
+  --ansi-bright-red: oklch(80.8% 0.114 19.571deg);
+  --ansi-bright-green: oklch(87.1% 0.15 154.449deg);
+  --ansi-bright-yellow: oklch(90.5% 0.182 98.111deg);
+  --ansi-bright-blue: oklch(80.9% 0.105 251.813deg);
+  --ansi-bright-magenta: oklch(83.3% 0.145 321.434deg);
+  --ansi-bright-cyan: oklch(86.5% 0.127 207.078deg);
   /* --grid-glow-primary: oklch(64% 0.24 282deg / 14%);
   --grid-glow-secondary: oklch(72% 0.26 318deg / 10%); */
   --grid-glow-primary: oklch(66% 0.3 280deg / 50%);

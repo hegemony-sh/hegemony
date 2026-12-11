@@ -184,7 +184,8 @@ tabs:
   the execution graph.
 - **Logs** - the merged, timestamped output stream of all steps. Filter by
   step or device, toggle stdout/stderr, timestamps, and line wrapping, and
-  use **Copy** to grab the full log.
+  use **Copy** to grab the full log. Colored container output (Ansible's,
+  for example) keeps its colors; **Copy** gives plain text.
 - **Events** - a milestone feed (step started/finished, decisions taken)
   without the raw container output. The first line says how the run started
   and who or what started it, for example *Run started manually by alice*,
@@ -238,11 +239,18 @@ message and, when the pause step defines one, a countdown until it resumes
 automatically. Each pause and resume appears in the **Events** tab with the
 name of the person who did it.
 
+To debug a flow, start it in [step mode](../features/step-mode.md): open
+**Advanced** at the end of the new-run form and tick **Pause before each
+step**. The run then pauses before every step, and its banner offers **Next
+step** and **Continue to end**. The option needs the `run:debug` permission.
+
 If a step requests human sign-off, the run enters *waiting for approval* and
 an amber card appears with a **Review** button - see the
 [approvals guide](approvals.md). A [decision step](approvals.md#decision-steps)
 waits the same way; its card lists the options and has a **Decide** button,
-and the run graph highlights the output of the option picked.
+and the run graph highlights the output of the option picked. A step that
+an external system decides shows that system and its ticket on the card,
+for example *Jira · OPS-42* (see [Decided in Jira](approvals.md#decided-in-jira)).
 
 ## Run again
 

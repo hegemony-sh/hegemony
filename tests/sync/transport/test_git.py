@@ -18,7 +18,9 @@ Pins the contract that:
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -659,3 +661,86 @@ async def test_eviction_skips_snapshot_reader_then_removes_released_entry(live_c
     await cache._evict_if_needed(index)
     assert not first.path.exists()
     assert not index
+
+
+def _bump_the_index_counter(cache_dir: str, times: int, start) -> None:
+    """In a process of its own: add one to a counter in the index, ``times`` times."""
+    from pathlib import Path as _Path
+
+    from apps.api.services.sync.transport.git import (
+        INDEX_FILENAME,
+        INDEX_LOCK_FILENAME,
+        GitCache,
+        _IndexLock,
+    )
+
+    cache = GitCache.__new__(GitCache)
+    cache.cache_dir = _Path(cache_dir)
+    cache.index_path = cache.cache_dir / INDEX_FILENAME
+    cache._index_lock = _IndexLock(cache.cache_dir / INDEX_LOCK_FILENAME)
+
+    async def bump() -> None:
+        for _ in range(times):
+            async with cache._index_lock:
+                index = cache._read_index()
+                index["count"] = index.get("count", 0) + 1
+                # Hold the change a moment, as a real request does while it
+                # walks a worktree, so the processes overlap.
+                await asyncio.sleep(0.001)
+                cache._write_index(index)
+
+    start.wait()
+    asyncio.run(bump())
+
+
+def test_api_processes_sharing_the_cache_lose_no_index_change(tmp_path) -> None:
+    """Several API processes share one cache: none overwrites another's index change."""
+    import multiprocessing
+
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir()
+    (cache_dir / "index.json").write_text("{}", encoding="utf-8")
+    context = multiprocessing.get_context("spawn")
+    start = context.Event()
+    processes = [
+        context.Process(target=_bump_the_index_counter, args=(str(cache_dir), 100, start))
+        for _ in range(3)
+    ]
+    for process in processes:
+        process.start()
+    start.set()
+    for process in processes:
+        process.join(timeout=60)
+    assert [process.exitcode for process in processes] == [0, 0, 0]
+    index = git_transport.json.loads((cache_dir / "index.json").read_text(encoding="utf-8"))
+    assert index == {"count": 300}
+    assert not list(cache_dir.glob("*.tmp"))
+
+
+def _cache_in(tmp_path, monkeypatch) -> GitCache:
+    monkeypatch.setattr(
+        git_transport,
+        "get_settings",
+        lambda: type("S", (), {"git_cache_dir": str(tmp_path / "cache")})(),
+    )
+    return GitCache()
+
+
+def test_a_new_cache_creates_an_empty_index(tmp_path, monkeypatch) -> None:
+    cache = _cache_in(tmp_path, monkeypatch)
+    assert json.loads(cache.index_path.read_text(encoding="utf-8")) == {}
+
+
+def test_a_starting_process_keeps_the_index_another_one_just_wrote(tmp_path, monkeypatch) -> None:
+    # Two API processes start together. Both find no index; process A then
+    # records a clone before process B gets to set up its own view. B must not
+    # replace A's index with an empty one.
+    index = tmp_path / "cache" / "index.json"
+    index.parent.mkdir(parents=True)
+    index.write_text(json.dumps({"entry": {"size": 1}}), encoding="utf-8")
+    real_exists = Path.exists
+    monkeypatch.setattr(Path, "exists", lambda self: False if self == index else real_exists(self))
+
+    _cache_in(tmp_path, monkeypatch)
+
+    assert json.loads(index.read_text(encoding="utf-8")) == {"entry": {"size": 1}}

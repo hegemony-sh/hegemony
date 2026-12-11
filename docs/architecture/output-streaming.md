@@ -40,7 +40,7 @@ is `output` and whose `attrs.stream` is `stdout` or `stderr`. Device steps
 add `attrs.device_name` and `attrs.command`; device ids are UUIDs only. The
 Logs tab keys on that shape, not on the handler, and the Events tab leaves
 output events out. Log data goes through PostgreSQL only: no pub/sub, no
-Redis.
+Valkey.
 
 The browser keeps the last 50,000 lines
 (`HEGEMONY_UI_MAX_TERMINAL_LINES` at UI build time changes it). The durable
@@ -128,3 +128,15 @@ Multi-device SSH handlers take `max_parallel_devices` (default 1, at most
 results in device order. Output from parallel devices interleaves in the
 Logs tab; each line carries its device name, and the terminal filters by
 device per step and across the run.
+
+## Colors
+
+Container output reaches the UI as the container wrote it, ANSI escapes
+included. The Logs tab terminal (`apps/ui/src/lib/ansi.ts`) shows the 16
+standard colors, bold, dim, italic and underline, in a light and a dark
+shade per theme; it drops every other escape and control character, and
+**Copy** gives plain text. Each line is parsed on its own, so a color left
+open at the end of a line does not carry into the next.
+
+Device output is different: the output sink strips all escapes, since what
+a device sends is mostly prompt redraws, not color.

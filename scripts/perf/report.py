@@ -98,10 +98,18 @@ def _profile_line(meta: dict[str, Any]) -> str:
     if meta["ramp_bursts"]:
         parts.append("bursts of " + ", ".join(str(b) for b in meta["ramp_bursts"]))
     parts.append(f"{meta['readers']} readers")
+    if meta.get("api_processes"):
+        processes = f"{meta['api_processes']} API processes"
+        requested = meta.get("api_processes_requested")
+        if requested and requested != meta["api_processes"]:
+            processes += f" ({requested} asked for; the image runs {meta['api_processes']})"
+        parts.append(processes)
     machine = meta.get("machine") or {}
     if machine.get("cpus"):
+        model = f" ({machine['cpu_model']})" if machine.get("cpu_model") else ""
         parts.append(
-            f"machine: {machine['cpus']} CPUs, {_fmt(machine.get('memory_gib'), 1)} GiB memory"
+            f"machine: {machine['cpus']} CPUs{model}, "
+            f"{_fmt(machine.get('memory_gib'), 1)} GiB memory"
         )
     return f"{meta['description']}. " + "; ".join(parts) + "."
 
@@ -142,9 +150,33 @@ def _headline(results: dict[str, Any]) -> list[str]:
 
 # Above this share of all CPUs the machine itself is what runs out.
 MACHINE_FULL_PCT = 75.0
-# One part using about a whole CPU while the machine has room is a bottleneck:
-# much of it runs on one core (one event loop, one Temporal shard's lock).
-ONE_PART_CPUS = 0.9
+# A Python process (the API's, a worker's) uses at most one CPU. One busy this
+# share of the time is full, however idle the machine is. The part using the
+# most CPUs is not the test: Temporal and PostgreSQL spread over many cores.
+FULL_PROCESS_SHARE = 0.9
+
+
+def _cpus_word(n: int) -> str:
+    return "1 CPU" if n == 1 else f"{n} CPUs"
+
+
+def fullest_cell(resources: dict[str, Any]) -> str:
+    """The fullest Python process for a table cell: ``api 98% of 1 CPU``."""
+    fullest = resources.get("fullest")
+    if not fullest:
+        return "–"
+    return (
+        f"{fullest['name']} {_fmt(100 * fullest['share'], 0)}% "
+        f"of {_cpus_word(fullest['processes'])}"
+    )
+
+
+def _one_api_process_may_be_full(resources: dict[str, Any]) -> bool:
+    """Whether one of several API processes could have been full, given their total."""
+    if resources.get("api_processes", 1) < 2:
+        return False
+    api = resources["containers"].get("api") or {}
+    return (api.get("avg_cpus") or 0.0) >= FULL_PROCESS_SHARE
 
 
 def limit_cause(resources: dict[str, Any]) -> str:
@@ -152,20 +184,37 @@ def limit_cause(resources: dict[str, Any]) -> str:
     machine = resources["machine"]["avg_cpu_pct"]
     busiest = resources.get("busiest")
     cpus = resources["containers"][busiest]["avg_cpus"] if busiest else None
+    fullest = resources.get("fullest")
     usage = f"the machine used {_fmt(machine, 0)}% of its CPU on average"
     if busiest:
         usage += f"; the busiest part was `{busiest}` with {_fmt(cpus, 2)} CPUs"
+    if fullest:
+        usage += (
+            f"; `{fullest['name']}` used {_fmt(fullest['cpus'], 2)} of the "
+            f"{_cpus_word(fullest['processes'])} its processes can use"
+        )
     if machine is not None and machine >= MACHINE_FULL_PCT:
         verdict = "The machine's CPU is close to full: more CPUs would likely raise the limit."
-    elif cpus is not None and cpus >= ONE_PART_CPUS:
+    elif fullest and fullest["share"] >= FULL_PROCESS_SHARE:
         verdict = (
-            f"The machine had room, but `{busiest}` used about a whole CPU: "
-            "it is the likely bottleneck."
+            f"The machine had room, but `{fullest['name']}` was full: it is the likely bottleneck."
+        )
+        if fullest["name"] == "api":
+            verdict += " More API processes (`HEGEMONY_API_WORKERS`) would likely raise the limit."
+    elif _one_api_process_may_be_full(resources):
+        # The average hides an uneven spread: the kernel hands each connection
+        # to one process, so one can be full while the others idle.
+        processes = resources["api_processes"]
+        verdict = (
+            f"No part was clearly full, but the API's {processes} processes together used "
+            "90% or more of one CPU, and the kernel spreads connections unevenly: one of them "
+            "may have been full. If not, the limit is elsewhere (Temporal's history "
+            "shards, a lock, or waiting on the database)."
         )
     else:
         verdict = (
-            "Neither the machine nor one part was near full: the limit is elsewhere "
-            "(waiting on the database, on Temporal, or on a lock)."
+            "Neither the machine nor a Python process was full: the limit is elsewhere "
+            "(Temporal's history shards, a lock, or waiting on the database)."
         )
     return f"At that rate {usage}. {verdict}"
 
@@ -207,8 +256,8 @@ def _ramp_section(results: dict[str, Any]) -> list[str]:
         "",
         "| Started runs/s | Runs | Most in flight | Finished runs/s | Start delay p95 (s) "
         "| Overhead p95 (s) | Run start p95 (ms) | Machine CPU avg (%) | Busiest part (CPUs) "
-        "| Kept up? |",
-        "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |",
+        "| Fullest process | Kept up? |",
+        "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- | --- |",
     ]
     for s in steps:
         res = s.get("resources") or {}
@@ -220,7 +269,8 @@ def _ramp_section(results: dict[str, Any]) -> list[str]:
             f"| {_fmt(s['runs']['finish_rate'])} "
             f"| {_fmt(s['runs']['start_delay_s']['p95'])} | {_fmt(s['runs']['overhead_s']['p95'])} "
             f"| {_fmt(s['create_p95_ms'], 0)} "
-            f"| {_fmt((res.get('machine') or {}).get('avg_cpu_pct'), 0)} | {busy} | {verdict} |"
+            f"| {_fmt((res.get('machine') or {}).get('avg_cpu_pct'), 0)} | {busy} "
+            f"| {fullest_cell(res)} | {verdict} |"
         )
     lines.append("")
     cats = [f"{s['rate']:g}" for s in steps]
@@ -313,8 +363,9 @@ def _resources_section(results: dict[str, Any]) -> list[str]:
     )
     by_phase = res["by_phase"]
     lines += [
-        "| Phase | Machine CPU avg / peak (%) | Machine memory peak (GiB) | Busiest part (CPUs) |",
-        "| --- | ---: | ---: | --- |",
+        "| Phase | Machine CPU avg / peak (%) | Machine memory peak (GiB) | Busiest part (CPUs) "
+        "| Fullest process |",
+        "| --- | ---: | ---: | --- | --- |",
     ]
     for phase, p in by_phase.items():
         busiest = p.get("busiest")
@@ -322,7 +373,7 @@ def _resources_section(results: dict[str, Any]) -> list[str]:
         lines.append(
             f"| {phase} | {_fmt(p['machine']['avg_cpu_pct'], 0)} / "
             f"{_fmt(p['machine']['peak_cpu_pct'], 0)} | {_fmt(p['machine']['peak_mem_gib'], 1)} "
-            f"| {busy} |"
+            f"| {busy} | {fullest_cell(p)} |"
         )
     lines.append("")
     # The phase that worked the machine hardest says what runs out first.

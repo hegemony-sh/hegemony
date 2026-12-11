@@ -20,8 +20,10 @@ PREP = Path(__file__).resolve().parents[2] / "deploy/openbao/prep.sh"
 def material(tmp_path):
     seal = tmp_path / "seal"
     tls = tmp_path / "tls"
+    ca = tmp_path / "ca"
     seal.mkdir()
     tls.mkdir()
+    ca.mkdir()
     files = {
         "seal.key": seal / "seal.key",
         "server.key": tls / "server.key",
@@ -45,6 +47,7 @@ def material(tmp_path):
         **os.environ,
         "SEAL_DIR": str(seal),
         "TLS_DIR": str(tls),
+        "CA_DIR": str(ca),
         "OPENBAO_UID": str(os.getuid()),
         "OPENBAO_GID": str(os.getgid()),
         "PATH": f"{commands}:{os.environ['PATH']}",
@@ -86,7 +89,7 @@ def test_writable_material_is_still_hardened(material, name):
 @pytest.mark.parametrize("name", ["seal.key", "server.key", "server.crt", "ca.crt", "ca.key"])
 def test_incorrect_read_only_mode_fails_with_remediation(material, name):
     files, commands, env = material
-    path = files.get(name, Path(env["TLS_DIR"]) / name)
+    path = files.get(name, Path(env["CA_DIR"]) / name)
     if name == "ca.key":
         path.write_text("offline CA test material")
     path.chmod(0o644)

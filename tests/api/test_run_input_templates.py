@@ -21,6 +21,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
+from starlette.requests import Request
 
 from apps.api.auth.permissions import RoutePermission
 from apps.api.auth.principal import Principal
@@ -39,6 +40,16 @@ from apps.api.tenancy import OrgContext
 from packages.core import ScheduleType
 from packages.core.enums import RunTriggerSource
 from tests.tenancy_helpers import DEFAULT_ORG_ID, DEFAULT_ORG_NAME, DEFAULT_ORG_SLUG
+
+
+def _http_request(auth_method: str = "jwt") -> Request:
+    """The HTTP request the route reads the sign-in method from."""
+    http_request = Request({"type": "http", "method": "POST", "path": "/runs", "headers": []})
+    http_request.state.auth_method = auth_method
+    return http_request
+
+
+_HTTP_REQUEST = _http_request()
 
 # ── What counts as a template, and what it may not use ───────────────────────
 
@@ -416,6 +427,8 @@ async def test_the_run_route_passes_on_whether_the_caller_may_edit_the_flow(
             _member("auditor"),
             _org("auditor"),
             force=False,
+            http_request=_HTTP_REQUEST,
+            step_mode=False,
             db=db_session,
         )
     assert seen["may_template_inputs"] is False

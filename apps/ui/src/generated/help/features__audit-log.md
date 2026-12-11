@@ -94,6 +94,9 @@ A manual run an admin forced past a flow that
 [refuses them](manual-run-control.md) carries `manual_run_override` beside its
 `trigger_source`; the key is present only when the override was used, so
 searching for it finds exactly those runs.
+A run started in [step mode](step-mode.md) carries `step_mode` there the same
+way, and turning step mode off is recorded as `run.step_mode_off` (an
+`update`, with `step_mode` in the states before and after).
 A run waiting for its [maintenance window](maintenance-windows.md) records
 `run.window_moved` (an `update`, with the new window in its details) when
 someone moves the window, and `run.window_started_early` (a `start`) when
@@ -101,6 +104,11 @@ someone starts it before the window opens.
 An approval is recorded at every step from every path: requested, approved
 or rejected (by a person, or by the worker), expired (by the worker or the
 timeout job), or cancelled, each with the request's state before and after.
+An [external approval](external-approvals.md) decided in Jira or another
+system is attributed to `<provider>:<actor>`, with the provider, ticket,
+external actor and decision time in the entry's details; an admin's
+override of one carries `override: true`. A check that only updates the
+approval's bookkeeping (no verdict) is not audited.
 Asking an inventory provider what its own instance serves is recorded as
 `discover`, with the object types the answer named; it is a separate verb from
 `sync` because it reads the shape of the source, not its rows, and stores no

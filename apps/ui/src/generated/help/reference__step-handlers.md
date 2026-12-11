@@ -49,7 +49,7 @@ Run an Ansible playbook against the step's target devices, with the inventory an
 | `forks` | integer, or empty | `null` | Forks — How many hosts Ansible works on in parallel (--forks). Unset, the playbook's ansible.cfg decides (Ansible's default is 5). |
 | `verbosity` | integer | `0` | Verbosity — Ansible verbosity: 0 is normal, 1-4 add -v to -vvvv. |
 | `ansible_core_version` | enum: default, 2.19, 2.21 | `"default"` | ansible-core version — The ansible-core series to run: default (ansible-core 2.19 today; a new minor release of the plugins may move it), 2.19 or 2.21. Name a series to stay on it across plugin upgrades; patch releases of that series still arrive. The step output names the exact version that ran (ansible_version). |
-| `image` | string | `"ghcr.io/hegemony-sh/ansible-runner:0.59"` | Execution image — Container image with ansible-playbook and the collections the playbook needs. The default has ansible-core 2.19, or the series ansible-core version names; an image of your own replaces that setting, so set only one. The step output names the version that ran (ansible_version). Any Ansible execution environment image works. |
+| `image` | string | `"ghcr.io/hegemony-sh/ansible-runner:0.61"` | Execution image — Container image with ansible-playbook and the collections the playbook needs. The default has ansible-core 2.19, or the series ansible-core version names; an image of your own replaces that setting, so set only one. The step output names the version that ran (ansible_version). Any Ansible execution environment image works. |
 | `cache_image` | boolean | `true` | Cache image — Keep a copy of the pulled image in the platform registry, under this organization, and use it on later runs. A tag is still checked against the image's registry by digest, and the copy serves when that registry is unreachable. Turn off for an image that must come straight from its registry every time. No effect when the platform runs no registry. |
 
 ## `container.build`
@@ -213,7 +213,7 @@ Commit an earlier step's evidence to a Git repository when it changed.
 | `author_name` | string | `"Hegemony"` | Author Name — The commit's author and committer name. Defaults to Hegemony. |
 | `author_email` | string | `"hegemony@localhost"` | Author Email — The commit's author and committer email. Defaults to hegemony@localhost. |
 | `trusted_cas` | boolean | `false` | Trust the organization's CAs — Let git trust the organization's trusted CAs (Settings, Trusted CAs) as well as the public ones, for a Git server whose certificate a private CA signed. |
-| `image` | string | `"ghcr.io/hegemony-sh/git-runner:0.59"` | Execution image — Container image with git and /bin/sh. Change it only to pull the default image from a mirror. |
+| `image` | string | `"ghcr.io/hegemony-sh/git-runner:0.61"` | Execution image — Container image with git and /bin/sh. Change it only to pull the default image from a mirror. |
 | `cache_image` | boolean | `true` | Cache image — Keep a copy of the pulled image in the platform registry, under this organization, and use it on later runs. No effect when the platform runs no registry. |
 
 ## `http.request`
@@ -261,6 +261,110 @@ Sync an inventory provider of the run's organization now, so later steps see wha
 | `wait_seconds` | integer | `300` | Wait for a running sync (seconds) — When another sync of the provider is running, ask again every 10 seconds for up to this long, then start this step's own sync. 0 fails at once with status 'busy'. |
 | `fail_on_partial` | boolean | `false` | Fail on a partial sync — A partial sync brought devices and sites up to date but failed for some other object type (VLANs, say). Off (the default): the step succeeds. On: it fails. |
 | `timeout_seconds` | integer | `1800` | Timeout (seconds) — The longest the whole step may take, waiting for a running sync included. Leave room for the platform's sync deadline (15 minutes unless an administrator changed it). |
+
+## `jira.issue.comment`
+
+**Comment on Jira Issue** · category: Jira · kinds: `ACTION`
+
+Add a comment to a Jira issue, such as a run's result or a link to it.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `issue_key` | string |  | Issue Key — Key of the issue, such as HAPPR-12. May use templates such as &#123;&#123; steps.ticket.output.key }}. (required) |
+| `url` | string |  | Jira URL — Address of the Jira site, such as https://acme.atlassian.net, without /rest/api. Issue links in the output are built from it. May use templates such as &#123;&#123; vars.JIRA.url }}. (required) |
+| `auth_type` | enum: basic, bearer | `"basic"` | Authentication — How the step signs in. Basic, the default, is Jira Cloud's: the account's email as Username and an API token. Bearer sends the token as Authorization: Bearer, for a Jira personal access token. |
+| `username` | string | `""` | Username — For Basic: the Jira account's email address (Jira Cloud) or username. May use templates. |
+| `api_token` | string |  | API Token — The API token (Basic) or personal access token (Bearer): a secret reference such as vault://orgs/acme/secrets/jira/token, a &#123;&#123; secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the account only the Jira permissions the flow needs. (required) |
+| `allow_insecure_auth` | boolean | `false` | Allow token over HTTP — Send the token to a plain http:// Jira URL. Off by default, because over HTTP the token travels unencrypted; turn on only for an internal Jira that offers no HTTPS. |
+| `verify_tls` | boolean | `true` | Verify TLS certificate — Validate Jira's certificate on HTTPS. Turn off only for a test Jira with a self-signed certificate, and prefer CA Bundle. On by default. |
+| `ca_bundle` | string | `""` | CA Bundle — PEM certificates to trust for Jira instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a &#123;&#123; secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off. |
+| `request_timeout_seconds` | integer | `30` | Request Timeout (sec) — Time limit for each request to Jira, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120. |
+| `comment` | object | `""` | Comment — The comment. Plain text: a blank line starts a new paragraph. An Atlassian Document Format document (JSON with type doc) is sent as written. May use templates such as Run &#123;&#123; run_id }} finished. |
+
+## `jira.issue.create`
+
+**Create Jira Issue** · category: Jira · kinds: `ACTION`
+
+Open a Jira issue with a summary, description, labels and other fields, and return its key and link for later steps.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `url` | string |  | Jira URL — Address of the Jira site, such as https://acme.atlassian.net, without /rest/api. Issue links in the output are built from it. May use templates such as &#123;&#123; vars.JIRA.url }}. (required) |
+| `auth_type` | enum: basic, bearer | `"basic"` | Authentication — How the step signs in. Basic, the default, is Jira Cloud's: the account's email as Username and an API token. Bearer sends the token as Authorization: Bearer, for a Jira personal access token. |
+| `username` | string | `""` | Username — For Basic: the Jira account's email address (Jira Cloud) or username. May use templates. |
+| `api_token` | string |  | API Token — The API token (Basic) or personal access token (Bearer): a secret reference such as vault://orgs/acme/secrets/jira/token, a &#123;&#123; secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the account only the Jira permissions the flow needs. (required) |
+| `allow_insecure_auth` | boolean | `false` | Allow token over HTTP — Send the token to a plain http:// Jira URL. Off by default, because over HTTP the token travels unencrypted; turn on only for an internal Jira that offers no HTTPS. |
+| `verify_tls` | boolean | `true` | Verify TLS certificate — Validate Jira's certificate on HTTPS. Turn off only for a test Jira with a self-signed certificate, and prefer CA Bundle. On by default. |
+| `ca_bundle` | string | `""` | CA Bundle — PEM certificates to trust for Jira instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a &#123;&#123; secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off. |
+| `request_timeout_seconds` | integer | `30` | Request Timeout (sec) — Time limit for each request to Jira, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120. |
+| `project_key` | string |  | Project Key — Key of the Jira project the issue goes to, such as NET. May use templates. (required) |
+| `issue_type` | string | `"Task"` | Issue Type — Name of the issue type, as the project has it, such as Task, Bug or Change; a number is read as the type's ID. Defaults to Task. |
+| `summary` | string |  | Summary — The issue's one-line title, at most 255 characters. May use templates such as Upgrade &#123;&#123; inputs.site }}. (required) |
+| `description` | object | `""` | Description — The issue's description. Plain text: a blank line starts a new paragraph. An Atlassian Document Format document (JSON with type doc) is sent as written. May use templates. |
+| `labels` | array of string |  | Labels — Labels to put on the issue, without spaces. The step adds its own hegemony-&lt;hash&gt; label, which marks the issue as this step run's. |
+| `fields` | object |  | Other Fields — More issue fields as JSON, by field ID, such as {"priority": {"name": "High"}, "customfield_10010": "x"}. Project, issue type, summary, description and labels have their own settings. |
+
+## `jira.issue.get`
+
+**Get Jira Issue** · category: Jira · kinds: `CHECK`
+
+Read a Jira issue's status, summary, assignee and chosen fields, and optionally require a status, such as an approved change ticket.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `issue_key` | string |  | Issue Key — Key of the issue, such as HAPPR-12. May use templates such as &#123;&#123; steps.ticket.output.key }}. (required) |
+| `url` | string |  | Jira URL — Address of the Jira site, such as https://acme.atlassian.net, without /rest/api. Issue links in the output are built from it. May use templates such as &#123;&#123; vars.JIRA.url }}. (required) |
+| `auth_type` | enum: basic, bearer | `"basic"` | Authentication — How the step signs in. Basic, the default, is Jira Cloud's: the account's email as Username and an API token. Bearer sends the token as Authorization: Bearer, for a Jira personal access token. |
+| `username` | string | `""` | Username — For Basic: the Jira account's email address (Jira Cloud) or username. May use templates. |
+| `api_token` | string |  | API Token — The API token (Basic) or personal access token (Bearer): a secret reference such as vault://orgs/acme/secrets/jira/token, a &#123;&#123; secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the account only the Jira permissions the flow needs. (required) |
+| `allow_insecure_auth` | boolean | `false` | Allow token over HTTP — Send the token to a plain http:// Jira URL. Off by default, because over HTTP the token travels unencrypted; turn on only for an internal Jira that offers no HTTPS. |
+| `verify_tls` | boolean | `true` | Verify TLS certificate — Validate Jira's certificate on HTTPS. Turn off only for a test Jira with a self-signed certificate, and prefer CA Bundle. On by default. |
+| `ca_bundle` | string | `""` | CA Bundle — PEM certificates to trust for Jira instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a &#123;&#123; secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off. |
+| `request_timeout_seconds` | integer | `30` | Request Timeout (sec) — Time limit for each request to Jira, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120. |
+| `fields` | array of string |  | Fields — More fields to read, by field ID, such as priority, duedate or customfield_10010; later steps read steps.&lt;id&gt;.output.fields.&lt;field&gt;. Summary, status, assignee and labels are always read. |
+| `require_status` | array of string |  | Required Status — Statuses the issue must be in, case ignored, such as Approved; the step fails when it is in any other. Empty only reads the issue. |
+
+## `jira.issue.transition`
+
+**Transition Jira Issue** · category: Jira · kinds: `ACTION`
+
+Move a Jira issue to a target status or through a named transition, with an optional comment.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `issue_key` | string |  | Issue Key — Key of the issue, such as HAPPR-12. May use templates such as &#123;&#123; steps.ticket.output.key }}. (required) |
+| `url` | string |  | Jira URL — Address of the Jira site, such as https://acme.atlassian.net, without /rest/api. Issue links in the output are built from it. May use templates such as &#123;&#123; vars.JIRA.url }}. (required) |
+| `auth_type` | enum: basic, bearer | `"basic"` | Authentication — How the step signs in. Basic, the default, is Jira Cloud's: the account's email as Username and an API token. Bearer sends the token as Authorization: Bearer, for a Jira personal access token. |
+| `username` | string | `""` | Username — For Basic: the Jira account's email address (Jira Cloud) or username. May use templates. |
+| `api_token` | string |  | API Token — The API token (Basic) or personal access token (Bearer): a secret reference such as vault://orgs/acme/secrets/jira/token, a &#123;&#123; secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the account only the Jira permissions the flow needs. (required) |
+| `allow_insecure_auth` | boolean | `false` | Allow token over HTTP — Send the token to a plain http:// Jira URL. Off by default, because over HTTP the token travels unencrypted; turn on only for an internal Jira that offers no HTTPS. |
+| `verify_tls` | boolean | `true` | Verify TLS certificate — Validate Jira's certificate on HTTPS. Turn off only for a test Jira with a self-signed certificate, and prefer CA Bundle. On by default. |
+| `ca_bundle` | string | `""` | CA Bundle — PEM certificates to trust for Jira instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a &#123;&#123; secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off. |
+| `request_timeout_seconds` | integer | `30` | Request Timeout (sec) — Time limit for each request to Jira, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120. |
+| `transition` | string |  | Transition or Status — Where to move the issue: the target status (such as Done) or the transition's name (such as Approve), case ignored. A status is the safer choice: an issue already in it is left alone, so a re-run passes. (required) |
+| `comment` | object | `""` | Comment — A comment added with the transition, as plain text or an Atlassian Document Format document. Empty adds none. Not added when the issue is already in the target status. |
+
+## `jira.issue.wait`
+
+**Wait For Jira Issue** · category: Jira · kinds: `WAIT`
+
+Wait until a Jira issue reaches a status, such as Approved, and fail early on another, such as Rejected.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `issue_key` | string |  | Issue Key — Key of the issue, such as HAPPR-12. May use templates such as &#123;&#123; steps.ticket.output.key }}. (required) |
+| `url` | string |  | Jira URL — Address of the Jira site, such as https://acme.atlassian.net, without /rest/api. Issue links in the output are built from it. May use templates such as &#123;&#123; vars.JIRA.url }}. (required) |
+| `auth_type` | enum: basic, bearer | `"basic"` | Authentication — How the step signs in. Basic, the default, is Jira Cloud's: the account's email as Username and an API token. Bearer sends the token as Authorization: Bearer, for a Jira personal access token. |
+| `username` | string | `""` | Username — For Basic: the Jira account's email address (Jira Cloud) or username. May use templates. |
+| `api_token` | string |  | API Token — The API token (Basic) or personal access token (Bearer): a secret reference such as vault://orgs/acme/secrets/jira/token, a &#123;&#123; secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the account only the Jira permissions the flow needs. (required) |
+| `allow_insecure_auth` | boolean | `false` | Allow token over HTTP — Send the token to a plain http:// Jira URL. Off by default, because over HTTP the token travels unencrypted; turn on only for an internal Jira that offers no HTTPS. |
+| `verify_tls` | boolean | `true` | Verify TLS certificate — Validate Jira's certificate on HTTPS. Turn off only for a test Jira with a self-signed certificate, and prefer CA Bundle. On by default. |
+| `ca_bundle` | string | `""` | CA Bundle — PEM certificates to trust for Jira instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a &#123;&#123; secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off. |
+| `request_timeout_seconds` | integer | `30` | Request Timeout (sec) — Time limit for each request to Jira, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120. |
+| `until_statuses` | array of string |  | Until Statuses — Statuses that end the wait with success, case ignored, such as Approved or Done. (required) |
+| `fail_statuses` | array of string |  | Fail Statuses — Statuses that end the wait with failure at once, case ignored, such as Rejected. Empty waits until Until Statuses or Max Wait. |
+| `poll_interval_seconds` | integer | `60` | Poll Interval (sec) — Seconds from the start of one read of the issue to the start of the next. Defaults to 60; at least 15, to spare Jira's rate limits. |
+| `max_wait_seconds` | integer | `3600` | Max Wait (sec) — Time limit for the whole step, in seconds; the step fails when the issue has not reached Until Statuses by then. Defaults to 3600; at most 86400 (24 hours). The step's timeout is raised to cover it. |
 
 ## `monitor.connectivity`
 
@@ -801,7 +905,7 @@ Plan an OpenTofu or Terraform configuration from the flow's attachments and repo
 | `lock_timeout` | string | `"300s"` | Lock timeout — How long to wait for the state lock (-lock-timeout), e.g. 300s or 5m. |
 | `state_encryption_key` | string | `""` | State encryption key — OpenTofu only: secret reference of a passphrase (16+ characters). State and saved plans are then encrypted by OpenTofu before they are written anywhere. |
 | `opentofu_version` | enum: default, 1.12, 1.13 | `"default"` | OpenTofu version — The OpenTofu series to run: default (OpenTofu 1.12 today; a new minor release of the plugins may move it), 1.12 or 1.13. Name a series to stay on it across plugin upgrades; patch releases of that series still arrive. The step output names the exact version that ran (tool_version). The apply step uses the same one. |
-| `image` | string | `""` | Image — Container image with the tool, run as root with a POSIX sh. Leave empty for the engine's default: ghcr.io/hegemony-sh/opentofu-runner:0.59 (OpenTofu 1.12, or the series OpenTofu version names) for OpenTofu, hashicorp/terraform (Terraform 1.16) for Terraform. An image replaces OpenTofu version, so set only one. The step output names the version that ran (tool_version). |
+| `image` | string | `""` | Image — Container image with the tool, run as root with a POSIX sh. Leave empty for the engine's default: ghcr.io/hegemony-sh/opentofu-runner:0.61 (OpenTofu 1.12, or the series OpenTofu version names) for OpenTofu, hashicorp/terraform (Terraform 1.16) for Terraform. An image replaces OpenTofu version, so set only one. The step output names the version that ran (tool_version). |
 | `cache_image` | boolean | `true` | Cache image — Keep a copy of the pulled image in the platform registry, under this organization, and use it on later runs. A tag is still checked against the image's registry by digest, and the copy serves when that registry is unreachable. Turn off for an image that must come straight from its registry every time. No effect when the platform runs no registry. |
 
 ## Internal handlers
@@ -810,4 +914,5 @@ These handlers are registered but hidden from the step palette; flows use them i
 
 | Handler | Description |
 | --- | --- |
+| `flow.approval_watch` | Started by the platform for an approval decided by an external system; not placed in flows. |
 | `general.noop` | Does nothing; placeholder/testing step. |

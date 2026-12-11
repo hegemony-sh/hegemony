@@ -118,6 +118,8 @@ export function NodeEditorPanelBody({
             allNodeIds={allNodeIds}
             onUpdate={onUpdate}
             onRenameNode={onRenameNode}
+            flowId={flowId}
+            definitionOverride={definitionOverride}
           />
         );
       case 'pause':

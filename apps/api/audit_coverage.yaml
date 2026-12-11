@@ -86,8 +86,16 @@ audited:
     resource_type: approval
     # The decision entry carries both states. A failed workflow signal also
     # records approval.signal_failed (outcome failure, no state) on the same
-    # approval; the decision stays saved.
-    actions: [approve, reject]
+    # approval; the decision stays saved. An external approval is refused
+    # (403): it is decided only through the override route.
+    actions: [approve, reject, decide]
+    snapshot: mixed
+  - route: POST /approvals/{approval_id}/override
+    resource_type: approval
+    # A person's decision on an external approval: details carry override:
+    # true and the provider. A failed workflow signal also records
+    # approval.signal_failed (outcome failure, no state).
+    actions: [approve, reject, decide]
     snapshot: mixed
   - route: POST /config-exchange/operations
     resource_type: config_exchange
@@ -388,6 +396,15 @@ audited:
     resource_type: approval
     actions: [approve, reject, expire, cancel, update]
     snapshot: both
+  - route: POST /internal/approvals/{approval_id}/external-check
+    resource_type: approval
+    # A verdict that decides the approval is recorded with both states, the
+    # external system's actor as the actor. A check without one only updates
+    # the row's bookkeeping (ticket, last check, error), which is not audited:
+    # an error change is in the run's event log. A failed workflow signal
+    # also records approval.signal_failed (outcome failure, no state).
+    actions: [approve, reject, decide]
+    snapshot: mixed
   - route: POST /internal/runs/{run_id}/approvals
     resource_type: approval
     actions: [request]
@@ -516,8 +533,9 @@ audited:
     resource_type: approval
     # The decision entry carries both states. A failed workflow signal also
     # records approval.signal_failed (outcome failure, no state) on the same
-    # approval; the decision stays saved.
-    actions: [approve, reject]
+    # approval; the decision stays saved. An external approval is refused
+    # (403): it is decided only through the override route.
+    actions: [approve, reject, decide]
     snapshot: mixed
   - route: POST /runs/{run_id}/cancel
     resource_type: run
@@ -538,6 +556,10 @@ audited:
   - route: POST /runs/{run_id}/resume
     resource_type: run
     actions: [resume]
+    snapshot: both
+  - route: DELETE /runs/{run_id}/step-mode
+    resource_type: run
+    actions: [update]
     snapshot: both
   - route: POST /runs/{run_id}/window
     resource_type: run

@@ -56,7 +56,7 @@ trace collectors.
 | [Registry images](#registry-images) | The registry's bucket in the object store | Unused cached copies and old build tags: 30 days; other images until deleted |
 | [Credentials](#credentials) | Secret store, `registry_credentials` | Until deleted |
 | [Repeated writes](#repeated-writes) | `internal_idempotency_keys` | 24 hours: `HEGEMONY_INTERNAL_IDEMPOTENCY_RETENTION_HOURS` |
-| [Session tickets](#session-tickets) | API memory or Redis | Until used, five minutes at most |
+| [Session tickets](#session-tickets) | API memory or Valkey | Until used, five minutes at most |
 | [Workflow history](#temporal-workflow-history) | Temporal's database | While the workflow runs, then 7 days in the bundled stack |
 | [Identity provider](#keycloak) | Keycloak's database | Accounts until deleted; sessions 30 minutes idle, 10 hours at most |
 | [Logs and traces](#logs-and-traces) | Container logs | As the Docker logging configuration keeps them |
@@ -162,6 +162,11 @@ person's subject ID or username. Actors that are not people appear as `system`,
   decision step's request stores the same two fields, plus the option picked
   (`chosen_option`, an id from the flow, not personal data); its step result
   repeats the decider and comment as `actor` and `comment`.
+  An [external approval](../features/external-approvals.md) stores the
+  external system's display name of the person who decided it in
+  `decided_by` (`<provider>:<name>`) and their comment from the ticket, plus
+  the ticket's reference and link (`external_ref`, `external_url`) and the
+  last check's error (`external_error`).
   Pausing and resuming a run add run events naming who did it, with the actor
   in `attrs`.
 - **Where:** the tables named above.
@@ -390,8 +395,8 @@ out.
 
 - **Fields:** the signed-in identity (subject ID, username, email, roles and
   groups) bound to a single-use ticket the UI uses for live event streams.
-- **Where:** the API's memory by default, or Redis when
-  `HEGEMONY_BFF_TICKET_STORE` is `redis`. In Redis the identity is encrypted
+- **Where:** the API's memory by default, or Valkey when
+  `HEGEMONY_BFF_TICKET_STORE` is `valkey`. In Valkey the identity is encrypted
   with a key derived from the ticket and entries are named by hashes, so the
   store holds no readable identity and no usable ticket.
 - **Why:** to authenticate event-stream connections, which cannot send an

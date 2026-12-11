@@ -22,7 +22,7 @@ dependencies = [
     # Step-handler SDK. Owns the canonical StepKind enum (packages.core re-exports
     # it), so it is a base dependency of every component. The editable source lives
     # in the sibling hegemony-step-plugins checkout.
-    "hegemony-step-sdk>=1.1.1,<1.2.0",
+    "hegemony-step-sdk>=1.2.0,<1.3.0",
     # OpenTelemetry
     "opentelemetry-api>=1.26.0",
     "opentelemetry-sdk>=1.26.0",
@@ -56,7 +56,7 @@ api = [
     "hegemony-notification-webhook-presets>=0.3.5,<0.4.0",
     # Inventory providers. Only the API discovers and runs them; the SDK is a
     # base dependency. Each stays unused until an admin adds a provider of its type.
-    "hegemony-inventory-netbox>=0.6.3,<0.7.0",
+    "hegemony-inventory-netbox>=0.7.0,<0.8.0",
     "hegemony-inventory-git>=0.6.3,<0.7.0",
     # Jinja2 template resolution (secrets backend config)
     "jinja2>=3.1.6",
@@ -83,42 +83,45 @@ api = [
     # The API needs them for handler-type metadata/validation; execution is worker-side.
     # Auto-installed (the host ships no in-tree movable handlers). Third-party handler
     # wheels are opt-in — install released wheels explicitly.
-    "hegemony-steps-general>=0.59.2,<0.60.0",
-    "hegemony-steps-probe>=0.59.2,<0.60.0",
-    "hegemony-steps-netcli>=0.59.2,<0.60.0",
-    "hegemony-steps-evidence>=0.59.2,<0.60.0",
-    "hegemony-steps-container>=0.59.2,<0.60.0",
+    "hegemony-steps-general>=0.60.0,<0.61.0",
+    "hegemony-steps-probe>=0.60.0,<0.61.0",
+    "hegemony-steps-netcli>=0.60.0,<0.61.0",
+    "hegemony-steps-evidence>=0.60.0,<0.61.0",
+    "hegemony-steps-container>=0.61.0,<0.62.0",
     # Tool handlers built on container.run's runner (they depend on it).
-    "hegemony-steps-ansible>=0.59.2,<0.60.0",
-    "hegemony-steps-tf>=0.59.2,<0.60.0",
-    "hegemony-steps-flow>=0.59.2,<0.60.0",
+    "hegemony-steps-ansible>=0.61.0,<0.62.0",
+    "hegemony-steps-tf>=0.61.0,<0.62.0",
+    "hegemony-steps-flow>=0.60.0,<0.61.0",
     # Background connectivity-monitor handlers (MonitorManager stays host-side).
-    "hegemony-steps-monitor>=0.59.2,<0.60.0",
+    "hegemony-steps-monitor>=0.60.0,<0.61.0",
     # Integration handlers: outbound HTTP (http.request), writes to the run
     # organization's secret store (secret.write), a mid-run inventory sync
     # (inventory.sync) and NetBox (netbox.*, built on http.request).
-    "hegemony-steps-http>=0.59.2,<0.60.0",
-    "hegemony-steps-secret>=0.59.2,<0.60.0",
-    "hegemony-steps-inventory>=0.59.2,<0.60.0",
-    "hegemony-steps-netbox>=0.59.2,<0.60.0",
+    "hegemony-steps-http>=0.60.0,<0.61.0",
+    "hegemony-steps-secret>=0.60.0,<0.61.0",
+    "hegemony-steps-inventory>=0.60.0,<0.61.0",
+    "hegemony-steps-netbox>=0.60.0,<0.61.0",
+    # Jira issue steps (jira.issue.*) and the Jira approval provider, which
+    # lets a Jira issue decide an approval (docs/features/external-approvals.md).
+    "hegemony-steps-jira>=0.60.0,<0.61.0",
     # Remote shell commands on Linux/Unix hosts over SSH (shell.execute).
-    "hegemony-steps-shell>=0.59.2,<0.60.0",
-    "hegemony-steps-netconf>=0.59.2,<0.60.0",
+    "hegemony-steps-shell>=0.60.0,<0.61.0",
+    "hegemony-steps-netconf>=0.60.0,<0.61.0",
     # Commits an earlier step's text evidence to a Git repository (git.commit),
     # built on container.run's runner.
-    "hegemony-steps-git>=0.59.2,<0.60.0",
+    "hegemony-steps-git>=0.61.0,<0.62.0",
     # Probe wheels (hegemony.probes): shared reachability probes used by the
     # background monitor and the one-shot probe.* handlers.
-    "hegemony-probe-net>=0.59.2,<0.60.0",
+    "hegemony-probe-net>=0.60.0,<0.61.0",
     # Device-transport wheel (hegemony.device_transports): netmiko is the
     # built-in default transport. The API needs it registered for transport-type
     # metadata (the installed-plugins page); connections only ever open
     # worker-side. asyncssh and scrapli ship beside it, for flows that pick them.
-    "hegemony-transport-netmiko>=0.59.2,<0.60.0",
-    "hegemony-transport-asyncssh>=0.59.2,<0.60.0",
-    "hegemony-transport-scrapli>=0.59.2,<0.60.0",
+    "hegemony-transport-netmiko>=0.60.0,<0.61.0",
+    "hegemony-transport-asyncssh>=0.60.0,<0.61.0",
+    "hegemony-transport-scrapli>=0.60.0,<0.61.0",
     # Shared BFF session-ticket store for multi-replica deployments
-    "redis>=5.0",
+    "valkey>=6.1",
 ]
 worker = [
     "temporalio>=1.27.2",
@@ -146,39 +149,42 @@ worker = [
     "hegemony-secret-infisical>=0.7.1,<0.8.0",
     "hegemony-secret-doppler>=0.9.0,<0.10.0",
     # Step-handler wheels (step execution; one per namespace; vendor wheels opt-in).
-    "hegemony-steps-general>=0.59.2,<0.60.0",
-    "hegemony-steps-probe>=0.59.2,<0.60.0",
-    "hegemony-steps-netcli>=0.59.2,<0.60.0",
-    "hegemony-steps-evidence>=0.59.2,<0.60.0",
-    "hegemony-steps-container>=0.59.2,<0.60.0",
+    "hegemony-steps-general>=0.60.0,<0.61.0",
+    "hegemony-steps-probe>=0.60.0,<0.61.0",
+    "hegemony-steps-netcli>=0.60.0,<0.61.0",
+    "hegemony-steps-evidence>=0.60.0,<0.61.0",
+    "hegemony-steps-container>=0.61.0,<0.62.0",
     # Tool handlers built on container.run's runner (they depend on it).
-    "hegemony-steps-ansible>=0.59.2,<0.60.0",
-    "hegemony-steps-tf>=0.59.2,<0.60.0",
-    "hegemony-steps-flow>=0.59.2,<0.60.0",
+    "hegemony-steps-ansible>=0.61.0,<0.62.0",
+    "hegemony-steps-tf>=0.61.0,<0.62.0",
+    "hegemony-steps-flow>=0.60.0,<0.61.0",
     # Background connectivity-monitor handlers (MonitorManager stays host-side).
-    "hegemony-steps-monitor>=0.59.2,<0.60.0",
+    "hegemony-steps-monitor>=0.60.0,<0.61.0",
     # Integration handlers: outbound HTTP (http.request), writes to the run
     # organization's secret store (secret.write), a mid-run inventory sync
     # (inventory.sync) and NetBox (netbox.*, built on http.request).
-    "hegemony-steps-http>=0.59.2,<0.60.0",
-    "hegemony-steps-secret>=0.59.2,<0.60.0",
-    "hegemony-steps-inventory>=0.59.2,<0.60.0",
-    "hegemony-steps-netbox>=0.59.2,<0.60.0",
+    "hegemony-steps-http>=0.60.0,<0.61.0",
+    "hegemony-steps-secret>=0.60.0,<0.61.0",
+    "hegemony-steps-inventory>=0.60.0,<0.61.0",
+    "hegemony-steps-netbox>=0.60.0,<0.61.0",
+    # Jira issue steps (jira.issue.*) and the Jira approval provider, which
+    # lets a Jira issue decide an approval (docs/features/external-approvals.md).
+    "hegemony-steps-jira>=0.60.0,<0.61.0",
     # Remote shell commands on Linux/Unix hosts over SSH (shell.execute).
-    "hegemony-steps-shell>=0.59.2,<0.60.0",
-    "hegemony-steps-netconf>=0.59.2,<0.60.0",
+    "hegemony-steps-shell>=0.60.0,<0.61.0",
+    "hegemony-steps-netconf>=0.60.0,<0.61.0",
     # Commits an earlier step's text evidence to a Git repository (git.commit),
     # built on container.run's runner.
-    "hegemony-steps-git>=0.59.2,<0.60.0",
+    "hegemony-steps-git>=0.61.0,<0.62.0",
     # Probe wheels (hegemony.probes): shared reachability probes used by the
     # background monitor and the one-shot probe.* handlers.
-    "hegemony-probe-net>=0.59.2,<0.60.0",
+    "hegemony-probe-net>=0.60.0,<0.61.0",
     # Device-transport wheels (hegemony.device_transports): the concrete
     # connection library behind services.connect (brings netmiko transitively),
     # with the asyncssh and scrapli transports beside it.
-    "hegemony-transport-netmiko>=0.59.2,<0.60.0",
-    "hegemony-transport-asyncssh>=0.59.2,<0.60.0",
-    "hegemony-transport-scrapli>=0.59.2,<0.60.0",
+    "hegemony-transport-netmiko>=0.60.0,<0.61.0",
+    "hegemony-transport-asyncssh>=0.60.0,<0.61.0",
+    "hegemony-transport-scrapli>=0.60.0,<0.61.0",
 ]
 scheduler = [
     "temporalio>=1.27.2",
@@ -198,7 +204,7 @@ dev = [
     "httpx>=0.27.0",
     "cronsim>=2.7,<3.0.0",
     # Exercise NetBox discovery and projection across the host/plugin boundary.
-    "hegemony-inventory-netbox>=0.6.3,<0.7.0",
+    "hegemony-inventory-netbox>=0.7.0,<0.8.0",
     # Include API deps for type checking and tests
     "sqlalchemy[asyncio]>=2.0.25",
     "asyncpg>=0.29.0",
@@ -224,14 +230,14 @@ dev = [
     # the notification plugins. Type checking and tests reach them via `uv sync --all-extras`.
     # The device transports are api/worker extras; host tests exercise them, so the
     # scrapli and asyncssh ones are named here as well.
-    "hegemony-transport-scrapli>=0.59.2,<0.60.0",
-    "hegemony-transport-asyncssh>=0.59.2,<0.60.0",
+    "hegemony-transport-scrapli>=0.60.0,<0.61.0",
+    "hegemony-transport-asyncssh>=0.60.0,<0.61.0",
     # Internal to the device transports; the platform must not import it. Only
     # tests/worker/test_ssh_policy.py does, to compare it with the worker's own
     # copy of the asyncssh mapping (apps/worker/ssh_policy.py).
-    "hegemony-transport-support>=0.59.2,<0.60.0",
+    "hegemony-transport-support>=0.60.0,<0.61.0",
     # Shared BFF session-ticket store (same constraint as the api group)
-    "redis>=5.0",
+    "valkey>=6.1",
     # Security scanning
     "bandit>=1.7.0",
     "pip-audit>=2.7.0",

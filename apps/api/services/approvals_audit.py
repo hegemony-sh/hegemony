@@ -40,6 +40,11 @@ APPROVAL_AUDIT_FIELDS = [
     "timeout_seconds",
     "kind",
     "chosen_option",
+    "source",
+    "external_provider",
+    "external_ref",
+    "external_url",
+    "external_error",
 ]
 
 # Event type and action recorded when an approval reaches each status.

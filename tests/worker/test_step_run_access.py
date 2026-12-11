@@ -192,3 +192,94 @@ async def test_the_steps_secrets_are_redacted_from_the_event(monkeypatch):
     assert "hunter2-secret" not in event["message"]
     assert "hunter2-secret" not in str(event["attrs"])
     assert event["attrs"]["n"] == 1
+
+
+APPROVAL = "6f1c2b9a-3d4e-4f50-8a61-7b8c9d0e1f23"
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("bound_step")
+@pytest.mark.parametrize(
+    ("response", "expected"),
+    [(_Response(200, {"status": "APPROVED"}), "APPROVED"), (_Response(404), None)],
+)
+async def test_an_approval_check_is_reported(monkeypatch, response, expected):
+    posted: list[tuple[str, object]] = []
+
+    async def post(client: object, url: str, **kwargs: object) -> _Response:
+        posted.append((url, kwargs.get("payload")))
+        return response
+
+    monkeypatch.setattr(api_utils, "_post_json_with_transient_retries", post)
+    report = {"ref": "HAPPR-1", "verdict": None}
+    assert await WorkerHandlerServices().report_external_approval_check(APPROVAL, report) == (
+        expected
+    )
+    # The step run comes from the step's binding: the API checks it is the approval's.
+    assert posted == [
+        (f"/internal/approvals/{APPROVAL}/external-check", {**report, "step_run_id": "sr-1"})
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("response", [_Response(422), _Response(200, {}), _Response(200, [])])
+async def test_a_refused_or_unclear_approval_check_raises(monkeypatch, response):
+    """Only a status, or a 404 (None), may end the watch."""
+
+    async def post(client: object, url: str, **kwargs: object) -> _Response:
+        return response
+
+    monkeypatch.setattr(api_utils, "_post_json_with_transient_retries", post)
+    with pytest.raises(RuntimeError):
+        await api_utils.report_external_approval_check(APPROVAL, {})
+
+
+@pytest.mark.asyncio
+async def test_an_approval_id_that_is_not_a_uuid_makes_no_request(monkeypatch):
+    async def post(client: object, url: str, **kwargs: object) -> None:
+        raise AssertionError("no request may be made")
+
+    monkeypatch.setattr(api_utils, "_post_json_with_transient_retries", post)
+    assert await WorkerHandlerServices().report_external_approval_check("../../x", {}) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("bound_step")
+async def test_the_steps_secrets_are_redacted_from_an_approval_check(monkeypatch):
+    """The API keeps a check's error and comment on the approval and in the run log."""
+    reported: list[dict] = []
+
+    async def report(approval_id: str, payload: dict) -> str:
+        reported.append(payload)
+        return "PENDING"
+
+    monkeypatch.setattr(api_utils, "report_external_approval_check", report)
+    token = bind_step_secrets()
+    try:
+        register_step_secrets("hunter2-secret")
+        await WorkerHandlerServices().report_external_approval_check(
+            APPROVAL,
+            {
+                "ref": "OPS-1",
+                "error": "401 for token hunter2-secret",
+                "error_permanent": True,
+                "verdict": {"state": "approved", "comment": "ok hunter2-secret"},
+            },
+        )
+    finally:
+        reset_step_secrets(token)
+    [payload] = reported
+    assert "hunter2-secret" not in str(payload)
+    assert payload["step_run_id"] == "sr-1"
+    assert payload["ref"] == "OPS-1"
+    assert payload["error_permanent"] is True
+
+
+@pytest.mark.asyncio
+async def test_a_report_comes_only_from_a_running_step(monkeypatch):
+    async def report(approval_id: str, payload: dict) -> str:
+        raise AssertionError("no request may be made")
+
+    monkeypatch.setattr(api_utils, "report_external_approval_check", report)
+    with pytest.raises(RuntimeError, match="only available while a step runs"):
+        await WorkerHandlerServices().report_external_approval_check(APPROVAL, {})

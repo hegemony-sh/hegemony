@@ -22,7 +22,7 @@ import {
   Info,
   Signpost,
 } from 'lucide-react';
-import { submitApprovalDecisionById } from '../api/client';
+import { overrideExternalApproval, submitApprovalDecisionById } from '../api/client';
 import { usePendingApprovalsPage, useAllApprovalsPage, useInvalidateQueries } from '@/lib/queries';
 import type { ApprovalListItem, ApprovalStatus } from '../api/contract';
 import {
@@ -44,7 +44,12 @@ import {
 } from '../components/DataTable';
 import { EmptyState } from '../components/EmptyState';
 import { PageHeader } from '../layout/PageHeader';
-import { ApprovalDialog, type ApprovalData } from '@/components/ApprovalDialog';
+import {
+  ApprovalDialog,
+  externalApprovalFields,
+  type ApprovalData,
+} from '@/components/ApprovalDialog';
+import { ExternalApprovalBadge } from '@/components/ExternalApprovalBadge';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { Card, CardContent } from '@/components/ui/card';
@@ -267,6 +272,22 @@ export default function Approvals() {
     invalidateApprovals();
   };
 
+  // An admin deciding an external approval here instead of in its system.
+  const handleOverride = async (
+    decision: ApprovalDecisionAction,
+    comment: string,
+    option?: string,
+  ) => {
+    if (!selectedApproval) return;
+
+    await overrideExternalApproval(
+      selectedApproval.id,
+      buildApprovalDecisionRequest(decision, comment, option),
+    );
+    setSelectedApproval(null);
+    invalidateApprovals();
+  };
+
   const openDecisionDialog = (approval: ApprovalListItem) => {
     setApprovalDialogMode('decision');
     setSelectedApproval(approval);
@@ -278,23 +299,32 @@ export default function Approvals() {
   };
 
   // Convert ApprovalListItem to ApprovalData for the dialog
-  const approvalDialogData: ApprovalData | null = selectedApproval
+  // The open dialog follows the polled lists, so an external approval's ticket,
+  // last check and error update while it is open; the clicked row is the
+  // fallback when the approval has left the page shown.
+  const liveApproval = selectedApproval
+    ? ([...(pendingApprovalsPage?.items ?? []), ...(allApprovalsPage?.items ?? [])].find(
+        (approval) => approval.id === selectedApproval.id,
+      ) ?? selectedApproval)
+    : null;
+  const approvalDialogData: ApprovalData | null = liveApproval
     ? {
-        id: selectedApproval.id,
-        title: selectedApproval.title,
-        message: selectedApproval.message,
-        run_id: selectedApproval.run_id,
-        run_name: selectedApproval.run_name,
-        flow_name: selectedApproval.flow_name,
-        timeout_seconds: selectedApproval.timeout_seconds,
-        requested_at: selectedApproval.requested_at,
-        status: selectedApproval.status,
-        decided_at: selectedApproval.decided_at,
-        decided_by: selectedApproval.decided_by,
-        decision_comment: selectedApproval.decision_comment,
-        kind: selectedApproval.kind,
-        options: selectedApproval.options,
-        chosen_option: selectedApproval.chosen_option,
+        id: liveApproval.id,
+        title: liveApproval.title,
+        message: liveApproval.message,
+        run_id: liveApproval.run_id,
+        run_name: liveApproval.run_name,
+        flow_name: liveApproval.flow_name,
+        timeout_seconds: liveApproval.timeout_seconds,
+        requested_at: liveApproval.requested_at,
+        status: liveApproval.status,
+        decided_at: liveApproval.decided_at,
+        decided_by: liveApproval.decided_by,
+        decision_comment: liveApproval.decision_comment,
+        kind: liveApproval.kind,
+        options: liveApproval.options,
+        chosen_option: liveApproval.chosen_option,
+        ...externalApprovalFields(liveApproval),
       }
     : null;
 
@@ -320,16 +350,7 @@ export default function Approvals() {
       header: 'Title',
       accessor: (approval) => (
         <div className="flex flex-col gap-1">
-          <span className="font-medium">
-            {approval.title}
-            {approval.kind === 'decision' && (
-              <span
-                className={`ml-2 rounded border px-1.5 py-0.5 text-[10px] font-normal uppercase tracking-wide ${badgeToneClass('sky')}`}
-              >
-                Decision
-              </span>
-            )}
-          </span>
+          <ApprovalTitle approval={approval} />
           {approval.message && (
             <span className="text-sm text-muted-foreground line-clamp-1">{approval.message}</span>
           )}
@@ -450,7 +471,7 @@ export default function Approvals() {
     {
       id: 'title',
       header: 'Title',
-      accessor: 'title',
+      accessor: (approval) => <ApprovalTitle approval={approval} />,
       sortValue: (approval) => approval.title,
       filterValue: (approval) => approval.title,
     },
@@ -637,8 +658,33 @@ export default function Approvals() {
         open={!!selectedApproval}
         onOpenChange={(open) => !open && setSelectedApproval(null)}
         onDecision={handleDecision}
+        onOverride={handleOverride}
         readOnly={approvalDialogMode === 'details'}
       />
     </div>
+  );
+}
+
+/** An approval's title with its Decision and external-system badges, in both tabs. */
+function ApprovalTitle({ approval }: { approval: ApprovalListItem }) {
+  return (
+    <span className="font-medium">
+      {approval.title}
+      {approval.kind === 'decision' && (
+        <span
+          className={`ml-2 rounded border px-1.5 py-0.5 text-[10px] font-normal uppercase tracking-wide ${badgeToneClass('sky')}`}
+        >
+          Decision
+        </span>
+      )}
+      {approval.source === 'external' && (
+        <span className="ml-2 align-middle">
+          <ExternalApprovalBadge
+            provider={approval.external_provider}
+            reference={approval.external_ref}
+          />
+        </span>
+      )}
+    </span>
   );
 }

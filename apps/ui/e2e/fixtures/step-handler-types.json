@@ -326,7 +326,7 @@
             "x_advanced": true
           },
           "image": {
-            "default": "ghcr.io/hegemony-sh/ansible-runner:0.59",
+            "default": "ghcr.io/hegemony-sh/ansible-runner:0.61",
             "description": "Container image with ansible-playbook and the collections the playbook needs. The default has ansible-core 2.19, or the series ansible-core version names; an image of your own replaces that setting, so set only one. The step output names the version that ran (ansible_version). Any Ansible execution environment image works.",
             "minLength": 1,
             "title": "Execution image",
@@ -1113,6 +1113,74 @@
       "run_timeout_margin_seconds": 60
     },
     {
+      "handler_id": "flow.approval_watch",
+      "display_name": "External approval watch",
+      "description": "Started by the platform for an approval decided by an external system; not placed in flows.",
+      "category": "flow",
+      "supported_kinds": [
+        "WAIT"
+      ],
+      "targeting": {
+        "roles": true,
+        "ips": true,
+        "multi_role": true
+      },
+      "config_schema": {
+        "description": "What the platform passes when it starts the watch.",
+        "properties": {
+          "approval_id": {
+            "description": "Id of the pending approval request",
+            "title": "Approval ID",
+            "type": "string"
+          },
+          "provider": {
+            "description": "Approval provider id (e.g. jira)",
+            "title": "Provider",
+            "type": "string"
+          },
+          "poll_interval_seconds": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Seconds between checks; the provider's default when unset, never below the provider's minimum",
+            "title": "Poll interval (sec)"
+          },
+          "provider_config": {
+            "additionalProperties": true,
+            "description": "The provider's settings from the approval node",
+            "title": "Provider settings",
+            "type": "object"
+          },
+          "approval": {
+            "additionalProperties": true,
+            "description": "The approval's kind and options",
+            "title": "Approval",
+            "type": "object"
+          }
+        },
+        "required": [
+          "approval_id",
+          "provider"
+        ],
+        "title": "ApprovalWatchConfig",
+        "type": "object"
+      },
+      "default_config": {},
+      "hidden": true,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": null,
+      "run_timeout_margin_seconds": 60
+    },
+    {
       "handler_id": "flow.notify",
       "display_name": "Send Notification",
       "description": "Send an on-demand notification to a configured destination.",
@@ -1557,7 +1625,7 @@
             "x_advanced": true
           },
           "image": {
-            "default": "ghcr.io/hegemony-sh/git-runner:0.59",
+            "default": "ghcr.io/hegemony-sh/git-runner:0.61",
             "description": "Container image with git and /bin/sh. Change it only to pull the default image from a mirror.",
             "minLength": 1,
             "title": "Execution image",
@@ -1925,6 +1993,724 @@
       "default_timeout_seconds": null,
       "run_timeout_field": "timeout_seconds",
       "run_timeout_margin_seconds": 60
+    },
+    {
+      "handler_id": "jira.issue.comment",
+      "display_name": "Comment on Jira Issue",
+      "description": "Add a comment to a Jira issue, such as a run's result or a link to it.",
+      "category": "Jira",
+      "supported_kinds": [
+        "ACTION"
+      ],
+      "targeting": {
+        "roles": false,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``jira.issue.comment``.",
+        "properties": {
+          "issue_key": {
+            "description": "Key of the issue, such as HAPPR-12. May use templates such as {{ steps.ticket.output.key }}.",
+            "minLength": 1,
+            "title": "Issue Key",
+            "type": "string",
+            "x_placeholder": "{{ steps.ticket.output.key }}"
+          },
+          "url": {
+            "description": "Address of the Jira site, such as https://acme.atlassian.net, without /rest/api. Issue links in the output are built from it. May use templates such as {{ vars.JIRA.url }}.",
+            "minLength": 1,
+            "title": "Jira URL",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "https://acme.atlassian.net"
+          },
+          "auth_type": {
+            "default": "basic",
+            "description": "How the step signs in. Basic, the default, is Jira Cloud's: the account's email as Username and an API token. Bearer sends the token as Authorization: Bearer, for a Jira personal access token.",
+            "enum": [
+              "basic",
+              "bearer"
+            ],
+            "title": "Authentication",
+            "type": "string",
+            "x_option_labels": {
+              "basic": "Basic (email and API token)",
+              "bearer": "Bearer (personal access token)"
+            }
+          },
+          "username": {
+            "default": "",
+            "description": "For Basic: the Jira account's email address (Jira Cloud) or username. May use templates.",
+            "title": "Username",
+            "type": "string",
+            "x_placeholder": "automation@example.com",
+            "x_show_when": {
+              "field": "auth_type",
+              "value": "basic"
+            }
+          },
+          "api_token": {
+            "description": "The API token (Basic) or personal access token (Bearer): a secret reference such as vault://orgs/acme/secrets/jira/token, a {{ secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the account only the Jira permissions the flow needs.",
+            "minLength": 1,
+            "title": "API Token",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "vault://orgs/acme/secrets/jira/token"
+          },
+          "allow_insecure_auth": {
+            "default": false,
+            "description": "Send the token to a plain http:// Jira URL. Off by default, because over HTTP the token travels unencrypted; turn on only for an internal Jira that offers no HTTPS.",
+            "title": "Allow token over HTTP",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "verify_tls": {
+            "default": true,
+            "description": "Validate Jira's certificate on HTTPS. Turn off only for a test Jira with a self-signed certificate, and prefer CA Bundle. On by default.",
+            "title": "Verify TLS certificate",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "ca_bundle": {
+            "default": "",
+            "description": "PEM certificates to trust for Jira instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a {{ secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off.",
+            "title": "CA Bundle",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_placeholder": "-----BEGIN CERTIFICATE-----",
+            "x_rows": 4,
+            "x_show_when": {
+              "field": "verify_tls",
+              "value": true
+            }
+          },
+          "request_timeout_seconds": {
+            "default": 30,
+            "description": "Time limit for each request to Jira, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120.",
+            "maximum": 120,
+            "minimum": 1,
+            "title": "Request Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "comment": {
+            "default": "",
+            "description": "The comment. Plain text: a blank line starts a new paragraph. An Atlassian Document Format document (JSON with type doc) is sent as written. May use templates such as Run {{ run_id }} finished.",
+            "title": "Comment",
+            "x_col_span": 2,
+            "x_rows": 4
+          }
+        },
+        "required": [
+          "issue_key",
+          "url",
+          "api_token"
+        ],
+        "title": "CommentConfig",
+        "type": "object"
+      },
+      "default_config": {},
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": null,
+      "run_timeout_margin_seconds": 60
+    },
+    {
+      "handler_id": "jira.issue.create",
+      "display_name": "Create Jira Issue",
+      "description": "Open a Jira issue with a summary, description, labels and other fields, and return its key and link for later steps.",
+      "category": "Jira",
+      "supported_kinds": [
+        "ACTION"
+      ],
+      "targeting": {
+        "roles": false,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``jira.issue.create``.",
+        "properties": {
+          "url": {
+            "description": "Address of the Jira site, such as https://acme.atlassian.net, without /rest/api. Issue links in the output are built from it. May use templates such as {{ vars.JIRA.url }}.",
+            "minLength": 1,
+            "title": "Jira URL",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "https://acme.atlassian.net"
+          },
+          "auth_type": {
+            "default": "basic",
+            "description": "How the step signs in. Basic, the default, is Jira Cloud's: the account's email as Username and an API token. Bearer sends the token as Authorization: Bearer, for a Jira personal access token.",
+            "enum": [
+              "basic",
+              "bearer"
+            ],
+            "title": "Authentication",
+            "type": "string",
+            "x_option_labels": {
+              "basic": "Basic (email and API token)",
+              "bearer": "Bearer (personal access token)"
+            }
+          },
+          "username": {
+            "default": "",
+            "description": "For Basic: the Jira account's email address (Jira Cloud) or username. May use templates.",
+            "title": "Username",
+            "type": "string",
+            "x_placeholder": "automation@example.com",
+            "x_show_when": {
+              "field": "auth_type",
+              "value": "basic"
+            }
+          },
+          "api_token": {
+            "description": "The API token (Basic) or personal access token (Bearer): a secret reference such as vault://orgs/acme/secrets/jira/token, a {{ secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the account only the Jira permissions the flow needs.",
+            "minLength": 1,
+            "title": "API Token",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "vault://orgs/acme/secrets/jira/token"
+          },
+          "allow_insecure_auth": {
+            "default": false,
+            "description": "Send the token to a plain http:// Jira URL. Off by default, because over HTTP the token travels unencrypted; turn on only for an internal Jira that offers no HTTPS.",
+            "title": "Allow token over HTTP",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "verify_tls": {
+            "default": true,
+            "description": "Validate Jira's certificate on HTTPS. Turn off only for a test Jira with a self-signed certificate, and prefer CA Bundle. On by default.",
+            "title": "Verify TLS certificate",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "ca_bundle": {
+            "default": "",
+            "description": "PEM certificates to trust for Jira instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a {{ secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off.",
+            "title": "CA Bundle",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_placeholder": "-----BEGIN CERTIFICATE-----",
+            "x_rows": 4,
+            "x_show_when": {
+              "field": "verify_tls",
+              "value": true
+            }
+          },
+          "request_timeout_seconds": {
+            "default": 30,
+            "description": "Time limit for each request to Jira, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120.",
+            "maximum": 120,
+            "minimum": 1,
+            "title": "Request Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "project_key": {
+            "description": "Key of the Jira project the issue goes to, such as NET. May use templates.",
+            "minLength": 1,
+            "title": "Project Key",
+            "type": "string",
+            "x_placeholder": "NET"
+          },
+          "issue_type": {
+            "default": "Task",
+            "description": "Name of the issue type, as the project has it, such as Task, Bug or Change; a number is read as the type's ID. Defaults to Task.",
+            "minLength": 1,
+            "title": "Issue Type",
+            "type": "string",
+            "x_placeholder": "Task"
+          },
+          "summary": {
+            "description": "The issue's one-line title, at most 255 characters. May use templates such as Upgrade {{ inputs.site }}.",
+            "minLength": 1,
+            "title": "Summary",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "Upgrade {{ inputs.site }}"
+          },
+          "description": {
+            "default": "",
+            "description": "The issue's description. Plain text: a blank line starts a new paragraph. An Atlassian Document Format document (JSON with type doc) is sent as written. May use templates.",
+            "title": "Description",
+            "x_col_span": 2,
+            "x_rows": 6
+          },
+          "labels": {
+            "description": "Labels to put on the issue, without spaces. The step adds its own hegemony-<hash> label, which marks the issue as this step run's.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Labels",
+            "type": "array",
+            "x_placeholder": "network-change"
+          },
+          "fields": {
+            "additionalProperties": true,
+            "description": "More issue fields as JSON, by field ID, such as {\"priority\": {\"name\": \"High\"}, \"customfield_10010\": \"x\"}. Project, issue type, summary, description and labels have their own settings.",
+            "title": "Other Fields",
+            "type": "object",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_rows": 4
+          }
+        },
+        "required": [
+          "url",
+          "api_token",
+          "project_key",
+          "summary"
+        ],
+        "title": "CreateIssueConfig",
+        "type": "object"
+      },
+      "default_config": {
+        "issue_type": "Task"
+      },
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": null,
+      "run_timeout_margin_seconds": 60
+    },
+    {
+      "handler_id": "jira.issue.get",
+      "display_name": "Get Jira Issue",
+      "description": "Read a Jira issue's status, summary, assignee and chosen fields, and optionally require a status, such as an approved change ticket.",
+      "category": "Jira",
+      "supported_kinds": [
+        "CHECK"
+      ],
+      "targeting": {
+        "roles": false,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``jira.issue.get``.",
+        "properties": {
+          "issue_key": {
+            "description": "Key of the issue, such as HAPPR-12. May use templates such as {{ steps.ticket.output.key }}.",
+            "minLength": 1,
+            "title": "Issue Key",
+            "type": "string",
+            "x_placeholder": "{{ steps.ticket.output.key }}"
+          },
+          "url": {
+            "description": "Address of the Jira site, such as https://acme.atlassian.net, without /rest/api. Issue links in the output are built from it. May use templates such as {{ vars.JIRA.url }}.",
+            "minLength": 1,
+            "title": "Jira URL",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "https://acme.atlassian.net"
+          },
+          "auth_type": {
+            "default": "basic",
+            "description": "How the step signs in. Basic, the default, is Jira Cloud's: the account's email as Username and an API token. Bearer sends the token as Authorization: Bearer, for a Jira personal access token.",
+            "enum": [
+              "basic",
+              "bearer"
+            ],
+            "title": "Authentication",
+            "type": "string",
+            "x_option_labels": {
+              "basic": "Basic (email and API token)",
+              "bearer": "Bearer (personal access token)"
+            }
+          },
+          "username": {
+            "default": "",
+            "description": "For Basic: the Jira account's email address (Jira Cloud) or username. May use templates.",
+            "title": "Username",
+            "type": "string",
+            "x_placeholder": "automation@example.com",
+            "x_show_when": {
+              "field": "auth_type",
+              "value": "basic"
+            }
+          },
+          "api_token": {
+            "description": "The API token (Basic) or personal access token (Bearer): a secret reference such as vault://orgs/acme/secrets/jira/token, a {{ secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the account only the Jira permissions the flow needs.",
+            "minLength": 1,
+            "title": "API Token",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "vault://orgs/acme/secrets/jira/token"
+          },
+          "allow_insecure_auth": {
+            "default": false,
+            "description": "Send the token to a plain http:// Jira URL. Off by default, because over HTTP the token travels unencrypted; turn on only for an internal Jira that offers no HTTPS.",
+            "title": "Allow token over HTTP",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "verify_tls": {
+            "default": true,
+            "description": "Validate Jira's certificate on HTTPS. Turn off only for a test Jira with a self-signed certificate, and prefer CA Bundle. On by default.",
+            "title": "Verify TLS certificate",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "ca_bundle": {
+            "default": "",
+            "description": "PEM certificates to trust for Jira instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a {{ secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off.",
+            "title": "CA Bundle",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_placeholder": "-----BEGIN CERTIFICATE-----",
+            "x_rows": 4,
+            "x_show_when": {
+              "field": "verify_tls",
+              "value": true
+            }
+          },
+          "request_timeout_seconds": {
+            "default": 30,
+            "description": "Time limit for each request to Jira, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120.",
+            "maximum": 120,
+            "minimum": 1,
+            "title": "Request Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "fields": {
+            "description": "More fields to read, by field ID, such as priority, duedate or customfield_10010; later steps read steps.<id>.output.fields.<field>. Summary, status, assignee and labels are always read.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Fields",
+            "type": "array",
+            "x_placeholder": "priority"
+          },
+          "require_status": {
+            "description": "Statuses the issue must be in, case ignored, such as Approved; the step fails when it is in any other. Empty only reads the issue.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Required Status",
+            "type": "array",
+            "x_placeholder": "Approved"
+          }
+        },
+        "required": [
+          "issue_key",
+          "url",
+          "api_token"
+        ],
+        "title": "GetIssueConfig",
+        "type": "object"
+      },
+      "default_config": {},
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": null,
+      "run_timeout_margin_seconds": 60
+    },
+    {
+      "handler_id": "jira.issue.transition",
+      "display_name": "Transition Jira Issue",
+      "description": "Move a Jira issue to a target status or through a named transition, with an optional comment.",
+      "category": "Jira",
+      "supported_kinds": [
+        "ACTION"
+      ],
+      "targeting": {
+        "roles": false,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``jira.issue.transition``.",
+        "properties": {
+          "issue_key": {
+            "description": "Key of the issue, such as HAPPR-12. May use templates such as {{ steps.ticket.output.key }}.",
+            "minLength": 1,
+            "title": "Issue Key",
+            "type": "string",
+            "x_placeholder": "{{ steps.ticket.output.key }}"
+          },
+          "url": {
+            "description": "Address of the Jira site, such as https://acme.atlassian.net, without /rest/api. Issue links in the output are built from it. May use templates such as {{ vars.JIRA.url }}.",
+            "minLength": 1,
+            "title": "Jira URL",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "https://acme.atlassian.net"
+          },
+          "auth_type": {
+            "default": "basic",
+            "description": "How the step signs in. Basic, the default, is Jira Cloud's: the account's email as Username and an API token. Bearer sends the token as Authorization: Bearer, for a Jira personal access token.",
+            "enum": [
+              "basic",
+              "bearer"
+            ],
+            "title": "Authentication",
+            "type": "string",
+            "x_option_labels": {
+              "basic": "Basic (email and API token)",
+              "bearer": "Bearer (personal access token)"
+            }
+          },
+          "username": {
+            "default": "",
+            "description": "For Basic: the Jira account's email address (Jira Cloud) or username. May use templates.",
+            "title": "Username",
+            "type": "string",
+            "x_placeholder": "automation@example.com",
+            "x_show_when": {
+              "field": "auth_type",
+              "value": "basic"
+            }
+          },
+          "api_token": {
+            "description": "The API token (Basic) or personal access token (Bearer): a secret reference such as vault://orgs/acme/secrets/jira/token, a {{ secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the account only the Jira permissions the flow needs.",
+            "minLength": 1,
+            "title": "API Token",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "vault://orgs/acme/secrets/jira/token"
+          },
+          "allow_insecure_auth": {
+            "default": false,
+            "description": "Send the token to a plain http:// Jira URL. Off by default, because over HTTP the token travels unencrypted; turn on only for an internal Jira that offers no HTTPS.",
+            "title": "Allow token over HTTP",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "verify_tls": {
+            "default": true,
+            "description": "Validate Jira's certificate on HTTPS. Turn off only for a test Jira with a self-signed certificate, and prefer CA Bundle. On by default.",
+            "title": "Verify TLS certificate",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "ca_bundle": {
+            "default": "",
+            "description": "PEM certificates to trust for Jira instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a {{ secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off.",
+            "title": "CA Bundle",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_placeholder": "-----BEGIN CERTIFICATE-----",
+            "x_rows": 4,
+            "x_show_when": {
+              "field": "verify_tls",
+              "value": true
+            }
+          },
+          "request_timeout_seconds": {
+            "default": 30,
+            "description": "Time limit for each request to Jira, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120.",
+            "maximum": 120,
+            "minimum": 1,
+            "title": "Request Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "transition": {
+            "description": "Where to move the issue: the target status (such as Done) or the transition's name (such as Approve), case ignored. A status is the safer choice: an issue already in it is left alone, so a re-run passes.",
+            "minLength": 1,
+            "title": "Transition or Status",
+            "type": "string",
+            "x_placeholder": "Done"
+          },
+          "comment": {
+            "default": "",
+            "description": "A comment added with the transition, as plain text or an Atlassian Document Format document. Empty adds none. Not added when the issue is already in the target status.",
+            "title": "Comment",
+            "x_col_span": 2,
+            "x_rows": 3
+          }
+        },
+        "required": [
+          "issue_key",
+          "url",
+          "api_token",
+          "transition"
+        ],
+        "title": "TransitionConfig",
+        "type": "object"
+      },
+      "default_config": {},
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": null,
+      "run_timeout_margin_seconds": 60
+    },
+    {
+      "handler_id": "jira.issue.wait",
+      "display_name": "Wait For Jira Issue",
+      "description": "Wait until a Jira issue reaches a status, such as Approved, and fail early on another, such as Rejected.",
+      "category": "Jira",
+      "supported_kinds": [
+        "WAIT"
+      ],
+      "targeting": {
+        "roles": false,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``jira.issue.wait``.",
+        "properties": {
+          "issue_key": {
+            "description": "Key of the issue, such as HAPPR-12. May use templates such as {{ steps.ticket.output.key }}.",
+            "minLength": 1,
+            "title": "Issue Key",
+            "type": "string",
+            "x_placeholder": "{{ steps.ticket.output.key }}"
+          },
+          "url": {
+            "description": "Address of the Jira site, such as https://acme.atlassian.net, without /rest/api. Issue links in the output are built from it. May use templates such as {{ vars.JIRA.url }}.",
+            "minLength": 1,
+            "title": "Jira URL",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "https://acme.atlassian.net"
+          },
+          "auth_type": {
+            "default": "basic",
+            "description": "How the step signs in. Basic, the default, is Jira Cloud's: the account's email as Username and an API token. Bearer sends the token as Authorization: Bearer, for a Jira personal access token.",
+            "enum": [
+              "basic",
+              "bearer"
+            ],
+            "title": "Authentication",
+            "type": "string",
+            "x_option_labels": {
+              "basic": "Basic (email and API token)",
+              "bearer": "Bearer (personal access token)"
+            }
+          },
+          "username": {
+            "default": "",
+            "description": "For Basic: the Jira account's email address (Jira Cloud) or username. May use templates.",
+            "title": "Username",
+            "type": "string",
+            "x_placeholder": "automation@example.com",
+            "x_show_when": {
+              "field": "auth_type",
+              "value": "basic"
+            }
+          },
+          "api_token": {
+            "description": "The API token (Basic) or personal access token (Bearer): a secret reference such as vault://orgs/acme/secrets/jira/token, a {{ secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the account only the Jira permissions the flow needs.",
+            "minLength": 1,
+            "title": "API Token",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "vault://orgs/acme/secrets/jira/token"
+          },
+          "allow_insecure_auth": {
+            "default": false,
+            "description": "Send the token to a plain http:// Jira URL. Off by default, because over HTTP the token travels unencrypted; turn on only for an internal Jira that offers no HTTPS.",
+            "title": "Allow token over HTTP",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "verify_tls": {
+            "default": true,
+            "description": "Validate Jira's certificate on HTTPS. Turn off only for a test Jira with a self-signed certificate, and prefer CA Bundle. On by default.",
+            "title": "Verify TLS certificate",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "ca_bundle": {
+            "default": "",
+            "description": "PEM certificates to trust for Jira instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a {{ secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off.",
+            "title": "CA Bundle",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_placeholder": "-----BEGIN CERTIFICATE-----",
+            "x_rows": 4,
+            "x_show_when": {
+              "field": "verify_tls",
+              "value": true
+            }
+          },
+          "request_timeout_seconds": {
+            "default": 30,
+            "description": "Time limit for each request to Jira, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120.",
+            "maximum": 120,
+            "minimum": 1,
+            "title": "Request Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "until_statuses": {
+            "description": "Statuses that end the wait with success, case ignored, such as Approved or Done.",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Until Statuses",
+            "type": "array",
+            "x_placeholder": "Approved"
+          },
+          "fail_statuses": {
+            "description": "Statuses that end the wait with failure at once, case ignored, such as Rejected. Empty waits until Until Statuses or Max Wait.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Fail Statuses",
+            "type": "array",
+            "x_placeholder": "Rejected"
+          },
+          "poll_interval_seconds": {
+            "default": 60,
+            "description": "Seconds from the start of one read of the issue to the start of the next. Defaults to 60; at least 15, to spare Jira's rate limits.",
+            "maximum": 3600,
+            "minimum": 15,
+            "title": "Poll Interval (sec)",
+            "type": "integer"
+          },
+          "max_wait_seconds": {
+            "default": 3600,
+            "description": "Time limit for the whole step, in seconds; the step fails when the issue has not reached Until Statuses by then. Defaults to 3600; at most 86400 (24 hours). The step's timeout is raised to cover it.",
+            "maximum": 86400,
+            "minimum": 1,
+            "title": "Max Wait (sec)",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "issue_key",
+          "url",
+          "api_token",
+          "until_statuses"
+        ],
+        "title": "WaitIssueConfig",
+        "type": "object"
+      },
+      "default_config": {
+        "poll_interval_seconds": 60,
+        "max_wait_seconds": 3600
+      },
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": "max_wait_seconds",
+      "run_timeout_margin_seconds": 180
     },
     {
       "handler_id": "monitor.connectivity",
@@ -5930,11 +6716,11 @@
           },
           "image": {
             "default": "",
-            "description": "Container image with the tool, run as root with a POSIX sh. Leave empty for the engine's default: ghcr.io/hegemony-sh/opentofu-runner:0.59 (OpenTofu 1.12, or the series OpenTofu version names) for OpenTofu, hashicorp/terraform (Terraform 1.16) for Terraform. An image replaces OpenTofu version, so set only one. The step output names the version that ran (tool_version).",
+            "description": "Container image with the tool, run as root with a POSIX sh. Leave empty for the engine's default: ghcr.io/hegemony-sh/opentofu-runner:0.61 (OpenTofu 1.12, or the series OpenTofu version names) for OpenTofu, hashicorp/terraform (Terraform 1.16) for Terraform. An image replaces OpenTofu version, so set only one. The step output names the version that ran (tool_version).",
             "title": "Image",
             "type": "string",
             "x_advanced": true,
-            "x_placeholder": "ghcr.io/hegemony-sh/opentofu-runner:0.59"
+            "x_placeholder": "ghcr.io/hegemony-sh/opentofu-runner:0.61"
           },
           "cache_image": {
             "default": true,

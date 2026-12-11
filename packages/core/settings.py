@@ -13,9 +13,18 @@ All settings use HEGEMONY_* prefix (via env_prefix).
 from __future__ import annotations
 
 import ipaddress
+from typing import Any
 
 from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# The session-ticket store's older name and variables, still accepted so a
+# deployment set up before the store moved to Valkey keeps working.
+_LEGACY_TICKET_STORE = "redis"
+_LEGACY_TICKET_STORE_ENV = {
+    suffix: f"HEGEMONY_BFF_TICKET_REDIS_{suffix}"
+    for suffix in ("URL", "SOCKET_CONNECT_TIMEOUT_SECONDS", "SOCKET_TIMEOUT_SECONDS")
+}
 
 # Placeholder tokens shipped in .env examples and the demo stack.
 # Production must never run with one of these well-known values.
@@ -108,6 +117,19 @@ class Settings(BaseSettings):
     port: int = Field(
         default=8000,
         description="TCP port the API process binds to",
+    )
+    api_workers: int = Field(
+        default=1,
+        ge=1,
+        le=64,
+        description=(
+            "Number of API server processes. One Python process uses at most one CPU, so "
+            "more processes let the API use more of the machine. They share the port, and "
+            "the kernel hands each new connection to one of them. Each process keeps its "
+            "own database pool (HEGEMONY_DB_POOL_SIZE plus HEGEMONY_DB_MAX_OVERFLOW), and, "
+            "like several replicas, needs HEGEMONY_BFF_TICKET_STORE='valkey' in production. "
+            "Ignored in dev, where the API reloads on code changes. Env: HEGEMONY_API_WORKERS"
+        ),
     )
 
     # CORS origins (comma-separated list or * for dev)
@@ -956,37 +978,60 @@ class Settings(BaseSettings):
     )
 
     # BFF session-ticket storage backend
+    # Ticket store variables used the older store's name until 1.1. Those
+    # names are still read when the new ones are unset, so an existing
+    # deployment keeps working; the docs only name the new ones.
     bff_ticket_store: str = Field(
         default="memory",
         description=(
             "Backend for BFF session tickets: 'memory' (single API instance only) or "
-            "'redis' (required for load-balanced/multi-replica deployments). "
+            "'valkey' (required for load-balanced/multi-replica deployments). "
             "Env: HEGEMONY_BFF_TICKET_STORE"
         ),
     )
-    bff_ticket_redis_url: str = Field(
+
+    @field_validator("bff_ticket_store", mode="before")
+    @classmethod
+    def _ticket_store_legacy_name(cls, value: Any) -> Any:
+        """Read the older store's name as ``valkey`` (see ``_LEGACY_TICKET_STORE``)."""
+        if isinstance(value, str) and value.strip().lower() == _LEGACY_TICKET_STORE:
+            return "valkey"
+        return value
+
+    bff_ticket_valkey_url: str = Field(
         default="",
+        validation_alias=AliasChoices(
+            "HEGEMONY_BFF_TICKET_VALKEY_URL", _LEGACY_TICKET_STORE_ENV["URL"]
+        ),
         description=(
-            "Redis connection URL for the BFF ticket store, e.g. redis://redis:6379/0. "
-            "Required when bff_ticket_store='redis'. Env: HEGEMONY_BFF_TICKET_REDIS_URL"
+            "Valkey connection URL for the BFF ticket store, e.g. valkey://valkey:6379/0. "
+            "Required when bff_ticket_store='valkey'. Env: HEGEMONY_BFF_TICKET_VALKEY_URL"
         ),
     )
-    bff_ticket_redis_socket_connect_timeout_seconds: float = Field(
+    bff_ticket_valkey_socket_connect_timeout_seconds: float = Field(
         default=2.0,
         gt=0,
+        validation_alias=AliasChoices(
+            "HEGEMONY_BFF_TICKET_VALKEY_SOCKET_CONNECT_TIMEOUT_SECONDS",
+            _LEGACY_TICKET_STORE_ENV["SOCKET_CONNECT_TIMEOUT_SECONDS"],
+        ),
         description=(
-            "Socket connect timeout in seconds for the Redis-backed BFF ticket store. "
-            "Keep this short so ticket issuance/consumption fails fast when Redis is "
-            "unreachable. Env: HEGEMONY_BFF_TICKET_REDIS_SOCKET_CONNECT_TIMEOUT_SECONDS"
+            "Socket connect timeout in seconds for the Valkey-backed BFF ticket store. "
+            "Keep this short so ticket issuance/consumption fails fast when Valkey is "
+            "unreachable. Env: HEGEMONY_BFF_TICKET_VALKEY_SOCKET_CONNECT_TIMEOUT_SECONDS"
         ),
     )
-    bff_ticket_redis_socket_timeout_seconds: float = Field(
+    bff_ticket_valkey_socket_timeout_seconds: float = Field(
         default=5.0,
         gt=0,
+        validation_alias=AliasChoices(
+            "HEGEMONY_BFF_TICKET_VALKEY_SOCKET_TIMEOUT_SECONDS",
+            _LEGACY_TICKET_STORE_ENV["SOCKET_TIMEOUT_SECONDS"],
+        ),
         description=(
-            "Socket read/write timeout in seconds for the Redis-backed BFF ticket store. "
-            "Keep this short so SSE auth degrades quickly when Redis is unhealthy. "
-            "Env: HEGEMONY_BFF_TICKET_REDIS_SOCKET_TIMEOUT_SECONDS"
+            "Socket read/write timeout in seconds for the Valkey-backed BFF ticket store. "
+            "Keep this short so SSE auth degrades quickly when Valkey is unhealthy. "
+            "Env: HEGEMONY_BFF_TICKET_VALKEY_SOCKET_TIMEOUT_SECONDS"
         ),
     )
 
@@ -1569,15 +1614,27 @@ class Settings(BaseSettings):
             )
 
         # Validate BFF ticket store selection
-        if self.bff_ticket_store.lower() not in ("memory", "redis"):
+        if self.bff_ticket_store.lower() not in ("memory", "valkey"):
             raise ValueError(
-                f"HEGEMONY_BFF_TICKET_STORE must be 'memory' or 'redis', "
+                f"HEGEMONY_BFF_TICKET_STORE must be 'memory' or 'valkey', "
                 f"got '{self.bff_ticket_store}'."
             )
-        if self.bff_ticket_store.lower() == "redis" and not self.bff_ticket_redis_url.strip():
+        if self.bff_ticket_store.lower() == "valkey" and not self.bff_ticket_valkey_url.strip():
             raise ValueError(
-                "HEGEMONY_BFF_TICKET_REDIS_URL is required when HEGEMONY_BFF_TICKET_STORE='redis'. "
-                "Example: redis://redis:6379/0"
+                "HEGEMONY_BFF_TICKET_VALKEY_URL is required when HEGEMONY_BFF_TICKET_STORE='valkey'. "
+                "Example: valkey://valkey:6379/0"
+            )
+        # Several API processes never see each other's in-memory tickets, so
+        # SSE sign-ins would fail whenever a stream lands on another process.
+        if (
+            self.api_workers > 1
+            and self.bff_ticket_store.lower() == "memory"
+            and self.environment.lower() in ("prod", "production")
+        ):
+            raise ValueError(
+                "HEGEMONY_API_WORKERS above 1 needs HEGEMONY_BFF_TICKET_STORE='valkey' in "
+                "production: each API process keeps its own in-memory tickets, so a live "
+                "update stream would fail whenever it reaches another process."
             )
 
         # Production: require PAT pepper for HMAC-based PAT hashing

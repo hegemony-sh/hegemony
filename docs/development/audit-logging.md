@@ -35,9 +35,11 @@ drift in production.
 ## Safe failure details
 
 Record a stable error code instead of arbitrary exception text in audit
-payloads. For example, both approval decision routes
-(`POST /approvals/{approval_id}/decision` and
-`POST /runs/{run_id}/approvals/{approval_id}/decision`) record
+payloads. For example, the approval decision routes
+(`POST /approvals/{approval_id}/decision`,
+`POST /runs/{run_id}/approvals/{approval_id}/decision`,
+`POST /approvals/{approval_id}/override` and the worker's
+`POST /internal/approvals/{approval_id}/external-check`) record
 `approval.signal_failed` with `code: APPROVAL_SIGNAL_FAILED` and
 `stage: temporal_signal` when Temporal connection or signaling fails. The
 saved decision and its successful decision audit entry remain committed.

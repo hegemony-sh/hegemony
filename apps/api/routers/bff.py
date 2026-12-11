@@ -26,7 +26,7 @@ Security design:
 Deployment note:
 - Ticket storage is pluggable (see ``apps/api/services/ticket_store.py``).
   The default in-memory backend only works for single-instance deployments;
-  set HEGEMONY_BFF_TICKET_STORE=redis for load-balanced/multi-replica
+  set HEGEMONY_BFF_TICKET_STORE=valkey for load-balanced/multi-replica
   environments (see docs/architecture/auth.md and
   docs/deployment/production-hardening.md).
 """
@@ -68,10 +68,10 @@ TICKET_STORE_ERROR_RESPONSES = {
 def _ticket_store_backend_error_types() -> tuple[type[BaseException], ...]:
     error_types: list[type[BaseException]] = [OSError]
     try:
-        from redis.exceptions import RedisError
+        from valkey.exceptions import ValkeyError
     except ImportError:
         return tuple(error_types)
-    return (*error_types, RedisError)
+    return (*error_types, ValkeyError)
 
 
 TICKET_STORE_BACKEND_ERROR_TYPES = _ticket_store_backend_error_types()

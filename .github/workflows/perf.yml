@@ -56,6 +56,11 @@ on:
         type: choice
         options: ["1", "2", "4", "8"]
         default: "2"
+      api_workers:
+        description: API server processes (HEGEMONY_API_WORKERS); one uses at most one CPU
+        type: choice
+        options: ["1", "2", "4"]
+        default: "1"
       runner:
         description: >-
           Machine: standard (4 cores, free), or a larger GitHub-hosted runner
@@ -133,13 +138,14 @@ jobs:
       || (needs.plan.result == 'success' && needs.plan.outputs.profile != ''))
     name: >-
       Load test (${{ inputs.profile || needs.plan.outputs.profile || 'smoke' }},
-      ${{ inputs.workers || '2' }} workers, ${{ inputs.runner || 'standard' }} runner)
+      ${{ inputs.workers || '2' }} workers, ${{ inputs.api_workers || '1' }} API processes,
+      ${{ inputs.runner || 'standard' }} runner)
     # Here, not on the workflow: a run that starts nothing (another label) must
     # not cancel one that is going. Manual runs with different inputs (say the
     # same ramp on an 8-core and a 16-core runner) run side by side; the inputs
     # are empty on a pull request and the schedule.
     concurrency:
-      group: perf-${{ github.ref }}-${{ inputs.profile }}-${{ inputs.workers }}-${{ inputs.runner }}-${{ inputs.image_tag }}-${{ inputs.max_regression }}
+      group: perf-${{ github.ref }}-${{ inputs.profile }}-${{ inputs.workers }}-${{ inputs.api_workers }}-${{ inputs.runner }}-${{ inputs.image_tag }}-${{ inputs.max_regression }}
       cancel-in-progress: true
     # A larger runner only when a manual run asks for one (inputs are empty
     # on a pull request and the schedule); PERF_RUNNER never for a pull request.
@@ -158,15 +164,17 @@ jobs:
     env:
       PROFILE: ${{ inputs.profile || needs.plan.outputs.profile || 'smoke' }}
       HEGEMONY_PERF_WORKERS: ${{ inputs.workers || '2' }}
+      HEGEMONY_PERF_API_WORKERS: ${{ inputs.api_workers || '1' }}
       HEGEMONY_PERF_IMAGE_TAG: ${{ inputs.image_tag }}
       MAX_REGRESSION: ${{ inputs.max_regression }}
       HEGEMONY_PERF_DIR: ${{ github.workspace }}/.perf
-      # Results from a larger runner are kept under their own name, so each
-      # machine size is compared only with itself. The standard runner keeps
-      # the old name and its baselines.
-      RUNNER_SUFFIX: >-
+      # Results from a larger runner, or with more API processes, are kept
+      # under their own name, so each setup is compared only with itself. The
+      # standard runner with one API process keeps the old name and baselines.
+      SETUP_SUFFIX: >-
         ${{ (inputs.runner == '8-core' && '-8core')
-        || (inputs.runner == '16-core' && '-16core') || '' }}
+        || (inputs.runner == '16-core' && '-16core') || '' }}${{
+        (inputs.api_workers && inputs.api_workers != '1') && format('-api{0}', inputs.api_workers) || '' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -180,7 +188,7 @@ jobs:
           df -h /
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@5a095e7a2014a4212f075830d4f7277575a9d098 # v7
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
         with:
           version: "0.9.28"
 
@@ -196,7 +204,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          NAME: perf-${{ env.PROFILE }}-w${{ env.HEGEMONY_PERF_WORKERS }}${{ env.RUNNER_SUFFIX }}
+          NAME: perf-${{ env.PROFILE }}-w${{ env.HEGEMONY_PERF_WORKERS }}${{ env.SETUP_SUFFIX }}
           RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
@@ -242,7 +250,7 @@ jobs:
         if: always() && hashFiles('.perf/results.json') != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: perf-${{ env.PROFILE }}-w${{ env.HEGEMONY_PERF_WORKERS }}${{ env.RUNNER_SUFFIX }}
+          name: perf-${{ env.PROFILE }}-w${{ env.HEGEMONY_PERF_WORKERS }}${{ env.SETUP_SUFFIX }}
           # Every number in the report, and the CPU and memory samples behind
           # its charts.
           path: .perf/results.json

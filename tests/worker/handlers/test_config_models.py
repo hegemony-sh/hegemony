@@ -123,6 +123,13 @@ EXAMPLE_CONFIGS: dict[str, dict] = {
         "title": "[{{ run.flow_name }}]",
         "message": "Done",
     },
+    "flow.approval_watch": {
+        "approval_id": "appr-1",
+        "provider": "jira",
+        "poll_interval_seconds": 60,
+        "provider_config": {"issue_key": "HAPPR-12"},
+        "approval": {"kind": "approval", "options": []},
+    },
     "flow.run": {
         "flow_id": "3fbb61f4-6a3e-4a8b-9a1e-000000000000",
         "version": 3,
@@ -184,6 +191,46 @@ EXAMPLE_CONFIGS: dict[str, dict] = {
     "netbox.render_config": {
         "url": "https://netbox.example.com",
         "token": "vault://orgs/default/secrets/netbox/token",
+    },
+    "jira.issue.create": {
+        "url": "https://example.atlassian.net",
+        "username": "automation@example.com",
+        "api_token": "vault://orgs/default/secrets/jira/token",
+        "project_key": "OPS",
+        "issue_type": "Task",
+        "summary": "Approve the change to edge-01",
+        "labels": ["hegemony"],
+    },
+    "jira.issue.comment": {
+        "url": "https://example.atlassian.net",
+        "username": "automation@example.com",
+        "api_token": "vault://orgs/default/secrets/jira/token",
+        "issue_key": "OPS-42",
+        "comment": "Change applied.",
+    },
+    "jira.issue.get": {
+        "url": "https://example.atlassian.net",
+        "username": "automation@example.com",
+        "api_token": "vault://orgs/default/secrets/jira/token",
+        "issue_key": "OPS-42",
+        "fields": ["status", "summary"],
+    },
+    "jira.issue.transition": {
+        "url": "https://example.atlassian.net",
+        "username": "automation@example.com",
+        "api_token": "vault://orgs/default/secrets/jira/token",
+        "issue_key": "OPS-42",
+        "transition": "Done",
+    },
+    "jira.issue.wait": {
+        "url": "https://example.atlassian.net",
+        "username": "automation@example.com",
+        "api_token": "vault://orgs/default/secrets/jira/token",
+        "issue_key": "OPS-42",
+        "until_statuses": ["Approved"],
+        "fail_statuses": ["Rejected"],
+        "poll_interval_seconds": 60,
+        "max_wait_seconds": 3600,
     },
     "netconf.get": {
         "source": "running",
@@ -273,7 +320,7 @@ def test_every_visible_handler_has_editor_metadata():
 
 def test_hidden_handlers_are_the_internal_ones():
     hidden = {info.handler_id for info in _all_registered() if info.hidden}
-    assert hidden == {"general.noop"}
+    assert hidden == {"general.noop", "flow.approval_watch"}
 
 
 @pytest.mark.parametrize(
