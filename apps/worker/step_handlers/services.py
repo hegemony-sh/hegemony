@@ -1080,6 +1080,22 @@ class WorkerHandlerServices:
             return None
         return await fetch_run_notification_destination(bound.run_id, destination)
 
+    async def report_external_approval_check(
+        self, approval_id: str, report: dict[str, Any]
+    ) -> str | None:
+        """Report one check of an external approval (``flow.approval_watch``).
+
+        Returns the approval's status after the report, or None when it does
+        not exist or the id is not a UUID. Raises when the API refuses it.
+        """
+        from ..api_utils import report_external_approval_check
+
+        try:
+            approval_id = str(UUID(str(approval_id)))
+        except ValueError:
+            return None
+        return await report_external_approval_check(approval_id, report)
+
     async def emit_run_event(
         self,
         message: str,

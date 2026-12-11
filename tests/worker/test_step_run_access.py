@@ -192,3 +192,45 @@ async def test_the_steps_secrets_are_redacted_from_the_event(monkeypatch):
     assert "hunter2-secret" not in event["message"]
     assert "hunter2-secret" not in str(event["attrs"])
     assert event["attrs"]["n"] == 1
+
+
+APPROVAL = "6f1c2b9a-3d4e-4f50-8a61-7b8c9d0e1f23"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("response", "expected"),
+    [(_Response(200, {"status": "APPROVED"}), "APPROVED"), (_Response(404), None)],
+)
+async def test_an_approval_check_is_reported(monkeypatch, response, expected):
+    posted: list[tuple[str, object]] = []
+
+    async def post(client: object, url: str, **kwargs: object) -> _Response:
+        posted.append((url, kwargs.get("payload")))
+        return response
+
+    monkeypatch.setattr(api_utils, "_post_json_with_transient_retries", post)
+    report = {"ref": "HAPPR-1", "verdict": None}
+    assert await WorkerHandlerServices().report_external_approval_check(APPROVAL, report) == (
+        expected
+    )
+    assert posted == [(f"/internal/approvals/{APPROVAL}/external-check", report)]
+
+
+@pytest.mark.asyncio
+async def test_a_refused_approval_check_raises(monkeypatch):
+    async def post(client: object, url: str, **kwargs: object) -> _Response:
+        return _Response(422)
+
+    monkeypatch.setattr(api_utils, "_post_json_with_transient_retries", post)
+    with pytest.raises(RuntimeError):
+        await api_utils.report_external_approval_check(APPROVAL, {})
+
+
+@pytest.mark.asyncio
+async def test_an_approval_id_that_is_not_a_uuid_makes_no_request(monkeypatch):
+    async def post(client: object, url: str, **kwargs: object) -> None:
+        raise AssertionError("no request may be made")
+
+    monkeypatch.setattr(api_utils, "_post_json_with_transient_retries", post)
+    assert await WorkerHandlerServices().report_external_approval_check("../../x", {}) is None
