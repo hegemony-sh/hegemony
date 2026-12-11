@@ -88,6 +88,11 @@
       "enabled": false
     },
     {
+      "description": "The stepped Temporal upgrade pins one tested schema job and server per minor release, by digest, on purpose: Temporal upgrades one minor release at a time, and moving those tags would skip the releases it must step through (tests/deploy/test_temporal_upgrade.py fails such a change). The list changes by hand, together with a server bump. Renovate still updates the base files' Temporal images.",
+      "matchFileNames": ["deploy/compose/docker-compose.temporal-upgrade.yml"],
+      "enabled": false
+    },
+    {
       "description": "Digest-only refreshes of an unchanged tag are the routine case this config exists for -- an upstream security rebuild of python:3.12-slim or nginx:alpine. Grouped into one PR so they do not arrive as five.",
       "matchManagers": ["dockerfile"],
       "matchUpdateTypes": ["digest"],
