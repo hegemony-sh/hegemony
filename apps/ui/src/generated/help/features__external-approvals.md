@@ -103,10 +103,21 @@ are checked. The decision's comment starts with
 "Overridden in Hegemony", and the audit entry is marked as an override with
 the provider and ticket it overrode.
 
+In the UI, the approvals list and the run's approval card mark an external
+approval with its provider and ticket ("Jira · OPS-42"). Its dialog shows the
+ticket link, the last check and the last check's error instead of Approve and
+Reject. Someone allowed to override gets override buttons there, which need a
+reason; everyone else sees that only an admin can override it.
+
 ## Settings on the approval node
 
-The node's `params.external`. The flow editor has no form for it yet: set it
-in the flow's definition, through the flows API or a synced Git repository.
+The node's `params.external`. In the flow editor, open the approval or
+decision node and pick the provider under **Decided by** (the default is
+"People in Hegemony"). The provider's settings appear below it, as its schema
+describes them, with **Check every** for the poll interval; a decision node
+lists only providers that support options. The same setting can also be
+written in the flow's definition, through the flows API or a synced Git
+repository.
 
 | Key | Meaning |
 |---|---|

@@ -9,7 +9,8 @@
  * Who may approve, what they are told, and what happens if nobody answers in
  * time - the expiry path is a real outcome edge, not an error. A decision
  * node is the same human gate with named options instead of approve/reject,
- * so it shares these fields and adds its option list.
+ * so it shares these fields and adds its option list. Either can instead be
+ * decided by an external system (see ExternalApprovalFields).
  */
 
 import { useState } from 'react';
@@ -22,6 +23,7 @@ import { getApprovalNodeDefaults } from '@/api/client';
 import type { FlowGraphNodeData, ApprovalNodeData, DecisionNodeData } from '../types';
 import { NotificationTemplateFields } from './NotificationTemplateFields';
 import { DecisionOptionsField } from './DecisionOptionsField';
+import { ExternalApprovalFields } from './ExternalApprovalFields';
 import { NodeIdOverrideField, NodeNameField, useAutoNodeIdState } from './shared';
 import { FieldLabel, ReadOnlyBoolean, ReadOnlyText, useReadOnlyMode } from './readOnly';
 
@@ -135,6 +137,12 @@ export function ApprovalNodeFields({
           onChange={(options) => onUpdate(nodeId, { options })}
         />
       )}
+
+      <ExternalApprovalFields
+        params={data.params}
+        isDecision={isDecision}
+        onParamsChange={(params) => onUpdate(nodeId, { params })}
+      />
 
       <div className="space-y-1.5 pt-2 border-t">
         <button

@@ -11,6 +11,7 @@ import type {
   ApprovalDecisionRequest,
   ApprovalListItem,
   ApprovalNodeDefaultsResponse,
+  ApprovalProviderResponse,
   FlowNotificationDefaultsResponse,
   ApprovalRequest,
   BinaryArtifactListResponse,
@@ -507,6 +508,11 @@ async function handleResponse<T>(response: Response): Promise<T> {
 /** Status code of a thrown API error, or undefined for non-API errors. */
 export function apiErrorStatus(error: unknown): number | undefined {
   return error instanceof ApiError ? error.status : undefined;
+}
+
+/** The API's own reason for a thrown API error (its `detail`), or null when it gave none. */
+export function apiErrorDetail(error: unknown): string | null {
+  return error instanceof ApiError ? formatApiErrorDetail(error.payload) : null;
 }
 
 async function ensureResponseOk(response: Response): Promise<void> {
@@ -3436,6 +3442,35 @@ export async function getApprovalNodeDefaults(): Promise<ApprovalNodeDefaultsRes
     headers: createHeaders(),
   });
   return handleResponse<ApprovalNodeDefaultsResponse>(response);
+}
+
+/**
+ * List the approval providers an approval node can be decided by (Jira, ...),
+ * each with the JSON Schema of its settings for the flow editor.
+ */
+export async function listApprovalProviders(): Promise<ApprovalProviderResponse[]> {
+  const response = await fetch(`${API_BASE}/approvals/providers`, {
+    headers: createHeaders(),
+  });
+  return handleResponse<ApprovalProviderResponse[]>(response);
+}
+
+/**
+ * Decide an approval an external system decides (Jira, ...) in Hegemony instead.
+ *
+ * Admins only by default (`approval:override`), and the route may ask the
+ * caller to sign in again (step-up), which the client handles.
+ */
+export async function overrideExternalApproval(
+  approvalId: string,
+  decision: ApprovalDecisionRequest,
+): Promise<ApprovalRequest> {
+  const response = await fetch(`${API_BASE}/approvals/${approvalId}/override`, {
+    method: 'POST',
+    headers: createHeaders('application/json'),
+    body: JSON.stringify(decision),
+  });
+  return handleResponse<ApprovalRequest>(response);
 }
 
 /**

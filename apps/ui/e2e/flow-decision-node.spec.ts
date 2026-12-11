@@ -206,6 +206,49 @@ test.describe('Decision node', () => {
     expect(pickEdges(graph)).toEqual(['case:keep->end_fail', 'expired->end_fail']);
   });
 
+  test('Jira can decide the node: its settings land in params.external', async ({ page }) => {
+    const saved = await mockFlowRoutes(page);
+    await openFlowEditor(page);
+
+    await graphNode(page, 'pick').dblclick({ position: { x: 30, y: 10 } });
+    await expect(page.getByRole('heading', { name: 'Edit decision' })).toBeVisible();
+
+    const decidedBy = page.getByRole('combobox', { name: 'Decided by' });
+    await expect(decidedBy).toHaveText('People in Hegemony');
+    await decidedBy.click();
+    await page.getByRole('option', { name: 'Jira' }).click();
+
+    const fields = page.getByTestId('external-approval-fields');
+    await fields.getByLabel(/Jira URL/).fill('https://jira.example.com');
+    await fields.getByLabel(/API Token/).fill("{{ secret('vault://orgs/acme/secrets/jira') }}");
+    await fields.getByLabel(/Issue Key/).fill('OPS-42');
+    // Username shows only for Basic authentication, the default.
+    await expect(fields.getByLabel(/Username/)).toBeVisible();
+    await fields.getByLabel(/Check every/).fill('10');
+    await expect(fields.getByText('Jira is checked at most every 15 seconds.')).toBeVisible();
+    await fields.getByLabel(/Check every/).fill('120');
+
+    let graph = await save(page, saved);
+    expect(graph.nodes.find((n) => n.id === 'pick')?.params).toEqual({
+      external: {
+        provider: 'jira',
+        config: {
+          url: 'https://jira.example.com',
+          api_token: "{{ secret('vault://orgs/acme/secrets/jira') }}",
+          issue_key: 'OPS-42',
+        },
+        poll_interval_seconds: 120,
+      },
+    });
+
+    // Back to people: the external setting goes away.
+    await decidedBy.click();
+    await page.getByRole('option', { name: 'People in Hegemony' }).click();
+    await expect(fields.getByLabel(/Issue Key/)).toHaveCount(0);
+    graph = await save(page, saved);
+    expect(graph.nodes.find((n) => n.id === 'pick')?.params ?? {}).toEqual({});
+  });
+
   test('a duplicate id is refused and the option keeps its id', async ({ page }) => {
     await mockFlowRoutes(page);
     await openFlowEditor(page);

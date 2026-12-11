@@ -22,7 +22,7 @@ import {
   Info,
   Signpost,
 } from 'lucide-react';
-import { submitApprovalDecisionById } from '../api/client';
+import { overrideExternalApproval, submitApprovalDecisionById } from '../api/client';
 import { usePendingApprovalsPage, useAllApprovalsPage, useInvalidateQueries } from '@/lib/queries';
 import type { ApprovalListItem, ApprovalStatus } from '../api/contract';
 import {
@@ -44,7 +44,12 @@ import {
 } from '../components/DataTable';
 import { EmptyState } from '../components/EmptyState';
 import { PageHeader } from '../layout/PageHeader';
-import { ApprovalDialog, type ApprovalData } from '@/components/ApprovalDialog';
+import {
+  ApprovalDialog,
+  externalApprovalFields,
+  type ApprovalData,
+} from '@/components/ApprovalDialog';
+import { ExternalApprovalBadge } from '@/components/ExternalApprovalBadge';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { Card, CardContent } from '@/components/ui/card';
@@ -267,6 +272,22 @@ export default function Approvals() {
     invalidateApprovals();
   };
 
+  // An admin deciding an external approval here instead of in its system.
+  const handleOverride = async (
+    decision: ApprovalDecisionAction,
+    comment: string,
+    option?: string,
+  ) => {
+    if (!selectedApproval) return;
+
+    await overrideExternalApproval(
+      selectedApproval.id,
+      buildApprovalDecisionRequest(decision, comment, option),
+    );
+    setSelectedApproval(null);
+    invalidateApprovals();
+  };
+
   const openDecisionDialog = (approval: ApprovalListItem) => {
     setApprovalDialogMode('decision');
     setSelectedApproval(approval);
@@ -295,6 +316,7 @@ export default function Approvals() {
         kind: selectedApproval.kind,
         options: selectedApproval.options,
         chosen_option: selectedApproval.chosen_option,
+        ...externalApprovalFields(selectedApproval),
       }
     : null;
 
@@ -327,6 +349,14 @@ export default function Approvals() {
                 className={`ml-2 rounded border px-1.5 py-0.5 text-[10px] font-normal uppercase tracking-wide ${badgeToneClass('sky')}`}
               >
                 Decision
+              </span>
+            )}
+            {approval.source === 'external' && (
+              <span className="ml-2 align-middle">
+                <ExternalApprovalBadge
+                  provider={approval.external_provider}
+                  reference={approval.external_ref}
+                />
               </span>
             )}
           </span>
@@ -637,6 +667,7 @@ export default function Approvals() {
         open={!!selectedApproval}
         onOpenChange={(open) => !open && setSelectedApproval(null)}
         onDecision={handleDecision}
+        onOverride={handleOverride}
         readOnly={approvalDialogMode === 'details'}
       />
     </div>

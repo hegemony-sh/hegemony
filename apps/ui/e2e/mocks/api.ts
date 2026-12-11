@@ -385,6 +385,48 @@ export interface MockApiOptions {
  * Set up all API mocks for a page.
  * Uses default mock data from factories if not provided.
  */
+/** The Jira approval provider as GET /approvals/providers reports it (trimmed). */
+export const JIRA_APPROVAL_PROVIDER = {
+  id: 'jira',
+  title: 'Jira',
+  description: 'Decided by the status of a Jira issue.',
+  config_schema: {
+    type: 'object',
+    properties: {
+      url: { type: 'string', title: 'Jira URL', minLength: 1 },
+      auth_type: {
+        type: 'string',
+        title: 'Authentication',
+        enum: ['basic', 'bearer'],
+        default: 'basic',
+        x_option_labels: {
+          basic: 'Basic (email and API token)',
+          bearer: 'Bearer (personal access token)',
+        },
+      },
+      username: {
+        type: 'string',
+        title: 'Username',
+        default: '',
+        x_show_when: { field: 'auth_type', value: 'basic' },
+      },
+      api_token: { type: 'string', title: 'API Token', minLength: 1 },
+      issue_key: { type: 'string', title: 'Issue Key', minLength: 1 },
+      verify_tls: {
+        type: 'boolean',
+        title: 'Verify TLS certificate',
+        default: true,
+        x_advanced: true,
+      },
+    },
+    required: ['url', 'api_token', 'issue_key'],
+  },
+  secret_fields: ['api_token', 'ca_bundle'],
+  supports_options: true,
+  default_poll_interval_seconds: 60,
+  min_poll_interval_seconds: 15,
+};
+
 export async function setupApiMocks(page: Page, options: MockApiOptions = {}): Promise<void> {
   await ensureApiMockTracking(page);
 
@@ -2400,6 +2442,16 @@ export async function setupApiMocks(page: Page, options: MockApiOptions = {}): P
         total_pages: 1,
       },
     });
+  });
+
+  // The approval providers installed: the approval node's "Decided by" choice
+  // and the titles external approvals show.
+  await page.route('**/api/approvals/providers', async (route) => {
+    if (route.request().method() !== 'GET') {
+      await route.fulfill({ status: 405, json: { detail: 'Method Not Allowed' } });
+      return;
+    }
+    await route.fulfill({ status: 200, json: [JIRA_APPROVAL_PROVIDER] });
   });
 
   await page.route('**/api/approvals/node-defaults', async (route) => {
