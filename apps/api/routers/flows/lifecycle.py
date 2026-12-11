@@ -2782,7 +2782,8 @@ def _external_approval_errors(node_id: str, node: dict[str, Any]) -> list[str]:
     external = merged.get("external")
     if external is None:
         return []
-    return [f"Node '{node_id}': {e}" for e in validate_external_approval(external, kind=kind)]
+    problems = validate_external_approval(external, kind=kind, options=node.get("options"))
+    return [f"Node '{node_id}': {e}" for e in problems]
 
 
 def _decision_outcome_names(node: dict[str, Any]) -> list[str]:

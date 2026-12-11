@@ -782,6 +782,33 @@ def test_params_external_wins_over_config_external(provider, valid_under):
         assert errors == ["Node 'gate': external.config.project: required"]
 
 
+def test_the_provider_check_sees_a_decision_nodes_options(provider, monkeypatch):
+    """The provider gets the node's kind and options, so it can refuse a map that picks none."""
+    seen: list[dict] = []
+
+    def validate_config(self, config: dict) -> list[str]:
+        seen.append(config)
+        info = config["_approval"]
+        known = {o["id"] for o in info["options"]}
+        return [] if config.get("pick") in known else ["pick: names no option of the decision"]
+
+    monkeypatch.setattr(_FakeProvider, "validate_config", validate_config)
+    flow = _approval_flow({"provider": PROVIDER, "config": {"project": "OPS", "pick": "now"}})
+    gate = flow["graph"]["nodes"][1]
+    gate.update(type="decision", handler="control.decision", options=OPTIONS)
+    flow["graph"]["edges"][1:] = [
+        {"source": "gate", "source_outcome": f"case:{o['id']}", "target": "end"} for o in OPTIONS
+    ]
+
+    assert _control_flow_commit_errors(flow) == []
+    assert seen[-1]["_approval"] == {"kind": "decision", "options": OPTIONS}
+
+    gate["params"]["external"]["config"]["pick"] = "never"
+    assert _control_flow_commit_errors(flow) == [
+        "Node 'gate': external.config.pick: names no option of the decision"
+    ]
+
+
 def test_a_flow_with_a_provider_commits_once_its_settings_are_valid(provider):
     assert (
         _control_flow_commit_errors(
