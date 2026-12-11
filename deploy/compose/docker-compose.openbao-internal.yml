@@ -139,6 +139,15 @@ services:
   openbao:
     image: openbao/openbao:2.7.3
     restart: unless-stopped
+    # config.hcl is a bind mount, and Compose does not recreate a container because the
+    # contents of a mounted file changed -- so an upgraded stack would keep running the
+    # old configuration. A label is part of the service definition Compose compares, so
+    # changing it makes the next `up` recreate openbao (which unseals itself). The value
+    # is the first 12 hex digits of config.hcl's SHA-256, and
+    # test_openbao_hardening.py fails until it is updated with the file:
+    #   sha256sum deploy/openbao/config.hcl | cut -c1-12
+    labels:
+      sh.hegemony.openbao.config-sha256: "1123e91679c2"
     depends_on:
       openbao-prep:
         condition: service_completed_successfully

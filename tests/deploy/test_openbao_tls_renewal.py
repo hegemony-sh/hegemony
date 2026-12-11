@@ -64,6 +64,13 @@ def _openssl(*args: str) -> str:
     ).stdout.strip()
 
 
+def _assert_matching_pair_signed_by_the_ca(env: dict[str, str]) -> None:
+    _openssl("verify", "-CAfile", str(_tls(env, "ca.crt")), str(_tls(env, "server.crt")))
+    cert_pub = _openssl("x509", "-noout", "-pubkey", "-in", str(_tls(env, "server.crt")))
+    key_pub = _openssl("pkey", "-pubout", "-in", str(_tls(env, "server.key")))
+    assert cert_pub == key_pub
+
+
 def test_a_renewal_keeps_the_ca_and_issues_a_matching_pair(env: dict[str, str]) -> None:
     first = _run(env)
     assert first.returncode == 0, first.stderr
@@ -79,12 +86,10 @@ def test_a_renewal_keeps_the_ca_and_issues_a_matching_pair(env: dict[str, str]) 
     assert _tls(env, "ca.crt").read_bytes() == ca_crt
     assert _tls(env, "server.crt").read_bytes() != old_cert
     # Signed by that CA, and the key and certificate belong together.
-    _openssl("verify", "-CAfile", str(_tls(env, "ca.crt")), str(_tls(env, "server.crt")))
-    cert_pub = _openssl("x509", "-noout", "-pubkey", "-in", str(_tls(env, "server.crt")))
-    key_pub = _openssl("pkey", "-pubout", "-in", str(_tls(env, "server.key")))
-    assert cert_pub == key_pub
+    _assert_matching_pair_signed_by_the_ca(env)
     # Renamed into place: no half-written leftovers for OpenBao to trip over.
-    assert not [p.name for p in Path(env["TLS_DIR"]).iterdir() if p.name.startswith(".")]
+    leftovers = [p.name for p in Path(env["TLS_DIR"]).iterdir() if p.name.startswith(".")]
+    assert leftovers == [".prep.lock"]
     assert oct(_tls(env, "server.key").stat().st_mode & 0o777) == "0o400"
     assert oct(_tls(env, "server.crt").stat().st_mode & 0o777) == "0o444"
 
@@ -134,3 +139,90 @@ def test_an_unknown_scope_is_refused(env: dict[str, str]) -> None:
     assert result.returncode == 1
     assert "OPENBAO_PREP_SCOPE must be all or tls" in result.stderr
     assert not Path(env["TLS_DIR"]).exists()
+
+
+@pytest.mark.parametrize("missing", ["server.key", "server.crt"])
+def test_half_a_ca_is_never_overwritten(env: dict[str, str], missing: str) -> None:
+    """A leaf to issue and only ca.crt to sign it with: stop, and change nothing.
+
+    Generating a CA there would overwrite a ca.crt the operator supplied and every
+    client pinned. Not a renewal, so the renewal guard alone did not cover it.
+    """
+    assert _run(env).returncode == 0
+    _tls(env, "ca.key").unlink()
+    _tls(env, missing).unlink()
+    ca_crt = _tls(env, "ca.crt").read_bytes()
+
+    result = _run(env, OPENBAO_PREP_SCOPE="tls")
+
+    assert result.returncode == 1
+    assert "only one of ca.key and ca.crt" in result.stderr
+    assert _tls(env, "ca.crt").read_bytes() == ca_crt
+    assert not _tls(env, "ca.key").exists()
+    assert not _tls(env, missing).exists()
+
+
+def test_a_mismatched_pair_is_reissued(env: dict[str, str]) -> None:
+    """OpenBao refuses a pair that does not match and keeps the old certificate.
+
+    So a current but mismatched pair (an interrupted or interleaved renewal) must
+    not count as current, or the old certificate would run into its expiry.
+    """
+    assert _run(env).returncode == 0
+    stray = _tls(env, "stray.key")
+    _openssl("genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:2048", "-out", str(stray))
+    key = _tls(env, "server.key")
+    key.chmod(0o600)
+    key.write_bytes(stray.read_bytes())
+    stray.unlink()
+
+    result = _run(env, OPENBAO_PREP_SCOPE="tls")
+
+    assert result.returncode == 0, result.stderr
+    assert "do not match - reissuing" in result.stdout
+    _assert_matching_pair_signed_by_the_ca(env)
+
+
+def test_a_file_that_cannot_be_renamed_over_is_rewritten(
+    env: dict[str, str], tmp_path: Path
+) -> None:
+    """A single-file bind mount answers a rename with EBUSY; renewal must still work."""
+    assert _run(env).returncode == 0
+    old_cert = _tls(env, "server.crt").read_bytes()
+    mv = tmp_path / "bin" / "mv"
+    mv.write_text('#!/bin/sh\necho "mv: Device or resource busy" >&2\nexit 1\n')
+    mv.chmod(0o755)
+    # Rewriting in place needs write access to the files, as root has in the container.
+    for name in ("server.key", "server.crt"):
+        _tls(env, name).chmod(0o600)
+
+    result = _run(env, OPENBAO_PREP_SCOPE="tls", OPENBAO_TLS_RENEW_WITHIN_SECONDS=ALWAYS_DUE)
+
+    assert result.returncode == 0, result.stderr
+    assert _tls(env, "server.crt").read_bytes() != old_cert
+    _assert_matching_pair_signed_by_the_ca(env)
+    assert not [p for p in Path(env["TLS_DIR"]).iterdir() if p.name.startswith(".server.")]
+
+
+@pytest.mark.skipif(shutil.which("flock") is None, reason="needs flock")
+def test_overlapping_renewals_publish_one_matching_pair(env: dict[str, str]) -> None:
+    """The timer and an operator's run can overlap; they must not mix their output."""
+    assert _run(env).returncode == 0
+    runs = [
+        subprocess.Popen(
+            ["sh", str(PREP)],
+            env={
+                **env,
+                "OPENBAO_PREP_SCOPE": "tls",
+                "OPENBAO_TLS_RENEW_WITHIN_SECONDS": ALWAYS_DUE,
+            },
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        for _ in range(4)
+    ]
+    for run in runs:
+        _out, err = run.communicate(timeout=120)
+        assert run.returncode == 0, err
+    _assert_matching_pair_signed_by_the_ca(env)

@@ -83,6 +83,16 @@ ensure_mode() {
     fi
 }
 
+# Rename a staged file over its final path. A file bind-mounted on its own cannot be
+# renamed over (EBUSY), so fall back to rewriting it in place: not atomic, but OpenBao
+# ignores a pair that does not load and retries on its next poll.
+publish() {
+    if ! mv -f "$1" "$2" 2>/dev/null; then
+        cat "$1" >"$2"
+        rm -f "$1"
+    fi
+}
+
 ensure_owner() {
     owner=$1
     file=$2
@@ -121,6 +131,29 @@ fi
 
 mkdir -p "$TLS_DIR"
 
+# One run at a time. openbao-certs runs this on a timer, and an operator can run
+# openbao-prep (or the renew-tls task) at the same moment; two interleaved renewals
+# could publish one run's key with the other's certificate. flock releases the lock
+# when the process exits, however it exits, so a killed run leaves nothing stale.
+# Skipped where the directory is read-only: then nothing here can write anyway.
+LOCK_FILE="${TLS_DIR}/.prep.lock"
+if (: >>"$LOCK_FILE") 2>/dev/null; then
+    if command -v flock >/dev/null 2>&1; then
+        exec 9>>"$LOCK_FILE"
+        flock 9
+    else
+        warn "flock is not available; not serialising with other runs"
+    fi
+fi
+
+# True only when both public keys can be read and they differ. Anything prep cannot
+# parse is left to the checks it already has, so this never fails a run by itself.
+pair_mismatch() {
+    cert_pub=$(openssl x509 -noout -pubkey -in "$SERVER_CERT_FILE" 2>/dev/null) || return 1
+    key_pub=$(openssl pkey -pubout -in "$SERVER_KEY_FILE" 2>/dev/null) || return 1
+    [ -n "$cert_pub" ] && [ -n "$key_pub" ] && [ "$cert_pub" != "$key_pub" ]
+}
+
 needs_cert=0
 renewing=0
 if [ ! -s "$SERVER_CERT_FILE" ] || [ ! -s "$SERVER_KEY_FILE" ] || [ ! -s "$CA_CERT_FILE" ]; then
@@ -130,6 +163,12 @@ elif ! openssl x509 -checkend "$RENEW_WITHIN_SECONDS" -noout -in "$SERVER_CERT_F
     needs_cert=1
     renewing=1
     log "certificate expires soon - renewing"
+elif pair_mismatch; then
+    # OpenBao refuses a pair that does not match and keeps serving the old certificate,
+    # so leaving this alone would run that one into its expiry unnoticed.
+    needs_cert=1
+    renewing=1
+    log "server key and certificate do not match - reissuing"
 fi
 
 # A renewal reuses the CA, always: the API and worker verify against ca.crt, so a new CA
@@ -142,7 +181,18 @@ if [ "$renewing" -eq 1 ] && [ ! -s "$CA_KEY_FILE" ]; then
 fi
 
 if [ "$needs_cert" -eq 1 ]; then
-    if [ ! -s "$CA_KEY_FILE" ] || [ ! -s "$CA_CERT_FILE" ]; then
+    # A CA is generated only when there is none at all. Half of one -- a ca.crt the
+    # operator supplied with the key kept offline, or a key without its certificate --
+    # is someone's trust material, and overwriting it would break every client that
+    # pinned it. Stop and say so instead, changing nothing.
+    if [ -s "$CA_KEY_FILE" ] && [ -s "$CA_CERT_FILE" ]; then
+        :
+    elif [ -s "$CA_KEY_FILE" ] || [ -s "$CA_CERT_FILE" ]; then
+        echo "${LOG_NAME}: ERROR: a server certificate is needed, but ${TLS_DIR} has only" \
+            "one of ca.key and ca.crt, so it cannot be signed. Supply server.crt and" \
+            "server.key, or both CA files." >&2
+        exit 1
+    else
         log "generating a CA"
         openssl req -x509 -newkey rsa:4096 -sha256 -nodes \
             -days "$CA_DAYS" \
@@ -176,8 +226,8 @@ if [ "$needs_cert" -eq 1 ]; then
     ensure_mode 400 "$new_key"
     ensure_owner "${OPENBAO_UID}:${OPENBAO_GID}" "$new_key"
     ensure_mode 444 "$new_cert"
-    mv -f "$new_key" "$SERVER_KEY_FILE"
-    mv -f "$new_cert" "$SERVER_CERT_FILE"
+    publish "$new_key" "$SERVER_KEY_FILE"
+    publish "$new_cert" "$SERVER_CERT_FILE"
     rm -f "$csr_file" "$ext_file"
     trap - EXIT
     log "certificate issued"

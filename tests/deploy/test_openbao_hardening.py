@@ -21,6 +21,7 @@ container. See docs/features/openbao-internal.md for the pre-flight.
 
 from __future__ import annotations
 
+import hashlib
 import re
 import subprocess
 from pathlib import Path
@@ -278,6 +279,23 @@ def test_the_server_reloads_a_renewed_certificate_on_its_own() -> None:
     assert interval, "set the poll interval explicitly"
     # OpenBao refuses anything under 5s; anything over a day wastes the renewal margin.
     assert 5 <= _duration_seconds(interval.group(1)) <= 86400
+
+
+def test_a_config_change_recreates_the_running_server() -> None:
+    """config.hcl is a bind mount; Compose does not recreate a container for that.
+
+    Without this an upgraded stack keeps running the configuration it started with:
+    openbao-certs renews the files, and a server without tls_auto_reload never loads
+    them. A label is part of what Compose compares, so tying it to the file's hash
+    makes the next `up` recreate openbao whenever the file changes.
+    """
+    labels = _services(OVERLAY)["openbao"]["labels"]
+    config = (OPENBAO_DIR / "config.hcl").read_bytes().replace(b"\r\n", b"\n")
+    expected = hashlib.sha256(config).hexdigest()[:12]
+    assert labels["sh.hegemony.openbao.config-sha256"] == expected, (
+        "config.hcl changed: set the openbao label sh.hegemony.openbao.config-sha256 to "
+        f"{expected!r} (sha256sum deploy/openbao/config.hcl | cut -c1-12)"
+    )
 
 
 def test_tls_auto_reload_needs_the_openbao_release_that_has_it() -> None:

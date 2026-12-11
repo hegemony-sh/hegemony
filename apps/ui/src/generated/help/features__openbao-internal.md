@@ -182,7 +182,9 @@ generates for ten. Renewal then needs no operator:
   it checks.
 - **OpenBao loads it.** The listener sets `tls_auto_reload`, so OpenBao checks its
   certificate files every minute and swaps in the new pair when they change. No
-  restart, no signal.
+  restart, no signal. A label on `openbao` carries a hash of `config.hcl`, so after
+  an upgrade the next `docker compose up` recreates `openbao` with the new
+  configuration (it unseals itself).
 - **You are warned before it expires.** If either certificate (server or CA) gets
   within 14 days of expiry, renewal has failed or the certificate is one you
   supplied. `openbao-certs` then logs a warning on every check and its
@@ -209,10 +211,16 @@ The CA itself is not renewed: it lasts ten years, and a new CA would break the
 API and worker until they restart. The warning above covers it too. To replace
 it, reset the `openbao-tls` volume and restart the stack.
 
+Only one renewal runs at a time: `openbao-certs` and a manual run take a lock in
+the TLS volume. A key and certificate that do not match are reissued on the next
+check rather than left in place.
+
 A certificate you supply yourself ([A real certificate](#1-a-real-certificate))
 has its own renewal process. If `ca.key` is not in the volume, `openbao-certs`
-never renews or replaces anything; it only warns. After you replace the files,
-OpenBao loads them within a minute.
+never renews or replaces anything; it only warns. If only one of `ca.key` and
+`ca.crt` is there and a server certificate is missing, prep stops with an error
+rather than generate a CA over yours. After you replace the files, OpenBao loads
+them within a minute.
 
 ## Storage and volumes
 
