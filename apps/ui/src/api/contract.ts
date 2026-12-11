@@ -323,10 +323,12 @@ export type WebhookTriggerResponse = components['schemas']['WebhookTriggerRespon
 // --- Approvals ---
 export type ApprovalStatus = components['schemas']['ApprovalStatus'];
 export type ApprovalKind = components['schemas']['ApprovalKind'];
+export type ApprovalSource = components['schemas']['ApprovalSource'];
 export type ApprovalRequest = components['schemas']['ApprovalRequest'];
 export type ApprovalListItem = components['schemas']['ApprovalListItem'];
 export type ApprovalDecisionRequest = components['schemas']['ApprovalDecisionRequest'];
 export type ApprovalNodeDefaultsResponse = components['schemas']['ApprovalNodeDefaultsResponse'];
+export type ApprovalProviderResponse = components['schemas']['ApprovalProviderResponse'];
 export type FlowNotificationDefaultsResponse =
   components['schemas']['FlowNotificationDefaultsResponse'];
 export type ApprovalNotificationTemplates = components['schemas']['ApprovalNotificationTemplates'];

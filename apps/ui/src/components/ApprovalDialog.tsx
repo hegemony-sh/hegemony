@@ -9,6 +9,11 @@
  * A request of kind "decision" (from a decision node) offers one button per
  * named option instead of Approve/Reject.
  *
+ * An external approval (source "external": a Jira issue, for example) is
+ * decided in that system, so the dialog shows its ticket and last check
+ * instead of the decision buttons. Only a caller allowed to override (admins
+ * by default) gets the override controls; the override is recorded as one.
+ *
  * Used by:
  * - RunDetail page (when viewing a run with pending approval)
  * - Approvals page (when reviewing any pending approval)
@@ -20,13 +25,15 @@ import {
   Clock,
   ExternalLink,
   Info,
+  ShieldAlert,
   Signpost,
   XCircle,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { apiErrorStatus } from '@/api/client';
-import type { ApprovalKind, ApprovalStatus, DecisionOption } from '@/api/contract';
-import { useAuth } from '@/auth';
+import { apiErrorDetail, apiErrorStatus } from '@/api/client';
+import { useApprovalProviders } from '@/lib/queries';
+import type { ApprovalKind, ApprovalSource, ApprovalStatus, DecisionOption } from '@/api/contract';
+import { useAuth, usePermissions } from '@/auth';
 import { chosenOptionLabel, type ApprovalDecisionAction } from '@/lib/approvalDecision';
 import { badgeToneClass } from '@/lib/badge-tones';
 import { serverNow } from '@/lib/serverClock';
@@ -60,7 +67,39 @@ export interface ApprovalData {
   kind?: ApprovalKind;
   options?: DecisionOption[];
   chosen_option?: string | null;
+  /** "external" when an approval provider (Jira, ...) decides it, not a person. */
+  source?: ApprovalSource;
+  external_provider?: string | null;
+  external_ref?: string | null;
+  external_url?: string | null;
+  external_checked_at?: string | null;
+  external_error?: string | null;
 }
+
+/** The external-approval fields of an API approval, for ApprovalData. */
+export function externalApprovalFields(
+  approval: Pick<
+    ApprovalData,
+    | 'source'
+    | 'external_provider'
+    | 'external_ref'
+    | 'external_url'
+    | 'external_checked_at'
+    | 'external_error'
+  >,
+): Partial<ApprovalData> {
+  return {
+    source: approval.source,
+    external_provider: approval.external_provider,
+    external_ref: approval.external_ref,
+    external_url: approval.external_url,
+    external_checked_at: approval.external_checked_at,
+    external_error: approval.external_error,
+  };
+}
+
+/** The route an override calls, as the capability check names it. */
+export const OVERRIDE_ROUTE = { method: 'POST', path: '/approvals/{approval_id}/override' };
 
 export interface ApprovalDialogProps {
   approval: ApprovalData | null;
@@ -70,6 +109,15 @@ export interface ApprovalDialogProps {
   onDecision?: (
     decision: ApprovalDecisionAction,
     comment?: string,
+    option?: string,
+  ) => Promise<void>;
+  /**
+   * Decide an external approval in Hegemony instead (admins). Shown only to a
+   * caller allowed to override, and only while the approval is pending.
+   */
+  onOverride?: (
+    decision: ApprovalDecisionAction,
+    comment: string,
     option?: string,
   ) => Promise<void>;
   /** Hide the run link when already viewing that run */
@@ -101,12 +149,17 @@ function formatDateTime(value?: string | null): string {
 }
 
 /** Human-readable message for a failed approval decision. */
-function describeDecisionError(err: unknown, decision: ApprovalDecisionAction): string {
+export function describeDecisionError(err: unknown, decision: ApprovalDecisionAction): string {
   const verb = decision === 'choose' ? 'decide' : decision;
   const noun = decision === 'choose' ? 'decision' : 'approval';
   const status = apiErrorStatus(err);
   if (status === 403) {
-    return `You don't have permission to ${verb} this ${noun}. Deciding requires an approver or admin role in this run's organization.`;
+    // The API says why (a missing role, or an approval an external system
+    // decides); a fixed guess at the reason would be wrong for the second.
+    return (
+      apiErrorDetail(err) ??
+      `You don't have permission to ${verb} this ${noun} in this run's organization.`
+    );
   }
   if (status === 409) {
     return `This ${noun} has already been decided or is no longer pending. Refresh to see its current state.`;
@@ -177,10 +230,12 @@ export function ApprovalDialog({
   open,
   onOpenChange,
   onDecision,
+  onOverride,
   hideRunLink = false,
   readOnly = false,
 }: ApprovalDialogProps) {
   const { isAuthenticated, user } = useAuth();
+  const { can } = usePermissions();
   const [comment, setComment] = useState('');
   // 'approve' | 'reject', or the id of the option being chosen
   const [submitting, setSubmitting] = useState<string | null>(null);
@@ -193,10 +248,37 @@ export function ApprovalDialog({
   }, [open, approval?.id]);
 
   const statusDetails = getStatusDetails(approval?.status);
-  const decisionControlsVisible = !readOnly && !!onDecision;
+  const isExternal = approval?.source === 'external';
+  const isPending = !approval?.status || approval.status === 'PENDING';
+  // An external approval is decided in its system: a person only overrides it.
+  const decisionControlsVisible = !readOnly && !!onDecision && !isExternal;
+  const overrideControlsVisible =
+    !readOnly &&
+    !!onOverride &&
+    isExternal &&
+    isPending &&
+    can(OVERRIDE_ROUTE.method, OVERRIDE_ROUTE.path);
+  const { data: providers } = useApprovalProviders(open && isExternal);
+  const providerTitle = externalProviderTitle(approval?.external_provider, providers);
   const isDecision = approval?.kind === 'decision';
   const decisionOptions = approval?.options ?? [];
   const chosenLabel = approval ? chosenOptionLabel(approval) : null;
+
+  const handleOverride = async (decision: ApprovalDecisionAction, option?: string) => {
+    if (!onOverride || !comment.trim()) return;
+
+    setSubmitting(option ?? decision);
+    setDecisionError(null);
+    try {
+      await onOverride(decision, comment.trim(), option);
+      setComment('');
+      onOpenChange(false);
+    } catch (err) {
+      setDecisionError(describeDecisionError(err, decision));
+    } finally {
+      setSubmitting(null);
+    }
+  };
 
   const handleDecision = async (decision: ApprovalDecisionAction, option?: string) => {
     if (!onDecision) return;
@@ -355,6 +437,32 @@ export function ApprovalDialog({
               )}
             </div>
 
+            {isExternal && (
+              <ExternalDecider
+                approval={approval}
+                providerTitle={providerTitle}
+                pending={isPending}
+                canOverride={overrideControlsVisible}
+              />
+            )}
+
+            {/* Override Form */}
+            {overrideControlsVisible && (
+              <div className="space-y-3">
+                <div>
+                  <Label htmlFor="override-reason">Reason for the override (required)</Label>
+                  <Textarea
+                    id="override-reason"
+                    value={comment}
+                    onChange={(e) => setComment(e.target.value)}
+                    placeholder={`Why this is decided here instead of in ${providerTitle}...`}
+                    className="mt-1"
+                  />
+                </div>
+                {decisionError && <DecisionErrorAlert message={decisionError} />}
+              </div>
+            )}
+
             {/* Decision Form */}
             {decisionControlsVisible && (
               <div className="space-y-3">
@@ -374,21 +482,46 @@ export function ApprovalDialog({
                     className="mt-1"
                   />
                 </div>
-                {decisionError && (
-                  <div
-                    role="alert"
-                    className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive"
-                  >
-                    <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
-                    <span>{decisionError}</span>
-                  </div>
-                )}
+                {decisionError && <DecisionErrorAlert message={decisionError} />}
               </div>
             )}
           </div>
         )}
 
-        {decisionControlsVisible && isDecision ? (
+        {overrideControlsVisible ? (
+          <DialogFooter className="flex-col gap-2 sm:flex-col sm:gap-2">
+            <div
+              className="flex flex-wrap justify-end gap-2"
+              role="group"
+              aria-label="Override decision"
+            >
+              {(isDecision
+                ? decisionOptions.map((o) => ({ key: o.id, label: o.label, option: o.id }))
+                : [
+                    { key: 'reject', label: 'Reject', option: undefined },
+                    { key: 'approve', label: 'Approve', option: undefined },
+                  ]
+              ).map(({ key, label, option }) => (
+                <Button
+                  key={key}
+                  variant={key === 'reject' ? 'destructive' : 'default'}
+                  onClick={() =>
+                    handleOverride(isDecision ? 'choose' : (key as ApprovalDecisionAction), option)
+                  }
+                  disabled={submitting !== null || !comment.trim()}
+                >
+                  <ShieldAlert className="h-4 w-4 mr-2" />
+                  {submitting === key ? 'Overriding...' : `Override: ${label}`}
+                </Button>
+              ))}
+            </div>
+            <div className="flex justify-end">
+              <Button variant="outline" onClick={handleClose} disabled={submitting !== null}>
+                Cancel
+              </Button>
+            </div>
+          </DialogFooter>
+        ) : decisionControlsVisible && isDecision ? (
           <DialogFooter className="flex-col gap-2 sm:flex-col sm:gap-2">
             <div className="flex flex-wrap justify-end gap-2" role="group" aria-label="Options">
               {decisionOptions.map((option) => (
@@ -440,5 +573,104 @@ export function ApprovalDialog({
         )}
       </DialogContent>
     </Dialog>
+  );
+}
+
+function DecisionErrorAlert({ message }: { message: string }) {
+  return (
+    <div
+      role="alert"
+      className="flex items-start gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+    >
+      <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+      <span>{message}</span>
+    </div>
+  );
+}
+
+/** An absolute http(s) URL, or null: keeps a javascript: or data: URL out of an href. */
+export function safeHttpUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The provider's title ("Jira"), or its id while the list is not loaded. */
+export function externalProviderTitle(
+  providerId: string | null | undefined,
+  providers?: { id: string; title: string }[],
+): string {
+  if (!providerId) return 'an external system';
+  return providers?.find((p) => p.id === providerId)?.title ?? providerId;
+}
+
+/** Who decides an external approval: its system, its ticket and its last check. */
+function ExternalDecider({
+  approval,
+  providerTitle,
+  pending,
+  canOverride,
+}: {
+  approval: ApprovalData;
+  providerTitle: string;
+  pending: boolean;
+  canOverride: boolean;
+}) {
+  // The provider reports the URL, so only an http(s) one becomes a link.
+  const ticketUrl = safeHttpUrl(approval.external_url);
+  const ticket = approval.external_ref || ticketUrl || approval.external_url;
+  return (
+    <div className="rounded-md border border-border p-4 space-y-3" aria-label="External decision">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <div>
+          <Label className="text-xs text-muted-foreground">Decided in</Label>
+          <p className="text-sm font-medium">{providerTitle}</p>
+        </div>
+        <div>
+          <Label className="text-xs text-muted-foreground">Ticket</Label>
+          {ticketUrl ? (
+            <a
+              href={ticketUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-1 text-sm text-primary hover:underline"
+            >
+              {ticket}
+              <ExternalLink className="h-3 w-3" />
+            </a>
+          ) : (
+            <p className="text-sm">{ticket || 'Not created yet'}</p>
+          )}
+        </div>
+      </div>
+      <div>
+        <Label className="text-xs text-muted-foreground">Last checked</Label>
+        <p className="text-sm">
+          {approval.external_checked_at
+            ? formatDateTime(approval.external_checked_at)
+            : 'Not checked yet'}
+        </p>
+      </div>
+      {approval.external_error && (
+        <div
+          role="status"
+          className="flex items-start gap-2 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-sm text-warning"
+        >
+          <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+          <span>The last check failed: {approval.external_error}. Hegemony keeps checking.</span>
+        </div>
+      )}
+      {pending && (
+        <p className="text-sm text-muted-foreground">
+          {canOverride
+            ? `${providerTitle} decides this approval; the run continues when the ticket is decided there. As an admin you can override it here; the override is recorded in the audit log.`
+            : `${providerTitle} decides this approval; the run continues when the ticket is decided there. Only an admin can override it in Hegemony.`}
+        </p>
+      )}
+    </div>
   );
 }

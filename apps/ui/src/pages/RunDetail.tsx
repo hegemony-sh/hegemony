@@ -22,6 +22,7 @@ import {
   startRunWindowNow,
   updateRun,
   submitApprovalDecision,
+  overrideExternalApproval,
   getFlow,
   getFlowVersion,
   downloadAllRunArtifacts,
@@ -46,7 +47,11 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
-import { ApprovalDialog, type ApprovalData } from '@/components/ApprovalDialog';
+import {
+  ApprovalDialog,
+  externalApprovalFields,
+  type ApprovalData,
+} from '@/components/ApprovalDialog';
 import { buildApprovalDecisionRequest, type ApprovalDecisionAction } from '@/lib/approvalDecision';
 import {
   RunHeader,
@@ -535,6 +540,22 @@ export default function RunDetailPage() {
     await loadRunDetail();
   };
 
+  // An admin deciding an external approval here instead of in its system.
+  const handleApprovalOverride = async (
+    decision: ApprovalDecisionAction,
+    comment: string,
+    option?: string,
+  ) => {
+    if (!selectedApprovalId) return;
+
+    await overrideExternalApproval(
+      selectedApprovalId,
+      buildApprovalDecisionRequest(decision, comment, option),
+    );
+    setSelectedApprovalId(null);
+    await loadRunDetail();
+  };
+
   const handleReviewApproval = (approvalId: string) => {
     setSelectedApprovalId(approvalId);
     setShowApprovalDialog(true);
@@ -640,6 +661,7 @@ export default function RunDetailPage() {
         kind: selectedApproval.kind,
         options: selectedApproval.options,
         chosen_option: selectedApproval.chosen_option,
+        ...externalApprovalFields(selectedApproval),
       }
     : null;
 
@@ -866,9 +888,13 @@ export default function RunDetailPage() {
       {/* Approval Review Dialog */}
       <ApprovalDialog
         approval={approvalDialogData}
-        open={showApprovalDialog}
+        // A run poll drops an approval decided elsewhere (Jira, another
+        // person) from the pending list; the dialog closes with it rather
+        // than staying open with nothing to decide.
+        open={showApprovalDialog && !!approvalDialogData}
         onOpenChange={setShowApprovalDialog}
         onDecision={handleApprovalDecision}
+        onOverride={handleApprovalOverride}
         hideRunLink={true}
       />
     </div>

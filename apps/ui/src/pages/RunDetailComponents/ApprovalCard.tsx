@@ -8,10 +8,12 @@
  * Shows key info and a "Review" button that opens the ApprovalDialog.
  * A decision request (kind "decision") lists its options and says "Decide";
  * the dialog then offers one button per option.
+ * An external approval names the system that decides it and its ticket.
  */
 import { Clock, Signpost } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
+import { ExternalApprovalBadge } from '@/components/ExternalApprovalBadge';
 import type { ApprovalRequest } from '../../api/contract';
 import { serverNow } from '../../lib/serverClock';
 
@@ -53,7 +55,17 @@ export function ApprovalCard({ approval, onReviewClick }: ApprovalCardProps) {
               <Clock className="h-5 w-5 text-warning" />
             )}
             <div>
-              <p className="font-medium text-foreground">{approval.title}</p>
+              <p className="font-medium text-foreground">
+                {approval.title}
+                {approval.source === 'external' && (
+                  <span className="ml-2 align-middle">
+                    <ExternalApprovalBadge
+                      provider={approval.external_provider}
+                      reference={approval.external_ref}
+                    />
+                  </span>
+                )}
+              </p>
               {approval.message && (
                 <p className="text-sm text-muted-foreground line-clamp-1" title={approval.message}>
                   {approval.message}
