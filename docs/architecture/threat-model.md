@@ -204,7 +204,7 @@ flowchart LR
 | Keycloak, with its own PostgreSQL (`auth` overlay) | `keycloak/keycloak` | Identity | Its port, bound to `127.0.0.1` unless `KEYCLOAK_BIND_ADDRESS` widens it |
 | Temporal, with its own PostgreSQL | `temporalio/server`, `temporalio/admin-tools` for its one-shots | Stores and orchestration | No; its console is opt-in and loopback-only ([Temporal console](../deployment/production-hardening.md#temporal-console)) |
 | PostgreSQL for the application | `postgres` | Stores and orchestration | No |
-| OpenBao (`openbao-internal` overlay) | `openbao/openbao` | Stores and orchestration | No |
+| OpenBao (`openbao-internal` overlay), with `openbao-prep` and `openbao-certs` issuing its TLS certificate | `openbao/openbao`, `alpine/openssl` | Stores and orchestration | No |
 | Object store (`s3` overlay) | `versity/versitygw` | Stores and orchestration | Its S3 port, bound to `127.0.0.1` unless `HEGEMONY_S3_BIND_ADDRESS` widens it |
 | zot (`registry` overlay) | `project-zot/zot` | Stores and orchestration | No |
 | `dind`, `dind-init` | `docker:29-dind` (privileged), `docker:29-cli` | Sandbox | No |
@@ -368,7 +368,7 @@ hold rights on that host.
 |---|---|---|---|
 | E | A compromised worker takes over the host | The worker mounts no host Docker socket, joins no host group and runs as an unprivileged user; the only daemon it controls is the sandbox's ([Docker daemon access](../deployment/production-hardening.md#docker-daemon-access)) | The sandbox daemon is privileged, so controlling it can still reach the host; Operator: a dedicated host |
 | E | A compromised platform container has more rights than it needs | The API, worker and scheduler images run as an unprivileged user; the bundled OpenBao drops every capability and runs read-only | The same settings for the platform's own containers, and a non-root UI |
-| I | Platform credentials are read from the host | The OpenBao seal key is readable only by OpenBao; the registry signing key is given to the API alone | Operator: protect the env file, the volumes and the recovery keys ([What you still have to decide](../deployment/production-hardening.md#what-you-still-have-to-decide)) |
+| I | Platform credentials are read from the host | The OpenBao seal key is readable only by OpenBao; its CA key only by `openbao-prep` and `openbao-certs`, which serve nothing, and the long-lived `openbao-certs` has no network; the registry signing key is given to the API alone | Operator: protect the env file, the volumes and the recovery keys ([What you still have to decide](../deployment/production-hardening.md#what-you-still-have-to-decide)) |
 | D | The stack does not come back after a reboot | Restart policies and fail-fast dependencies ([Restart policy](../deployment/production-hardening.md#restart-policy-and-reboot-survival)) | One host |
 | R | Events cannot be ordered across services | Timestamps on every audit entry and run event | Operator: NTP on every host ([Time synchronization](../deployment/production-hardening.md#time-synchronization)) |
 
