@@ -7,8 +7,8 @@
 
 A run in step mode pauses before each step (the worker side is covered in
 tests/worker/graph/test_graph_engine.py). Starting one, and turning it off,
-need ``run:debug``; a resume of such a run sends no run.resumed notification,
-since each resume runs only one step.
+need ``run:debug``. Step mode's own pauses send no run.paused notification,
+so a resume that ends one sends no run.resumed either.
 """
 
 from dataclasses import replace
@@ -26,8 +26,9 @@ from apps.api.auth.principal import Principal
 from apps.api.models import AuditLog, Run, RunEvent
 from apps.api.routers import runs as runs_router
 from apps.api.schemas import CreateRunResponse, RunCreate
+from apps.api.services.run_events import append_run_event
 from apps.api.tenancy import OrgContext
-from packages.core.enums import RunStatus
+from packages.core.enums import EventKind, RunStatus
 from tests.tenancy_helpers import (
     DEFAULT_ORG_ID,
     DEFAULT_ORG_NAME,
@@ -306,15 +307,72 @@ async def test_turning_off_a_finished_run_is_a_conflict(db_session, default_org,
 # ── Resuming in step mode ─────────────────────────────────────────────────────
 
 
+async def _paused_by_step_mode(db: AsyncSession, run: Run) -> None:
+    """Record the event the worker writes when step mode pauses the run."""
+    await append_run_event(
+        db,
+        run.id,
+        kind=EventKind.LOG,
+        message="Step mode: paused before step 'Back up config'",
+        attrs={"milestone": "step_mode_pause", "next_step_id": "backup"},
+    )
+    await db.commit()
+
+
+async def _paused_by_a_person(db: AsyncSession, run: Run) -> None:
+    """Record the event the pause route writes."""
+    await append_run_event(
+        db,
+        run.id,
+        kind=EventKind.LOG,
+        message="Run paused by alice",
+        attrs={"actor": "alice", "pause_monitors": False},
+    )
+    await db.commit()
+
+
 @pytest.mark.asyncio
-async def test_resume_in_step_mode_sends_no_notification(db_session, default_org, signals):
+async def test_resume_of_a_step_mode_pause_sends_no_notification(db_session, default_org, signals):
     run = await _make_run(db_session, default_org, RunStatus.PAUSED, step_mode=True, is_paused=True)
+    await _paused_by_step_mode(db_session, run)
 
     await runs_router.resume_run(
         run_id=run.id, principal=ALICE, org=org_ctx(default_org), db=db_session
     )
 
     assert signals == [("resume", None)]
+
+
+@pytest.mark.asyncio
+async def test_continue_to_end_sends_no_notification(db_session, default_org, signals):
+    # "Continue to end" turns step mode off, then resumes the pause step
+    # mode made. That pause sent no run.paused, so no run.resumed either.
+    run = await _make_run(db_session, default_org, RunStatus.PAUSED, step_mode=True, is_paused=True)
+    await _paused_by_step_mode(db_session, run)
+
+    await runs_router.turn_off_step_mode(
+        run_id=run.id, principal=ALICE, org=org_ctx(default_org), db=db_session
+    )
+    await runs_router.resume_run(
+        run_id=run.id, principal=ALICE, org=org_ctx(default_org), db=db_session
+    )
+
+    assert signals == [("step_mode_off", None), ("resume", None)]
+
+
+@pytest.mark.asyncio
+async def test_resume_of_a_persons_pause_in_step_mode_notifies(db_session, default_org, signals):
+    # A person's pause sent run.paused, so its resume sends run.resumed,
+    # even in step mode.
+    run = await _make_run(db_session, default_org, RunStatus.PAUSED, step_mode=True, is_paused=True)
+    await _paused_by_step_mode(db_session, run)
+    await _paused_by_a_person(db_session, run)
+
+    await runs_router.resume_run(
+        run_id=run.id, principal=ALICE, org=org_ctx(default_org), db=db_session
+    )
+
+    assert ("notification", "run.resumed") in signals
 
 
 @pytest.mark.asyncio

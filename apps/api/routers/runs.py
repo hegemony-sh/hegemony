@@ -142,6 +142,33 @@ _STEP_MODE_LIVE_STATUSES = (
     RunStatus.WAITING_WINDOW,
 )
 
+# A person's pause starts its event with this; the pause route writes it.
+_PERSON_PAUSE_PREFIX = "Run paused by "
+# The worker marks the pause it makes before each step in step mode with this.
+_STEP_MODE_PAUSE_MILESTONE = "step_mode_pause"
+
+
+async def _pause_came_from_step_mode(db: AsyncSession, run: "RunModel") -> bool:
+    """Whether the run's current pause is one step mode made, not a person's.
+
+    Step mode's pauses send no run.paused, so a resume that ends one sends no
+    run.resumed either. Only the newest pause counts: a person can pause a
+    run in step mode, and turn step mode off while it is paused.
+    """
+    newest = await db.scalar(
+        select(RunEventModel.attrs["milestone"].as_string())
+        .where(
+            RunEventModel.run_id == run.id,
+            or_(
+                RunEventModel.attrs["milestone"].as_string() == _STEP_MODE_PAUSE_MILESTONE,
+                RunEventModel.message.startswith(_PERSON_PAUSE_PREFIX, autoescape=True),
+            ),
+        )
+        .order_by(RunEventModel.seq.desc())
+        .limit(1)
+    )
+    return newest == _STEP_MODE_PAUSE_MILESTONE
+
 
 # The route ``run:debug`` guards; its rule is the action's, overrides included.
 _RUN_DEBUG_ROUTE = ("DELETE", "/runs/{run_id}/step-mode")
@@ -1595,7 +1622,7 @@ async def pause_run(
                 db,
                 run.id,
                 kind=EventKind.LOG,
-                message=f"Run paused by {actor}"
+                message=f"{_PERSON_PAUSE_PREFIX}{actor}"
                 + (" (monitors paused too)" if pause_monitors else ""),
                 attrs={"actor": actor, "pause_monitors": pause_monitors},
             )
@@ -1656,6 +1683,7 @@ async def resume_run(
 
     # Capture before state for audit
     before_state = entity_to_dict(run, RUN_AUDIT_FIELDS)
+    step_mode_pause = await _pause_came_from_step_mode(db, run)
 
     try:
         client = await get_temporal_client()
@@ -1692,10 +1720,9 @@ async def resume_run(
         await db.commit()
         await db.refresh(run)
 
-        # Trigger worker-based notification dispatch. Not in step mode: each
-        # resume there runs one step, and the worker sends no run.paused for
-        # its pauses either.
-        if not run.step_mode:
+        # Trigger worker-based notification dispatch, unless step mode made
+        # this pause: those send no run.paused, so no run.resumed either.
+        if not step_mode_pause:
             await trigger_notification_workflow(
                 run=run,
                 event=NotificationEvent.RUN_RESUMED.value,

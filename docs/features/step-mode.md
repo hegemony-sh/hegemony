@@ -56,9 +56,11 @@ paused.
 
 ## Notifications
 
-A run in step mode sends no *run paused* or *run resumed* notification for
-its pauses: a message for every step would be noise. The run's other
-notifications (started, failed, completed and so on) go out as usual.
+Step mode's own pauses send no *run paused* notification, and resuming one
+sends no *run resumed*, even with **Continue to end**: a message for every
+step would be noise. A pause a person makes still sends both, as on any run.
+The run's other notifications (started, failed, completed and so on) go out
+as usual.
 
 ## Turning step mode off
 
