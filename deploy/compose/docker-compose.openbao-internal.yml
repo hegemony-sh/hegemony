@@ -10,11 +10,14 @@
 # OpenBao is the Linux Foundation fork of HashiCorp Vault. It keeps Vault's HTTP API, so
 # the same plugin and client serve both, and secret references keep their vault:// scheme.
 #
-# Three services, in start order:
+# Four services, in start order:
 #
 #   openbao-prep  one-shot; generates the auto-unseal key and the TLS material. Runs in
 #                 its own container so neither the seal key nor the CA private key is
 #                 ever mounted into anything that serves requests.
+#   openbao-certs long-lived; renews the server certificate on a timer, so a reboot-only
+#                 deployment does not run into its expiry. Holds the CA key, serves
+#                 nothing, has no network.
 #   openbao       the server. Auto-unseals from the static seal key, so unlike the Vault
 #                 it replaces it comes back READY from every restart with no help.
 #   openbao-init  long-lived; provisions the mount/policies/AppRoles and then rotates
@@ -61,6 +64,77 @@ services:
       - ../openbao/prep.sh:/openbao/prep.sh:ro
       - openbao-seal:/openbao/seal
       - openbao-tls:/openbao/tls
+
+  # Long-lived, and for one reason: renewing the server certificate. openbao-prep renews
+  # it too, but only when something runs it, and a host reboot does not. This container
+  # comes back with the daemon, re-runs the TLS half of prep.sh on a timer, and OpenBao
+  # loads the result on its own (tls_auto_reload in config.hcl). The CA is reused, so
+  # api and worker keep trusting it.
+  #
+  # It holds the CA private key, so it gets nothing else: no seal key, no network, no
+  # capability beyond the three needed to write the server key with the owner and mode
+  # OpenBao needs. Nothing gates on its health; the healthcheck exists to make an
+  # expiring certificate visible in `docker compose ps` before it breaks anything.
+  openbao-certs:
+    image: alpine/openssl:3.5.9
+    restart: unless-stopped
+    user: root
+    depends_on:
+      # Never race prep over a first-boot CA. On a reboot the daemon starts this
+      # directly, without prep, which is the point.
+      openbao-prep:
+        condition: service_completed_successfully
+    # tini as PID 1, for the same reason as openbao-init below: a shell loop as PID 1
+    # ignores SIGTERM and stalls every stop for the full grace period.
+    init: true
+    network_mode: none
+    cap_drop: [ALL]
+    cap_add:
+      - CHOWN # hand the renewed server key to the uid OpenBao runs as
+      - DAC_OVERRIDE # replace files another uid owns in the TLS volume
+      - FOWNER # keep their modes in check
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+    environment:
+      OPENBAO_PREP_SCOPE: tls
+      OPENBAO_PREP_LOG_NAME: openbao-certs
+      OPENBAO_UID: "${OPENBAO_UID:-100}"
+      OPENBAO_GID: "${OPENBAO_GID:-1000}"
+      OPENBAO_TLS_SANS: "${OPENBAO_TLS_SANS:-DNS:openbao,DNS:localhost,IP:127.0.0.1}"
+      # Daily. The renewal window is 30 days, so this has plenty of chances.
+      OPENBAO_TLS_CHECK_INTERVAL_SECONDS: "${OPENBAO_TLS_CHECK_INTERVAL_SECONDS:-86400}"
+      # 14 days. The healthcheck below reads the same value.
+      OPENBAO_TLS_WARN_WITHIN_SECONDS: "1209600"
+    volumes:
+      - ../openbao/prep.sh:/openbao/prep.sh:ro
+      - openbao-tls:/openbao/tls
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        while :; do
+          if ! /openbao/prep.sh; then
+            echo "openbao-certs: check failed; retrying at the next interval" >&2
+          fi
+          sleep "$${OPENBAO_TLS_CHECK_INTERVAL_SECONDS}"
+        done
+    # Unhealthy once either certificate is within 14 days of expiring, which renewal
+    # (at 30) should never let happen: the renewal is failing, or the certificate is
+    # one you supplied and its own renewal is late.
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          openssl x509 -checkend "$${OPENBAO_TLS_WARN_WITHIN_SECONDS}" -noout -in /openbao/tls/server.crt
+          && openssl x509 -checkend "$${OPENBAO_TLS_WARN_WITHIN_SECONDS}" -noout -in /openbao/tls/ca.crt
+      interval: 1h
+      timeout: 10s
+      retries: 1
+      start_period: 1m
+      start_interval: 5s
 
   openbao:
     image: openbao/openbao:2.7.3

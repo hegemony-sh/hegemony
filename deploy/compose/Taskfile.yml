@@ -646,10 +646,11 @@ tasks:
         vars:
           ENV: dev
 
-  # The bundled OpenBao's server certificate lasts a year. openbao-prep renews it
-  # only when it runs, which a reboot does not do, and the server reads it only at
-  # start. This runs prep, then restarts the server; the CA is kept, so the API and
-  # worker keep trusting it. See docs/features/openbao-internal.md.
+  # The bundled OpenBao's server certificate lasts a year. openbao-certs renews it
+  # daily once it is within 30 days of expiry, and OpenBao loads the renewed one on
+  # its own (tls_auto_reload). This is the same check on demand: it runs prep, which
+  # renews only when due and keeps the CA the API and worker trust. No restart.
+  # See docs/features/openbao-internal.md.
   _openbao_renew_tls:
     internal: true
     cmds:
@@ -661,23 +662,17 @@ tasks:
           ENV_FILE_OVERRIDE: "{{.ENV_FILE_OVERRIDE}}"
           SERVICES: "{{.SERVICES}}"
           CMD: "run --rm openbao-prep"
-      - 'echo "Restarting openbao so it loads the certificate. It unseals itself."'
-      - task: _compose
-        vars:
-          ENV: "{{.ENV}}"
-          ENV_FILE_OVERRIDE: "{{.ENV_FILE_OVERRIDE}}"
-          SERVICES: "{{.SERVICES}}"
-          CMD: "restart openbao"
+      - 'echo "A running openbao loads a renewed certificate on its own within a minute."'
 
   openbao:renew-tls:dev:
-    desc: "Renew the bundled OpenBao certificate if it expires within 30 days, then restart OpenBao"
+    desc: "Renew the bundled OpenBao certificate now if it expires within 30 days"
     cmds:
       - task: _openbao_renew_tls
         vars:
           ENV: dev
 
   openbao:renew-tls:prod:
-    desc: "Renew the bundled OpenBao certificate if it expires within 30 days, then restart OpenBao"
+    desc: "Renew the bundled OpenBao certificate now if it expires within 30 days"
     vars:
       # The bundled store is opt-in in production, so add its overlay when the
       # caller names no services.

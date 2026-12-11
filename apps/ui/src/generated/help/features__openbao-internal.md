@@ -47,11 +47,12 @@ is a display label following the platform's
 | Component | Role |
 | --- | --- |
 | `openbao-prep` | One-shot. Generates the seal key and the TLS material if absent. |
-| `openbao` | The server. |
+| `openbao-certs` | Long-lived. Renews the server certificate before it expires. Holds the CA key; no network, no seal key. |
+| `openbao` | The server. Loads a renewed certificate on its own. |
 | `openbao-init` | Long-lived. Provisions the KV and Transit mounts, policies and AppRoles, then rotates credentials. |
 | `deploy/openbao/config.hcl` | Server configuration. |
 | `deploy/openbao/policies/` | `api`, `worker` and `bootstrap` policies. |
-| `deploy/openbao/prep.sh`, `bootstrap.sh` | What the two init containers run. |
+| `deploy/openbao/prep.sh`, `bootstrap.sh` | What the init containers run. `openbao-certs` runs the TLS half of `prep.sh`. |
 
 For the compose service definitions and volumes, see
 `deploy/compose/docker-compose.openbao-internal.yml`.
@@ -171,40 +172,47 @@ authentication.
 ## Certificate renewal
 
 `openbao-prep` issues the server certificate for one year, signed by a CA it
-generates for ten. It renews the server certificate, with the same CA, when it
-runs within 30 days of expiry. Two things stop that from happening on its own:
+generates for ten. Renewal then needs no operator:
 
-- `openbao-prep` is a one-shot with `restart: "no"`, so a host reboot does not
-  run it. Only a `docker compose up` (or `run`) does.
-- OpenBao reads its certificate only when it starts, and Compose does not
-  restart a running `openbao` because the one-shot ran again.
+- **`openbao-certs` renews it.** It is long-lived (`restart: unless-stopped`), so
+  the Docker daemon brings it back after a host reboot. Once a day it runs the TLS
+  half of `prep.sh`, which renews the server certificate when it is within 30 days
+  of expiry. It keeps the CA, so the API and worker keep trusting the server
+  without a restart. Set `OPENBAO_TLS_CHECK_INTERVAL_SECONDS` to change how often
+  it checks.
+- **OpenBao loads it.** The listener sets `tls_auto_reload`, so OpenBao checks its
+  certificate files every minute and swaps in the new pair when they change. No
+  restart, no signal.
+- **You are warned before it expires.** If either certificate (server or CA) gets
+  within 14 days of expiry, renewal has failed or the certificate is one you
+  supplied. `openbao-certs` then logs a warning on every check and its
+  healthcheck fails, so it shows as `unhealthy` in `docker compose ps`. Nothing
+  waits on that health, so the warning does not stop the stack.
 
-So a deployment that is only ever rebooted keeps the first certificate until it
-expires, and then the API and worker refuse the connection and secrets stop
-resolving. Every run of `openbao-prep` logs the date:
+Every check logs the date:
 
 ```text
-openbao-prep: server certificate valid until Nov 11 23:30:23 2027 GMT; prep renews it when run within 30 days of that
+openbao-certs: server certificate valid until Nov 11 23:30:23 2027 GMT; prep renews it when run within 30 days of that
 ```
 
-Renew it within the last 30 days before that date:
+To run the check now rather than wait for the next one:
 
 ```bash
 task compose:openbao:renew-tls:prod
 ```
 
-That runs `openbao-prep`, which renews the certificate if it is due and
-otherwise keeps it, and then restarts `openbao`, which unseals itself. The CA
-does not change, so the API and worker need no restart. Use
+It renews only when the certificate is due. Use
 `task compose:openbao:renew-tls:dev` for the dev stack, and pass `SERVICES` if
-you start the stack with a different overlay list. The task is safe to run at
-any time, so a weekly scheduled run (cron or a systemd timer) keeps the
-certificate current without anyone tracking the date. Do not schedule it
-monthly: two runs can be 31 days apart, longer than the 30-day renewal window.
+you start the stack with a different overlay list.
+
+The CA itself is not renewed: it lasts ten years, and a new CA would break the
+API and worker until they restart. The warning above covers it too. To replace
+it, reset the `openbao-tls` volume and restart the stack.
 
 A certificate you supply yourself ([A real certificate](#1-a-real-certificate))
-has its own renewal process; after replacing the files, restart `openbao` the
-same way.
+has its own renewal process. If `ca.key` is not in the volume, `openbao-certs`
+never renews or replaces anything; it only warns. After you replace the files,
+OpenBao loads them within a minute.
 
 ## Storage and volumes
 
@@ -213,7 +221,7 @@ One volume per trust boundary, so no container holds more than it needs:
 | Volume | Contents | Who mounts it |
 | --- | --- | --- |
 | `openbao-seal` | The auto-unseal key, mode `0400` | `openbao-prep` writes, `openbao` reads |
-| `openbao-tls` | CA and server certificate, plus the server key | `openbao` reads; the API and worker mount it read-only for the CA alone |
+| `openbao-tls` | CA and server certificate, plus the server key | `openbao-prep` and `openbao-certs` write; `openbao` reads; the API and worker mount it read-only for the CA alone |
 | `openbao-data` | Encrypted integrated storage (Raft) | `openbao` |
 | `openbao-creds` | API and worker AppRole credentials | `openbao-init` writes, API and worker read-only |
 | `openbao-bootstrap-creds` | The scoped bootstrap AppRole | `openbao-init` only |
@@ -406,8 +414,11 @@ deployment no longer has on OpenBao 2.6 or later (see
 - **`openbao-init` stalls.** Check OpenBao is reachable over TLS and that the CA
   in `/openbao/tls` is the one the certificate was signed by.
 - **Secrets stop resolving about a year after the first start.** The server
-  certificate has expired. Run the renewal in
+  certificate has expired. Check `docker compose logs openbao-certs` for why the
+  renewal failed, then run the renewal in
   [Certificate renewal](#certificate-renewal).
+- **`openbao-certs` is unhealthy.** A certificate expires within 14 days. Its log
+  says which one; see [Certificate renewal](#certificate-renewal).
 - **AppRole auth failures.** `docker compose ... restart openbao-init` re-runs the
   bootstrap and re-mints credentials. If you reset the volumes, restart `api` and
   `worker` once it is healthy again.
@@ -423,7 +434,7 @@ Most of them are now the default:
 
 | Concern | Status |
 | --- | --- |
-| TLS in transit | **Done** — generated certificate, verified by the API and worker; renewal is a manual or scheduled step, see [Certificate renewal](#certificate-renewal) |
+| TLS in transit | **Done** — generated certificate, verified by the API and worker; renewed automatically and loaded without a restart, see [Certificate renewal](#certificate-renewal) |
 | Unseal key handling | **Done** — auto-unseal; no unseal key on a shared volume |
 | Root token | **Done** — revoked after bootstrap; a scoped AppRole takes over |
 | Credential lifetime | **Done** — short token TTLs, expiring secret IDs, superseded ones revoked |
@@ -481,12 +492,13 @@ permission requirements:
 Prep leaves matching metadata alone and hardens writable files as before. If it
 cannot correct a mode or owner, it stops with the required value and path; fix
 the host file before retrying. The CA private key can remain offline when the
-server certificate is current. Certificate renewal still requires writable TLS
-outputs and access to the signing CA; read-only mounts do not enable automatic
-renewal.
+server certificate is current. Without `ca.key`, automatic renewal is off: the
+certificate is yours to renew, and `openbao-certs` only warns when it nears
+expiry. With `ca.key`, renewal needs writable TLS outputs.
 
 Mount the same supplied seal/server material into `openbao`, and the supplied CA
-into the API, worker and bootstrap consumers as well as `openbao-prep`. A mount
+into the API, worker and bootstrap consumers as well as `openbao-prep` and
+`openbao-certs`. A mount
 on the prep service alone does not replace files in the shared named volumes.
 
 ### 2) A seal you do not keep next to the data

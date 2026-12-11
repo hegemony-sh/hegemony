@@ -5,11 +5,18 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-# One-shot preparation for the bundled OpenBao: generate the auto-unseal key and the TLS
-# material, both only if they are not already there.
+# Preparation for the bundled OpenBao: generate the auto-unseal key and the TLS material,
+# both only if they are not already there, and renew the server certificate when it nears
+# expiry.
 #
-# This runs before OpenBao starts, in its own container, so that neither the seal key nor
-# the CA private key is ever mounted into anything that serves requests.
+# Two containers run it, neither of which serves requests, so neither the seal key nor
+# the CA private key is ever mounted into anything that does:
+#
+#   openbao-prep   one-shot, before OpenBao starts. Everything (OPENBAO_PREP_SCOPE=all).
+#   openbao-certs  long-lived, re-runs it on a timer so a renewal happens without an
+#                  operator, also after a host reboot. TLS only (OPENBAO_PREP_SCOPE=tls):
+#                  it never mounts the seal volume. OpenBao picks the renewed certificate
+#                  up by itself (tls_auto_reload in config.hcl).
 #
 # Everything here is idempotent: an operator who bind-mounts their own seal key or their
 # own certificates over these paths keeps them.
@@ -38,12 +45,29 @@ OPENBAO_GID="${OPENBAO_GID:-1000}"
 
 # Rotate the server certificate once it is within this many seconds of expiring.
 RENEW_WITHIN_SECONDS="${OPENBAO_TLS_RENEW_WITHIN_SECONDS:-2592000}"  # 30 days
+# Warn once a certificate is within this many seconds of expiring. Shorter than the
+# renewal window, so a warning means renewal is due and did not happen: the CA key is
+# offline (a certificate you supply has its own renewal), or the renewal is failing.
+WARN_WITHIN_SECONDS="${OPENBAO_TLS_WARN_WITHIN_SECONDS:-1209600}"  # 14 days
 CA_DAYS="${OPENBAO_TLS_CA_DAYS:-3650}"
 CERT_DAYS="${OPENBAO_TLS_CERT_DAYS:-365}"
 CERT_CN="${OPENBAO_TLS_CN:-openbao}"
 CERT_SANS="${OPENBAO_TLS_SANS:-DNS:openbao,DNS:localhost,IP:127.0.0.1}"
 
-log() { echo "openbao-prep: $*"; }
+# all: seal key and TLS (openbao-prep). tls: TLS only (openbao-certs).
+SCOPE="${OPENBAO_PREP_SCOPE:-all}"
+LOG_NAME="${OPENBAO_PREP_LOG_NAME:-openbao-prep}"
+
+log() { echo "${LOG_NAME}: $*"; }
+warn() { echo "${LOG_NAME}: WARNING: $*" >&2; }
+
+case "$SCOPE" in
+    all | tls) ;;
+    *)
+        echo "${LOG_NAME}: ERROR: OPENBAO_PREP_SCOPE must be all or tls, not ${SCOPE}" >&2
+        exit 1
+        ;;
+esac
 
 # Do not mutate metadata that already meets the contract: chmod/chown fail even
 # for a no-op on a read-only bind mount. If correction is needed, it must succeed;
@@ -70,36 +94,51 @@ ensure_owner() {
     fi
 }
 
-mkdir -p "$SEAL_DIR" "$TLS_DIR"
-
 # --- auto-unseal key ---------------------------------------------------------------
 
-if [ -s "$SEAL_KEY_FILE" ]; then
-    log "seal key already present - keeping it"
-else
-    log "generating an auto-unseal key"
-    # 32 raw bytes, exactly as OpenBao's own static-seal documentation generates them.
-    # The seal needs an AES-256-GCM-96 key and nothing else is supported. Raw rather
-    # than base64: the documented form leaves no room for the server and this script to
-    # disagree about how the file should be decoded. Generated here rather than
-    # committed, so no key ever lives in the repository and the demo needs no setup.
-    openssl rand -out "$SEAL_KEY_FILE" 32
-    log "seal key written to ${SEAL_KEY_FILE}"
-    log "NOTE: losing this key loses the data. Back up the volume, or supply your own"
-    log "      key by bind-mounting it over that path."
+# openbao-certs runs with SCOPE=tls and does not even mount the seal volume.
+if [ "$SCOPE" = all ]; then
+    mkdir -p "$SEAL_DIR"
+    if [ -s "$SEAL_KEY_FILE" ]; then
+        log "seal key already present - keeping it"
+    else
+        log "generating an auto-unseal key"
+        # 32 raw bytes, exactly as OpenBao's own static-seal documentation generates them.
+        # The seal needs an AES-256-GCM-96 key and nothing else is supported. Raw rather
+        # than base64: the documented form leaves no room for the server and this script to
+        # disagree about how the file should be decoded. Generated here rather than
+        # committed, so no key ever lives in the repository and the demo needs no setup.
+        openssl rand -out "$SEAL_KEY_FILE" 32
+        log "seal key written to ${SEAL_KEY_FILE}"
+        log "NOTE: losing this key loses the data. Back up the volume, or supply your own"
+        log "      key by bind-mounting it over that path."
+    fi
+    ensure_mode 400 "$SEAL_KEY_FILE"
+    ensure_owner "${OPENBAO_UID}:${OPENBAO_GID}" "$SEAL_KEY_FILE"
 fi
-ensure_mode 400 "$SEAL_KEY_FILE"
-ensure_owner "${OPENBAO_UID}:${OPENBAO_GID}" "$SEAL_KEY_FILE"
 
 # --- TLS material -------------------------------------------------------------------
 
+mkdir -p "$TLS_DIR"
+
 needs_cert=0
+renewing=0
 if [ ! -s "$SERVER_CERT_FILE" ] || [ ! -s "$SERVER_KEY_FILE" ] || [ ! -s "$CA_CERT_FILE" ]; then
     needs_cert=1
     log "no usable certificate found"
 elif ! openssl x509 -checkend "$RENEW_WITHIN_SECONDS" -noout -in "$SERVER_CERT_FILE" >/dev/null 2>&1; then
     needs_cert=1
+    renewing=1
     log "certificate expires soon - renewing"
+fi
+
+# A renewal reuses the CA, always: the API and worker verify against ca.crt, so a new CA
+# would break them until they restart. With no CA key there is nothing to renew with --
+# that is a certificate the operator supplies and keeps the CA for offline, and it has
+# its own renewal. Keep it, and leave the expiry warning below to say so.
+if [ "$renewing" -eq 1 ] && [ ! -s "$CA_KEY_FILE" ]; then
+    needs_cert=0
+    log "no CA key here, so this certificate is managed outside Hegemony - not renewing it"
 fi
 
 if [ "$needs_cert" -eq 1 ]; then
@@ -112,26 +151,41 @@ if [ "$needs_cert" -eq 1 ]; then
     fi
 
     log "issuing a server certificate for ${CERT_CN} (${CERT_SANS})"
+    # The key and certificate are written next to their final paths and renamed into
+    # place, so OpenBao -- which reloads them on its own when they change -- never reads
+    # a half-written file. It may briefly see the new key with the old certificate; it
+    # rejects that pair, keeps serving the old one, and loads both on its next poll.
+    new_key=$(mktemp "${TLS_DIR}/.server.key.XXXXXX")
+    new_cert=$(mktemp "${TLS_DIR}/.server.crt.XXXXXX")
     ext_file=$(mktemp)
+    csr_file=$(mktemp)
+    trap 'rm -f "$new_key" "$new_cert" "$ext_file" "$csr_file"' EXIT
     # Kept in a file rather than a process substitution: this runs under POSIX sh.
     printf 'subjectAltName=%s\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n' \
         "$CERT_SANS" > "$ext_file"
 
-    csr_file=$(mktemp)
     openssl req -newkey rsa:2048 -sha256 -nodes \
-        -keyout "$SERVER_KEY_FILE" -out "$csr_file" \
+        -keyout "$new_key" -out "$csr_file" \
         -subj "/CN=${CERT_CN}" >/dev/null 2>&1
     openssl x509 -req -in "$csr_file" -sha256 \
         -CA "$CA_CERT_FILE" -CAkey "$CA_KEY_FILE" -CAcreateserial \
         -days "$CERT_DAYS" -extfile "$ext_file" \
-        -out "$SERVER_CERT_FILE" >/dev/null 2>&1
+        -out "$new_cert" >/dev/null 2>&1
+    # Final mode and owner before the rename, so the key is never readable by the wrong
+    # user, nor unreadable by OpenBao, at its real path.
+    ensure_mode 400 "$new_key"
+    ensure_owner "${OPENBAO_UID}:${OPENBAO_GID}" "$new_key"
+    ensure_mode 444 "$new_cert"
+    mv -f "$new_key" "$SERVER_KEY_FILE"
+    mv -f "$new_cert" "$SERVER_CERT_FILE"
     rm -f "$csr_file" "$ext_file"
+    trap - EXIT
     log "certificate issued"
-    # OpenBao reads its certificate only when it starts, and Compose does not restart a
-    # running server because this one-shot ran again. On a first boot it has not started
-    # yet; on a renewal it is still serving the old certificate until it is restarted.
-    log "if openbao is already running, restart it to load the new certificate"
-    log "      (task compose:openbao:renew-tls:<env> runs this step and the restart)"
+    # OpenBao polls its certificate files (tls_auto_reload in config.hcl), so a running
+    # server serves the renewed certificate within a minute, with no restart.
+    if [ "$renewing" -eq 1 ]; then
+        log "a running openbao loads it on its own within a minute"
+    fi
 else
     log "certificate is current - keeping it"
 fi
@@ -164,5 +218,17 @@ if [ -n "$not_after" ]; then
     log "server certificate valid until ${not_after}; prep renews it when run within" \
         "$((RENEW_WITHIN_SECONDS / 86400)) days of that"
 fi
+
+# Warn, loudly, once either certificate is closer to expiry than renewal should ever let
+# it get. openbao-certs' healthcheck makes the same check, so this also turns the
+# container unhealthy in `docker compose ps`. Same best effort as above: only a
+# certificate that parses and is inside the window triggers it.
+for cert in "$SERVER_CERT_FILE" "$CA_CERT_FILE"; do
+    if openssl x509 -noout -in "$cert" >/dev/null 2>&1 \
+        && ! openssl x509 -checkend "$WARN_WITHIN_SECONDS" -noout -in "$cert" >/dev/null 2>&1; then
+        warn "${cert} expires within $((WARN_WITHIN_SECONDS / 86400)) days and has not" \
+            "been renewed - see Certificate renewal in docs/features/openbao-internal.md"
+    fi
+done
 
 log "ready"

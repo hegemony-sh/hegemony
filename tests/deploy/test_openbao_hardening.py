@@ -262,6 +262,88 @@ def test_api_and_worker_read_credentials_read_only() -> None:
             assert "openbao-creds:/run/secrets:ro" in mounts, f"{base}:{name}"
 
 
+# --- certificate renewal (issue 11) -----------------------------------------------
+
+
+def test_the_server_reloads_a_renewed_certificate_on_its_own() -> None:
+    """Without this a renewed certificate sits on disk while the old one expires.
+
+    OpenBao otherwise reads its certificate only at start or on a SIGHUP, and
+    nothing in this stack can send one: the server drops every capability and no
+    container has the Docker socket.
+    """
+    listener = _read(OPENBAO_DIR / "config.hcl").split('listener "tcp"')[1].split("\n}")[0]
+    assert re.search(r"^\s*tls_auto_reload\s*=\s*true\s*$", listener, re.M), listener
+    interval = re.search(r'^\s*tls_auto_reload_interval\s*=\s*"([^"]+)"', listener, re.M)
+    assert interval, "set the poll interval explicitly"
+    # OpenBao refuses anything under 5s; anything over a day wastes the renewal margin.
+    assert 5 <= _duration_seconds(interval.group(1)) <= 86400
+
+
+def test_tls_auto_reload_needs_the_openbao_release_that_has_it() -> None:
+    """tls_auto_reload arrived in OpenBao 2.7.0; an older image refuses the config."""
+    for name, service in _services(OVERLAY).items():
+        image = str(service.get("image", ""))
+        if image.startswith("openbao/openbao:"):
+            major, minor = (int(part) for part in image.split(":")[1].split(".")[:2])
+            assert (major, minor) >= (2, 7), f"{name}: {image} predates tls_auto_reload"
+
+
+def test_a_long_lived_service_renews_the_certificate() -> None:
+    """Renewal must run on its own, also after a host reboot.
+
+    openbao-prep is a true one-shot (see test_restart_policies.py), so the daemon
+    never starts it at boot. Something with `restart: unless-stopped` has to run
+    the renewal, or the certificate quietly expires a year after the first start.
+    """
+    certs = _services(OVERLAY)["openbao-certs"]
+    assert certs["restart"] == "unless-stopped"
+    assert certs["init"] is True, "a shell loop as PID 1 ignores SIGTERM"
+    assert certs["environment"]["OPENBAO_PREP_SCOPE"] == "tls"
+    loop = "".join(certs["entrypoint"])
+    assert "/openbao/prep.sh" in loop
+    assert "while" in loop and "sleep" in loop
+    interval = int(_compose_default(certs["environment"]["OPENBAO_TLS_CHECK_INTERVAL_SECONDS"]))
+    # The renewal window is 30 days; a check interval anywhere near it could miss it.
+    assert 0 < interval <= 7 * 86400
+    assert certs["depends_on"]["openbao-prep"]["condition"] == "service_completed_successfully"
+
+
+def test_the_renewal_service_holds_the_ca_key_and_nothing_else() -> None:
+    """It is the second container with the CA private key, so it gets the least.
+
+    No seal key (test_only_openbao_can_read_the_seal_key covers that), no network,
+    no credentials, and only the capabilities needed to rewrite the server key.
+    """
+    certs = _services(OVERLAY)["openbao-certs"]
+    mounts = sorted(str(v) for v in certs["volumes"])
+    assert mounts == ["../openbao/prep.sh:/openbao/prep.sh:ro", "openbao-tls:/openbao/tls"]
+    assert certs["network_mode"] == "none"
+    assert "networks" not in certs and "ports" not in certs
+    assert certs["cap_drop"] == ["ALL"]
+    assert set(certs["cap_add"]) <= {"CHOWN", "DAC_OVERRIDE", "FOWNER"}
+    assert "no-new-privileges:true" in certs["security_opt"]
+    assert certs["read_only"] is True
+
+
+def test_an_expiring_certificate_turns_the_renewal_service_unhealthy() -> None:
+    """The warning before expiry: visible in `docker compose ps`, gating nothing."""
+    services = _services(OVERLAY)
+    certs = services["openbao-certs"]
+    check = " ".join(certs["healthcheck"]["test"])
+    assert "-checkend" in check
+    assert "/openbao/tls/server.crt" in check
+    assert "/openbao/tls/ca.crt" in check
+    warn = int(certs["environment"]["OPENBAO_TLS_WARN_WITHIN_SECONDS"])
+    # Inside the 30-day renewal window, so the warning means renewal did not happen.
+    assert 0 < warn < 30 * 86400
+    # A late certificate must not take the stack down before it actually expires.
+    for name, service in services.items():
+        assert "openbao-certs" not in service.get("depends_on", {}), (
+            f"{name} must not gate on openbao-certs: its health is a warning only"
+        )
+
+
 def _holders(services: dict, volume: str) -> list[str]:
     return [
         name

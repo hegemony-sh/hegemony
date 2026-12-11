@@ -1436,7 +1436,7 @@ in prod; `SERVICES=core` adds none):
 | `s3` | `docker-compose.s3.yml` | objectstore, objectstore-ui (opt-in profile) | S3-compatible object storage (Versity S3 Gateway) |
 | `otel` | `docker-compose.otel.yml` | otel-collector | OpenTelemetry Collector for api, worker and scheduler |
 | `https` | `docker-compose.https.yml` | https-proxy | Caddy TLS proxy in front of the UI and Keycloak |
-| `openbao-internal` | `docker-compose.openbao-internal.yml` | openbao-prep, openbao, openbao-init, openbao-ui and openbao-token (opt-in profiles) | Bundled OpenBao secret backend |
+| `openbao-internal` | `docker-compose.openbao-internal.yml` | openbao-prep, openbao-certs, openbao, openbao-init, openbao-ui and openbao-token (opt-in profiles) | Bundled OpenBao secret backend |
 | `registry` | `docker-compose.registry.yml` | registry | The platform's own container registry (zot), stored in S3 |
 | `prod-local` | `docker-compose.prod-local.yml` | - | Builds the prod images locally instead of pulling them |
 
