@@ -309,6 +309,76 @@ def test_a_certificate_that_cannot_be_written_leaves_the_old_pair(
     result = _run(env, OPENBAO_PREP_SCOPE="tls", OPENBAO_TLS_RENEW_WITHIN_SECONDS=ALWAYS_DUE)
 
     assert result.returncode == 1
-    assert "put the previous key back" in result.stderr
+    assert "put the previous pair back" in result.stderr
+    assert "Copies are kept" not in result.stderr
     assert {n: _tls(env, n).read_bytes() for n in before} == before
     assert not [p for p in Path(env["TLS_DIR"]).iterdir() if p.name.startswith(".server.")]
+
+
+@pytest.mark.parametrize("target", ["server.key", "server.crt"])
+def test_a_write_that_fails_halfway_leaves_the_old_pair(
+    env: dict[str, str], tmp_path: Path, target: str
+) -> None:
+    """The in-place copy can empty a file and then fail (a full disk).
+
+    Whichever of the two it happens to, both must end up as they were.
+    """
+    assert _run(env).returncode == 0
+    before = {n: _tls(env, n).read_bytes() for n in ("server.key", "server.crt")}
+    commands = tmp_path / "bin"
+    mv = commands / "mv"
+    mv.write_text('#!/bin/sh\necho "mv: Device or resource busy" >&2\nexit 1\n')
+    mv.chmod(0o755)
+    real_cp = shutil.which("cp")
+    assert real_cp is not None
+    cp = commands / "cp"
+    # Publishing a staged file (not a backup) onto the target truncates it, then fails.
+    cp.write_text(
+        "#!/bin/sh\n"
+        "for last; do :; done\n"
+        f'case "$1:$last" in *.old.*) ;; */.server.*:*/{target}) '
+        ': > "$last"; echo "cp: No space left on device" >&2; exit 1 ;; esac\n'
+        f'exec "{real_cp}" "$@"\n'
+    )
+    cp.chmod(0o755)
+    for name in ("server.key", "server.crt"):
+        _tls(env, name).chmod(0o600)
+
+    result = _run(env, OPENBAO_PREP_SCOPE="tls", OPENBAO_TLS_RENEW_WITHIN_SECONDS=ALWAYS_DUE)
+
+    assert result.returncode == 1
+    assert "put the previous pair back" in result.stderr
+    assert "Copies are kept" not in result.stderr
+    assert {n: _tls(env, n).read_bytes() for n in before} == before
+    assert not [p for p in Path(env["TLS_DIR"]).iterdir() if p.name.startswith(".server.")]
+
+
+def test_a_failed_rollback_keeps_the_copies(env: dict[str, str], tmp_path: Path) -> None:
+    """If even putting the old pair back fails, its copies stay on disk and are named."""
+    assert _run(env).returncode == 0
+    before = {n: _tls(env, n).read_bytes() for n in ("server.key", "server.crt")}
+    commands = tmp_path / "bin"
+    (commands / "mv").write_text("#!/bin/sh\nexit 1\n")
+    (commands / "mv").chmod(0o755)
+    real_cp = shutil.which("cp")
+    assert real_cp is not None
+    cp = commands / "cp"
+    # Making the backups works; every write onto the real paths empties it, then fails.
+    cp.write_text(
+        "#!/bin/sh\n"
+        "for last; do :; done\n"
+        'case "$last" in */server.key|*/server.crt) : > "$last"; exit 1 ;; esac\n'
+        f'exec "{real_cp}" "$@"\n'
+    )
+    cp.chmod(0o755)
+
+    result = _run(env, OPENBAO_PREP_SCOPE="tls", OPENBAO_TLS_RENEW_WITHIN_SECONDS=ALWAYS_DUE)
+
+    assert result.returncode == 1
+    assert "Copies are kept" in result.stderr
+    kept = {
+        p.name.split(".old.")[0].lstrip("."): p.read_bytes()
+        for p in Path(env["TLS_DIR"]).iterdir()
+        if ".old." in p.name
+    }
+    assert kept == before

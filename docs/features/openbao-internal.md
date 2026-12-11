@@ -224,7 +224,11 @@ it, reset the `openbao-tls` and `openbao-ca` volumes and restart the stack.
 
 Only one renewal runs at a time: `openbao-certs` and a manual run take a lock in
 the TLS volume. A key and certificate that do not match are reissued on the next
-check rather than left in place.
+check rather than left in place. A new key and certificate go in together or not
+at all: if writing either fails (a full disk, a read-only mount), prep puts the
+previous pair back. If it cannot, it keeps copies named `.server.key.old.*` and
+`.server.crt.old.*` in the TLS volume and logs their paths; copy them back over
+`server.key` and `server.crt` to recover.
 
 A certificate you supply yourself ([A real certificate](#1-a-real-certificate))
 has its own renewal process. If there is no `ca.key` in `openbao-ca`, `openbao-certs`

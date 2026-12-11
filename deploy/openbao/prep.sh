@@ -243,7 +243,8 @@ if [ "$needs_cert" -eq 1 ]; then
     ext_file=$(mktemp)
     csr_file=$(mktemp)
     old_key=""
-    trap 'rm -f "$new_key" "$new_cert" "$ext_file" "$csr_file" "$old_key"' EXIT
+    old_cert=""
+    trap 'rm -f "$new_key" "$new_cert" "$ext_file" "$csr_file" "$old_key" "$old_cert"' EXIT
     # Kept in a file rather than a process substitution: this runs under POSIX sh.
     printf 'subjectAltName=%s\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n' \
         "$CERT_SANS" > "$ext_file"
@@ -260,28 +261,40 @@ if [ "$needs_cert" -eq 1 ]; then
     ensure_mode 400 "$new_key"
     ensure_owner "${OPENBAO_UID}:${OPENBAO_GID}" "$new_key"
     ensure_mode 444 "$new_cert"
-    # The key and certificate go in as a pair or not at all. Keep the current key aside,
-    # and if the certificate cannot be written (a read-only mount, say), put it back:
-    # a new key with the old certificate is a pair OpenBao cannot load at its next start.
+    # The key and certificate go in as a pair or not at all. Copy both aside first: the
+    # in-place fallback can truncate a file and then fail (a full disk), and a read-only
+    # mount can refuse the second file after the first went in. On any failure both are
+    # put back; if even that fails, the copies are kept and named, so nothing is lost.
     if [ -s "$SERVER_KEY_FILE" ]; then
         old_key=$(mktemp "${TLS_DIR}/.server.key.old.XXXXXX")
         cp -p "$SERVER_KEY_FILE" "$old_key"
     fi
-    if ! publish "$new_key" "$SERVER_KEY_FILE"; then
-        echo "${LOG_NAME}: ERROR: could not write ${SERVER_KEY_FILE}; nothing changed" >&2
-        exit 1
+    if [ -s "$SERVER_CERT_FILE" ]; then
+        old_cert=$(mktemp "${TLS_DIR}/.server.crt.old.XXXXXX")
+        cp -p "$SERVER_CERT_FILE" "$old_cert"
     fi
-    if ! publish "$new_cert" "$SERVER_CERT_FILE"; then
-        if [ -n "$old_key" ] && publish "$old_key" "$SERVER_KEY_FILE"; then
-            echo "${LOG_NAME}: ERROR: could not write ${SERVER_CERT_FILE}; put the previous" \
-                "key back, so the pair on disk is unchanged" >&2
+    if ! publish "$new_key" "$SERVER_KEY_FILE" || ! publish "$new_cert" "$SERVER_CERT_FILE"; then
+        restored=1
+        if [ -n "$old_key" ] && ! cmp -s "$old_key" "$SERVER_KEY_FILE"; then
+            cp "$old_key" "$SERVER_KEY_FILE" || restored=0
+        fi
+        if [ -n "$old_cert" ] && ! cmp -s "$old_cert" "$SERVER_CERT_FILE"; then
+            cp "$old_cert" "$SERVER_CERT_FILE" || restored=0
+        fi
+        if [ "$restored" -eq 1 ] && [ -n "$old_key" ] && [ -n "$old_cert" ]; then
+            echo "${LOG_NAME}: ERROR: could not write the new server key and certificate;" \
+                "put the previous pair back, so nothing changed" >&2
         else
-            echo "${LOG_NAME}: ERROR: could not write ${SERVER_CERT_FILE}, and could not put" \
-                "the previous key back; ${SERVER_KEY_FILE} no longer matches it" >&2
+            echo "${LOG_NAME}: ERROR: could not write the new server key and certificate," \
+                "and the previous pair is not intact either. Copies are kept:" \
+                "${old_key:-none} and ${old_cert:-none}" >&2
+            # Keep them past the cleanup trap.
+            old_key=""
+            old_cert=""
         fi
         exit 1
     fi
-    rm -f "$csr_file" "$ext_file" "$old_key"
+    rm -f "$csr_file" "$ext_file" "$old_key" "$old_cert"
     trap - EXIT
     log "certificate issued"
     # OpenBao polls its certificate files (tls_auto_reload in config.hcl), so a running
