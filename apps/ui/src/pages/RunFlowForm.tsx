@@ -32,6 +32,8 @@ import { useFlows, useCreateRun, useInterfaceGraph } from '@/lib/queries';
 import { getFlowVersions } from '@/api/client';
 import { PageHeader } from '@/layout/PageHeader';
 import { Button } from '@/components/ui/button';
+import { usePermissions } from '@/auth';
+import { RunAdvancedOptionsCard } from '@/components/runs/RunAdvancedOptionsCard';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ErrorBanner } from '@/components/ui/error-banner';
 import { EmptyState } from '@/components/EmptyState';
@@ -87,6 +89,10 @@ export default function RunFlowForm() {
 
   const { data: flows = [], error: flowsError } = useFlows();
   const createRun = useCreateRun();
+  // Step mode needs run:debug; the Advanced card is shown only to those who hold it.
+  const { can } = usePermissions();
+  const mayDebugRuns = can('DELETE', '/runs/{run_id}/step-mode');
+  const [stepMode, setStepMode] = useState(false);
 
   // Form state. The name is minted once per mount so the header shows the
   // same value from first paint to submit.
@@ -362,10 +368,13 @@ export default function RunFlowForm() {
     // Always the name on screen: a run that came back under a different
     // name than the one the operator just read would be a surprise.
     const result = await createRun.mutateAsync({
-      flow_id: selectedFlowId,
-      name: runNameDraft.trim(),
-      params,
-      version: selectedVersion ?? undefined,
+      request: {
+        flow_id: selectedFlowId,
+        name: runNameDraft.trim(),
+        params,
+        version: selectedVersion ?? undefined,
+      },
+      stepMode: mayDebugRuns && stepMode,
     });
 
     navigate(`/runs/${result.run_id}`);
@@ -547,6 +556,10 @@ export default function RunFlowForm() {
               />
             </CardContent>
           </Card>
+        )}
+
+        {mayDebugRuns && (
+          <RunAdvancedOptionsCard stepMode={stepMode} onStepModeChange={setStepMode} />
         )}
 
         {/* Actions */}

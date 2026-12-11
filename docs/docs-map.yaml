@@ -38,6 +38,7 @@ anchors:
       - docs/guides/runs.md
       - docs/features/manual-run-control.md
       - docs/features/maintenance-windows.md
+      - docs/features/step-mode.md
     watch:
       - apps/ui/src/pages/Runs.tsx
       - apps/ui/src/pages/RunFlowForm.tsx

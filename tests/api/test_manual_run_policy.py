@@ -19,10 +19,21 @@ from uuid import uuid4
 import pytest
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.requests import Request
 
 from apps.api.models import FlowDefinition
 from apps.api.services.manual_run_policy import enforce_manual_run_allowed
 from packages.core.enums import RunTriggerSource
+
+
+def _http_request(auth_method: str = "jwt") -> Request:
+    """The HTTP request the route reads the sign-in method from."""
+    http_request = Request({"type": "http", "method": "POST", "path": "/runs", "headers": []})
+    http_request.state.auth_method = auth_method
+    return http_request
+
+
+_HTTP_REQUEST = _http_request()
 
 #: Every trigger that is not a person calling POST /runs by hand.
 NON_MANUAL_SOURCES = [
@@ -123,6 +134,8 @@ async def test_force_is_refused_for_a_non_admin(db_session: AsyncSession):
             operator,
             DEFAULT_ORG_CTX,
             force=True,
+            http_request=_HTTP_REQUEST,
+            step_mode=False,
             db=db_session,
         )
     assert exc.value.status_code == 403
@@ -158,6 +171,8 @@ async def test_a_forced_run_is_recorded_as_an_override(db_session: AsyncSession,
         admin,
         DEFAULT_ORG_CTX,
         force=True,
+        http_request=_HTTP_REQUEST,
+        step_mode=False,
         db=db_session,
     )
 
@@ -194,7 +209,13 @@ async def test_an_ordinary_run_records_no_override_key(db_session: AsyncSession,
     # Query object itself. test_http_post_runs_refuses_without_force covers what
     # a real request sends.
     await runs_router.create_run(
-        RunCreate(flow_id=flow.id), admin, DEFAULT_ORG_CTX, force=False, db=db_session
+        RunCreate(flow_id=flow.id),
+        admin,
+        DEFAULT_ORG_CTX,
+        force=False,
+        http_request=_HTTP_REQUEST,
+        step_mode=False,
+        db=db_session,
     )
 
     row = (

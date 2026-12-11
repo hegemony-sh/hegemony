@@ -136,6 +136,7 @@ Which API routes write an entry to the [audit log](../features/audit-log.md), an
 | `DELETE` | `/runs/{run_id}/permanent` | `run` | `permanent_delete` | before |
 | `POST` | `/runs/{run_id}/restore` | `run` | `restore` | after |
 | `POST` | `/runs/{run_id}/resume` | `run` | `resume` | both |
+| `DELETE` | `/runs/{run_id}/step-mode` | `run` | `update` | both |
 | `POST` | `/runs/{run_id}/window` | `run` | `update` | both |
 | `POST` | `/runs/{run_id}/window/start-now` | `run` | `start` | both |
 | `POST` | `/schedules` | `schedule` | `create` | after |

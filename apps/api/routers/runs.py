@@ -11,14 +11,14 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy import String, and_, cast, func, or_, select
 from sqlalchemy.dialects.postgresql import JSONB, array as pg_array
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from packages.core import ApprovalStatus, RunStatus, StepStatus
+from packages.core import ApprovalStatus, RunStatus, StepStatus, get_settings
 from packages.core.enums import (
     ArtifactKind,
     AuditAction,
@@ -32,8 +32,12 @@ from packages.core.enums import (
 from packages.core.time_window import TimeWindowError, normalize_time_window
 
 from ..audit import emit_audit_log, emit_audit_log_now, entity_to_dict, get_actor_info
-from ..auth import CurrentOrg, CurrentPrincipal
-from ..db import get_db
+from ..auth import CurrentOrg, CurrentPrincipal, lookup_permission
+from ..auth.access_audit import record_access_denied
+from ..auth.org_resolution import effective_org_roles
+from ..auth.principal import Principal
+from ..auth.step_up import step_up_challenge, step_up_refusal
+from ..db import async_session_factory, get_db
 from ..models import (
     ApprovalRequest as ApprovalRequestModel,
     FlowDefinition,
@@ -103,6 +107,7 @@ from ..services.run_windows import (
 from ..services.runs import create_run_from_request
 from ..soft_delete import DELETED_ONLY, INCLUDE_DELETED, deleted_filter
 from ..temporal_client import get_temporal_client
+from ..tenancy import OrgContext
 from ..tenancy_orm import is_shared_org_row, org_filter, org_read_filter
 from ..utils import attachment_content_disposition, sanitize_run_artifact_name
 
@@ -122,6 +127,127 @@ RUN_AUDIT_FIELDS = [
     "schedule_id",
     "schedule_name",
 ]
+
+# A step-mode change's audit entry carries the switch with the run's fields.
+RUN_STEP_MODE_AUDIT_FIELDS = [*RUN_AUDIT_FIELDS, "step_mode"]
+
+# Statuses in which a run's workflow still takes the step_mode_off signal.
+_STEP_MODE_LIVE_STATUSES = (
+    RunStatus.PENDING,
+    RunStatus.RUNNING,
+    RunStatus.PAUSED,
+    RunStatus.WAITING_APPROVAL,
+    RunStatus.WAITING_WINDOW,
+)
+
+# A person's pause starts its event with this; the pause route writes it.
+_PERSON_PAUSE_PREFIX = "Run paused by "
+# The worker marks the pause it makes before each step in step mode with this.
+_STEP_MODE_PAUSE_MILESTONE = "step_mode_pause"
+
+
+async def _pause_came_from_step_mode(db: AsyncSession, run: "RunModel") -> bool:
+    """Whether the run's current pause is one step mode made, not a person's.
+
+    Step mode's pauses send no run.paused, so a resume that ends one sends no
+    run.resumed either. Only the newest pause counts: a person can pause a
+    run in step mode, and turn step mode off while it is paused.
+    """
+    newest = await db.scalar(
+        select(RunEventModel.attrs["milestone"].as_string())
+        .where(
+            RunEventModel.run_id == run.id,
+            or_(
+                RunEventModel.attrs["milestone"].as_string() == _STEP_MODE_PAUSE_MILESTONE,
+                RunEventModel.message.startswith(_PERSON_PAUSE_PREFIX, autoescape=True),
+            ),
+        )
+        .order_by(RunEventModel.seq.desc())
+        .limit(1)
+    )
+    return newest == _STEP_MODE_PAUSE_MILESTONE
+
+
+# The route ``run:debug`` guards; its rule is the action's, overrides included.
+_RUN_DEBUG_ROUTE = ("DELETE", "/runs/{run_id}/step-mode")
+
+
+def may_debug_runs(principal: Principal, org: OrgContext) -> bool:
+    """Whether the caller holds ``run:debug`` in the active organization.
+
+    Resolved through the registry from the route that action guards, so a
+    change to its policy moves this with it. Says nothing of step-up; see
+    :func:`_require_run_debug`.
+    """
+    rule = lookup_permission(*_RUN_DEBUG_ROUTE)
+    if rule is None:
+        return False
+    if rule.policy == "authenticated":
+        return True
+    return rule.policy == "roles" and bool(
+        effective_org_roles(principal, org) & rule.required_roles
+    )
+
+
+async def _require_run_debug(http_request: Request, principal: Principal, org: OrgContext) -> None:
+    """Refuse a run in step mode unless the caller may take ``run:debug`` now.
+
+    ``POST /runs`` itself is ``run:trigger``, so the middleware applies that
+    action's rule. Step mode must pass ``run:debug``'s rule as the middleware
+    would: its policy and overrides, and its step-up requirement. A refusal
+    is recorded like the middleware's own.
+    """
+    rule = lookup_permission(*_RUN_DEBUG_ROUTE)
+    roles = effective_org_roles(principal, org)
+    if not may_debug_runs(principal, org):
+        detail = "Starting a run in step mode needs the run:debug permission"
+        await _deny_run_debug(http_request, rule, org, roles, 403, "run_step_mode", detail)
+        raise HTTPException(status_code=403, detail=detail)
+
+    if rule is None or not rule.step_up:
+        return
+    refusal = step_up_refusal(principal, getattr(http_request.state, "auth_method", None))
+    if refusal is None:
+        return
+    if refusal in ("no_principal", "token"):
+        detail = (
+            "This action needs a fresh sign-in, which an access token or a "
+            "service account cannot give"
+        )
+        await _deny_run_debug(http_request, rule, org, roles, 403, "step_up_token", detail)
+        raise HTTPException(status_code=403, detail=detail)
+    max_age = get_settings().step_up_max_age_seconds
+    # The web app signs the user in again on this challenge and repeats the
+    # request, as for any route that needs a fresh sign-in.
+    raise HTTPException(
+        status_code=401,
+        detail="This action needs a fresh sign-in",
+        headers={"WWW-Authenticate": step_up_challenge(max_age)},
+    )
+
+
+async def _deny_run_debug(
+    http_request: Request,
+    rule: Any,
+    org: OrgContext,
+    roles: frozenset[str],
+    status_code: int,
+    reason: str,
+    detail: str,
+) -> None:
+    """Record a refused step-mode start as the middleware records its refusals."""
+    await record_access_denied(
+        http_request,
+        rule,
+        status_code=status_code,
+        reason=reason,
+        detail=detail,
+        org_id=org.org_id,
+        required_roles=rule.required_roles if rule is not None else (),
+        effective_roles=roles,
+        session_factory=async_session_factory,
+    )
+
 
 # Sentinel ``created_by`` value set by the webhook trigger path
 # (services/webhooks.py); subflow runs are recognized by their parent link.
@@ -198,15 +324,20 @@ def _duration_sort_expression(db: AsyncSession):
 
 
 async def _get_run_in_org(
-    db: AsyncSession, run_id, org, options=(), *, readable: bool = False
+    db: AsyncSession, run_id, org, options=(), *, readable: bool = False, lock: bool = False
 ) -> "RunModel | None":
     """Fetch a run by id within the active org (db.get would bypass scoping).
 
     ``readable`` additionally admits the designated shared org's runs (view
     endpoints only; mutations — cancel/pause/approve/delete — stay strict).
+    ``lock`` takes the run's row lock until the transaction ends.
     """
     criterion = org_read_filter(RunModel, org) if readable else org_filter(RunModel, org)
     stmt = select(RunModel).where(RunModel.id == run_id, criterion)
+    if lock:
+        # populate_existing: a run already loaded in this session is read
+        # again, so the checks after the lock see the locked row's values.
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
     for opt in options:
         stmt = stmt.options(opt)
     result = await db.execute(stmt)
@@ -1152,11 +1283,19 @@ async def create_run(
     request: RunCreate,
     principal: CurrentPrincipal,
     org: CurrentOrg,
+    http_request: Request,
     force: bool = Query(
         False,
         description=(
             "Admins only: start the run even though the flow has manual runs turned off. "
             "The override is recorded on the run's audit entry."
+        ),
+    ),
+    step_mode: bool = Query(
+        False,
+        description=(
+            "Start the run in step mode: it pauses before each step, and each resume runs "
+            "one step. Needs `run:debug`. Turn it off with `DELETE /runs/{run_id}/step-mode`."
         ),
     ),
     db: AsyncSession = Depends(get_db),
@@ -1186,6 +1325,11 @@ async def create_run(
             detail="Overriding a flow's manual-run block is restricted to admins",
         )
 
+    # Also a query parameter, for the same reason as `force`: only a person
+    # starting a run by hand can step through it.
+    if step_mode:
+        await _require_run_debug(http_request, principal, org)
+
     actor_sub, actor_username = get_actor_info(principal)
     response = await create_run_from_request(
         db,
@@ -1197,6 +1341,7 @@ async def create_run(
         trigger_source=RunTriggerSource.MANUAL,
         force_manual=force,
         may_template_inputs=may_template_run_inputs(principal, org, request.flow_id),
+        step_mode=step_mode,
     )
 
     # Get flow name for audit context
@@ -1227,6 +1372,7 @@ async def create_run(
             # Only present when it happened, so an ordinary run's entry is
             # unchanged and a forced one stands out in a query.
             **({"manual_run_override": True} if force else {}),
+            **({"step_mode": True} if step_mode else {}),
         },
     )
     await db.commit()
@@ -1476,7 +1622,7 @@ async def pause_run(
                 db,
                 run.id,
                 kind=EventKind.LOG,
-                message=f"Run paused by {actor}"
+                message=f"{_PERSON_PAUSE_PREFIX}{actor}"
                 + (" (monitors paused too)" if pause_monitors else ""),
                 attrs={"actor": actor, "pause_monitors": pause_monitors},
             )
@@ -1519,8 +1665,13 @@ async def resume_run(
     """Resume a paused workflow.
 
     This sends a resume signal to the workflow and updates the DB state.
+
+    The run's row stays locked from the read to the commit. The signal goes
+    out before the commit, and in step mode the worker may run its one step
+    and record its next pause in that time; its status write waits for the
+    lock, so it lands after this RUNNING instead of being overwritten by it.
     """
-    run = await _get_run_in_org(db, run_id, org)
+    run = await _get_run_in_org(db, run_id, org, lock=True)
     if not run:
         raise HTTPException(status_code=404, detail="Run not found")
 
@@ -1532,6 +1683,7 @@ async def resume_run(
 
     # Capture before state for audit
     before_state = entity_to_dict(run, RUN_AUDIT_FIELDS)
+    step_mode_pause = await _pause_came_from_step_mode(db, run)
 
     try:
         client = await get_temporal_client()
@@ -1568,12 +1720,14 @@ async def resume_run(
         await db.commit()
         await db.refresh(run)
 
-        # Trigger worker-based notification dispatch
-        await trigger_notification_workflow(
-            run=run,
-            event=NotificationEvent.RUN_RESUMED.value,
-            db=db,
-        )
+        # Trigger worker-based notification dispatch, unless step mode made
+        # this pause: those send no run.paused, so no run.resumed either.
+        if not step_mode_pause:
+            await trigger_notification_workflow(
+                run=run,
+                event=NotificationEvent.RUN_RESUMED.value,
+                db=db,
+            )
 
         logger.info(f"Resumed run {run_id}, workflow {run.workflow_id}")
         return {"status": "running", "run_id": str(run_id)}
@@ -1581,6 +1735,69 @@ async def resume_run(
     except Exception as e:
         logger.error(f"Failed to resume workflow: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to resume: {e}") from e
+
+
+@router.delete("/{run_id}/step-mode", responses=AUTH_ERROR_RESPONSES)
+async def turn_off_step_mode(
+    run_id: UUID,
+    principal: CurrentPrincipal,
+    org: CurrentOrg,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """Turn step mode off: the run's later steps run without pausing.
+
+    A pause step mode already made stays: resume the run to carry on.
+    Returns 409 when the run is not in step mode or has finished.
+
+    Holds the run's row lock, as resume does: a run that finishes, or a
+    resume that commits, meanwhile is seen before the checks below.
+    """
+    run = await _get_run_in_org(db, run_id, org, lock=True)
+    if not run or run.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="Run not found")
+    if not run.step_mode:
+        raise HTTPException(status_code=409, detail="The run is not in step mode")
+    if run.status not in _STEP_MODE_LIVE_STATUSES:
+        raise HTTPException(
+            status_code=409, detail=f"Cannot change step mode of a run with status {run.status}"
+        )
+
+    before_state = entity_to_dict(run, RUN_STEP_MODE_AUDIT_FIELDS)
+    actor_sub, actor_username = get_actor_info(principal)
+    actor = actor_username or actor_sub or "unknown"
+
+    try:
+        client = await get_temporal_client()
+        await client.get_workflow_handle(run.workflow_id).signal("step_mode_off")
+    except Exception as e:
+        logger.error(f"Failed to signal step_mode_off for run {run_id}: {e}")
+        raise HTTPException(status_code=502, detail=f"Failed to turn off step mode: {e}") from e
+
+    run.step_mode = False
+    run.updated_by = actor_sub
+    await emit_audit_log(
+        db=db,
+        event_type="run.step_mode_off",
+        action=AuditAction.UPDATE,
+        outcome="success",
+        resource_type="run",
+        resource_id=str(run_id),
+        actor_sub=actor_sub,
+        actor_username=actor_username,
+        before_state=before_state,
+        after_state=entity_to_dict(run, RUN_STEP_MODE_AUDIT_FIELDS),
+    )
+    await append_run_event(
+        db,
+        run.id,
+        kind=EventKind.LOG,
+        message=f"Step mode turned off by {actor}",
+        attrs={"actor": actor},
+    )
+    await db.commit()
+
+    logger.info(f"Step mode turned off for run {run_id} by {actor}")
+    return {"status": "step_mode_off", "run_id": str(run_id)}
 
 
 # ============================================================
