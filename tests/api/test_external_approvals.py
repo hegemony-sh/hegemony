@@ -553,6 +553,62 @@ async def test_an_admin_overrides_an_external_approval(db_session, default_org, 
     assert entry.details_json["external_provider"] == PROVIDER
 
 
+async def test_a_failed_override_signal_is_sent_by_the_next_check(
+    db_session, default_org, monkeypatch, provider
+):
+    """The override route cannot retry (409: no longer pending); the watch's next report can."""
+    run, approval = await _seed(db_session, default_org.id)
+    sent: list[dict] = []
+    outage = {"on": True}
+
+    async def _signal(_name, payload):
+        if outage["on"]:
+            raise RuntimeError("temporal unreachable")
+        sent.append(payload)
+
+    async def _client():
+        return SimpleNamespace(get_workflow_handle=lambda _wf: SimpleNamespace(signal=_signal))
+
+    monkeypatch.setattr("apps.api.services.approval_decisions.get_temporal_client", _client)
+
+    with pytest.raises(HTTPException) as failed:
+        await _person_decides(
+            "override", run, approval, default_org, "admin", db_session, comment="CAB is down"
+        )
+    assert failed.value.status_code == 500
+    row = await _row(db_session, approval.id)
+    assert (row.status, row.decided_by) == (ApprovalStatus.APPROVED, "admin")
+
+    # The ticket is still open: the check carries no verdict, yet delivers the override.
+    outage["on"] = False
+    result = await _report(db_session, approval.id, _check())
+
+    assert (result.status, result.applied) == (ApprovalStatus.APPROVED, False)
+    assert sent == [
+        {
+            "approval_id": str(approval.id),
+            "decision": "approve",
+            "actor": "admin",
+            "comment": row.decision_comment,
+        }
+    ]
+    assert sorted(e.event_type for e in await _audit(db_session, approval.id)) == [
+        "approval.approved",
+        "approval.signal_failed",
+    ]
+    await _report(db_session, approval.id, _check())
+    assert len(sent) == 1
+
+
+async def test_a_delivered_override_is_not_sent_again(db_session, default_org, signals, provider):
+    run, approval = await _seed(db_session, default_org.id)
+
+    await _person_decides("override", run, approval, default_org, "admin", db_session)
+    await _report(db_session, approval.id, _check())
+
+    assert len(signals) == 1
+
+
 async def test_an_internal_approval_has_nothing_to_override(db_session, default_org, signals):
     run, approval = await _seed(db_session, default_org.id, external=False)
 

@@ -172,6 +172,19 @@ def decision_signal_payload(
     return payload
 
 
+#: Kept in ``meta_json`` of an external approval once decided: False until the
+#: workflow is told about the decision, then True. While False, the watch's
+#: next report re-sends the signal
+#: (:func:`apps.api.services.external_approvals.record_external_check`).
+EXTERNAL_SIGNAL_SENT_META_KEY = "external_signal_sent"
+
+
+async def mark_external_signal_sent(db: AsyncSession, approval: ApprovalRequest) -> None:
+    """Record that the workflow heard ``approval``'s decision, so it is not sent again."""
+    approval.meta_json = {**(approval.meta_json or {}), EXTERNAL_SIGNAL_SENT_META_KEY: True}
+    await db.commit()
+
+
 async def decide_pending_approval(
     db: AsyncSession,
     approval: ApprovalRequest,
@@ -220,6 +233,18 @@ async def decide_pending_approval(
             decided_by=decided_by,
             decision_comment=comment,
             chosen_option=chosen_option,
+            # An external approval's decision is undelivered until its signal
+            # gets through; the watch's next report re-sends it until then.
+            **(
+                {
+                    "meta_json": {
+                        **(approval.meta_json or {}),
+                        EXTERNAL_SIGNAL_SENT_META_KEY: False,
+                    }
+                }
+                if is_external(approval)
+                else {}
+            ),
         )
         .returning(ApprovalRequest.id)
         # Copies the new values onto ``approval`` only when its row was
@@ -418,7 +443,8 @@ async def decide_as_person(
     approval pending. A decision on an approval an external system decides
     is an override: taken only through the override route (``via_override``,
     403 otherwise) and recorded as one, in the comment and in the audit
-    entry's details.
+    entry's details. Its delivery is recorded too: if the signal fails, the
+    approval's watch re-sends the saved override at its next check.
     """
     override = check_human_may_decide(approval, via_override=via_override)
     if override:
@@ -444,3 +470,5 @@ async def decide_as_person(
         resolved=resolved,
         background_tasks=background_tasks,
     )
+    if override:
+        await mark_external_signal_sent(db, approval)

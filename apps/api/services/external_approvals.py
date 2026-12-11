@@ -19,8 +19,9 @@ decision does (:mod:`apps.api.services.approval_decisions`): the same
 race-safe UPDATE, an audit entry, the workflow signal and the notification.
 The decider is recorded as ``<provider>:<actor>``. A verdict on an approval
 that is no longer pending changes nothing: the watcher only stops. The one
-exception is the provider's own decision whose workflow signal failed: a
-later report of it sends the signal again (:func:`_redeliver_decision`).
+exception is a decision whose workflow signal failed, the provider's or an
+admin's override: the next report sends the saved decision again
+(:func:`_redeliver_decision`).
 """
 
 from __future__ import annotations
@@ -38,10 +39,12 @@ from packages.core.enums import ApprovalStatus, EventKind
 from ..models import ApprovalRequest, Run
 from ..schemas import ApprovalDecisionRequest, ExternalApprovalCheckPayload
 from .approval_decisions import (
+    EXTERNAL_SIGNAL_SENT_META_KEY,
     decide_pending_approval,
     decision_signal_payload,
     finish_committed_decision,
     is_external,
+    mark_external_signal_sent,
     resolve_decision,
 )
 from .run_events import append_run_event
@@ -52,9 +55,10 @@ logger = logging.getLogger(__name__)
 #: change of it is reported once.
 ERROR_PERMANENT_META_KEY = "external_error_permanent"
 
-#: Kept in ``meta_json``: the workflow was told about the provider's decision.
-#: Until then a later report of it re-sends the signal (and the notification).
-SIGNAL_SENT_META_KEY = "external_signal_sent"
+#: Kept in ``meta_json``: the workflow was told about the decision, the
+#: provider's or an override. Until then the next report re-sends the signal
+#: (and the notification).
+SIGNAL_SENT_META_KEY = EXTERNAL_SIGNAL_SENT_META_KEY
 
 #: The decision request each verdict state stands for.
 _DECISION_BY_STATE = {"approved": "approve", "rejected": "reject", "decided": "choose"}
@@ -120,8 +124,8 @@ async def _note_error_change(
     if error is not None and (previous_error is None or permanent != previous_permanent):
         level = "error" if permanent else "warning"
         message = (
-            f"Approval '{approval.title}': {provider} cannot be checked and will not be "
-            f"retried: {error}"
+            f"Approval '{approval.title}': {provider} cannot be checked; checking it "
+            f"again less often until it works: {error}"
             if permanent
             else f"Approval '{approval.title}': checking {provider} failed, retrying: {error}"
         )
@@ -144,33 +148,31 @@ async def _note_error_change(
     )
 
 
-def _undelivered_provider_decision(approval: ApprovalRequest) -> bool:
-    """Whether the provider decided ``approval`` and the workflow may never have heard it.
+def _undelivered_decision(approval: ApprovalRequest) -> bool:
+    """Whether ``approval`` was decided and the workflow may never have heard it.
 
-    The external decision is recorded as ``<provider>:<actor>``; a person's
-    override carries their username and is delivered by their own request.
+    The decision's own write marks it undelivered (False), and a signal that
+    gets through marks it delivered: the provider's decision and an admin's
+    override alike. An override's failed signal cannot be retried by its
+    route (the approval is no longer pending there), so the watch's next
+    report delivers it.
     """
     return (
         approval.status in _DECISION_BY_STATUS
-        and (approval.decided_by or "").startswith(f"{approval.external_provider}:")
-        and not (approval.meta_json or {}).get(SIGNAL_SENT_META_KEY)
+        and (approval.meta_json or {}).get(SIGNAL_SENT_META_KEY) is False
     )
-
-
-async def _mark_signal_sent(db: AsyncSession, approval: ApprovalRequest) -> None:
-    approval.meta_json = {**(approval.meta_json or {}), SIGNAL_SENT_META_KEY: True}
-    await db.commit()
 
 
 async def _redeliver_decision(
     db: AsyncSession, approval: ApprovalRequest, background_tasks: BackgroundTasks
 ) -> None:
-    """Signal the workflow again with the provider's saved decision (never re-decide it).
+    """Signal the workflow again with the saved decision (never re-decide it).
 
     The first signal failed after the decision was committed (the route
-    answered 500). The watch reports the verdict again, and this retries the
-    delivery from the saved decision: no second decision and no second
-    decision audit entry. A signal that fails again answers 500 again.
+    answered 500). The watch reports again, whatever the external system says
+    now, and this retries the delivery from the saved decision, the
+    provider's or an override: no second decision and no second decision
+    audit entry. A signal that fails again answers 500 again.
     """
     request = ApprovalDecisionRequest(
         decision=_DECISION_BY_STATUS[ApprovalStatus(approval.status)],
@@ -188,7 +190,7 @@ async def _redeliver_decision(
         resolved=resolved,
         background_tasks=background_tasks,
     )
-    await _mark_signal_sent(db, approval)
+    await mark_external_signal_sent(db, approval)
     logger.info(
         "Re-sent external approval decision: approval=%s provider=%s",
         approval.id,
@@ -244,7 +246,7 @@ async def record_external_check(
     await db.commit()
 
     if not pending:
-        if payload.verdict is not None and _undelivered_provider_decision(approval):
+        if _undelivered_decision(approval):
             await _redeliver_decision(db, approval, background_tasks)
         return ExternalCheckOutcome(status=approval.status, applied=False)
     if request is None or payload.verdict is None:
@@ -286,7 +288,7 @@ async def record_external_check(
         resolved=resolved,
         background_tasks=background_tasks,
     )
-    await _mark_signal_sent(db, approval)
+    await mark_external_signal_sent(db, approval)
     logger.info(
         "External approval decided: approval=%s provider=%s status=%s",
         approval.id,
