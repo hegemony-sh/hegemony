@@ -371,6 +371,9 @@ def test_a_failed_rollback_keeps_the_copies(env: dict[str, str], tmp_path: Path)
         f'exec "{real_cp}" "$@"\n'
     )
     cp.chmod(0o755)
+    # Writable, so the failing copy can empty them even when the test does not run as root.
+    for name in ("server.key", "server.crt"):
+        _tls(env, name).chmod(0o600)
 
     result = _run(env, OPENBAO_PREP_SCOPE="tls", OPENBAO_TLS_RENEW_WITHIN_SECONDS=ALWAYS_DUE)
 
