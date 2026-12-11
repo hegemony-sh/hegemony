@@ -28,6 +28,19 @@ test('@smoke maps 256-color codes in the first 16 and ignores the rest', () => {
   expect(parseAnsi(`${ESC}[38;2;1;2;3;48;5;2mx`)).toEqual([{ text: 'x', style: {} }]);
 });
 
+test('@smoke keeps colon subparameters together', () => {
+  // An empty color-space field must not shift the RGB values into codes:
+  // the trailing 0 is a blue channel, not a reset that drops bold.
+  expect(parseAnsi(`${ESC}[1m${ESC}[38:2::255:0:0mred`)).toEqual([
+    { text: 'red', style: { bold: true } },
+  ]);
+  expect(parseAnsi(`${ESC}[38:5:2mgreen${ESC}[4:3mcurly${ESC}[4:0mplain`)).toEqual([
+    { text: 'green', style: { fg: 2 } },
+    { text: 'curly', style: { fg: 2, underline: true } },
+    { text: 'plain', style: { fg: 2, underline: false } },
+  ]);
+});
+
 test('@smoke drops escapes it does not render, and stray control characters', () => {
   const noisy = `${ESC}[2K${ESC}[1Gstart${ESC}]0;title\x07 ${ESC}[?25lmid${ESC}(B\bend${ESC}[`;
   expect(parseAnsi(noisy)).toEqual([
@@ -43,7 +56,7 @@ test('@smoke drops escapes it does not render, and stray control characters', ()
 test('@smoke gives classes only for styled segments', () => {
   expect(ansiClassName({})).toBe('');
   expect(ansiClassName({ fg: 1, bold: true, underline: true })).toBe(
-    'text-red-700 dark:text-red-400 font-bold underline',
+    'text-ansi-red font-bold underline',
   );
   // Black and white follow the theme so they never vanish on its background.
   expect(ansiClassName({ fg: 0 })).toBe('text-foreground');

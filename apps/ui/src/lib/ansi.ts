@@ -9,8 +9,8 @@
  * Tools such as Ansible color their output with SGR escapes (`ESC [ … m`).
  * The Logs terminal shows the 16 standard colors plus bold, dim, italic and
  * underline, and drops every other escape so none shows up as stray `[32m`
- * text. Colors map to Tailwind classes with a light and a dark shade, so
- * black and white stay readable on either theme.
+ * text. Colors map to theme tokens (`--ansi-*` in index.css) with a light and
+ * a dark shade, and black and white follow the theme's text colors.
  *
  * Each line is parsed on its own: the terminal splits output into lines
  * before it renders them, and the tools that color their output reset at the
@@ -42,16 +42,22 @@ const ESCAPE_RE =
 // eslint-disable-next-line no-control-regex
 const CONTROL_RE = /[\x00-\x08\x0b-\x1f\x7f]/g;
 
+const num = (part: string | undefined) => Number(part || 0);
+
 function applySgr(params: string, style: AnsiStyle): AnsiStyle {
-  const codes = params === '' ? [0] : params.split(/[;:]/).map((p) => Number(p || 0));
+  // Parameters are split by ';'. A parameter may carry ':' subparameters
+  // (38:2::255:0:0, 4:3): those stay together as one parameter, so an
+  // unsupported color spec is skipped whole instead of read as more codes.
+  const groups = params === '' ? ['0'] : params.split(';');
   let next = { ...style };
-  for (let i = 0; i < codes.length; i++) {
-    const code = codes[i];
+  for (let i = 0; i < groups.length; i++) {
+    const sub = groups[i].split(':');
+    const code = num(sub[0]);
     if (code === 0) next = {};
     else if (code === 1) next.bold = true;
     else if (code === 2) next.dim = true;
     else if (code === 3) next.italic = true;
-    else if (code === 4) next.underline = true;
+    else if (code === 4) next.underline = sub.length === 1 || num(sub[1]) !== 0;
     else if (code === 22) {
       next.bold = false;
       next.dim = false;
@@ -61,17 +67,25 @@ function applySgr(params: string, style: AnsiStyle): AnsiStyle {
     else if (code >= 90 && code <= 97) next.fg = code - 90 + 8;
     else if (code === 39) next.fg = undefined;
     else if (code === 38 || code === 48) {
-      // Extended color: 5;n (256-color) or 2;r;g;b. A 256-color index in the
-      // first 16 is a standard color; the rest have no theme shade and keep
-      // the default. Backgrounds are not shown.
-      const mode = codes[i + 1];
-      if (mode === 5) {
-        const n = codes[i + 2];
-        if (code === 38 && n !== undefined && n < 16) next.fg = n;
-        i += 2;
-      } else if (mode === 2) {
-        i += 4;
+      // Extended color: 5;n (256-color) or 2;r;g;b, in its own parameters or
+      // as subparameters. A 256-color index in the first 16 is a standard
+      // color; the rest have no theme shade and keep the default.
+      // Backgrounds are not shown.
+      let mode: number;
+      let index: string | undefined;
+      if (sub.length > 1) {
+        mode = num(sub[1]);
+        index = mode === 5 ? sub[2] : undefined;
+      } else {
+        mode = num(groups[i + 1]);
+        if (mode === 5) {
+          index = groups[i + 2];
+          i += 2;
+        } else if (mode === 2) {
+          i += 4;
+        }
       }
+      if (code === 38 && index !== undefined && num(index) < 16) next.fg = num(index);
     }
   }
   return next;
@@ -106,24 +120,25 @@ export function stripAnsi(text: string): string {
 }
 
 // Index = color number: black, red, green, yellow, blue, magenta, cyan, white,
-// then the bright eight. Black and white follow the theme's text colors, as
+// then the bright eight. The colors are theme tokens (--ansi-* in index.css)
+// with a shade per theme. Black and white follow the theme's text colors, as
 // a fixed black or white would vanish on one of the two backgrounds.
 const FG_CLASSES = [
   'text-foreground',
-  'text-red-700 dark:text-red-400',
-  'text-green-700 dark:text-green-400',
-  'text-yellow-700 dark:text-yellow-400',
-  'text-blue-700 dark:text-blue-400',
-  'text-fuchsia-700 dark:text-fuchsia-400',
-  'text-cyan-700 dark:text-cyan-400',
+  'text-ansi-red',
+  'text-ansi-green',
+  'text-ansi-yellow',
+  'text-ansi-blue',
+  'text-ansi-magenta',
+  'text-ansi-cyan',
   'text-foreground',
   'text-muted-foreground',
-  'text-red-600 dark:text-red-300',
-  'text-green-600 dark:text-green-300',
-  'text-yellow-600 dark:text-yellow-300',
-  'text-blue-600 dark:text-blue-300',
-  'text-fuchsia-600 dark:text-fuchsia-300',
-  'text-cyan-600 dark:text-cyan-300',
+  'text-ansi-bright-red',
+  'text-ansi-bright-green',
+  'text-ansi-bright-yellow',
+  'text-ansi-bright-blue',
+  'text-ansi-bright-magenta',
+  'text-ansi-bright-cyan',
   'text-foreground',
 ];
 

@@ -422,9 +422,9 @@ test.describe('Unified Terminal - ANSI colors @smoke', () => {
 
     const ok = page.getByText('ok: [router-01]', { exact: true });
     await expect(ok).toBeVisible({ timeout: 15000 });
-    await expect(ok).toHaveClass(/text-green-700/);
+    await expect(ok).toHaveClass(/text-ansi-green/);
     const fatal = page.getByText('fatal: unreachable', { exact: true });
-    await expect(fatal).toHaveClass(/text-red-700/);
+    await expect(fatal).toHaveClass(/text-ansi-red/);
     await expect(fatal).toHaveClass(/font-bold/);
     await expect(page.getByRole('group', { name: 'Step output' })).not.toContainText('[0;32m');
 
