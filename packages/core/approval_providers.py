@@ -183,8 +183,25 @@ def validate_external_approval(external: Any, *, kind: str, options: Any = None)
         "kind": kind,
         "options": [o for o in options if isinstance(o, dict)] if isinstance(options, list) else [],
     }
-    errors.extend(f"external.config.{e}" for e in provider.validate_config(clean))
+    errors.extend(
+        f"external.config.{e}"
+        for e in provider.validate_config(clean)
+        if not _about_approval_info(e)
+    )
     return errors
+
+
+def _about_approval_info(error: str) -> bool:
+    """Whether a provider's error is about the host's own ``_approval`` key.
+
+    The key is the platform's, never the flow author's. A provider whose
+    settings model forbids unknown keys and whose SDK predates the key
+    (hegemony-step-sdk < 1.2.1 validates the whole dict) reports it as
+    ``"_approval: Extra inputs are not permitted"``; that says nothing about
+    the node, so it is dropped rather than refusing a valid flow.
+    """
+    path = error.split(":", 1)[0].strip()
+    return path == APPROVAL_INFO_CONFIG_KEY or path.startswith(f"{APPROVAL_INFO_CONFIG_KEY}.")
 
 
 def poll_interval_seconds(external: dict[str, Any]) -> int:

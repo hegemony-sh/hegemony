@@ -21,7 +21,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi import BackgroundTasks, HTTPException
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -39,6 +39,7 @@ from apps.api.schemas import (
     ExternalApprovalCheckPayload,
 )
 from apps.api.tenancy import OrgContext
+from hegemony_step_sdk import BaseApprovalProvider
 from packages.core.approval_providers import (
     register_approval_provider_class,
     unregister_approval_provider,
@@ -807,6 +808,39 @@ def test_the_provider_check_sees_a_decision_nodes_options(provider, monkeypatch)
     assert _control_flow_commit_errors(flow) == [
         "Node 'gate': external.config.pick: names no option of the decision"
     ]
+
+
+class _StrictConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    project: str
+
+
+class _StrictProvider(BaseApprovalProvider):
+    """The SDK's default ``validate_config`` on a model that forbids unknown keys."""
+
+    provider_id = "strict-ticketing"
+    config_model = _StrictConfig
+    supports_options = True
+
+    async def check(self, config, ctx):  # pragma: no cover - never called here
+        raise NotImplementedError
+
+
+def test_a_strict_provider_is_not_refused_over_the_hosts_own_key():
+    """Older SDKs validate the whole dict: ``_approval`` must not fail a valid flow."""
+    register_approval_provider_class(_StrictProvider)
+    try:
+        flow = _approval_flow({"provider": "strict-ticketing", "config": {"project": "OPS"}})
+        assert _control_flow_commit_errors(flow) == []
+
+        flow = _approval_flow(
+            {"provider": "strict-ticketing", "config": {"project": "OPS", "other": 1}}
+        )
+        assert _control_flow_commit_errors(flow) == [
+            "Node 'gate': external.config.other: Extra inputs are not permitted"
+        ]
+    finally:
+        unregister_approval_provider("strict-ticketing")
 
 
 def test_a_flow_with_a_provider_commits_once_its_settings_are_valid(provider):
