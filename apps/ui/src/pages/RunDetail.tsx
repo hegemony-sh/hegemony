@@ -79,15 +79,15 @@ const MonitorPanel = lazy(() =>
 
 type TabType = 'events' | 'artifacts' | 'monitors' | 'graph' | 'logs';
 
+// The run events the pause and resume routes write for a person's action.
+const PERSON_PAUSE_OR_RESUME = /^Run (paused|resumed) by /;
+
 /**
  * The flow-level settings a step inherits when it does not set its own.
  *
  * Read off the definition the run executed, not the flow's current one: a step
  * that inherits its timeout should report the number that applied to this run.
  */
-// The run events the pause and resume routes write for a person's action.
-const PERSON_PAUSE_OR_RESUME = /^Run (paused|resumed) by /;
-
 interface FlowGraphDefaults {
   executionAffinity?: FlowDefinitionJson['execution_affinity'];
   stepTimeoutSeconds?: number;
