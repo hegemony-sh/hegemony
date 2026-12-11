@@ -13,7 +13,7 @@ version: "3"
 # ENVIRONMENT (required): dev | prod
 #   Selects the base compose file and env file.
 #
-# SERVICES (optional, comma-separated): auth,s3,otel,https,openbao-internal,prod-local
+# SERVICES (optional, comma-separated): auth,s3,otel,logs,https,openbao-internal,prod-local
 #   Adds overlay compose files.
 #   Defaults: dev="auth,s3,otel,openbao-internal", prod="auth,s3,otel".
 #   Use "core" to run only the base stack with no optional overlays.
@@ -28,6 +28,7 @@ version: "3"
 #   task compose:dev:up SERVICES=core            # Dev core + sandbox (no auth/s3/otel/openbao-internal)
 #   task compose:prod:up SERVICES=auth,s3        # Prod GHCR + auth + s3
 #   task compose:dev:up SERVICES=auth,https      # Dev + Keycloak + HTTPS proxy
+#   task compose:prod:up SERVICES=auth,s3,otel,logs  # Prod + log shipping to a SIEM (needs otel first)
 #   task compose:prod:up SERVICES=auth,s3,otel,openbao-internal,prod-local  # Prod from source + bundled OpenBao
 #
 # PROFILES
@@ -100,7 +101,8 @@ tasks:
           SVCS="{{.SERVICES}}"
           FLAGS=""
           if [ "$SVCS" != "core" ]; then
-            VALID_OVERLAYS="auth s3 otel https registry openbao-internal prod-local"
+            VALID_OVERLAYS="auth s3 otel logs https registry openbao-internal prod-local"
+            OTEL_ADDED=0
             for svc in $(echo "$SVCS" | tr ',' ' '); do
               case " $VALID_OVERLAYS " in
                 *" $svc "*) ;;
@@ -109,6 +111,12 @@ tasks:
                   exit 1
                   ;;
               esac
+              # Log shipping adds to the collector the otel overlay defines, as in dc.sh.
+              if [ "$svc" = "otel" ]; then OTEL_ADDED=1; fi
+              if [ "$svc" = "logs" ] && [ "$OTEL_ADDED" -ne 1 ]; then
+                echo "The logs overlay needs otel before it in SERVICES (e.g. SERVICES=otel,logs)" >&2
+                exit 1
+              fi
               FILE="{{.COMPOSE_DIR}}/docker-compose.${svc}.yml"
               if [ ! -f "$FILE" ]; then
                 echo "Overlay file not found: $FILE" >&2

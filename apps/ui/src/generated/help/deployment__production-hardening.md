@@ -376,7 +376,8 @@ These are the defaults:
   A snapshot is encrypted with the seal key, so it does not replace backing up
   `openbao-seal`.
 - **The audit device writes to stdout.** The right sink for a container, but not
-  retention: ship those logs somewhere durable and access-controlled.
+  retention: ship those logs somewhere durable and access-controlled
+  ([Log Shipping](log-shipping.md)).
 - **Recovery keys need custody.** They are written to their own volume with a
   loud notice, as three shares any two of which make the quorum. Move them off
   the host and give each share to a different person; they are the only way
@@ -418,6 +419,15 @@ planning around:
   compose files.
 - **The daemon itself must start at boot.** Restart policies are worth nothing
   if Docker is not enabled: check `systemctl is-enabled docker`.
+
+## Container logs
+
+Every container logs through Docker's `json-file` driver, rotated at
+`HEGEMONY_LOG_MAX_SIZE` (default `50m`) with at most `HEGEMONY_LOG_MAX_FILES`
+files (default `3`), so no service can fill the disk with its log. The host
+keeps only those files: for retention, search and alerting, ship them to a
+SIEM with the `logs` overlay, and set `HEGEMONY_AUDIT_LOG_MIRROR=true` so the
+audit trail goes with them. See [Log Shipping](log-shipping.md).
 
 ## Multi-replica deployments
 
@@ -1017,6 +1027,8 @@ Before going to production, confirm:
       containers, IPv6, ip6tables and NFLOG
 - [ ] `HEGEMONY_SANDBOX_TOKEN` generated for this stack, and the stack's
       subnet distinct from every other stack and route on the host
+- [ ] Container logs and the audit mirror (`HEGEMONY_AUDIT_LOG_MIRROR`) are
+      shipped to a durable, access-controlled store ([Log Shipping](log-shipping.md))
 - [ ] No service mounts the host Docker socket; each worker's id is its
       Compose container name, or a `HEGEMONY_WORKER_ID` you set
 - [ ] Nothing from the demo repository (its overlays, `.env.demo` or

@@ -9,7 +9,9 @@
 #
 # Environment variables:
 #   ENV       dev|prod            (default: dev)
-#   SERVICES  Comma-separated:    auth,s3,otel,https,openbao-internal,prod-local
+#   SERVICES  Comma-separated:    auth,s3,otel,logs,https,openbao-internal,prod-local
+#             `logs` ships every container's log to a SIEM through the collector,
+#             so it needs `otel` before it (docs/deployment/log-shipping.md).
 #             Defaults by ENV: dev=auth,s3,otel,openbao-internal; prod=auth,s3,otel
 #             Set to "core" for a minimal stack with no optional services; it
 #             still carries the Docker-in-Docker sandbox, like every stack.
@@ -33,6 +35,7 @@
 #   SERVICES=core ENV=dev ./dc.sh up -d           # minimal dev (base + sandbox)
 #   SERVICES=auth,s3 ENV=prod ./dc.sh up -d       # prod + auth + s3 (no otel)
 #   SERVICES=auth,https ENV=dev ./dc.sh up -d     # dev + Keycloak + HTTPS proxy
+#   SERVICES=auth,s3,otel,logs ENV=prod ./dc.sh up -d  # prod + log shipping
 #   SERVICES=auth,s3,otel,openbao-internal ENV=prod ./dc.sh up -d  # prod + bundled OpenBao
 #   BUILD=local ENV=prod ./dc.sh up -d            # prod built from source
 #   ENV=prod ./dc.sh run --rm --service-ports temporal-ui  # open the Temporal console
@@ -57,6 +60,7 @@ esac
 
 FILES="-f ./docker-compose.${ENV}.yml"
 PROD_LOCAL_ADDED=0
+OTEL_ADDED=0
 
 # The bundled OpenBao's dev-only settings (its web UI) ride with the overlay in a
 # companion file rather than in docker-compose.dev.yml: the base file is also
@@ -72,12 +76,19 @@ if [ "$SERVICES" != "core" ]; then
     case "$svc" in
       auth) FILES="$FILES -f ./docker-compose.auth.yml" ;;
       s3)   FILES="$FILES -f ./docker-compose.s3.yml" ;;
-      otel) FILES="$FILES -f ./docker-compose.otel.yml" ;;
+      otel) FILES="$FILES -f ./docker-compose.otel.yml"; OTEL_ADDED=1 ;;
+      # Log shipping adds to the collector the otel overlay defines, so it
+      # has to come after it.
+      logs)
+        if [ "$OTEL_ADDED" -ne 1 ]; then
+          echo "The logs overlay needs otel before it in SERVICES (e.g. SERVICES=otel,logs)" >&2; exit 1
+        fi
+        FILES="$FILES -f ./docker-compose.logs.yml" ;;
       https) FILES="$FILES -f ./docker-compose.https.yml" ;;
       registry) FILES="$FILES -f ./docker-compose.registry.yml" ;;
       openbao-internal) FILES="$FILES $OPENBAO_FILES" ;;
       prod-local) FILES="$FILES -f ./docker-compose.prod-local.yml"; PROD_LOCAL_ADDED=1 ;;
-      *)    echo "Unknown service overlay: $svc (valid: auth, s3, otel, https, registry, openbao-internal, prod-local)" >&2; exit 1 ;;
+      *)    echo "Unknown service overlay: $svc (valid: auth, s3, otel, logs, https, registry, openbao-internal, prod-local)" >&2; exit 1 ;;
     esac
   done
 fi

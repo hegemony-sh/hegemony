@@ -84,6 +84,7 @@ COMPOSE_OVERLAYS = (
     "auth",
     "dind",
     "https",
+    "logs",
     "openbao-internal",
     "openbao-internal-dev",
     "otel",
