@@ -2306,6 +2306,32 @@ class TestStepMode:
         assert pause_writes == ["emit_run_event_strict", "set_run_status_strict"] * 3
 
     @pytest.mark.asyncio
+    async def test_a_failed_pause_write_is_retried(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # The strict activities raise while the API cannot store the write
+        # (tests/worker/flow/test_flow_activities.py::TestEmitRunEventStrict),
+        # and Temporal retries a raised activity under its retry policy. Both
+        # pause writes carry STRICT_RETRY, which never gives up, so the run
+        # pauses only once its event is stored.
+        from apps.worker.wait_window_step import STRICT_RETRY
+
+        wf, engine, _ = self._engine(monkeypatch, step_mode=True)
+        policies: dict[str, object] = {}
+
+        async def recording_execute_activity(activity, *args, **kwargs):
+            policies.setdefault(getattr(activity, "__name__", ""), kwargs.get("retry_policy"))
+            return SimpleNamespace(notification=None)
+
+        monkeypatch.setattr(
+            "apps.worker.graph_engine.engine.workflow.execute_activity", recording_execute_activity
+        )
+
+        await self._run(monkeypatch, wf, engine, [], start=("c",))
+
+        assert policies["emit_run_event_strict"] is STRICT_RETRY
+        assert policies["set_run_status_strict"] is STRICT_RETRY
+        assert STRICT_RETRY.maximum_attempts == 0  # unlimited
+
+    @pytest.mark.asyncio
     async def test_step_mode_off_runs_the_rest(self, monkeypatch: pytest.MonkeyPatch) -> None:
         wf, engine, _ = self._engine(monkeypatch, step_mode=True)
         timeline: list[str] = []
