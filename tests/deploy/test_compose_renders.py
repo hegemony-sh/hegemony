@@ -64,6 +64,7 @@ _STACKS = [
     ("prod", "core", False),
     ("prod", "auth,s3,otel,openbao-internal", False),
     ("prod", "auth,s3,registry", False),
+    ("prod", "auth,s3,otel,logs", False),  # log shipping (docs/deployment/log-shipping.md)
 ]
 
 

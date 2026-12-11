@@ -47,8 +47,23 @@
 # - The dind engine must be >= 26.1 for volume-subpath /shared mounts (the
 #   floor packages/core/settings.py documents for shared_workspace_volume).
 
+# Every container's log goes to Docker's json-file driver, rotated so a busy
+# service cannot fill the disk (HEGEMONY_LOG_MAX_SIZE per file, at most
+# HEGEMONY_LOG_MAX_FILES files). Each line also carries the compose service
+# and project names, which the log-shipping overlay (docker-compose.logs.yml)
+# uses to tell the services apart. Each compose file repeats this block
+# because YAML anchors do not reach across files; keep the copies equal
+# (tests/deploy/test_container_logging.py checks them).
+x-logging: &hegemony-logging
+  driver: json-file
+  options:
+    max-size: ${HEGEMONY_LOG_MAX_SIZE:-50m}
+    max-file: ${HEGEMONY_LOG_MAX_FILES:-3}
+    labels: com.docker.compose.service,com.docker.compose.project
+
 services:
   dind:
+    logging: *hegemony-logging
     # tini as PID 1, with dockerd beneath it. Defense in depth, not an observed
     # leak: dockerd reaps its own containerd and shims, but without this it
     # holds PID 1 in the busiest process spawner in the estate, so anything
@@ -160,6 +175,7 @@ services:
   # from the same --env-file the worker's env_file supplies, so the two
   # cannot name different images.
   dind-init:
+    logging: *hegemony-logging
     image: docker:29-cli
     # One-shot. It stays Exited(0) across a host reboot and is not re-run,
     # which is correct: the volume registrations it makes live on the sandbox
@@ -195,6 +211,7 @@ services:
   # fall through to the counting rules, so enforcement and the counter-based
   # report are exactly as without the sidecar.
   egress-nflog:
+    logging: *hegemony-logging
     image: ghcr.io/hegemony-sh/hegemony/egress-nflog:${HEGEMONY_IMAGE_TAG:-dev}
     build:
       context: ../..

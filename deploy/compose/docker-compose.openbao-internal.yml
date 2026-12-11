@@ -24,6 +24,20 @@
 #                 AppRole secret IDs on a timer. Rotation is the only reason it stays
 #                 alive -- there is no unseal watch loop any more.
 
+# Every container's log goes to Docker's json-file driver, rotated so a busy
+# service cannot fill the disk (HEGEMONY_LOG_MAX_SIZE per file, at most
+# HEGEMONY_LOG_MAX_FILES files). Each line also carries the compose service
+# and project names, which the log-shipping overlay (docker-compose.logs.yml)
+# uses to tell the services apart. Each compose file repeats this block
+# because YAML anchors do not reach across files; keep the copies equal
+# (tests/deploy/test_container_logging.py checks them).
+x-logging: &hegemony-logging
+  driver: json-file
+  options:
+    max-size: ${HEGEMONY_LOG_MAX_SIZE:-50m}
+    max-file: ${HEGEMONY_LOG_MAX_FILES:-3}
+    labels: com.docker.compose.service,com.docker.compose.project
+
 services:
   api:
     depends_on:
@@ -47,6 +61,7 @@ services:
       - openbao-tls:/openbao/tls:ro
 
   openbao-prep:
+    logging: *hegemony-logging
     # A one-shot, and genuinely one: unlike openbao-init below, nothing here needs to
     # keep running. It exits, and the daemon never restarts it.
     image: alpine/openssl:3.5.10
@@ -81,6 +96,7 @@ services:
   # OpenBao needs. Nothing gates on its health; the healthcheck exists to make an
   # expiring certificate visible in `docker compose ps` before it breaks anything.
   openbao-certs:
+    logging: *hegemony-logging
     image: alpine/openssl:3.5.10
     restart: unless-stopped
     user: root
@@ -146,6 +162,7 @@ services:
       start_interval: 5s
 
   openbao:
+    logging: *hegemony-logging
     image: openbao/openbao:2.7.3
     restart: unless-stopped
     # config.hcl is a bind mount, and Compose does not recreate a container because the
@@ -211,6 +228,7 @@ services:
   # `sh -ec` so a failed bootstrap exits non-zero and the restart policy retries it with
   # the daemon's exponential backoff; a merely-unhealthy container is never restarted.
   openbao-init:
+    logging: *hegemony-logging
     image: openbao/openbao:2.7.3
     restart: unless-stopped
     user: root
@@ -311,6 +329,7 @@ services:
   # the browser validates the certificate openbao-prep generated and no key material
   # comes near this container.
   openbao-ui:
+    logging: *hegemony-logging
     image: alpine/socat:1.8.1.3
     profiles: ["openbao-ui"]
     restart: "no"
@@ -344,6 +363,7 @@ services:
   # user: root to read those files, which bootstrap.sh writes 0600 to the app user.
   # The volume is mounted read-only -- this reads credentials, it never writes them.
   openbao-token:
+    logging: *hegemony-logging
     image: openbao/openbao:2.7.3
     profiles: ["openbao-token"]
     restart: "no"
