@@ -376,3 +376,67 @@ test.describe('Unified Terminal - Device filters @smoke', () => {
     await expect(page.getByText('Config applied on r2')).toBeVisible();
   });
 });
+
+/** SSE body with one stdout event carrying ANSI colors, as Ansible prints. */
+function buildAnsiSseBody(runId: string): string {
+  const event = {
+    id: 'evt-1',
+    run_id: runId,
+    step_run_id: 'sr-container-a',
+    ts: '2026-01-20T10:00:01Z',
+    seq: 1,
+    kind: 'progress',
+    step_id: 'step-a',
+    phase: 'IMPLEMENTATION',
+    message: '\x1b[0;32mok: [router-01]\x1b[0m\n\x1b[1;31mfatal: unreachable\x1b[0m\n',
+    attrs: { milestone: 'output', stream: 'stdout' },
+    target_role: null,
+    device_id: null,
+  };
+  return [
+    `event: connected\ndata: ${JSON.stringify({ run_id: runId })}\n\n`,
+    `event: run_event\ndata: ${JSON.stringify(event)}\n\n`,
+    `event: complete\ndata: ${JSON.stringify({ run_id: runId, status: 'SUCCESS', last_seq: 1 })}\n\n`,
+  ].join('');
+}
+
+test.describe('Unified Terminal - ANSI colors @smoke', () => {
+  test('colors output and copies it as plain text', async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(window, 'isSecureContext', {
+        configurable: true,
+        value: true,
+      });
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: {
+          writeText: async (text: string) => {
+            (window as typeof window & { __copiedText?: string }).__copiedText = text;
+          },
+        },
+      });
+    });
+    await setupTerminalMocks(page, undefined, undefined, buildAnsiSseBody(RUN_ID));
+    await page.goto(`/runs/${RUN_ID}`);
+    await page.getByRole('tab', { name: /logs/i }).click();
+
+    const ok = page.getByText('ok: [router-01]', { exact: true });
+    await expect(ok).toBeVisible({ timeout: 15000 });
+    await expect(ok).toHaveClass(/text-green-700/);
+    const fatal = page.getByText('fatal: unreachable', { exact: true });
+    await expect(fatal).toHaveClass(/text-red-700/);
+    await expect(fatal).toHaveClass(/font-bold/);
+    await expect(page.getByRole('group', { name: 'Step output' })).not.toContainText('[0;32m');
+
+    await page.getByRole('button', { name: 'Copy' }).click();
+    await expect
+      .poll(() =>
+        page.evaluate(() => (window as typeof window & { __copiedText?: string }).__copiedText),
+      )
+      .toMatch(/\[Container A\] ok: \[router-01\]\n.*\[Container A\] fatal: unreachable$/);
+    const copied = await page.evaluate(
+      () => (window as typeof window & { __copiedText?: string }).__copiedText,
+    );
+    expect(copied).not.toContain('\x1b');
+  });
+});
