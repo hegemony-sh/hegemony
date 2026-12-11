@@ -503,9 +503,12 @@ certificate is yours to renew, and `openbao-certs` only warns when it nears
 expiry. With `ca.key`, renewal needs writable TLS outputs.
 
 Mount the same supplied seal/server material into `openbao`, and the supplied CA
-into the API, worker and bootstrap consumers as well as `openbao-prep` and
-`openbao-certs`. A mount
-on the prep service alone does not replace files in the shared named volumes.
+into the API, worker and bootstrap consumers as well as `openbao-prep`. Give
+`openbao-certs` the same `server.crt`, `server.key` and CA files as `openbao`
+(never the seal key): it checks the files it can see, so a pair mounted into
+`openbao` alone would leave it watching, and warning about, the wrong
+certificate. A mount on the prep service alone does not replace files in the
+shared named volumes.
 
 ### 2) A seal you do not keep next to the data
 
