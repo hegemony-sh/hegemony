@@ -156,8 +156,9 @@ approval:override:
   policy: admin
   description: >-
     Decide in Hegemony an approval that an external system (Jira, ServiceNow)
-    decides, overriding it; through this action's route or either decision
-    route. Recorded as an override.
+    decides, overriding it; only through POST /approvals/{approval_id}/override
+    (the decision routes refuse an external approval). Recorded as an
+    override.
 
 # -----------------------------------------------------------------------------
 # Inventory: sites, devices, providers, generic objects

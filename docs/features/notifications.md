@@ -552,7 +552,8 @@ For approval events:
 - `{{ approval.source }}`, `{{ approval.external_provider }}`,
   `{{ approval.external_ref }}`, `{{ approval.external_url }}` - Set only for
   an [external approval](external-approvals.md): the system that decides it
-  and its ticket. `decided_by` is then `<provider>:<actor>`.
+  and its ticket. `decided_by` is then `<provider>:<actor>` when the external
+  system decided, and the admin's username when an admin overrode it.
 
 ---
 

@@ -86,8 +86,8 @@ audited:
     resource_type: approval
     # The decision entry carries both states. A failed workflow signal also
     # records approval.signal_failed (outcome failure, no state) on the same
-    # approval; the decision stays saved. A decision on an external approval
-    # (approval:override) carries override: true in its details.
+    # approval; the decision stays saved. An external approval is refused
+    # (403): it is decided only through the override route.
     actions: [approve, reject, decide]
     snapshot: mixed
   - route: POST /approvals/{approval_id}/override
@@ -533,8 +533,8 @@ audited:
     resource_type: approval
     # The decision entry carries both states. A failed workflow signal also
     # records approval.signal_failed (outcome failure, no state) on the same
-    # approval; the decision stays saved. A decision on an external approval
-    # (approval:override) carries override: true in its details.
+    # approval; the decision stays saved. An external approval is refused
+    # (403): it is decided only through the override route.
     actions: [approve, reject, decide]
     snapshot: mixed
   - route: POST /runs/{run_id}/cancel

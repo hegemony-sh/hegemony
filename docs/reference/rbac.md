@@ -367,7 +367,7 @@ Default policy: `approver` — granted to roles `admin`, `approver`.
 
 ### `approval:override`
 
-Decide in Hegemony an approval that an external system (Jira, ServiceNow) decides, overriding it; through this action's route or either decision route. Recorded as an override.
+Decide in Hegemony an approval that an external system (Jira, ServiceNow) decides, overriding it; only through POST /approvals/{approval_id}/override (the decision routes refuse an external approval). Recorded as an override.
 
 Default policy: `admin` — granted to roles `admin`.
 

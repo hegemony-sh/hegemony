@@ -19,12 +19,15 @@ a schedule, with outbound requests only.
 
 ## How it works
 
-1. A run reaches an approval node whose **Decided by** setting names an
-   approval provider (for example `jira`), with that provider's settings:
-   which site, which credentials, which ticket, which statuses mean approve
-   and reject.
-2. Hegemony creates the approval as usual. It shows **Decided by Jira** and,
-   after the first check, the ticket key with a link to it.
+1. A run reaches an approval node whose `params.external` names an approval
+   provider (for example `jira`), with that provider's settings: which site,
+   which credentials, which ticket, which statuses mean approve and reject.
+   See [Settings on the approval node](#settings-on-the-approval-node).
+2. Hegemony creates the approval as usual, recording the provider and, after
+   the first check, the ticket key and its link. The approval's API record
+   (`GET /approvals/{approval_id}`) carries them as `source`,
+   `external_provider`, `external_ref`, `external_url`, `external_checked_at`
+   and `external_error`.
 3. Next to the approval's wait, the workflow starts a hidden step,
    `flow.approval_watch`, under the approval's step run. Every poll interval
    (the provider's default, usually 60 seconds, or the node's own) it asks
@@ -39,15 +42,18 @@ a schedule, with outbound requests only.
    nothing to the run's workflow history.
 
 A check runs like any step: under the flow's egress policy, with the run
-organization's secret references (redacted in every log and output) and its
-trusted CAs. Templates in the provider's settings render on the worker, so a
+organization's secret references and its trusted CAs. Secret values are
+redacted from its logs, output and reports, except values shorter than 4
+characters, which are never redacted (see [Secrets](secrets.md)). Templates in the provider's settings render on the worker, so a
 ticket key can come from an earlier step, for example
 `{{ steps.open_ticket.output.key }}` after `jira.issue.create`.
 
 ## Errors never decide
 
-A check that fails does not approve or reject anything. The error is shown on
-the approval and once in the run log, and the watch keeps checking:
+A check that fails does not approve or reject anything. The latest error is
+kept on the approval (`external_error`), and the run log records the first
+failure, a change between transient and permanent, and the recovery, but not
+each further error of the same kind. The watch keeps checking:
 
 - after a transient error (a timeout, a 5xx answer, a rate limit) at the
   usual interval;
@@ -58,10 +64,12 @@ the approval and once in the run log, and the watch keeps checking:
 The approval's own timeout ends the wait as for any approval, and its
 expiry is recorded and notified as usual.
 
-If the API saves the external decision but cannot reach Temporal to resume
-the run, the watch reports the verdict again at its next check, and the API
-sends the saved decision to the run then (once it gets through), without
-deciding or auditing it a second time.
+If the API saves a decision but cannot reach Temporal to resume the run, the
+decision stays marked as not delivered. The watch's next check, whatever the
+external system answers then, makes the API send the saved decision to the
+run (until it gets through), without deciding or auditing it a second time.
+This covers an admin's override as well: its route cannot be retried (the
+approval is no longer pending), so the watch delivers it.
 
 If the watch itself ends without a decision (its settings could not be
 rendered while the API was away, or a worker lacks the
@@ -88,12 +96,13 @@ the provider and ticket it overrode.
 
 ## Settings on the approval node
 
-The node's `params.external`:
+The node's `params.external`. The flow editor has no form for it yet: set it
+in the flow's definition, through the flows API or a synced Git repository.
 
 | Key | Meaning |
 |---|---|
 | `provider` | The approval provider's id, e.g. `jira`. Validation reports it, and the flow cannot be committed, if no installed provider has it. |
-| `config` | The provider's own settings; the editor builds the form from the provider's schema (`GET /approvals/providers`). |
+| `config` | The provider's own settings, as the provider's schema describes them (`GET /approvals/providers`). |
 | `poll_interval_seconds` | Optional. Seconds between checks; never below the provider's minimum. |
 
 A decision node (pick one of several options) can be decided externally only

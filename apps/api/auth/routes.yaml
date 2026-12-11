@@ -158,7 +158,8 @@ approval:decide:
   - POST /approvals/{approval_id}/decision
   - POST /runs/{run_id}/approvals/{approval_id}/decision
 approval:override:
-  # Also lets both decision routes above decide an external approval.
+  # The only route that decides an external approval: both decision routes
+  # above refuse one with 403.
   - POST /approvals/{approval_id}/override
 
 # -----------------------------------------------------------------------------
