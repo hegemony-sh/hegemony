@@ -218,9 +218,12 @@ async def test_an_approval_check_is_reported(monkeypatch, response, expected):
 
 
 @pytest.mark.asyncio
-async def test_a_refused_approval_check_raises(monkeypatch):
+@pytest.mark.parametrize("response", [_Response(422), _Response(200, {}), _Response(200, [])])
+async def test_a_refused_or_unclear_approval_check_raises(monkeypatch, response):
+    """Only a status, or a 404 (None), may end the watch."""
+
     async def post(client: object, url: str, **kwargs: object) -> _Response:
-        return _Response(422)
+        return response
 
     monkeypatch.setattr(api_utils, "_post_json_with_transient_retries", post)
     with pytest.raises(RuntimeError):

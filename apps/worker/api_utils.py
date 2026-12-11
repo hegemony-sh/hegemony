@@ -488,8 +488,14 @@ async def report_external_approval_check(approval_id: str, report: dict[str, Any
             raise RuntimeError(
                 f"the API did not record the approval check (HTTP {resp.status_code})"
             )
-        status = resp.json().get("status")
-        return str(status) if status is not None else None
+        try:
+            status = resp.json().get("status")
+        except (ValueError, AttributeError) as exc:
+            raise RuntimeError("the API's answer to the approval check was not understood") from exc
+        if not isinstance(status, str) or not status:
+            # None means "no such approval" and ends the watch: this must not.
+            raise RuntimeError("the API's answer to the approval check named no status")
+        return status
 
 
 async def cancel_internal_run(run_id: str) -> bool:
