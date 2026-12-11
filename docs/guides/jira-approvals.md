@@ -87,6 +87,10 @@ committed, Jira's settings are checked against the step's options: a line
 that names an option the step does not have, or no lines at all, is an error
 that names the options the step has.
 
+> **Plugin version:** the check at commit needs `hegemony-steps-jira` 0.61 or
+> later. With 0.60, a wrong option is caught only when the run first reads the
+> issue: the approval then stops with an error that names the options.
+
 ## 5. Run it
 
 Start the flow. The ticket step opens the issue, and the run then waits on
