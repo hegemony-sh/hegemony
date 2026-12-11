@@ -18,26 +18,61 @@ The UPDATE also names the caller's organization. A Core UPDATE skips the
 session's flush-time guards, including the one that refuses writes to the
 shared organization's rows (``apps/api/tenancy_orm.py``), so the org filter
 has to be in the statement itself, as on every other write.
+
+The worker's report of an external system's verdict
+(``POST /internal/approvals/{approval_id}/external-check``) decides through the
+same UPDATE, with the provider's actor in place of a principal. All three then
+finish alike (:func:`finish_committed_decision`): signal the workflow, record a
+failed signal, and dispatch the notification.
+
+An approval that an external system decides (``source`` ``external``) takes a
+person's decision only from a caller allowed ``approval:override``
+(:func:`check_human_may_decide`); that decision is recorded as an override.
 """
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
+from uuid import UUID
 
-from fastapi import HTTPException
-from sqlalchemy import update
+from fastapi import BackgroundTasks, HTTPException
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from packages.core.enums import ApprovalKind, ApprovalStatus, AuditAction, NotificationEvent
+from packages.core.approval_providers import get_approval_provider
+from packages.core.enums import (
+    ApprovalKind,
+    ApprovalSource,
+    ApprovalStatus,
+    AuditAction,
+    AuditOutcome,
+    AuditResourceType,
+    NotificationEvent,
+)
 
+from ..audit import emit_audit_log_now
+from ..auth import lookup_permission
+from ..auth.org_resolution import effective_org_roles
 from ..auth.principal import Principal
-from ..models import ApprovalRequest
+from ..models import ApprovalRequest, Run
 from ..schemas import ApprovalDecisionRequest
+from ..temporal_client import get_temporal_client
 from ..tenancy import OrgContext
 from ..tenancy_orm import org_filter
 from .approvals_audit import approval_snapshot, emit_approval_audit
+from .notifications import build_approval_context, trigger_notification_workflow
+
+logger = logging.getLogger(__name__)
+
+#: The route of ``approval:override``. A person's decision on an external
+#: approval is allowed to whoever may call it, so an allocation of the action
+#: moves both with it.
+OVERRIDE_ROUTE = "/approvals/{approval_id}/override"
+
+SIGNAL_FAILED_DETAIL = "Approval decision saved, but workflow notification failed."
 
 
 def approval_not_found() -> HTTPException:
@@ -122,13 +157,13 @@ def decision_signal_payload(
     approval: ApprovalRequest,
     request: ApprovalDecisionRequest,
     resolved: ResolvedDecision,
-    principal: Principal,
+    actor: str,
 ) -> dict[str, Any]:
     """The ``approval_decision`` signal the workflow receives for a committed decision."""
     payload: dict[str, Any] = {
         "approval_id": str(approval.id),
         "decision": request.decision,
-        "actor": principal.username,
+        "actor": actor,
         "comment": request.comment,
     }
     if resolved.option is not None:
@@ -143,9 +178,11 @@ async def decide_pending_approval(
     *,
     status: ApprovalStatus,
     comment: str | None,
-    principal: Principal,
-    org: OrgContext,
+    org: OrgContext | UUID,
+    principal: Principal | None = None,
+    actor_name: str | None = None,
     chosen_option: str | None = None,
+    audit_extra: dict[str, Any] | None = None,
 ) -> None:
     """Record the decision and its audit entry, and commit, if ``approval`` is still pending.
 
@@ -155,7 +192,18 @@ async def decide_pending_approval(
     with the row's current status. When the row is not in ``org``, nothing is
     written and :func:`approval_not_found` is raised, so the status of another
     organization's approval is never disclosed.
+
+    The decider is ``principal`` (a person) or, with no principal,
+    ``actor_name`` (an external system's actor, as ``<provider>:<actor>``);
+    it is recorded as ``decided_by`` and as the audit entry's actor.
+    ``audit_extra`` goes into the entry's details.
     """
+    if principal is not None:
+        decided_by = principal.username
+    elif actor_name:
+        decided_by = actor_name
+    else:
+        raise ValueError("decide_pending_approval needs a principal or an actor_name")
     before_state = approval_snapshot(approval)
     result = await db.execute(
         update(ApprovalRequest)
@@ -167,9 +215,9 @@ async def decide_pending_approval(
         .values(
             status=status,
             decided_at=datetime.now(UTC),
-            # The decider is the authenticated principal; the request's actor
-            # field is ignored.
-            decided_by=principal.username,
+            # The decider is the authenticated principal (or the external
+            # system's actor); the request's actor field is ignored.
+            decided_by=decided_by,
             decision_comment=comment,
             chosen_option=chosen_option,
         )
@@ -182,10 +230,229 @@ async def decide_pending_approval(
         await db.rollback()
         await db.refresh(approval)
         # A row still pending was left alone only because of the org filter.
-        if approval.org_id != org.org_id or approval.status == ApprovalStatus.PENDING:
+        org_id = org.org_id if isinstance(org, OrgContext) else org
+        if approval.org_id != org_id or approval.status == ApprovalStatus.PENDING:
             raise approval_not_found()
         raise approval_not_pending(approval)
 
     # The audit entry commits with the decision, so the two never disagree.
-    await emit_approval_audit(db, approval, before=before_state, actor=principal)
+    if principal is not None:
+        await emit_approval_audit(
+            db, approval, before=before_state, actor=principal, extra=audit_extra
+        )
+    else:
+        await emit_approval_audit(
+            db,
+            approval,
+            before=before_state,
+            actor_sub=decided_by,
+            actor_username=decided_by,
+            extra=audit_extra,
+        )
     await db.commit()
+
+
+async def dispatch_approval_notification(
+    run_id: UUID | None, event: str, approval_context: dict[str, Any]
+) -> None:
+    """Start the notification workflow for an approval event; a background task.
+
+    It opens a session of its own, apart from the request's, and never raises:
+    a notification that fails is logged and leaves the decision as it is.
+    """
+    from ..db import async_session_factory
+
+    if not run_id:
+        return
+    try:
+        async with async_session_factory() as bg_db:
+            run = (await bg_db.execute(select(Run).where(Run.id == run_id))).scalar_one_or_none()
+            if run:
+                await trigger_notification_workflow(
+                    run=run, event=event, db=bg_db, approval_context=approval_context
+                )
+                logger.info("Triggered approval notification workflow: event=%s", event)
+    except Exception:
+        logger.exception(
+            "Approval notification dispatch failed: run_id=%s, event=%s", run_id, event
+        )
+
+
+async def finish_committed_decision(
+    db: AsyncSession,
+    approval: ApprovalRequest,
+    *,
+    workflow_id: str | None,
+    signal_payload: dict[str, Any],
+    resolved: ResolvedDecision,
+    background_tasks: BackgroundTasks,
+) -> None:
+    """Tell the workflow about a committed decision, then schedule its notification.
+
+    Call it right after :func:`decide_pending_approval`. The signal goes only
+    once the decision is durable, so a write the database refuses can never
+    reach the workflow, and before anything else touches the database, so a
+    later failure cannot keep the workflow waiting. A signal that fails is
+    recorded as ``approval.signal_failed`` and answered with 500: the decision
+    stays saved. With no ``workflow_id`` there is nothing to signal.
+    """
+    if workflow_id:
+        try:
+            client = await get_temporal_client()
+            handle = client.get_workflow_handle(workflow_id)
+            await handle.signal("approval_decision", signal_payload)
+            logger.info(
+                "Sent approval decision signal: workflow=%s, approval=%s, decision=%s",
+                workflow_id,
+                approval.id,
+                signal_payload.get("decision"),
+            )
+        except Exception as e:
+            logger.error(
+                "Failed to signal workflow for approval decision: approval=%s (%s)",
+                approval.id,
+                type(e).__name__,
+            )
+            # The decision is already durable (committed); record that the
+            # workflow never heard about it instead of pretending to roll back.
+            await emit_audit_log_now(
+                event_type="approval.signal_failed",
+                action=resolved.audit_action,
+                outcome=AuditOutcome.FAILURE,
+                resource_type=AuditResourceType.APPROVAL,
+                entity=approval,
+                extra_details={
+                    "stage": "temporal_signal",
+                    "run_id": str(approval.run_id),
+                    "code": "APPROVAL_SIGNAL_FAILED",
+                },
+                db=db,
+            )
+            raise HTTPException(status_code=500, detail=SIGNAL_FAILED_DETAIL) from e
+
+    await db.refresh(approval)
+    background_tasks.add_task(
+        dispatch_approval_notification,
+        approval.run_id,
+        resolved.notification_event.value,
+        build_approval_context(approval),
+    )
+
+
+# ---------------------------------------------------------------------------
+# A person's decision on an approval an external system decides
+# ---------------------------------------------------------------------------
+
+
+def is_external(approval: ApprovalRequest) -> bool:
+    """Whether an external system decides ``approval``."""
+    return approval.source == ApprovalSource.EXTERNAL.value
+
+
+def external_decider_label(approval: ApprovalRequest) -> str:
+    """``<Provider title> (<ref>)``, or ``<provider id>`` when the provider is unknown."""
+    provider_id = approval.external_provider or "external system"
+    try:
+        title = getattr(get_approval_provider(provider_id), "title", "") or provider_id
+    except KeyError:
+        title = provider_id
+    return f"{title} ({approval.external_ref})" if approval.external_ref else title
+
+
+def may_override(principal: Principal, org: OrgContext, approval_id: UUID) -> bool:
+    """Whether the caller holds ``approval:override`` in ``org``.
+
+    Resolved through the registry like the middleware does, so an allocation
+    of the action (Settings -> Permissions) moves this with it.
+    """
+    rule = lookup_permission("POST", OVERRIDE_ROUTE.format(approval_id=approval_id))
+    if rule is None:
+        return False
+    if rule.policy == "authenticated":
+        return True
+    return rule.policy == "roles" and bool(
+        effective_org_roles(principal, org) & rule.required_roles
+    )
+
+
+def check_human_may_decide(
+    approval: ApprovalRequest, principal: Principal, org: OrgContext
+) -> bool:
+    """Whether a person's decision on ``approval`` is an override; 403 if not allowed.
+
+    An internal approval: ``False``, decided as usual. An external one: only
+    a caller allowed ``approval:override`` may decide it, and the decision is
+    an override (``True``).
+    """
+    if not is_external(approval):
+        return False
+    if not may_override(principal, org, approval.id):
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                f"This approval is decided by {external_decider_label(approval)}; "
+                "only an admin can override it in Hegemony"
+            ),
+        )
+    return True
+
+
+def override_request(
+    approval: ApprovalRequest, request: ApprovalDecisionRequest
+) -> ApprovalDecisionRequest:
+    """``request`` with a comment that says the decision overrode the external system."""
+    note = f"Overridden in Hegemony (external approval: {external_decider_label(approval)})"
+    comment = f"{note}: {request.comment}" if request.comment else note
+    return request.model_copy(update={"comment": comment})
+
+
+def override_audit_extra(approval: ApprovalRequest) -> dict[str, Any]:
+    """The audit details that mark a person's decision as an override."""
+    return {
+        "override": True,
+        "external_provider": approval.external_provider,
+        "external_ref": approval.external_ref,
+    }
+
+
+async def decide_as_person(
+    db: AsyncSession,
+    approval: ApprovalRequest,
+    request: ApprovalDecisionRequest,
+    *,
+    principal: Principal,
+    org: OrgContext,
+    workflow_id: str | None,
+    background_tasks: BackgroundTasks,
+) -> None:
+    """Decide ``approval``, read pending, as ``principal``; then signal and notify.
+
+    What both decision routes do once they found the approval pending. A
+    decision on an approval an external system decides is an override:
+    allowed only with ``approval:override`` (403 otherwise) and recorded as
+    one, in the comment and in the audit entry's details.
+    """
+    override = check_human_may_decide(approval, principal, org)
+    if override:
+        request = override_request(approval, request)
+    resolved = resolve_decision(approval, request)
+    # Decides only while the row is still pending, so of two approvers at the
+    # same moment one gets 409 here and sends no signal.
+    await decide_pending_approval(
+        db,
+        approval,
+        status=resolved.status,
+        comment=request.comment,
+        principal=principal,
+        org=org,
+        chosen_option=resolved.option,
+        audit_extra=override_audit_extra(approval) if override else None,
+    )
+    await finish_committed_decision(
+        db,
+        approval,
+        workflow_id=workflow_id,
+        signal_payload=decision_signal_payload(approval, request, resolved, principal.username),
+        resolved=resolved,
+        background_tasks=background_tasks,
+    )

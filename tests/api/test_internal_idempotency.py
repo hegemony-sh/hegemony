@@ -383,6 +383,7 @@ KEPT_ROUTES = {
     ("DELETE", "/internal/runs/{run_id}/file-links/{token_id}"),
     ("POST", "/internal/runs/{run_id}/approvals"),
     ("PATCH", "/internal/approvals/{approval_id}"),
+    ("POST", "/internal/approvals/{approval_id}/external-check"),
     ("POST", "/internal/runs/{run_id}/step-runs"),
     ("POST", "/internal/runs/{run_id}/assign-shared-worker"),
     ("POST", "/api/v1/monitors"),

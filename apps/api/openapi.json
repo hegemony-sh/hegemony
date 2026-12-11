@@ -11289,6 +11289,64 @@
                 ]
             }
         },
+        "/approvals/providers": {
+            "get": {
+                "tags": [
+                    "approvals"
+                ],
+                "summary": "List Approval Provider Descriptions",
+                "description": "List the approval providers an approval node can be decided by (Jira, ServiceNow).\n\nEach comes with the JSON Schema of its settings for the flow editor, the\nsettings that hold secret references, whether it can answer a decision\nnode, and its poll intervals.",
+                "operationId": "list_approval_provider_descriptions_approvals_providers_get",
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "items": {
+                                        "$ref": "#/components/schemas/ApprovalProviderResponse"
+                                    },
+                                    "type": "array",
+                                    "title": "Response List Approval Provider Descriptions Approvals Providers Get"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized - Missing or invalid authentication token",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden - Insufficient permissions for this operation",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    },
+                    {
+                        "OAuth2": [
+                            "openid",
+                            "profile",
+                            "email"
+                        ]
+                    }
+                ]
+            }
+        },
         "/approvals": {
             "get": {
                 "tags": [
@@ -11826,6 +11884,92 @@
                 "summary": "Submit Approval Decision",
                 "description": "Submit a decision (approve/reject) for an approval request.\n\nThis endpoint:\n1. Validates the approval exists in the caller's organization\n2. Validates the approval is still PENDING\n3. Records the decision against the authenticated principal\n4. Signals the Temporal workflow with the decision, once it is committed\n5. Dispatches approval notification\n\nReturns the updated approval request.\nReturns 409 if approval is not pending (already decided/expired).",
                 "operationId": "submit_approval_decision_approvals__approval_id__decision_post",
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    },
+                    {
+                        "OAuth2": [
+                            "openid",
+                            "profile",
+                            "email"
+                        ]
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "approval_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid",
+                            "title": "Approval Id"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/ApprovalDecisionRequest"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ApprovalRequest"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized - Missing or invalid authentication token",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden - Insufficient permissions for this operation",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/approvals/{approval_id}/override": {
+            "post": {
+                "tags": [
+                    "approvals"
+                ],
+                "summary": "Override External Approval",
+                "description": "Decide an approval an external system decides (Jira, ServiceNow) in Hegemony instead.\n\nThe route of ``approval:override`` (admins by default). Both decision\nroutes accept the same override from a caller allowed this action; this\none also refuses, with 409, an approval that a person in Hegemony decides.\nThe decision is recorded as an override: in its comment and in the audit\nentry (``override: true`` with the provider).",
+                "operationId": "override_external_approval_approvals__approval_id__override_post",
                 "security": [
                     {
                         "HTTPBearer": []
@@ -12851,6 +12995,66 @@
                             "application/json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/ApprovalRequest"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "ServiceToken": []
+                    }
+                ],
+                "x-internal": true
+            }
+        },
+        "/internal/approvals/{approval_id}/external-check": {
+            "post": {
+                "tags": [
+                    "internal"
+                ],
+                "summary": "Report External Approval Check",
+                "description": "The worker's watcher reports one check of an external approval.\n\nRecords the ticket reference and link, when it was checked and the\ncheck's error, every time. With a verdict and the approval still pending,\ndecides it as a person's decision would (audit entry, workflow signal,\nnotification) and answers ``applied: true``. A verdict on an approval no\nlonger pending changes nothing (``applied: false``). 404 for an unknown\napproval, 409 for one decided in Hegemony, 422 for a verdict that does\nnot fit its kind or options.",
+                "operationId": "report_external_approval_check_internal_approvals__approval_id__external_check_post",
+                "parameters": [
+                    {
+                        "name": "approval_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid",
+                            "title": "Approval Id"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/ExternalApprovalCheckPayload"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ExternalApprovalCheckResponse"
                                 }
                             }
                         }
@@ -33085,6 +33289,72 @@
                         ],
                         "title": "Chosen Option"
                     },
+                    "source": {
+                        "$ref": "#/components/schemas/ApprovalSource",
+                        "description": "Who decides it: a person in Hegemony or an external system",
+                        "default": "internal"
+                    },
+                    "external_provider": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "External Provider",
+                        "description": "Approval provider id of an external request (e.g. 'jira')"
+                    },
+                    "external_ref": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "External Ref",
+                        "description": "The provider's reference to its ticket"
+                    },
+                    "external_url": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "External Url",
+                        "description": "Link to the ticket in the provider"
+                    },
+                    "external_checked_at": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "format": "date-time"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "External Checked At",
+                        "description": "When the worker last checked the provider"
+                    },
+                    "external_error": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "External Error",
+                        "description": "The error the last check reported (null: the last check succeeded)"
+                    },
                     "run_name": {
                         "anyOf": [
                             {
@@ -33202,6 +33472,62 @@
                 ],
                 "title": "ApprovalNotificationTemplates",
                 "description": "Default Jinja templates used to render approval notifications."
+            },
+            "ApprovalProviderResponse": {
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "title": "Id",
+                        "description": "Provider id, used in the node's params.external.provider"
+                    },
+                    "title": {
+                        "type": "string",
+                        "title": "Title"
+                    },
+                    "description": {
+                        "type": "string",
+                        "title": "Description"
+                    },
+                    "config_schema": {
+                        "additionalProperties": true,
+                        "type": "object",
+                        "title": "Config Schema",
+                        "description": "JSON Schema of the provider settings"
+                    },
+                    "secret_fields": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "title": "Secret Fields",
+                        "description": "Settings that hold secret references"
+                    },
+                    "supports_options": {
+                        "type": "boolean",
+                        "title": "Supports Options",
+                        "description": "Whether it can answer a decision node"
+                    },
+                    "default_poll_interval_seconds": {
+                        "type": "integer",
+                        "title": "Default Poll Interval Seconds"
+                    },
+                    "min_poll_interval_seconds": {
+                        "type": "integer",
+                        "title": "Min Poll Interval Seconds"
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "id",
+                    "title",
+                    "description",
+                    "config_schema",
+                    "supports_options",
+                    "default_poll_interval_seconds",
+                    "min_poll_interval_seconds"
+                ],
+                "title": "ApprovalProviderResponse",
+                "description": "An approval provider the flow editor can offer on an approval node."
             },
             "ApprovalRequest": {
                 "properties": {
@@ -33327,6 +33653,72 @@
                         ],
                         "title": "Chosen Option",
                         "description": "ID of the option picked, once a decision request is decided"
+                    },
+                    "source": {
+                        "$ref": "#/components/schemas/ApprovalSource",
+                        "description": "Who decides it: a person in Hegemony or an external system",
+                        "default": "internal"
+                    },
+                    "external_provider": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "External Provider",
+                        "description": "Approval provider id of an external request (e.g. 'jira')"
+                    },
+                    "external_ref": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "External Ref",
+                        "description": "The provider's reference to its ticket"
+                    },
+                    "external_url": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "External Url",
+                        "description": "Link to the ticket in the provider"
+                    },
+                    "external_checked_at": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "format": "date-time"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "External Checked At",
+                        "description": "When the worker last checked the provider"
+                    },
+                    "external_error": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "External Error",
+                        "description": "The error the last check reported (null: the last check succeeded)"
                     }
                 },
                 "type": "object",
@@ -33347,6 +33739,15 @@
                 ],
                 "title": "ApprovalRequest",
                 "description": "Response schema for an approval request."
+            },
+            "ApprovalSource": {
+                "type": "string",
+                "enum": [
+                    "internal",
+                    "external"
+                ],
+                "title": "ApprovalSource",
+                "description": "Who decides an approval request.\n\nINTERNAL: a person in Hegemony (the approval node's default).\nEXTERNAL: an external system through an approval provider (Jira,\nServiceNow); the worker checks it on a schedule. An admin may still\noverride it in Hegemony (``approval:override``)."
             },
             "ApprovalStatus": {
                 "type": "string",
@@ -35842,6 +36243,25 @@
                         "$ref": "#/components/schemas/ApprovalKind",
                         "description": "'approval' (approve/reject) or 'decision' (pick one of meta_json.options)",
                         "default": "approval"
+                    },
+                    "source": {
+                        "$ref": "#/components/schemas/ApprovalSource",
+                        "description": "'internal' (a person in Hegemony) or 'external' (an approval provider)",
+                        "default": "internal"
+                    },
+                    "external_provider": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "maxLength": 64,
+                                "minLength": 1
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "External Provider",
+                        "description": "Approval provider id; required with source 'external', refused otherwise"
                     }
                 },
                 "type": "object",
@@ -38199,6 +38619,175 @@
                 ],
                 "title": "ExtensionUpdate",
                 "description": "Enable or disable an installed extension, platform-wide."
+            },
+            "ExternalApprovalCheckPayload": {
+                "properties": {
+                    "ref": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "maxLength": 255
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Ref",
+                        "description": "The provider's ticket reference"
+                    },
+                    "url": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "maxLength": 2048
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Url",
+                        "description": "Link to the ticket"
+                    },
+                    "checked_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "title": "Checked At",
+                        "description": "When the worker checked the provider"
+                    },
+                    "error": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Error",
+                        "description": "Why the check failed (null: it succeeded); long text is cut"
+                    },
+                    "error_permanent": {
+                        "type": "boolean",
+                        "title": "Error Permanent",
+                        "description": "Whether the failure will not go away by checking again",
+                        "default": false
+                    },
+                    "verdict": {
+                        "anyOf": [
+                            {
+                                "$ref": "#/components/schemas/ExternalApprovalVerdict"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "description": "The decision, once the external system made one"
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "checked_at"
+                ],
+                "title": "ExternalApprovalCheckPayload",
+                "description": "One check of an external approval, reported by the worker's watcher."
+            },
+            "ExternalApprovalCheckResponse": {
+                "properties": {
+                    "approval_id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "title": "Approval Id"
+                    },
+                    "status": {
+                        "$ref": "#/components/schemas/ApprovalStatus",
+                        "description": "The approval's status after the check"
+                    },
+                    "applied": {
+                        "type": "boolean",
+                        "title": "Applied",
+                        "description": "Whether this check's verdict decided the approval"
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "approval_id",
+                    "status",
+                    "applied"
+                ],
+                "title": "ExternalApprovalCheckResponse",
+                "description": "What an external check changed."
+            },
+            "ExternalApprovalVerdict": {
+                "properties": {
+                    "state": {
+                        "type": "string",
+                        "enum": [
+                            "approved",
+                            "rejected",
+                            "decided"
+                        ],
+                        "title": "State",
+                        "description": "'approved'/'rejected' for an approval, 'decided' (with an option) for a decision"
+                    },
+                    "option": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "maxLength": 50
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Option",
+                        "description": "ID of the option picked, with 'decided'"
+                    },
+                    "actor": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "maxLength": 180
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Actor",
+                        "description": "Who decided it in the external system"
+                    },
+                    "decided_at": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "format": "date-time"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Decided At",
+                        "description": "When the external system decided it"
+                    },
+                    "comment": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "maxLength": 4000
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Comment",
+                        "description": "Comment the decider left"
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "state"
+                ],
+                "title": "ExternalApprovalVerdict",
+                "description": "What the external system decided, as the approval provider reported it."
             },
             "FieldChange": {
                 "properties": {

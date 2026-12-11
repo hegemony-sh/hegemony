@@ -62,8 +62,13 @@ expiry is recorded and notified as usual.
 
 An approval decided by an external system can still be decided in Hegemony,
 but only by someone with the `approval:override` permission (admins by
-default). Everyone else gets 403 and is pointed at the external record. An
-override is audited as one, with the provider it overrode.
+default). Everyone else gets 403 and is pointed at the external record.
+
+An admin decides through the usual approve and reject routes, or through
+`POST /approvals/{approval_id}/override`, which takes the same body and
+refuses an internal approval. The decision's comment starts with
+"Overridden in Hegemony", and the audit entry is marked as an override with
+the provider and ticket it overrode.
 
 ## Settings on the approval node
 
@@ -71,7 +76,7 @@ The node's `params.external`:
 
 | Key | Meaning |
 |---|---|
-| `provider` | The approval provider's id, e.g. `jira`. The flow is refused on save if no installed provider has it. |
+| `provider` | The approval provider's id, e.g. `jira`. Validation reports it, and the flow cannot be committed, if no installed provider has it. |
 | `config` | The provider's own settings; the editor builds the form from the provider's schema (`GET /approvals/providers`). |
 | `poll_interval_seconds` | Optional. Seconds between checks; never below the provider's minimum. |
 

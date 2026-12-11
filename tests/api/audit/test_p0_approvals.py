@@ -251,8 +251,9 @@ async def test_both_decision_routes_record_the_same_shape(db_session, default_or
     db_session.add_all([run_a, run_b, approval_a, approval_b])
     await db_session.commit()
 
-    monkeypatch.setattr(runs_router, "get_temporal_client", _fake_temporal())
-    monkeypatch.setattr(approvals_router, "get_temporal_client", _fake_temporal())
+    monkeypatch.setattr(
+        "apps.api.services.approval_decisions.get_temporal_client", _fake_temporal()
+    )
 
     await runs_router.submit_approval_decision(
         run_id=run_a.id,

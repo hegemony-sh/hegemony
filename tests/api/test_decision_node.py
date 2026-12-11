@@ -247,8 +247,9 @@ async def _row(db, approval_id) -> ApprovalRequest:
 @pytest.fixture
 def signals(monkeypatch) -> list[dict]:
     recorded: list[dict] = []
-    monkeypatch.setattr(approvals_router, "get_temporal_client", _recording_temporal(recorded))
-    monkeypatch.setattr(runs_router, "get_temporal_client", _recording_temporal(recorded))
+    monkeypatch.setattr(
+        "apps.api.services.approval_decisions.get_temporal_client", _recording_temporal(recorded)
+    )
     return recorded
 
 

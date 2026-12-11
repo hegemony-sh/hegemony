@@ -19,9 +19,11 @@ export const apiDefaults = {
   },
   ApprovalListItem: {
     kind: 'approval',
+    source: 'internal',
   },
   ApprovalRequest: {
     kind: 'approval',
+    source: 'internal',
   },
   BinaryArtifactListItem: {
     content_deleted: false,
@@ -86,6 +88,7 @@ export const apiDefaults = {
   },
   CreateApprovalPayload: {
     kind: 'approval',
+    source: 'internal',
   },
   CreateMonitorPayload: {
     status: 'pending',
@@ -150,6 +153,9 @@ export const apiDefaults = {
   },
   DraftRequest: {
     schema_version: 2,
+  },
+  ExternalApprovalCheckPayload: {
+    error_permanent: false,
   },
   FieldTypeCapabilities: {
     is_target_role: false,

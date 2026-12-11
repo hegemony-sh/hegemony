@@ -15,9 +15,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
 from packages.core import ApprovalStatus
-from packages.core.enums import ApprovalKind, AuditOutcome, AuditResourceType
+from packages.core.approval_providers import list_approval_providers
 
-from ..audit import emit_audit_log_now
 from ..auth import CurrentOrg, CurrentPrincipal
 from ..db import get_db
 from ..models import ApprovalRequest as ApprovalRequestModel, Run as RunModel
@@ -28,24 +27,31 @@ from ..schemas import (
     ApprovalListResponse,
     ApprovalNodeDefaultsResponse,
     ApprovalNotificationTemplates,
+    ApprovalProviderResponse,
     ApprovalRequest,
-    DecisionOption,
 )
 from ..services.approval_decisions import (
     approval_not_found,
     approval_not_pending,
-    decide_pending_approval,
-    decision_signal_payload,
-    resolve_decision,
+    decide_as_person,
+    is_external,
 )
 from ..services.approval_node_templates import approval_node_notification_templates
-from ..services.notifications import build_approval_context, trigger_notification_workflow
-from ..temporal_client import get_temporal_client
 from ..tenancy_orm import org_filter
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/approvals", tags=["approvals"])
+
+
+def _list_item(approval: ApprovalRequestModel) -> ApprovalListItem:
+    """An approval with its run's name and flow for display."""
+    item = ApprovalListItem.model_validate(approval)
+    if approval.run is not None:
+        item = item.model_copy(
+            update={"run_name": approval.run.name, "flow_name": approval.run.flow_name}
+        )
+    return item
 
 
 @router.get(
@@ -65,6 +71,33 @@ async def get_approval_node_defaults() -> ApprovalNodeDefaultsResponse:
             **approval_node_notification_templates()
         )
     )
+
+
+@router.get(
+    "/providers",
+    response_model=list[ApprovalProviderResponse],
+    responses=AUTH_ERROR_RESPONSES,
+)
+async def list_approval_provider_descriptions() -> list[ApprovalProviderResponse]:
+    """List the approval providers an approval node can be decided by (Jira, ServiceNow).
+
+    Each comes with the JSON Schema of its settings for the flow editor, the
+    settings that hold secret references, whether it can answer a decision
+    node, and its poll intervals.
+    """
+    return [
+        ApprovalProviderResponse(
+            id=info.provider_id,
+            title=info.title,
+            description=info.description,
+            config_schema=info.config_schema,
+            secret_fields=list(info.secret_fields),
+            supports_options=info.supports_options,
+            default_poll_interval_seconds=info.default_poll_interval_seconds,
+            min_poll_interval_seconds=info.min_poll_interval_seconds,
+        )
+        for info in list_approval_providers()
+    ]
 
 
 @router.get(
@@ -172,29 +205,7 @@ async def list_approvals(
     approvals = result.scalars().unique().all()
 
     # Build response with run context
-    items = [
-        ApprovalListItem(
-            id=approval.id,
-            run_id=approval.run_id,
-            step_run_id=approval.step_run_id,
-            step_id=approval.step_id,
-            title=approval.title,
-            message=approval.message,
-            status=approval.status,
-            requested_at=approval.requested_at,
-            decided_at=approval.decided_at,
-            decided_by=approval.decided_by,
-            decision_comment=approval.decision_comment,
-            timeout_seconds=approval.timeout_seconds,
-            meta_json=approval.meta_json or {},
-            kind=ApprovalKind(approval.kind),
-            options=[DecisionOption(**o) for o in approval.options],
-            chosen_option=approval.chosen_option,
-            run_name=approval.run.name if approval.run else None,
-            flow_name=approval.run.flow_name if approval.run else None,
-        )
-        for approval in approvals
-    ]
+    items = [_list_item(approval) for approval in approvals]
 
     return ApprovalListResponse(
         items=items,
@@ -296,29 +307,7 @@ async def list_pending_approvals(
     approvals = result.scalars().unique().all()
 
     # Build response with run context
-    items = [
-        ApprovalListItem(
-            id=approval.id,
-            run_id=approval.run_id,
-            step_run_id=approval.step_run_id,
-            step_id=approval.step_id,
-            title=approval.title,
-            message=approval.message,
-            status=approval.status,
-            requested_at=approval.requested_at,
-            decided_at=approval.decided_at,
-            decided_by=approval.decided_by,
-            decision_comment=approval.decision_comment,
-            timeout_seconds=approval.timeout_seconds,
-            meta_json=approval.meta_json or {},
-            kind=ApprovalKind(approval.kind),
-            options=[DecisionOption(**o) for o in approval.options],
-            chosen_option=approval.chosen_option,
-            run_name=approval.run.name if approval.run else None,
-            flow_name=approval.run.flow_name if approval.run else None,
-        )
-        for approval in approvals
-    ]
+    items = [_list_item(approval) for approval in approvals]
 
     return ApprovalListResponse(
         items=items,
@@ -351,26 +340,27 @@ async def get_approval(
     if not approval:
         raise HTTPException(status_code=404, detail="Approval request not found")
 
-    return ApprovalListItem(
-        id=approval.id,
-        run_id=approval.run_id,
-        step_run_id=approval.step_run_id,
-        step_id=approval.step_id,
-        title=approval.title,
-        message=approval.message,
-        status=approval.status,
-        requested_at=approval.requested_at,
-        decided_at=approval.decided_at,
-        decided_by=approval.decided_by,
-        decision_comment=approval.decision_comment,
-        timeout_seconds=approval.timeout_seconds,
-        meta_json=approval.meta_json or {},
-        kind=ApprovalKind(approval.kind),
-        options=[DecisionOption(**o) for o in approval.options],
-        chosen_option=approval.chosen_option,
-        run_name=approval.run.name if approval.run else None,
-        flow_name=approval.run.flow_name if approval.run else None,
+    return _list_item(approval)
+
+
+async def _pending_approval_for_decision(
+    db: AsyncSession, approval_id: UUID, org: CurrentOrg
+) -> ApprovalRequestModel:
+    """The approval to decide, with its run: 404 outside the caller's org, 409 if not pending."""
+    # Strict org filter: the shared-org read fallback widens SELECTs to the
+    # shared org, and a decision is a write that must stay in the caller's
+    # own organization.
+    query = (
+        select(ApprovalRequestModel)
+        .options(joinedload(ApprovalRequestModel.run))
+        .where(ApprovalRequestModel.id == approval_id, org_filter(ApprovalRequestModel, org))
     )
+    approval = (await db.execute(query)).scalar_one_or_none()
+    if not approval:
+        raise approval_not_found()
+    if approval.status != ApprovalStatus.PENDING:
+        raise approval_not_pending(approval)
+    return approval
 
 
 @router.post(
@@ -398,109 +388,53 @@ async def submit_approval_decision(
     Returns the updated approval request.
     Returns 409 if approval is not pending (already decided/expired).
     """
-    # Strict org filter: the shared-org read fallback widens SELECTs to the
-    # shared org, and a decision is a write that must stay in the caller's
-    # own organization.
-    query = (
-        select(ApprovalRequestModel)
-        .options(joinedload(ApprovalRequestModel.run))
-        .where(ApprovalRequestModel.id == approval_id, org_filter(ApprovalRequestModel, org))
-    )
-    result = await db.execute(query)
-    approval = result.scalar_one_or_none()
-
-    if not approval:
-        raise approval_not_found()
-
-    if approval.status != ApprovalStatus.PENDING:
-        raise approval_not_pending(approval)
-
-    resolved = resolve_decision(approval, request)
-    workflow_id = approval.run.workflow_id if approval.run else None
-    # Decides only while the row is still pending, so of two approvers at the
-    # same moment one gets 409 here and sends no signal.
-    await decide_pending_approval(
+    approval = await _pending_approval_for_decision(db, approval_id, org)
+    await decide_as_person(
         db,
         approval,
-        status=resolved.status,
-        comment=request.comment,
+        request,
         principal=principal,
         org=org,
-        chosen_option=resolved.option,
+        workflow_id=approval.run.workflow_id if approval.run else None,
+        background_tasks=background_tasks,
     )
+    return ApprovalRequest.model_validate(approval)
 
-    # Signal only once the decision is durable, so a write the database
-    # refuses can never reach the workflow, and before anything else touches
-    # the database, so a later failure cannot keep the workflow waiting.
-    if workflow_id:
-        try:
-            client = await get_temporal_client()
-            handle = client.get_workflow_handle(workflow_id)
-            await handle.signal(
-                "approval_decision",
-                decision_signal_payload(approval, request, resolved, principal),
-            )
-            logger.info(
-                f"Sent approval decision signal: workflow={workflow_id}, "
-                f"decision={request.decision}"
-            )
-        except Exception as e:
-            logger.error(
-                "Failed to signal workflow for approval decision: approval=%s (%s)",
-                approval.id,
-                type(e).__name__,
-            )
-            # The decision is already durable (committed above); record that the
-            # workflow never heard about it instead of pretending to roll back,
-            # and answer 500 like the run-specific decision route does.
-            await emit_audit_log_now(
-                event_type="approval.signal_failed",
-                action=resolved.audit_action,
-                outcome=AuditOutcome.FAILURE,
-                resource_type=AuditResourceType.APPROVAL,
-                entity=approval,
-                extra_details={
-                    "stage": "temporal_signal",
-                    "run_id": str(approval.run_id),
-                    "code": "APPROVAL_SIGNAL_FAILED",
-                },
-                db=db,
-            )
-            raise HTTPException(
-                status_code=500, detail="Approval decision saved, but workflow notification failed."
-            ) from e
 
-    await db.refresh(approval)
+@router.post(
+    "/{approval_id}/override",
+    response_model=ApprovalRequest,
+    responses=AUTH_ERROR_RESPONSES,
+)
+async def override_external_approval(
+    approval_id: UUID,
+    request: ApprovalDecisionRequest,
+    principal: CurrentPrincipal,
+    org: CurrentOrg,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+) -> ApprovalRequest:
+    """Decide an approval an external system decides (Jira, ServiceNow) in Hegemony instead.
 
-    notification_event = resolved.notification_event
-    approval_context = build_approval_context(approval)
-    approval_run_id = approval.run_id
-
-    async def _dispatch_approval_notification() -> None:
-        from ..db import async_session_factory
-
-        if not approval_run_id:
-            return
-
-        try:
-            async with async_session_factory() as bg_db:
-                run_result = await bg_db.execute(
-                    select(RunModel).where(RunModel.id == approval_run_id)
-                )
-                bg_run = run_result.scalar_one_or_none()
-                if bg_run:
-                    await trigger_notification_workflow(
-                        run=bg_run,
-                        event=notification_event.value,
-                        db=bg_db,
-                        approval_context=approval_context,
-                    )
-                    logger.info(
-                        f"Triggered approval notification workflow: event={notification_event.value}"
-                    )
-        except Exception:
-            logger.exception("Approval notification dispatch failed")
-
-    background_tasks.add_task(_dispatch_approval_notification)
-
+    The route of ``approval:override`` (admins by default). Both decision
+    routes accept the same override from a caller allowed this action; this
+    one also refuses, with 409, an approval that a person in Hegemony decides.
+    The decision is recorded as an override: in its comment and in the audit
+    entry (``override: true`` with the provider).
+    """
+    approval = await _pending_approval_for_decision(db, approval_id, org)
+    if not is_external(approval):
+        raise HTTPException(
+            status_code=409,
+            detail="This approval is decided in Hegemony; there is nothing to override",
+        )
+    await decide_as_person(
+        db,
+        approval,
+        request,
+        principal=principal,
+        org=org,
+        workflow_id=approval.run.workflow_id if approval.run else None,
+        background_tasks=background_tasks,
+    )
     return ApprovalRequest.model_validate(approval)

@@ -152,6 +152,12 @@ approval:view:
 approval:decide:
   policy: approver
   description: Approve or reject an approval request.
+approval:override:
+  policy: admin
+  description: >-
+    Decide in Hegemony an approval that an external system (Jira, ServiceNow)
+    decides, overriding it; through this action's route or either decision
+    route. Recorded as an override.
 
 # -----------------------------------------------------------------------------
 # Inventory: sites, devices, providers, generic objects

@@ -74,11 +74,9 @@ from ..schemas import (
 from ..services.approval_decisions import (
     approval_not_found,
     approval_not_pending,
-    decide_pending_approval,
-    decision_signal_payload,
-    resolve_decision,
+    decide_as_person,
 )
-from ..services.notifications import build_approval_context, trigger_notification_workflow
+from ..services.notifications import trigger_notification_workflow
 from ..services.run_events import (
     append_run_event,
     append_run_finished_event,
@@ -1849,85 +1847,15 @@ async def submit_approval_decision(
     if not run:
         raise HTTPException(status_code=404, detail="Run not found")
 
-    # Decides only while the row is still pending, so of two approvers at the
-    # same moment one gets 409 here and sends no signal.
-    decision = request.decision
-    resolved = resolve_decision(approval, request)
-    await decide_pending_approval(
+    await decide_as_person(
         db,
         approval,
-        status=resolved.status,
-        comment=request.comment,
+        request,
         principal=principal,
         org=org,
-        chosen_option=resolved.option,
+        workflow_id=run.workflow_id,
+        background_tasks=background_tasks,
     )
-
-    # Signal the workflow before anything else touches the database, so a
-    # later failure cannot keep it waiting on a decision already committed.
-    try:
-        client = await get_temporal_client()
-        handle = client.get_workflow_handle(run.workflow_id)
-        await handle.signal(
-            "approval_decision",
-            decision_signal_payload(approval, request, resolved, principal),
-        )
-        logger.info(
-            f"Approval decision submitted: run={run_id}, approval={approval_id}, decision={decision}"
-        )
-    except Exception as e:
-        logger.error("Failed to signal workflow for approval decision (%s)", type(e).__name__)
-        # The decision is already durable (committed above); record that the
-        # workflow never heard about it instead of pretending to roll back.
-        await emit_audit_log_now(
-            event_type="approval.signal_failed",
-            action=resolved.audit_action,
-            outcome=AuditOutcome.FAILURE,
-            resource_type=AuditResourceType.APPROVAL,
-            entity=approval,
-            extra_details={
-                "stage": "temporal_signal",
-                "run_id": str(run_id),
-                "code": "APPROVAL_SIGNAL_FAILED",
-            },
-            db=db,
-        )
-        raise HTTPException(
-            status_code=500, detail="Approval decision saved, but workflow notification failed."
-        ) from e
-
-    await db.refresh(approval)
-
-    # Trigger worker-based notification dispatch for approval decision
-    notification_event = resolved.notification_event
-
-    # Build approval context for notification
-    approval_context = build_approval_context(approval)
-
-    async def _dispatch_approval_notification() -> None:
-        from ..db import async_session_factory
-
-        try:
-            async with async_session_factory() as bg_db:
-                # Reload run in new session
-                run_result = await bg_db.execute(select(RunModel).where(RunModel.id == run_id))
-                bg_run = run_result.scalar_one_or_none()
-
-                if bg_run:
-                    await trigger_notification_workflow(
-                        run=bg_run,
-                        event=notification_event.value,
-                        db=bg_db,
-                        approval_context=approval_context,
-                    )
-                    logger.info(
-                        f"Triggered approval notification workflow: event={notification_event.value}"
-                    )
-        except Exception as e:
-            logger.error(f"Approval notification dispatch failed: {e}")
-
-    background_tasks.add_task(_dispatch_approval_notification)
-
     return ApprovalRequest.model_validate(approval)
 
 

@@ -220,6 +220,11 @@
       "decided_at": true,
       "decided_by": true,
       "decision_comment": true,
+      "external_checked_at": false,
+      "external_error": false,
+      "external_provider": false,
+      "external_ref": false,
+      "external_url": false,
       "id": true,
       "kind": false,
       "message": true,
@@ -229,6 +234,7 @@
       "options[].label": true,
       "requested_at": true,
       "run_id": true,
+      "source": false,
       "status": true,
       "step_id": true,
       "step_run_id": true,
@@ -342,6 +348,30 @@
       "path:run_id": true
     }
   },
+  "POST /internal/approvals/{approval_id}/external-check": {
+    "answer": {
+      "applied": true,
+      "approval_id": true,
+      "status": true
+    },
+    "body": {
+      "(body)": true,
+      "checked_at": true,
+      "error": false,
+      "error_permanent": false,
+      "ref": false,
+      "url": false,
+      "verdict": false,
+      "verdict.actor": false,
+      "verdict.comment": false,
+      "verdict.decided_at": false,
+      "verdict.option": false,
+      "verdict.state": true
+    },
+    "params": {
+      "path:approval_id": true
+    }
+  },
   "POST /internal/maintenance/tick": {
     "answer": {
       "ran": true,
@@ -384,6 +414,11 @@
       "decided_at": true,
       "decided_by": true,
       "decision_comment": true,
+      "external_checked_at": false,
+      "external_error": false,
+      "external_provider": false,
+      "external_ref": false,
+      "external_url": false,
       "id": true,
       "kind": false,
       "message": true,
@@ -393,6 +428,7 @@
       "options[].label": true,
       "requested_at": true,
       "run_id": true,
+      "source": false,
       "status": true,
       "step_id": true,
       "step_run_id": true,
@@ -401,9 +437,11 @@
     },
     "body": {
       "(body)": true,
+      "external_provider": false,
       "kind": false,
       "message": false,
       "meta_json": false,
+      "source": false,
       "step_id": true,
       "step_run_id": true,
       "timeout_seconds": false,

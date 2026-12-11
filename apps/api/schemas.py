@@ -49,6 +49,7 @@ from packages.core.defaults import (
 from packages.core.egress import MAX_EGRESS_RULES, egress_rule_error as core_egress_rule_error
 from packages.core.enums import (
     ApprovalKind,
+    ApprovalSource,
     ApprovalStatus,
     ArtifactKind,
     BranchMode,
@@ -5046,6 +5047,21 @@ class ApprovalRequest(BaseModel):
     chosen_option: str | None = Field(
         None, description="ID of the option picked, once a decision request is decided"
     )
+    source: ApprovalSource = Field(
+        ApprovalSource.INTERNAL,
+        description="Who decides it: a person in Hegemony or an external system",
+    )
+    external_provider: str | None = Field(
+        None, description="Approval provider id of an external request (e.g. 'jira')"
+    )
+    external_ref: str | None = Field(None, description="The provider's reference to its ticket")
+    external_url: str | None = Field(None, description="Link to the ticket in the provider")
+    external_checked_at: DateTimeUTC | None = Field(
+        None, description="When the worker last checked the provider"
+    )
+    external_error: str | None = Field(
+        None, description="The error the last check reported (null: the last check succeeded)"
+    )
 
 
 class ApprovalDecisionRequest(BaseModel):
@@ -5089,6 +5105,21 @@ class ApprovalListItem(BaseModel):
     kind: ApprovalKind = ApprovalKind.APPROVAL
     options: list[DecisionOption] = Field(default_factory=list)
     chosen_option: str | None = None
+    source: ApprovalSource = Field(
+        ApprovalSource.INTERNAL,
+        description="Who decides it: a person in Hegemony or an external system",
+    )
+    external_provider: str | None = Field(
+        None, description="Approval provider id of an external request (e.g. 'jira')"
+    )
+    external_ref: str | None = Field(None, description="The provider's reference to its ticket")
+    external_url: str | None = Field(None, description="Link to the ticket in the provider")
+    external_checked_at: DateTimeUTC | None = Field(
+        None, description="When the worker last checked the provider"
+    )
+    external_error: str | None = Field(
+        None, description="The error the last check reported (null: the last check succeeded)"
+    )
     # Run context for display
     run_name: str | None = None
     flow_name: str | None = None
@@ -6353,6 +6384,25 @@ class CreateApprovalPayload(BaseModel):
         ApprovalKind.APPROVAL,
         description="'approval' (approve/reject) or 'decision' (pick one of meta_json.options)",
     )
+    source: ApprovalSource = Field(
+        ApprovalSource.INTERNAL,
+        description="'internal' (a person in Hegemony) or 'external' (an approval provider)",
+    )
+    external_provider: str | None = Field(
+        None,
+        min_length=1,
+        max_length=64,
+        description="Approval provider id; required with source 'external', refused otherwise",
+    )
+
+    @model_validator(mode="after")
+    def _external_names_provider(self) -> "CreateApprovalPayload":
+        """An external request names its provider; an internal one names none."""
+        if self.source == ApprovalSource.EXTERNAL and not self.external_provider:
+            raise ValueError("an external approval request needs external_provider")
+        if self.source == ApprovalSource.INTERNAL and self.external_provider is not None:
+            raise ValueError("an internal approval request takes no external_provider")
+        return self
 
     @model_validator(mode="after")
     def _decision_has_options(self) -> "CreateApprovalPayload":
@@ -6379,6 +6429,74 @@ class UpdateApprovalPayload(BaseModel):
     decided_at: datetime | None = Field(None, description="Decision timestamp")
     decided_by: str | None = Field(None, description="Who made the decision")
     decision_comment: str | None = Field(None, description="Decision comment")
+
+
+# Longest error text an external check stores; longer text is cut.
+MAX_EXTERNAL_ERROR_LENGTH = 2000
+
+
+class ExternalApprovalVerdict(BaseModel):
+    """What the external system decided, as the approval provider reported it."""
+
+    state: Literal["approved", "rejected", "decided"] = Field(
+        ...,
+        description="'approved'/'rejected' for an approval, 'decided' (with an option) for a decision",
+    )
+    option: str | None = Field(
+        None, max_length=50, description="ID of the option picked, with 'decided'"
+    )
+    actor: str | None = Field(
+        None, max_length=180, description="Who decided it in the external system"
+    )
+    decided_at: datetime | None = Field(None, description="When the external system decided it")
+    comment: str | None = Field(None, max_length=4000, description="Comment the decider left")
+
+
+class ExternalApprovalCheckPayload(BaseModel):
+    """One check of an external approval, reported by the worker's watcher."""
+
+    ref: str | None = Field(None, max_length=255, description="The provider's ticket reference")
+    url: str | None = Field(None, max_length=2048, description="Link to the ticket")
+    checked_at: datetime = Field(..., description="When the worker checked the provider")
+    error: str | None = Field(
+        None, description="Why the check failed (null: it succeeded); long text is cut"
+    )
+    error_permanent: bool = Field(
+        False, description="Whether the failure will not go away by checking again"
+    )
+    verdict: ExternalApprovalVerdict | None = Field(
+        None, description="The decision, once the external system made one"
+    )
+
+    @field_validator("error")
+    @classmethod
+    def _cap_error(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return value[:MAX_EXTERNAL_ERROR_LENGTH]
+
+
+class ExternalApprovalCheckResponse(BaseModel):
+    """What an external check changed."""
+
+    approval_id: UUID
+    status: ApprovalStatus = Field(..., description="The approval's status after the check")
+    applied: bool = Field(..., description="Whether this check's verdict decided the approval")
+
+
+class ApprovalProviderResponse(BaseModel):
+    """An approval provider the flow editor can offer on an approval node."""
+
+    id: str = Field(..., description="Provider id, used in the node's params.external.provider")
+    title: str
+    description: str
+    config_schema: dict[str, Any] = Field(..., description="JSON Schema of the provider settings")
+    secret_fields: list[str] = Field(
+        default_factory=list, description="Settings that hold secret references"
+    )
+    supports_options: bool = Field(..., description="Whether it can answer a decision node")
+    default_poll_interval_seconds: int
+    min_poll_interval_seconds: int
 
 
 # ============================================================
