@@ -416,6 +416,7 @@ async def test_the_run_route_passes_on_whether_the_caller_may_edit_the_flow(
             _member("auditor"),
             _org("auditor"),
             force=False,
+            step_mode=False,
             db=db_session,
         )
     assert seen["may_template_inputs"] is False

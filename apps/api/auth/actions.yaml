@@ -265,6 +265,9 @@ run:trigger:
 run:control:
   policy: operator
   description: Cancel, pause, resume and rename runs; soft-delete and restore them.
+run:debug:
+  policy: operator
+  description: Start runs in step mode, which pause before each step, and turn step mode off.
 run:purge:
   policy: admin
   description: Permanently delete runs.

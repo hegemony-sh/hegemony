@@ -65,6 +65,7 @@ How individual subsystems behave, including the parts you configure once and the
 - [SSH Host Keys](features/ssh-host-keys.md)
 - [Schedules](features/schedules.md)
 - [Secrets Management](features/secrets.md)
+- [Step Mode](features/step-mode.md)
 - [Trusted CAs](features/trusted-cas.md)
 - [Webhooks](features/webhooks.md)
 

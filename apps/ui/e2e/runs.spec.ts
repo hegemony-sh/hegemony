@@ -2541,3 +2541,148 @@ test.describe('Runs deep links @smoke', () => {
     await expect(page).toHaveURL(/\/runs$/);
   });
 });
+
+test.describe('Run step mode @smoke', () => {
+  const STEP_MODE_ROUTE = { method: 'DELETE', path: '/runs/{run_id}/step-mode' };
+
+  async function serveRunDebug(page: Page, allowed: boolean) {
+    // Registered after setupApiMocks, so it wins over its empty capability set.
+    await page.route('**/api/auth/capabilities', (route) =>
+      route.request().method() === 'GET'
+        ? route.fulfill({
+            json: { items: [{ ...STEP_MODE_ROUTE, policy: 'operator', allowed, scope: 'org' }] },
+          })
+        : route.fallback(),
+    );
+  }
+
+  const linkedFlow = createFlow({
+    id: 'flow-linked',
+    name: 'Linked Flow',
+    definition_json: createFlowDefinitionJson(),
+    version: 3,
+    committed_version: 3,
+  });
+
+  test('the Advanced card is hidden without run:debug', async ({ page }) => {
+    await setupApiMocks(page, { flows: [linkedFlow] });
+    await serveRunDebug(page, false);
+
+    await openNewRunPage(page, '?flowId=flow-linked');
+
+    await expect(page.getByRole('button', { name: 'Start Run' })).toBeEnabled();
+    await expect(page.getByRole('button', { name: /Advanced/ })).toHaveCount(0);
+  });
+
+  test('a run started with "Pause before each step" asks for step mode', async ({ page }) => {
+    await setupApiMocks(page, { flows: [linkedFlow] });
+    await serveRunDebug(page, true);
+    let createUrl: string | null = null;
+    await page.route(/\/api\/runs(\?.*)?$/, async (route) => {
+      if (route.request().method() !== 'POST') {
+        await route.fallback();
+        return;
+      }
+      createUrl = route.request().url();
+      await route.fulfill({ status: 201, json: { run_id: 'run-step', workflow_id: 'wf-step' } });
+    });
+
+    await openNewRunPage(page, '?flowId=flow-linked');
+
+    // Collapsed: the option is out of the way until someone opens the card.
+    await expect(page.getByRole('checkbox', { name: 'Pause before each step' })).toHaveCount(0);
+    await page.getByRole('button', { name: /Advanced/ }).click();
+    await page.getByRole('checkbox', { name: 'Pause before each step' }).check();
+    await page.getByRole('button', { name: 'Start Run' }).click();
+
+    await expect(page).toHaveURL(/\/runs\/run-step$/);
+    expect(createUrl).toMatch(/\/api\/runs\?step_mode=true$/);
+  });
+
+  test('a run paused by step mode names the next step and continues to the end', async ({
+    page,
+  }) => {
+    const pausedAt = new Date(Date.now() - 30_000).toISOString();
+    const steppedRun = {
+      ...createRunListItem({
+        id: 'stepped-run',
+        name: 'stepped-run',
+        status: 'PAUSED',
+        started_at: pausedAt,
+        finished_at: null,
+      }),
+      is_paused: true,
+      paused_at: pausedAt,
+      step_mode: true,
+    };
+    await setupApiMocks(page, { runs: [steppedRun] });
+    await serveRunDebug(page, true);
+    await page.route('**/api/auth/bff/ticket', (route) =>
+      route.fulfill({
+        status: 200,
+        json: { ticket: 'e2e-test-ticket', expires_at: '2026-12-31T00:00:00Z', ttl_seconds: 30 },
+      }),
+    );
+    await page.route('**/api/bff/runs/stepped-run/events/stream*', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'text/event-stream',
+        headers: { 'Cache-Control': 'no-cache', Connection: 'keep-alive' },
+        body: 'event: connected\ndata: {"run_id":"stepped-run"}\n\n',
+      }),
+    );
+    await page.route('**/api/runs/stepped-run', (route) =>
+      route.request().method() !== 'GET'
+        ? route.fallback()
+        : route.fulfill({
+            status: 200,
+            json: {
+              run: steppedRun,
+              step_runs: [],
+              events: [
+                {
+                  id: 'step-mode-event',
+                  run_id: steppedRun.id,
+                  step_run_id: null,
+                  step_id: 'backup',
+                  ts: pausedAt,
+                  seq: 1,
+                  phase: null,
+                  kind: 'log',
+                  message: "Step mode: paused before step 'Back up config'",
+                  attrs: {
+                    milestone: 'step_mode_pause',
+                    next_step_id: 'backup',
+                    next_step_name: 'Back up config',
+                  },
+                  target_role: null,
+                  device_id: null,
+                },
+              ],
+              artifacts: [],
+              approvals: [],
+            },
+          }),
+    );
+    const calls: string[] = [];
+    await page.route('**/api/runs/stepped-run/step-mode', async (route) => {
+      calls.push(`${route.request().method()} step-mode`);
+      await route.fulfill({ status: 200, json: { status: 'step_mode_off' } });
+    });
+    await page.route('**/api/runs/stepped-run/resume', async (route) => {
+      calls.push(`${route.request().method()} resume`);
+      await route.fulfill({ status: 200, json: { status: 'running' } });
+    });
+
+    await openRunDetailPage(page, steppedRun.id);
+
+    await expect(page.getByText('Run paused (step mode)')).toBeVisible();
+    await expect(page.getByText('Next step: Back up config')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Next step' })).toBeVisible();
+
+    await page.getByRole('button', { name: 'Continue to end' }).click();
+
+    // Step mode goes off before the resume, or the run would pause again.
+    await expect.poll(() => calls).toEqual(['DELETE step-mode', 'POST resume']);
+  });
+});

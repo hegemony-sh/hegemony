@@ -111,6 +111,9 @@ class FlowInput:
     # Flow-level network policy (definition_json["network_policy"], absent when
     # inert). Steps intersect it with their own egress params at dispatch.
     network_policy: dict[str, Any] | None = None
+    # Step mode: the run pauses before each step node, and a resume runs one
+    # step. Set only for hand-started runs by a caller with ``run:debug``.
+    step_mode: bool = False
 
     def __post_init__(self):
         if self.resolved_inputs is None:
@@ -150,6 +153,12 @@ class FlowExecutionWorkflow:
         # (see apps/worker/wait_window_step.py).
         self._window_moves: list[dict[str, Any]] = []
         self._window_start_now = False
+        # Step mode (FlowInput.step_mode): on until the step_mode_off signal.
+        # The run pauses before each step node; a resume of such a pause lets
+        # exactly one step start (_step_budget) before the next pause.
+        self._step_mode = False
+        self._step_mode_paused = False
+        self._step_budget = 0
 
     @workflow.signal
     async def pause(self, payload: dict[str, Any] | None = None) -> None:
@@ -174,10 +183,39 @@ class FlowExecutionWorkflow:
 
     @workflow.signal
     async def resume(self) -> None:
-        """Signal to resume a paused workflow."""
+        """Signal to resume a paused workflow.
+
+        In step mode, resuming a pause that step mode made lets one step
+        start; the run pauses again before the step after it.
+        """
         workflow.logger.info("Received resume signal")
         self._is_paused = False
+        if self._step_mode_paused:
+            self._step_mode_paused = False
+            self._step_budget = 1
         # Note: Monitor resume will happen in _wait_if_paused when it exits
+
+    @workflow.signal
+    async def step_mode_off(self) -> None:
+        """Signal to turn step mode off: later steps run without pausing.
+
+        A pause step mode already made stays until the resume signal.
+        """
+        workflow.logger.info("Received step_mode_off signal")
+        self._step_mode = False
+
+    def _step_mode_holds(self) -> bool:
+        """Whether step mode pauses the run before the step about to start.
+
+        Consumes the one step a resume allowed, so the caller must start the
+        step when this returns False.
+        """
+        if not self._step_mode:
+            return False
+        if self._step_budget > 0:
+            self._step_budget -= 1
+            return False
+        return True
 
     @workflow.signal
     async def window_update(self, payload: dict[str, Any]) -> None:
@@ -1414,4 +1452,5 @@ class FlowExecutionWorkflow:
         self._org_id = flow_input.org_id
         self._org_slug = flow_input.org_slug
         self._shared_org_slug = flow_input.shared_org_slug
+        self._step_mode = flow_input.step_mode
         return await self._run_graph(flow_input)

@@ -17,6 +17,7 @@ import {
   cancelRun,
   pauseRun,
   resumeRun,
+  turnOffRunStepMode,
   moveRunWindow,
   startRunWindowNow,
   updateRun,
@@ -34,6 +35,7 @@ import type {
   FlowGraphDefinition,
 } from '../api/contract';
 import { Button } from '@/components/ui/button';
+import { usePermissions } from '@/auth';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   Dialog,
@@ -105,6 +107,9 @@ export default function RunDetailPage() {
   const [expandedArtifact, setExpandedArtifact] = useState<string | null>(null);
   const [downloadingArtifacts, setDownloadingArtifacts] = useState(false);
   const [actionLoading, setActionLoading] = useState<'cancel' | 'pause' | 'resume' | null>(null);
+  const [continuing, setContinuing] = useState(false);
+  const { can } = usePermissions();
+  const mayDebugRuns = can('DELETE', '/runs/{run_id}/step-mode');
 
   // Run name editing
   const [isEditingName, setIsEditingName] = useState(false);
@@ -486,6 +491,22 @@ export default function RunDetailPage() {
     }
   };
 
+  // Continue to end: step mode off, then resume. In that order, so the step
+  // the run paused before is not followed by another pause.
+  const handleContinueToEnd = async () => {
+    if (!runId) return;
+    setContinuing(true);
+    try {
+      await turnOffRunStepMode(runId);
+      await resumeRun(runId);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to continue the run');
+    } finally {
+      await loadRunDetail();
+      setContinuing(false);
+    }
+  };
+
   const handleDownloadAllArtifacts = useCallback(async () => {
     if (!runId || downloadingArtifacts) return;
     setDownloadingArtifacts(true);
@@ -580,6 +601,21 @@ export default function RunDetailPage() {
     return { message, timeoutSeconds, pausedAt: pauseStepRun.started_at ?? null };
   })();
 
+  // Step mode: the step the run paused before, from step mode's own pause
+  // event. A pause or resume by a person after it means this pause is not
+  // that one, so the search stops there.
+  const stepModeNextStep = (() => {
+    if (!run.step_mode || run.status !== 'PAUSED') return null;
+    for (let i = events.length - 1; i >= 0; i--) {
+      const attrs = events[i].attrs as Record<string, unknown> | undefined;
+      if (attrs?.milestone === 'step_mode_pause') {
+        return typeof attrs.next_step_name === 'string' ? attrs.next_step_name : null;
+      }
+      if (attrs && 'actor' in attrs) return null;
+    }
+    return null;
+  })();
+
   // Waiting-for-window banners: the waits the API reports, from the waiting
   // step runs themselves (not from the event log, which may not be loaded
   // yet and lags a moved window).
@@ -631,6 +667,15 @@ export default function RunDetailPage() {
             pausedAt={pausedInfo.pausedAt}
             resuming={actionLoading === 'resume'}
             onResume={handleResume}
+            stepMode={
+              run.step_mode
+                ? {
+                    nextStepName: stepModeNextStep,
+                    continuing,
+                    onContinue: mayDebugRuns ? () => void handleContinueToEnd() : undefined,
+                  }
+                : undefined
+            }
           />
         )}
 

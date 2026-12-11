@@ -322,6 +322,8 @@ run:control:
   - POST /runs/{run_id}/window/start-now
   - DELETE /runs/{run_id}
   - POST /runs/{run_id}/restore
+run:debug:
+  - DELETE /runs/{run_id}/step-mode
 run:purge:
   - DELETE /runs/{run_id}/permanent
 

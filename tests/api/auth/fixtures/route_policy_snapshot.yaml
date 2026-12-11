@@ -299,6 +299,7 @@ operator:
   - POST /runs/{run_id}/resume
   - POST /runs/{run_id}/window
   - POST /runs/{run_id}/window/start-now
+  - DELETE /runs/{run_id}/step-mode
   - DELETE /runs/{run_id}
   - POST /runs/{run_id}/restore
   # Schedules: run one now

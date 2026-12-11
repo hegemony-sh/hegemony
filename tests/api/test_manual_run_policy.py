@@ -123,6 +123,7 @@ async def test_force_is_refused_for_a_non_admin(db_session: AsyncSession):
             operator,
             DEFAULT_ORG_CTX,
             force=True,
+            step_mode=False,
             db=db_session,
         )
     assert exc.value.status_code == 403
@@ -158,6 +159,7 @@ async def test_a_forced_run_is_recorded_as_an_override(db_session: AsyncSession,
         admin,
         DEFAULT_ORG_CTX,
         force=True,
+        step_mode=False,
         db=db_session,
     )
 
@@ -194,7 +196,12 @@ async def test_an_ordinary_run_records_no_override_key(db_session: AsyncSession,
     # Query object itself. test_http_post_runs_refuses_without_force covers what
     # a real request sends.
     await runs_router.create_run(
-        RunCreate(flow_id=flow.id), admin, DEFAULT_ORG_CTX, force=False, db=db_session
+        RunCreate(flow_id=flow.id),
+        admin,
+        DEFAULT_ORG_CTX,
+        force=False,
+        step_mode=False,
+        db=db_session,
     )
 
     row = (

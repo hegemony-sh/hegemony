@@ -482,6 +482,20 @@ class GraphExecutionEngine:
                     if node_type == NODE_TYPE_GROUP:
                         continue
 
+                    # Step mode: pause before each step node. The node goes
+                    # back to the front of the queue before any visit,
+                    # execution or trigger count is taken, and the next pass
+                    # parks on the pause like any other. Steps already in
+                    # the batch still start.
+                    if (
+                        node_type == NODE_TYPE_STEP
+                        and self.flow_input.step_mode
+                        and wf._step_mode_holds()
+                    ):
+                        state.ready_queue.appendleft((node_id, token))
+                        await self._pause_for_step_mode(node_id, node)
+                        break
+
                     # Break: a token that still carries a loop frame but was
                     # routed to a node outside that loop's body has exited the
                     # loop via a body -> outside (break) edge. Finalize the
@@ -3501,6 +3515,46 @@ class GraphExecutionEngine:
     # -------------------------------------------------------------------------
     # Completion and cleanup helpers
     # -------------------------------------------------------------------------
+
+    async def _pause_for_step_mode(self, node_id: str, node: dict[str, Any]) -> None:
+        """Pause the run before a step, as step mode asks (``FlowInput.step_mode``).
+
+        The run goes PAUSED as a pause step makes it, so the resume endpoint
+        lets the next step start. The event names that step for the run
+        page. No run.paused notification is sent: someone is stepping
+        through the run, and a message for every step would be noise.
+        """
+        wf = self.wf
+        wf._is_paused = True
+        wf._step_mode_paused = True
+        node_name = node.get("name", node_id)
+        workflow.logger.info(f"Step mode: pausing before step {node_id}")
+        await workflow.execute_activity(
+            update_run_status,
+            args=[self.run_id, RunStatus.PAUSED.value, None, None],
+            start_to_close_timeout=timedelta(seconds=20),
+            retry_policy=RetryPolicy(maximum_attempts=3),
+        )
+        await workflow.execute_activity(
+            emit_run_event,
+            args=[
+                self.run_id,
+                None,
+                node_id,
+                node_tags(node).get("phase"),
+                "log",
+                f"Step mode: paused before step '{node_name}'",
+                {
+                    "milestone": "step_mode_pause",
+                    "next_step_id": node_id,
+                    "next_step_name": node_name,
+                },
+                None,
+                None,
+            ],
+            start_to_close_timeout=timedelta(seconds=20),
+            retry_policy=RetryPolicy(maximum_attempts=3),
+        )
 
     async def _fail_max_executions(self, state: GraphExecutionState) -> dict[str, Any]:
         """Fail the run due to max executions exceeded."""

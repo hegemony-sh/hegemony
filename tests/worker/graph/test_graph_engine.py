@@ -2204,3 +2204,133 @@ class TestPauseBetweenForegroundSteps:
 
         assert not [e for e in errors if e.startswith("Graph execution error")]
         assert timeline == ["step:a", "paused", "step:b", "step:c"]
+
+
+class TestStepMode:
+    """Step mode pauses before each step node; a resume runs exactly one step.
+
+    Drives run() with the real FlowExecutionWorkflow as the host, so the
+    resume and step_mode_off signal handlers are the ones under test.
+    """
+
+    def _engine(self, monkeypatch: pytest.MonkeyPatch, *, step_mode: bool):
+        from apps.worker import flow_workflow as flow_workflow_module
+
+        activity_calls: list[tuple[str, list]] = []
+
+        async def fake_execute_activity(activity, *args, **kwargs):
+            activity_calls.append((getattr(activity, "__name__", ""), kwargs.get("args") or []))
+            return SimpleNamespace(notification=None)
+
+        quiet = SimpleNamespace(
+            debug=lambda *a, **k: None,
+            info=lambda *a, **k: None,
+            warning=lambda *a, **k: None,
+            error=lambda *a, **k: None,
+        )
+        base = "apps.worker.graph_engine.engine.workflow"
+        monkeypatch.setattr(f"{base}.execute_activity", fake_execute_activity)
+        monkeypatch.setattr(
+            f"{base}.info",
+            lambda: SimpleNamespace(
+                is_continue_as_new_suggested=lambda: False,
+                get_current_history_length=lambda: 0,
+            ),
+        )
+        monkeypatch.setattr(f"{base}.logger", quiet)
+        monkeypatch.setattr(flow_workflow_module.workflow, "logger", quiet)
+
+        flow_input = FlowInput(
+            run_id="run-step-mode",
+            flow_name="Linear Flow",
+            target_devices_by_role={},
+            params={},
+            graph={},
+            step_mode=step_mode,
+        )
+        wf = flow_workflow_module.FlowExecutionWorkflow()
+        wf._step_mode = flow_input.step_mode  # as run() sets it
+        engine = GraphExecutionEngine(
+            wf=wf,
+            runtime=_FakeLinearRuntime(),  # type: ignore[arg-type]
+            flow_input=flow_input,
+        )
+        return wf, engine, activity_calls
+
+    async def _run(self, monkeypatch, wf, engine, timeline, on_pause=None) -> None:
+        async def fake_dispatch(state, node, node_id, token):
+            timeline.append(f"step:{node_id}")
+            return ("success", None)
+
+        async def fake_wait_if_paused(run_id: str | None = None) -> None:
+            if wf._is_paused:
+                timeline.append("paused")
+                if on_pause is not None:
+                    await on_pause()
+                await wf.resume()  # the person presses "Next step"
+
+        monkeypatch.setattr(engine, "_dispatch_node", fake_dispatch)
+        monkeypatch.setattr(wf, "_wait_if_paused", fake_wait_if_paused)
+        state = GraphExecutionState()
+        state.enqueue("a", None)
+        await asyncio.wait_for(engine.run(state), timeout=5)
+
+    @pytest.mark.asyncio
+    async def test_pauses_before_every_step(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        wf, engine, calls = self._engine(monkeypatch, step_mode=True)
+        timeline: list[str] = []
+
+        await self._run(monkeypatch, wf, engine, timeline)
+
+        assert timeline == ["paused", "step:a", "paused", "step:b", "paused", "step:c"]
+        paused_statuses = [
+            args for name, args in calls if name == "update_run_status" and args[1] == "PAUSED"
+        ]
+        assert len(paused_statuses) == 3
+        next_steps = [
+            args[6]["next_step_id"]
+            for name, args in calls
+            if name == "emit_run_event" and (args[6] or {}).get("milestone") == "step_mode_pause"
+        ]
+        assert next_steps == ["a", "b", "c"]
+
+    @pytest.mark.asyncio
+    async def test_step_mode_off_runs_the_rest(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        wf, engine, _ = self._engine(monkeypatch, step_mode=True)
+        timeline: list[str] = []
+        pauses = 0
+
+        async def turn_off_at_second_pause() -> None:
+            nonlocal pauses
+            pauses += 1
+            if pauses == 2:
+                await wf.step_mode_off()  # "Continue to end"
+
+        await self._run(monkeypatch, wf, engine, timeline, on_pause=turn_off_at_second_pause)
+
+        assert timeline == ["paused", "step:a", "paused", "step:b", "step:c"]
+
+    @pytest.mark.asyncio
+    async def test_without_step_mode_no_pauses(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        wf, engine, calls = self._engine(monkeypatch, step_mode=False)
+        timeline: list[str] = []
+
+        await self._run(monkeypatch, wf, engine, timeline)
+
+        assert timeline == ["step:a", "step:b", "step:c"]
+        assert not [a for n, a in calls if n == "update_run_status" and a[1] == "PAUSED"]
+
+    @pytest.mark.asyncio
+    async def test_resume_of_other_pause_allows_no_extra_step(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from apps.worker import flow_workflow as flow_workflow_module
+
+        monkeypatch.setattr(flow_workflow_module.workflow, "logger", SimpleNamespace(info=print))
+        wf = flow_workflow_module.FlowExecutionWorkflow()
+        wf._step_mode = True
+        # A pause a person (or a pause step) made, not step mode.
+        wf._is_paused = True
+        await wf.resume()
+
+        assert wf._step_mode_holds() is True

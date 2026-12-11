@@ -1103,6 +1103,11 @@ class Run(AuditMixin, SoftDeleteMixin, OrgScopedMixin, Base):
     # Pause/resume state
     is_paused: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     paused_at: Mapped[datetime | None] = mapped_column(DateTimeTZ, nullable=True)
+    # Step mode: the run pauses before each step node until it is turned off
+    # (POST /runs?step_mode=true, DELETE /runs/{id}/step-mode).
+    step_mode: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
 
     # Execution affinity (shared-workspace pinning). Set once at run start when
     # the run contains any shared/explicit step. Identifies the worker host that

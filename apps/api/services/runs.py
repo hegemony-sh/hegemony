@@ -321,6 +321,7 @@ async def create_run_from_request(
     force_manual: bool = False,
     trigger_origin: RunTriggerOrigin | None = None,
     may_template_inputs: bool = False,
+    step_mode: bool = False,
 ) -> CreateRunResponse:
     """Create and start a run from a request payload.
 
@@ -337,6 +338,10 @@ async def create_run_from_request(
     carries an admin's decision to start such a run anyway -- the route that
     has the principal is what checks they may (see
     :func:`apps.api.routers.runs.create_run`).
+
+    ``step_mode`` starts the run in step mode: it pauses before each step
+    node until someone turns that off. Only the route sets it, after checking
+    the caller holds ``run:debug``.
 
     ``may_template_inputs`` says whether the caller of a manual run may put
     templates in its inputs (see :mod:`apps.api.services.run_input_templates`);
@@ -730,6 +735,7 @@ async def create_run_from_request(
         triggers_snapshot_json=await _capture_triggers_snapshot(db, flow),
         created_at=datetime.now(UTC),
         created_by=created_by,
+        step_mode=step_mode,
     )
     db.add(run)
     if deduped_targets:
@@ -871,6 +877,9 @@ async def create_run_from_request(
                     }
                 ),
                 "step_targets_resolved": step_targets_resolved,
+                # Sent only when on, so a worker from before step mode still
+                # takes every other run's input.
+                **({"step_mode": True} if step_mode else {}),
             },
             id=workflow_id,
             task_queue=TASK_QUEUE,

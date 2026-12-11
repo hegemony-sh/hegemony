@@ -865,7 +865,8 @@ export function useCreateRun() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: (request: CreateRunRequest) => createRun(request),
+    mutationFn: ({ request, stepMode }: { request: CreateRunRequest; stepMode?: boolean }) =>
+      createRun(request, { stepMode }),
     onSuccess: () => {
       // Invalidate runs list to show new run
       queryClient.invalidateQueries({ queryKey: ['runs'] });
