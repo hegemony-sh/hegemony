@@ -33,6 +33,7 @@ from apps.worker.flow_activities import (
     emit_run_event,
     emit_run_event_strict,
     execute_step,
+    external_approval_setting,
     update_approval_status,
     update_run_status,
     update_step_status,
@@ -281,6 +282,26 @@ class TestApprovalMetaJson:
         )
 
         assert "notification_templates" not in meta_json
+
+
+class TestExternalApprovalSetting:
+    """The worker reads ``external`` as the commit check does: ``params`` over ``config``."""
+
+    JIRA = {"provider": "jira", "config": {"project": "OPS"}}
+    OTHER = {"provider": "servicenow", "config": {}}
+
+    @pytest.mark.parametrize(
+        ("step", "expected"),
+        [
+            ({"params": {"external": JIRA}, "config": {"external": OTHER}}, JIRA),
+            ({"params": {"external": OTHER}, "config": {"external": JIRA}}, OTHER),
+            ({"config": {"external": JIRA}}, JIRA),
+            ({"params": {"external": JIRA}}, JIRA),
+            ({"params": {"title": "x"}}, None),
+        ],
+    )
+    def test_params_external_wins_over_config_external(self, step, expected):
+        assert external_approval_setting(step) == expected
 
 
 # ==============================================================================

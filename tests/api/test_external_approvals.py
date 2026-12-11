@@ -765,6 +765,23 @@ def test_the_legacy_config_field_is_checked_as_the_worker_reads_it():
     ]
 
 
+@pytest.mark.parametrize("valid_under", ["params", "config"])
+def test_params_external_wins_over_config_external(provider, valid_under):
+    """With both set, the check reads ``params.external``, as the worker does."""
+    valid = {"provider": PROVIDER, "config": {"project": "OPS"}}
+    invalid = {"provider": PROVIDER, "config": {}}
+    flow = _approval_flow(valid if valid_under == "params" else invalid)
+    gate = flow["graph"]["nodes"][1]
+    gate["config"] = {"external": invalid if valid_under == "params" else valid}
+
+    errors = _control_flow_commit_errors(flow)
+
+    if valid_under == "params":
+        assert errors == []
+    else:
+        assert errors == ["Node 'gate': external.config.project: required"]
+
+
 def test_a_flow_with_a_provider_commits_once_its_settings_are_valid(provider):
     assert (
         _control_flow_commit_errors(
