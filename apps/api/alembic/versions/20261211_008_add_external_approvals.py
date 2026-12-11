@@ -5,8 +5,8 @@
 
 """Add external approvals to approval_requests.
 
-Revision ID: 007_add_external_approvals
-Revises: 006_rename_ticket_store_settings
+Revision ID: 008_add_external_approvals
+Revises: 007_add_run_step_mode
 Create Date: 2026-12-11 00:00:00.000000
 
 An approval or decision node can be decided by an external system (Jira,
@@ -30,8 +30,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "007_add_external_approvals"
-down_revision: str | None = "006_rename_ticket_store_settings"
+revision: str = "008_add_external_approvals"
+down_revision: str | None = "007_add_run_step_mode"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
