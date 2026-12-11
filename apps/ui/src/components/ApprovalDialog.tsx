@@ -18,7 +18,7 @@
  * - RunDetail page (when viewing a run with pending approval)
  * - Approvals page (when reviewing any pending approval)
  */
-import { useState, useEffect } from "react";
+import { useState, useEffect } from 'react';
 import {
   AlertTriangle,
   CheckCircle,
@@ -28,27 +28,19 @@ import {
   ShieldAlert,
   Signpost,
   XCircle,
-} from "lucide-react";
-import { Link } from "react-router-dom";
-import { apiErrorDetail, apiErrorStatus } from "@/api/client";
-import { useApprovalProviders } from "@/lib/queries";
-import type {
-  ApprovalKind,
-  ApprovalSource,
-  ApprovalStatus,
-  DecisionOption,
-} from "@/api/contract";
-import { useAuth, usePermissions } from "@/auth";
-import {
-  chosenOptionLabel,
-  type ApprovalDecisionAction,
-} from "@/lib/approvalDecision";
-import { badgeToneClass } from "@/lib/badge-tones";
-import { serverNow } from "@/lib/serverClock";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
+} from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { apiErrorDetail, apiErrorStatus } from '@/api/client';
+import { useApprovalProviders } from '@/lib/queries';
+import type { ApprovalKind, ApprovalSource, ApprovalStatus, DecisionOption } from '@/api/contract';
+import { useAuth, usePermissions } from '@/auth';
+import { chosenOptionLabel, type ApprovalDecisionAction } from '@/lib/approvalDecision';
+import { badgeToneClass } from '@/lib/badge-tones';
+import { serverNow } from '@/lib/serverClock';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
 import {
   Dialog,
   DialogContent,
@@ -56,7 +48,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@/components/ui/dialog";
+} from '@/components/ui/dialog';
 
 export interface ApprovalData {
   id: string;
@@ -88,12 +80,12 @@ export interface ApprovalData {
 export function externalApprovalFields(
   approval: Pick<
     ApprovalData,
-    | "source"
-    | "external_provider"
-    | "external_ref"
-    | "external_url"
-    | "external_checked_at"
-    | "external_error"
+    | 'source'
+    | 'external_provider'
+    | 'external_ref'
+    | 'external_url'
+    | 'external_checked_at'
+    | 'external_error'
   >,
 ): Partial<ApprovalData> {
   return {
@@ -107,10 +99,7 @@ export function externalApprovalFields(
 }
 
 /** The route an override calls, as the capability check names it. */
-export const OVERRIDE_ROUTE = {
-  method: "POST",
-  path: "/approvals/{approval_id}/override",
-};
+export const OVERRIDE_ROUTE = { method: 'POST', path: '/approvals/{approval_id}/override' };
 
 export interface ApprovalDialogProps {
   approval: ApprovalData | null;
@@ -146,7 +135,7 @@ function getRemainingTimeout(approval: ApprovalData): string | null {
   const now = serverNow();
   const remaining = Math.floor((expiresAt - now) / 1000);
 
-  if (remaining <= 0) return "Expired";
+  if (remaining <= 0) return 'Expired';
   if (remaining < 60) return `${remaining}s`;
   if (remaining < 3600) return `${Math.floor(remaining / 60)}m`;
   if (remaining < 86400)
@@ -155,17 +144,14 @@ function getRemainingTimeout(approval: ApprovalData): string | null {
 }
 
 function formatDateTime(value?: string | null): string {
-  if (!value) return "-";
+  if (!value) return '-';
   return new Date(value).toLocaleString();
 }
 
 /** Human-readable message for a failed approval decision. */
-export function describeDecisionError(
-  err: unknown,
-  decision: ApprovalDecisionAction,
-): string {
-  const verb = decision === "choose" ? "decide" : decision;
-  const noun = decision === "choose" ? "decision" : "approval";
+export function describeDecisionError(err: unknown, decision: ApprovalDecisionAction): string {
+  const verb = decision === 'choose' ? 'decide' : decision;
+  const noun = decision === 'choose' ? 'decision' : 'approval';
   const status = apiErrorStatus(err);
   if (status === 403) {
     // The API says why (a missing role, or an approval an external system
@@ -194,47 +180,47 @@ function formatDuration(seconds: number): string {
 
 function getStatusDetails(status?: ApprovalStatus) {
   switch (status) {
-    case "PENDING":
+    case 'PENDING':
       return {
-        label: "Pending",
+        label: 'Pending',
         icon: <Clock className="h-5 w-5 text-warning" />,
-        badgeClassName: badgeToneClass("amber"),
+        badgeClassName: badgeToneClass('amber'),
       };
-    case "APPROVED":
+    case 'APPROVED':
       return {
-        label: "Approved",
+        label: 'Approved',
         icon: <CheckCircle className="h-5 w-5 text-success" />,
-        badgeClassName: badgeToneClass("green"),
+        badgeClassName: badgeToneClass('green'),
       };
-    case "REJECTED":
+    case 'REJECTED':
       return {
-        label: "Rejected",
+        label: 'Rejected',
         icon: <XCircle className="h-5 w-5 text-destructive" />,
-        badgeClassName: badgeToneClass("red"),
+        badgeClassName: badgeToneClass('red'),
       };
-    case "DECIDED":
+    case 'DECIDED':
       return {
-        label: "Decided",
+        label: 'Decided',
         icon: <Signpost className="h-5 w-5 text-info" />,
-        badgeClassName: badgeToneClass("sky"),
+        badgeClassName: badgeToneClass('sky'),
       };
-    case "EXPIRED":
+    case 'EXPIRED':
       return {
-        label: "Expired",
+        label: 'Expired',
         icon: <AlertTriangle className="h-5 w-5 text-muted-foreground" />,
-        badgeClassName: "border-border bg-muted text-muted-foreground",
+        badgeClassName: 'border-border bg-muted text-muted-foreground',
       };
-    case "CANCELLED":
+    case 'CANCELLED':
       return {
-        label: "Cancelled",
+        label: 'Cancelled',
         icon: <XCircle className="h-5 w-5 text-muted-foreground" />,
-        badgeClassName: "border-border bg-muted text-muted-foreground",
+        badgeClassName: 'border-border bg-muted text-muted-foreground',
       };
     default:
       return {
-        label: "Pending",
+        label: 'Pending',
         icon: <Clock className="h-5 w-5 text-warning" />,
-        badgeClassName: badgeToneClass("amber"),
+        badgeClassName: badgeToneClass('amber'),
       };
   }
 }
@@ -250,7 +236,7 @@ export function ApprovalDialog({
 }: ApprovalDialogProps) {
   const { isAuthenticated, user } = useAuth();
   const { can } = usePermissions();
-  const [comment, setComment] = useState("");
+  const [comment, setComment] = useState('');
   // 'approve' | 'reject', or the id of the option being chosen
   const [submitting, setSubmitting] = useState<string | null>(null);
   const [decisionError, setDecisionError] = useState<string | null>(null);
@@ -262,8 +248,8 @@ export function ApprovalDialog({
   }, [open, approval?.id]);
 
   const statusDetails = getStatusDetails(approval?.status);
-  const isExternal = approval?.source === "external";
-  const isPending = !approval?.status || approval.status === "PENDING";
+  const isExternal = approval?.source === 'external';
+  const isPending = !approval?.status || approval.status === 'PENDING';
   // An external approval is decided in its system: a person only overrides it.
   const decisionControlsVisible = !readOnly && !!onDecision && !isExternal;
   const overrideControlsVisible =
@@ -273,25 +259,19 @@ export function ApprovalDialog({
     isPending &&
     can(OVERRIDE_ROUTE.method, OVERRIDE_ROUTE.path);
   const { data: providers } = useApprovalProviders(open && isExternal);
-  const providerTitle = externalProviderTitle(
-    approval?.external_provider,
-    providers,
-  );
-  const isDecision = approval?.kind === "decision";
+  const providerTitle = externalProviderTitle(approval?.external_provider, providers);
+  const isDecision = approval?.kind === 'decision';
   const decisionOptions = approval?.options ?? [];
   const chosenLabel = approval ? chosenOptionLabel(approval) : null;
 
-  const handleOverride = async (
-    decision: ApprovalDecisionAction,
-    option?: string,
-  ) => {
+  const handleOverride = async (decision: ApprovalDecisionAction, option?: string) => {
     if (!onOverride || !comment.trim()) return;
 
     setSubmitting(option ?? decision);
     setDecisionError(null);
     try {
       await onOverride(decision, comment.trim(), option);
-      setComment("");
+      setComment('');
       onOpenChange(false);
     } catch (err) {
       setDecisionError(describeDecisionError(err, decision));
@@ -300,17 +280,14 @@ export function ApprovalDialog({
     }
   };
 
-  const handleDecision = async (
-    decision: ApprovalDecisionAction,
-    option?: string,
-  ) => {
+  const handleDecision = async (decision: ApprovalDecisionAction, option?: string) => {
     if (!onDecision) return;
 
     setSubmitting(option ?? decision);
     setDecisionError(null);
     try {
       await onDecision(decision, comment || undefined, option);
-      setComment("");
+      setComment('');
       onOpenChange(false);
     } catch (err) {
       // Surface the failure in the dialog instead of swallowing it — the
@@ -324,7 +301,7 @@ export function ApprovalDialog({
 
   const handleClose = () => {
     if (!submitting) {
-      setComment("");
+      setComment('');
       setDecisionError(null);
       onOpenChange(false);
     }
@@ -335,27 +312,23 @@ export function ApprovalDialog({
       <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            {readOnly ? (
-              statusDetails.icon
-            ) : (
-              <Clock className="h-5 w-5 text-warning" />
-            )}
+            {readOnly ? statusDetails.icon : <Clock className="h-5 w-5 text-warning" />}
             {isDecision
               ? readOnly
-                ? "Decision Details"
-                : "Make a Decision"
+                ? 'Decision Details'
+                : 'Make a Decision'
               : readOnly
-                ? "Approval Details"
-                : "Review Approval Request"}
+                ? 'Approval Details'
+                : 'Review Approval Request'}
           </DialogTitle>
           <DialogDescription>
             {isDecision
               ? readOnly
-                ? "View this workflow decision request and the option chosen."
-                : "Pick one of the options; the run continues down the path wired to it."
+                ? 'View this workflow decision request and the option chosen.'
+                : 'Pick one of the options; the run continues down the path wired to it.'
               : readOnly
-                ? "View this workflow approval request and its decision history."
-                : "Review and decide on this workflow approval request."}
+                ? 'View this workflow approval request and its decision history.'
+                : 'Review and decide on this workflow approval request.'}
           </DialogDescription>
         </DialogHeader>
 
@@ -370,38 +343,25 @@ export function ApprovalDialog({
 
               {approval.message && (
                 <div>
-                  <Label className="text-xs text-muted-foreground">
-                    Message
-                  </Label>
-                  <p className="text-sm whitespace-pre-wrap">
-                    {approval.message}
-                  </p>
+                  <Label className="text-xs text-muted-foreground">Message</Label>
+                  <p className="text-sm whitespace-pre-wrap">{approval.message}</p>
                 </div>
               )}
 
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 {approval.status && (
                   <div>
-                    <Label className="text-xs text-muted-foreground">
-                      Status
-                    </Label>
+                    <Label className="text-xs text-muted-foreground">Status</Label>
                     <div className="mt-1">
-                      <Badge
-                        variant="outline"
-                        className={statusDetails.badgeClassName}
-                      >
+                      <Badge variant="outline" className={statusDetails.badgeClassName}>
                         {statusDetails.label}
                       </Badge>
                     </div>
                   </div>
                 )}
                 <div>
-                  <Label className="text-xs text-muted-foreground">
-                    Requested
-                  </Label>
-                  <p className="text-sm">
-                    {formatDateTime(approval.requested_at)}
-                  </p>
+                  <Label className="text-xs text-muted-foreground">Requested</Label>
+                  <p className="text-sm">{formatDateTime(approval.requested_at)}</p>
                 </div>
               </div>
 
@@ -421,21 +381,21 @@ export function ApprovalDialog({
                 )}
                 <div>
                   <Label className="text-xs text-muted-foreground">Flow</Label>
-                  <p className="text-sm">{approval.flow_name || "-"}</p>
+                  <p className="text-sm">{approval.flow_name || '-'}</p>
                 </div>
               </div>
 
               {approval.timeout_seconds && (
                 <div>
                   <Label className="text-xs text-muted-foreground">
-                    {approval.status && approval.status !== "PENDING"
-                      ? "Timeout"
-                      : "Time Remaining"}
+                    {approval.status && approval.status !== 'PENDING'
+                      ? 'Timeout'
+                      : 'Time Remaining'}
                   </Label>
                   <p className="text-sm font-medium">
-                    {approval.status && approval.status !== "PENDING"
+                    {approval.status && approval.status !== 'PENDING'
                       ? formatDuration(approval.timeout_seconds)
-                      : getRemainingTimeout(approval) || "No timeout"}
+                      : getRemainingTimeout(approval) || 'No timeout'}
                   </p>
                 </div>
               )}
@@ -443,18 +403,12 @@ export function ApprovalDialog({
               {(approval.decided_at || approval.decided_by) && (
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                   <div>
-                    <Label className="text-xs text-muted-foreground">
-                      Decided
-                    </Label>
-                    <p className="text-sm">
-                      {formatDateTime(approval.decided_at)}
-                    </p>
+                    <Label className="text-xs text-muted-foreground">Decided</Label>
+                    <p className="text-sm">{formatDateTime(approval.decided_at)}</p>
                   </div>
                   {approval.decided_by && (
                     <div>
-                      <Label className="text-xs text-muted-foreground">
-                        Decided By
-                      </Label>
+                      <Label className="text-xs text-muted-foreground">Decided By</Label>
                       <p className="text-sm">{approval.decided_by}</p>
                     </div>
                   )}
@@ -463,35 +417,22 @@ export function ApprovalDialog({
 
               {isDecision && chosenLabel && (
                 <div>
-                  <Label className="text-xs text-muted-foreground">
-                    Chosen Option
-                  </Label>
+                  <Label className="text-xs text-muted-foreground">Chosen Option</Label>
                   <p className="text-sm font-medium">{chosenLabel}</p>
                 </div>
               )}
 
-              {isDecision &&
-                !chosenLabel &&
-                readOnly &&
-                decisionOptions.length > 0 && (
-                  <div>
-                    <Label className="text-xs text-muted-foreground">
-                      Options
-                    </Label>
-                    <p className="text-sm">
-                      {decisionOptions.map((o) => o.label).join(" · ")}
-                    </p>
-                  </div>
-                )}
+              {isDecision && !chosenLabel && readOnly && decisionOptions.length > 0 && (
+                <div>
+                  <Label className="text-xs text-muted-foreground">Options</Label>
+                  <p className="text-sm">{decisionOptions.map((o) => o.label).join(' · ')}</p>
+                </div>
+              )}
 
               {approval.decision_comment && (
                 <div>
-                  <Label className="text-xs text-muted-foreground">
-                    Decision Comment
-                  </Label>
-                  <p className="text-sm whitespace-pre-wrap">
-                    {approval.decision_comment}
-                  </p>
+                  <Label className="text-xs text-muted-foreground">Decision Comment</Label>
+                  <p className="text-sm whitespace-pre-wrap">{approval.decision_comment}</p>
                 </div>
               )}
             </div>
@@ -500,7 +441,7 @@ export function ApprovalDialog({
               <ExternalDecider
                 approval={approval}
                 providerTitle={providerTitle}
-                noun={isDecision ? "decision" : "approval"}
+                noun={isDecision ? 'decision' : 'approval'}
                 pending={isPending}
                 canOverride={overrideControlsVisible}
               />
@@ -510,9 +451,7 @@ export function ApprovalDialog({
             {overrideControlsVisible && (
               <div className="space-y-3">
                 <div>
-                  <Label htmlFor="override-reason">
-                    Reason for the override (required)
-                  </Label>
+                  <Label htmlFor="override-reason">Reason for the override (required)</Label>
                   <Textarea
                     id="override-reason"
                     value={comment}
@@ -521,9 +460,7 @@ export function ApprovalDialog({
                     className="mt-1"
                   />
                 </div>
-                {decisionError && (
-                  <DecisionErrorAlert message={decisionError} />
-                )}
+                {decisionError && <DecisionErrorAlert message={decisionError} />}
               </div>
             )}
 
@@ -532,12 +469,8 @@ export function ApprovalDialog({
               <div className="space-y-3">
                 {isAuthenticated && (
                   <div>
-                    <Label className="text-xs text-muted-foreground">
-                      Deciding as
-                    </Label>
-                    <p className="mt-1 text-sm font-medium">
-                      {user?.username ?? "Unknown"}
-                    </p>
+                    <Label className="text-xs text-muted-foreground">Deciding as</Label>
+                    <p className="mt-1 text-sm font-medium">{user?.username ?? 'Unknown'}</p>
                   </div>
                 )}
                 <div>
@@ -550,9 +483,7 @@ export function ApprovalDialog({
                     className="mt-1"
                   />
                 </div>
-                {decisionError && (
-                  <DecisionErrorAlert message={decisionError} />
-                )}
+                {decisionError && <DecisionErrorAlert message={decisionError} />}
               </div>
             )}
           </div>
@@ -566,94 +497,71 @@ export function ApprovalDialog({
               aria-label="Override decision"
             >
               {(isDecision
-                ? decisionOptions.map((o) => ({
-                    key: o.id,
-                    label: o.label,
-                    option: o.id,
-                  }))
+                ? decisionOptions.map((o) => ({ key: o.id, label: o.label, option: o.id }))
                 : [
-                    { key: "reject", label: "Reject", option: undefined },
-                    { key: "approve", label: "Approve", option: undefined },
+                    { key: 'reject', label: 'Reject', option: undefined },
+                    { key: 'approve', label: 'Approve', option: undefined },
                   ]
               ).map(({ key, label, option }) => (
                 <Button
                   key={key}
-                  variant={key === "reject" ? "destructive" : "default"}
+                  variant={key === 'reject' ? 'destructive' : 'default'}
                   onClick={() =>
-                    handleOverride(
-                      isDecision ? "choose" : (key as ApprovalDecisionAction),
-                      option,
-                    )
+                    handleOverride(isDecision ? 'choose' : (key as ApprovalDecisionAction), option)
                   }
                   disabled={submitting !== null || !comment.trim()}
                 >
                   <ShieldAlert className="h-4 w-4 mr-2" />
-                  {submitting === key ? "Overriding..." : `Override: ${label}`}
+                  {submitting === key ? 'Overriding...' : `Override: ${label}`}
                 </Button>
               ))}
             </div>
             <div className="flex justify-end">
-              <Button
-                variant="outline"
-                onClick={handleClose}
-                disabled={submitting !== null}
-              >
+              <Button variant="outline" onClick={handleClose} disabled={submitting !== null}>
                 Cancel
               </Button>
             </div>
           </DialogFooter>
         ) : decisionControlsVisible && isDecision ? (
           <DialogFooter className="flex-col gap-2 sm:flex-col sm:gap-2">
-            <div
-              className="flex flex-wrap justify-end gap-2"
-              role="group"
-              aria-label="Options"
-            >
+            <div className="flex flex-wrap justify-end gap-2" role="group" aria-label="Options">
               {decisionOptions.map((option) => (
                 <Button
                   key={option.id}
                   className="bg-info text-info-foreground hover:bg-info hover:brightness-110"
-                  onClick={() => handleDecision("choose", option.id)}
+                  onClick={() => handleDecision('choose', option.id)}
                   disabled={submitting !== null}
                 >
-                  {submitting === option.id ? "Submitting..." : option.label}
+                  {submitting === option.id ? 'Submitting...' : option.label}
                 </Button>
               ))}
             </div>
             <div className="flex justify-end">
-              <Button
-                variant="outline"
-                onClick={handleClose}
-                disabled={submitting !== null}
-              >
+              <Button variant="outline" onClick={handleClose} disabled={submitting !== null}>
                 Cancel
               </Button>
             </div>
           </DialogFooter>
         ) : decisionControlsVisible ? (
           <DialogFooter className="gap-2 sm:gap-0">
-            <Button
-              variant="outline"
-              onClick={handleClose}
-              disabled={submitting !== null}
-            >
+            <Button variant="outline" onClick={handleClose} disabled={submitting !== null}>
               Cancel
             </Button>
             <Button
               variant="destructive"
-              onClick={() => handleDecision("reject")}
+              onClick={() => handleDecision('reject')}
               disabled={submitting !== null}
             >
               <XCircle className="h-4 w-4 mr-2" />
-              {submitting === "reject" ? "Rejecting..." : "Reject"}
+              {submitting === 'reject' ? 'Rejecting...' : 'Reject'}
             </Button>
             <Button
               className="bg-success text-success-foreground hover:bg-success hover:brightness-110"
-              onClick={() => handleDecision("approve")}
+              onClick={() => handleDecision('approve')}
               disabled={submitting !== null}
             >
               <CheckCircle className="h-4 w-4 mr-2" />
-              {submitting === "approve" ? "Approving..." : "Approve"}
+              {submitting === 'approve' ? 'Approving...' : 'Approve'}
             </Button>
           </DialogFooter>
         ) : (
@@ -686,9 +594,7 @@ export function safeHttpUrl(raw: string | null | undefined): string | null {
   if (!raw) return null;
   try {
     const parsed = new URL(raw);
-    return parsed.protocol === "https:" || parsed.protocol === "http:"
-      ? parsed.toString()
-      : null;
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.toString() : null;
   } catch {
     return null;
   }
@@ -699,7 +605,7 @@ export function externalProviderTitle(
   providerId: string | null | undefined,
   providers?: { id: string; title: string }[],
 ): string {
-  if (!providerId) return "an external system";
+  if (!providerId) return 'an external system';
   return providers?.find((p) => p.id === providerId)?.title ?? providerId;
 }
 
@@ -714,7 +620,7 @@ function ExternalDecider({
   approval: ApprovalData;
   providerTitle: string;
   /** "approval" or "decision": what the provider decides. */
-  noun: "approval" | "decision";
+  noun: 'approval' | 'decision';
   pending: boolean;
   canOverride: boolean;
 }) {
@@ -722,10 +628,7 @@ function ExternalDecider({
   const ticketUrl = safeHttpUrl(approval.external_url);
   const ticket = approval.external_ref || ticketUrl || approval.external_url;
   return (
-    <div
-      className="rounded-md border border-border p-4 space-y-3"
-      aria-label="External decision"
-    >
+    <div className="rounded-md border border-border p-4 space-y-3" aria-label="External decision">
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <div>
           <Label className="text-xs text-muted-foreground">Decided in</Label>
@@ -744,7 +647,7 @@ function ExternalDecider({
               <ExternalLink className="h-3 w-3" />
             </a>
           ) : (
-            <p className="text-sm">{ticket || "Not created yet"}</p>
+            <p className="text-sm">{ticket || 'Not created yet'}</p>
           )}
         </div>
       </div>
@@ -753,7 +656,7 @@ function ExternalDecider({
         <p className="text-sm">
           {approval.external_checked_at
             ? formatDateTime(approval.external_checked_at)
-            : "Not checked yet"}
+            : 'Not checked yet'}
         </p>
       </div>
       {approval.external_error && (
@@ -762,10 +665,7 @@ function ExternalDecider({
           className="flex items-start gap-2 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-sm text-warning"
         >
           <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
-          <span>
-            The last check failed: {approval.external_error}. Hegemony keeps
-            checking.
-          </span>
+          <span>The last check failed: {approval.external_error}. Hegemony keeps checking.</span>
         </div>
       )}
       {pending && (
