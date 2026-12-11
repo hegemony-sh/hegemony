@@ -299,24 +299,32 @@ export default function Approvals() {
   };
 
   // Convert ApprovalListItem to ApprovalData for the dialog
-  const approvalDialogData: ApprovalData | null = selectedApproval
+  // The open dialog follows the polled lists, so an external approval's ticket,
+  // last check and error update while it is open; the clicked row is the
+  // fallback when the approval has left the page shown.
+  const liveApproval = selectedApproval
+    ? ([...(pendingApprovalsPage?.items ?? []), ...(allApprovalsPage?.items ?? [])].find(
+        (approval) => approval.id === selectedApproval.id,
+      ) ?? selectedApproval)
+    : null;
+  const approvalDialogData: ApprovalData | null = liveApproval
     ? {
-        id: selectedApproval.id,
-        title: selectedApproval.title,
-        message: selectedApproval.message,
-        run_id: selectedApproval.run_id,
-        run_name: selectedApproval.run_name,
-        flow_name: selectedApproval.flow_name,
-        timeout_seconds: selectedApproval.timeout_seconds,
-        requested_at: selectedApproval.requested_at,
-        status: selectedApproval.status,
-        decided_at: selectedApproval.decided_at,
-        decided_by: selectedApproval.decided_by,
-        decision_comment: selectedApproval.decision_comment,
-        kind: selectedApproval.kind,
-        options: selectedApproval.options,
-        chosen_option: selectedApproval.chosen_option,
-        ...externalApprovalFields(selectedApproval),
+        id: liveApproval.id,
+        title: liveApproval.title,
+        message: liveApproval.message,
+        run_id: liveApproval.run_id,
+        run_name: liveApproval.run_name,
+        flow_name: liveApproval.flow_name,
+        timeout_seconds: liveApproval.timeout_seconds,
+        requested_at: liveApproval.requested_at,
+        status: liveApproval.status,
+        decided_at: liveApproval.decided_at,
+        decided_by: liveApproval.decided_by,
+        decision_comment: liveApproval.decision_comment,
+        kind: liveApproval.kind,
+        options: liveApproval.options,
+        chosen_option: liveApproval.chosen_option,
+        ...externalApprovalFields(liveApproval),
       }
     : null;
 

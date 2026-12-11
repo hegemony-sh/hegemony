@@ -101,6 +101,32 @@ test.describe('External approvals @smoke', () => {
     await expect(dialog.getByRole('button', { name: /Override/ })).toHaveCount(0);
   });
 
+  test('the open dialog shows a ticket and check that arrive later', async ({ page }) => {
+    await setupApiMocks(page);
+    await overrideAllowed(page, false);
+    let checked = false;
+    const before = buildApproval({
+      external_ref: null,
+      external_url: null,
+      external_checked_at: null,
+    });
+    const serve = (route: Parameters<Parameters<Page['route']>[1]>[0]) =>
+      route.fulfill({ status: 200, json: paginated([checked ? buildApproval({}) : before]) });
+    await page.route(/\/api\/approvals\/pending(\?.*)?$/, serve);
+    await page.route(/\/api\/approvals(\?.*)?$/, serve);
+
+    await page.goto('/approvals');
+    await page.getByRole('button', { name: 'Review' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByText('Not created yet')).toBeVisible();
+    await expect(dialog.getByText('Not checked yet')).toBeVisible();
+
+    // The lists poll; the dialog follows the polled row while it is open.
+    checked = true;
+    await expect(dialog.getByRole('link', { name: 'OPS-42' })).toBeVisible({ timeout: 20000 });
+    await expect(dialog.getByText('Not checked yet')).toHaveCount(0);
+  });
+
   test('an admin overrides with a required reason', async ({ page }) => {
     await setupApiMocks(page);
     await overrideAllowed(page, true);

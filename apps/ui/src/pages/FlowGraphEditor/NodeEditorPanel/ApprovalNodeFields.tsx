@@ -34,12 +34,18 @@ export function ApprovalNodeFields({
   allNodeIds,
   onUpdate,
   onRenameNode,
+  flowId,
+  definitionOverride,
 }: {
   nodeId: string;
   data: ApprovalNodeData | DecisionNodeData;
   allNodeIds: string[];
   onUpdate: (nodeId: string, updates: Partial<FlowGraphNodeData>) => void;
   onRenameNode: (nodeId: string, newNodeId: string) => void;
+  /** For the provider fields' variable picker (flow inputs, earlier steps' outputs). */
+  flowId?: string;
+  /** In-memory flow definition, so unsaved steps' outputs are offered. Memoized. */
+  definitionOverride?: Record<string, unknown>;
 }) {
   const [advancedExpanded, setAdvancedExpanded] = useState(false);
   const readOnly = useReadOnlyMode();
@@ -141,6 +147,9 @@ export function ApprovalNodeFields({
       <ExternalApprovalFields
         params={data.params}
         isDecision={isDecision}
+        flowId={flowId}
+        nodeId={nodeId}
+        definitionOverride={definitionOverride}
         onParamsChange={(params) => onUpdate(nodeId, { params })}
       />
 

@@ -62,10 +62,17 @@ export function providersForNode(
 export function ExternalApprovalFields({
   params,
   isDecision,
+  flowId,
+  nodeId,
+  definitionOverride,
   onParamsChange,
 }: {
   params: Record<string, unknown> | undefined;
   isDecision: boolean;
+  /** Variable picker context, as the step editor passes it. */
+  flowId?: string;
+  nodeId?: string;
+  definitionOverride?: Record<string, unknown>;
   /** Writes the node's whole params (undefined when empty). */
   onParamsChange: (params: Record<string, unknown> | undefined) => void;
 }) {
@@ -152,6 +159,9 @@ export function ExternalApprovalFields({
         onChange={(key, value) => writeConfig({ [key]: value })}
         onPatch={writeConfig}
         allFields={fields}
+        flowId={flowId}
+        nodeId={nodeId}
+        definitionOverride={definitionOverride}
       />
     ));
 

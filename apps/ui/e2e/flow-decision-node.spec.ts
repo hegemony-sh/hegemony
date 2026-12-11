@@ -249,6 +249,32 @@ test.describe('Decision node', () => {
     expect(graph.nodes.find((n) => n.id === 'pick')?.params ?? {}).toEqual({});
   });
 
+  test("the provider fields' variable picker knows the flow", async ({ page }) => {
+    await mockFlowRoutes(page);
+    // The picker asks for the variables of this flow, drawn from the graph in
+    // the editor, so earlier steps' outputs can be offered for the issue key.
+    let contextBody: Record<string, unknown> | null = null;
+    await page.route('**/api/variable-contexts', async (route) => {
+      if (route.request().method() !== 'POST') return route.fallback();
+      contextBody = route.request().postDataJSON() as Record<string, unknown>;
+      await route.fulfill({ status: 200, json: { scopes: [] } });
+    });
+    await openFlowEditor(page);
+
+    await graphNode(page, 'pick').dblclick({ position: { x: 30, y: 10 } });
+    await page.getByRole('combobox', { name: 'Decided by' }).click();
+    await page.getByRole('option', { name: 'Jira' }).click();
+    const fields = page.getByTestId('external-approval-fields');
+    await fields.getByLabel('Insert variable').first().click();
+
+    await expect.poll(() => contextBody).not.toBeNull();
+    expect(contextBody).toMatchObject({
+      flow_id: mockData.flows.preChangeChecks.id,
+      node_id: 'pick',
+    });
+    expect(contextBody!.definition_json).toBeTruthy();
+  });
+
   test('a duplicate id is refused and the option keeps its id', async ({ page }) => {
     await mockFlowRoutes(page);
     await openFlowEditor(page);
