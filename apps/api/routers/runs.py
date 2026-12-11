@@ -11,14 +11,14 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy import String, and_, cast, func, or_, select
 from sqlalchemy.dialects.postgresql import JSONB, array as pg_array
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from packages.core import ApprovalStatus, RunStatus, StepStatus
+from packages.core import ApprovalStatus, RunStatus, StepStatus, get_settings
 from packages.core.enums import (
     ArtifactKind,
     AuditAction,
@@ -33,9 +33,11 @@ from packages.core.time_window import TimeWindowError, normalize_time_window
 
 from ..audit import emit_audit_log, emit_audit_log_now, entity_to_dict, get_actor_info
 from ..auth import CurrentOrg, CurrentPrincipal, lookup_permission
+from ..auth.access_audit import record_access_denied
 from ..auth.org_resolution import effective_org_roles
 from ..auth.principal import Principal
-from ..db import get_db
+from ..auth.step_up import step_up_challenge, step_up_refusal
+from ..db import async_session_factory, get_db
 from ..models import (
     ApprovalRequest as ApprovalRequestModel,
     FlowDefinition,
@@ -141,19 +143,84 @@ _STEP_MODE_LIVE_STATUSES = (
 )
 
 
+# The route ``run:debug`` guards; its rule is the action's, overrides included.
+_RUN_DEBUG_ROUTE = ("DELETE", "/runs/{run_id}/step-mode")
+
+
 def may_debug_runs(principal: Principal, org: OrgContext) -> bool:
     """Whether the caller holds ``run:debug`` in the active organization.
 
     Resolved through the registry from the route that action guards, so a
-    change to its policy moves this with it.
+    change to its policy moves this with it. Says nothing of step-up; see
+    :func:`_require_run_debug`.
     """
-    rule = lookup_permission("DELETE", "/runs/{run_id}/step-mode")
+    rule = lookup_permission(*_RUN_DEBUG_ROUTE)
     if rule is None:
         return False
     if rule.policy == "authenticated":
         return True
     return rule.policy == "roles" and bool(
         effective_org_roles(principal, org) & rule.required_roles
+    )
+
+
+async def _require_run_debug(http_request: Request, principal: Principal, org: OrgContext) -> None:
+    """Refuse a run in step mode unless the caller may take ``run:debug`` now.
+
+    ``POST /runs`` itself is ``run:trigger``, so the middleware applies that
+    action's rule. Step mode must pass ``run:debug``'s rule as the middleware
+    would: its policy and overrides, and its step-up requirement. A refusal
+    is recorded like the middleware's own.
+    """
+    rule = lookup_permission(*_RUN_DEBUG_ROUTE)
+    roles = effective_org_roles(principal, org)
+    if not may_debug_runs(principal, org):
+        detail = "Starting a run in step mode needs the run:debug permission"
+        await _deny_run_debug(http_request, rule, org, roles, 403, "run_step_mode", detail)
+        raise HTTPException(status_code=403, detail=detail)
+
+    if rule is None or not rule.step_up:
+        return
+    refusal = step_up_refusal(principal, getattr(http_request.state, "auth_method", None))
+    if refusal is None:
+        return
+    if refusal in ("no_principal", "token"):
+        detail = (
+            "This action needs a fresh sign-in, which an access token or a "
+            "service account cannot give"
+        )
+        await _deny_run_debug(http_request, rule, org, roles, 403, "step_up_token", detail)
+        raise HTTPException(status_code=403, detail=detail)
+    max_age = get_settings().step_up_max_age_seconds
+    # The web app signs the user in again on this challenge and repeats the
+    # request, as for any route that needs a fresh sign-in.
+    raise HTTPException(
+        status_code=401,
+        detail="This action needs a fresh sign-in",
+        headers={"WWW-Authenticate": step_up_challenge(max_age)},
+    )
+
+
+async def _deny_run_debug(
+    http_request: Request,
+    rule: Any,
+    org: OrgContext,
+    roles: frozenset[str],
+    status_code: int,
+    reason: str,
+    detail: str,
+) -> None:
+    """Record a refused step-mode start as the middleware records its refusals."""
+    await record_access_denied(
+        http_request,
+        rule,
+        status_code=status_code,
+        reason=reason,
+        detail=detail,
+        org_id=org.org_id,
+        required_roles=rule.required_roles if rule is not None else (),
+        effective_roles=roles,
+        session_factory=async_session_factory,
     )
 
 
@@ -1186,6 +1253,7 @@ async def create_run(
     request: RunCreate,
     principal: CurrentPrincipal,
     org: CurrentOrg,
+    http_request: Request,
     force: bool = Query(
         False,
         description=(
@@ -1229,11 +1297,8 @@ async def create_run(
 
     # Also a query parameter, for the same reason as `force`: only a person
     # starting a run by hand can step through it.
-    if step_mode and not may_debug_runs(principal, org):
-        raise HTTPException(
-            status_code=403,
-            detail="Starting a run in step mode needs the run:debug permission",
-        )
+    if step_mode:
+        await _require_run_debug(http_request, principal, org)
 
     actor_sub, actor_username = get_actor_info(principal)
     response = await create_run_from_request(

@@ -2213,7 +2213,7 @@ class TestStepMode:
     resume and step_mode_off signal handlers are the ones under test.
     """
 
-    def _engine(self, monkeypatch: pytest.MonkeyPatch, *, step_mode: bool):
+    def _engine(self, monkeypatch: pytest.MonkeyPatch, *, step_mode: bool, runtime=None):
         from apps.worker import flow_workflow as flow_workflow_module
 
         activity_calls: list[tuple[str, list]] = []
@@ -2252,12 +2252,12 @@ class TestStepMode:
         wf._step_mode = flow_input.step_mode  # as run() sets it
         engine = GraphExecutionEngine(
             wf=wf,
-            runtime=_FakeLinearRuntime(),  # type: ignore[arg-type]
+            runtime=runtime or _FakeLinearRuntime(),  # type: ignore[arg-type]
             flow_input=flow_input,
         )
         return wf, engine, activity_calls
 
-    async def _run(self, monkeypatch, wf, engine, timeline, on_pause=None) -> None:
+    async def _run(self, monkeypatch, wf, engine, timeline, on_pause=None, start=("a",)) -> None:
         async def fake_dispatch(state, node, node_id, token):
             timeline.append(f"step:{node_id}")
             return ("success", None)
@@ -2272,7 +2272,8 @@ class TestStepMode:
         monkeypatch.setattr(engine, "_dispatch_node", fake_dispatch)
         monkeypatch.setattr(wf, "_wait_if_paused", fake_wait_if_paused)
         state = GraphExecutionState()
-        state.enqueue("a", None)
+        for node_id in start:
+            state.enqueue(node_id, None)
         await asyncio.wait_for(engine.run(state), timeout=5)
 
     @pytest.mark.asyncio
@@ -2283,8 +2284,9 @@ class TestStepMode:
         await self._run(monkeypatch, wf, engine, timeline)
 
         assert timeline == ["paused", "step:a", "paused", "step:b", "paused", "step:c"]
+        # Written with the strict activity, which retries until it is recorded.
         paused_statuses = [
-            args for name, args in calls if name == "update_run_status" and args[1] == "PAUSED"
+            args for name, args in calls if name == "set_run_status_strict" and args[1] == "PAUSED"
         ]
         assert len(paused_statuses) == 3
         next_steps = [
@@ -2318,7 +2320,7 @@ class TestStepMode:
         await self._run(monkeypatch, wf, engine, timeline)
 
         assert timeline == ["step:a", "step:b", "step:c"]
-        assert not [a for n, a in calls if n == "update_run_status" and a[1] == "PAUSED"]
+        assert not [a for n, a in calls if n == "set_run_status_strict" and a[1] == "PAUSED"]
 
     @pytest.mark.asyncio
     async def test_resume_of_other_pause_allows_no_extra_step(
@@ -2334,3 +2336,20 @@ class TestStepMode:
         await wf.resume()
 
         assert wf._step_mode_holds() is True
+
+    @pytest.mark.asyncio
+    async def test_an_absorbed_arrival_does_not_pause(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        class _FirstArrivalWins(_FakeLinearRuntime):
+            def get_trigger_limit(self, node_id: str) -> int:
+                return 1
+
+        wf, engine, _ = self._engine(monkeypatch, step_mode=True, runtime=_FirstArrivalWins())
+        timeline: list[str] = []
+
+        # Two arrivals at "a": the second is absorbed and runs nothing, so it
+        # must not pause or take the step the resume allowed for "b".
+        await self._run(monkeypatch, wf, engine, timeline, start=("a", "a"))
+
+        assert timeline == ["paused", "step:a", "paused", "step:b", "paused", "step:c"]

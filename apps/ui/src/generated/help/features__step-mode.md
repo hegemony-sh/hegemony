@@ -85,3 +85,9 @@ it to carry on. There is no way to turn step mode back on during a run.
 An administrator can move `run:debug` to another policy under
 **Settings → Permissions**, for example to keep step mode to admins on a
 production instance.
+
+Starting a run in step mode checks `run:debug` as the permission layer
+would, even though `POST /runs` itself is `run:trigger`: the action's policy,
+its overrides, and its step-up setting. When `run:debug` needs a fresh
+sign-in, an old session is asked to sign in again, and an access token is
+refused unless tokens are allowed for step-up.

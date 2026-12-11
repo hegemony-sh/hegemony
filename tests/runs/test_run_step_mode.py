@@ -11,6 +11,7 @@ need ``run:debug``; a resume of such a run sends no run.resumed notification,
 since each resume runs only one step.
 """
 
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
@@ -19,6 +20,7 @@ import pytest
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.requests import Request
 
 from apps.api.auth.principal import Principal
 from apps.api.models import AuditLog, Run, RunEvent
@@ -32,6 +34,16 @@ from tests.tenancy_helpers import (
     DEFAULT_ORG_SLUG,
     org_ctx,
 )
+
+
+def _http_request(auth_method: str = "jwt") -> Request:
+    """The HTTP request the route reads the sign-in method from."""
+    http_request = Request({"type": "http", "method": "POST", "path": "/runs", "headers": []})
+    http_request.state.auth_method = auth_method
+    return http_request
+
+
+_HTTP_REQUEST = _http_request()
 
 ALICE = Principal(sub="alice-sub", username="alice", realm_roles=["operator"])
 
@@ -104,6 +116,7 @@ async def test_step_mode_is_refused_without_run_debug(db_session: AsyncSession, 
 
     monkeypatch.setattr(runs_router, "create_run_from_request", _never)
     monkeypatch.setattr(runs_router, "may_debug_runs", lambda *_a: False)
+    denied = _record_denials(monkeypatch)
 
     with pytest.raises(HTTPException) as exc:
         await runs_router.create_run(
@@ -111,11 +124,96 @@ async def test_step_mode_is_refused_without_run_debug(db_session: AsyncSession, 
             ALICE,
             _org("operator"),
             force=False,
+            http_request=_HTTP_REQUEST,
             step_mode=True,
             db=db_session,
         )
     assert exc.value.status_code == 403
     assert "run:debug" in str(exc.value.detail)
+    assert denied == ["run_step_mode"]
+
+
+def _record_denials(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Stub the access-denied record; return the reasons recorded."""
+    reasons: list[str] = []
+
+    async def _record(_request, _rule, **kwargs):
+        reasons.append(kwargs["reason"])
+
+    monkeypatch.setattr(runs_router, "record_access_denied", _record)
+    return reasons
+
+
+def _step_up_on_run_debug(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Mark run:debug as needing a fresh sign-in, as an administrator can."""
+    real_lookup = runs_router.lookup_permission
+
+    def _lookup(method: str, path: str):
+        rule = real_lookup(method, path)
+        if (method, path) == ("DELETE", "/runs/{run_id}/step-mode") and rule is not None:
+            return replace(rule, step_up=True)
+        return rule
+
+    monkeypatch.setattr(runs_router, "lookup_permission", _lookup)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("refusal", "status"),
+    [("stale", 401), ("token", 403)],
+)
+async def test_step_mode_applies_run_debug_step_up(
+    db_session: AsyncSession, monkeypatch, refusal: str, status: int
+):
+    """POST /runs is run:trigger; step mode must still meet run:debug's step-up."""
+
+    async def _never(*_a, **_k):
+        raise AssertionError("the run must not be created")
+
+    monkeypatch.setattr(runs_router, "create_run_from_request", _never)
+    _step_up_on_run_debug(monkeypatch)
+    monkeypatch.setattr(runs_router, "step_up_refusal", lambda *_a: refusal)
+    denied = _record_denials(monkeypatch)
+
+    with pytest.raises(HTTPException) as exc:
+        await runs_router.create_run(
+            RunCreate(flow_id=uuid4()),
+            ALICE,
+            _org("operator"),
+            force=False,
+            http_request=_http_request("pat" if refusal == "token" else "jwt"),
+            step_mode=True,
+            db=db_session,
+        )
+    assert exc.value.status_code == status
+    if status == 401:
+        assert "WWW-Authenticate" in (exc.value.headers or {})
+        assert denied == []
+    else:
+        assert denied == ["step_up_token"]
+
+
+@pytest.mark.asyncio
+async def test_step_mode_with_a_fresh_sign_in_passes_step_up(db_session: AsyncSession, monkeypatch):
+    run_id = uuid4()
+
+    async def _fake_create(*_args, **kwargs):
+        return CreateRunResponse(run_id=run_id, workflow_id="wf-step-up")
+
+    monkeypatch.setattr(runs_router, "create_run_from_request", _fake_create)
+    _step_up_on_run_debug(monkeypatch)
+    monkeypatch.setattr(runs_router, "step_up_refusal", lambda *_a: None)
+
+    response = await runs_router.create_run(
+        RunCreate(flow_id=uuid4()),
+        ALICE,
+        _org("operator"),
+        force=False,
+        http_request=_HTTP_REQUEST,
+        step_mode=True,
+        db=db_session,
+    )
+    assert response.run_id == run_id
 
 
 @pytest.mark.asyncio
@@ -135,6 +233,7 @@ async def test_step_mode_reaches_the_service_and_the_audit_entry(
         ALICE,
         _org("operator"),
         force=False,
+        http_request=_HTTP_REQUEST,
         step_mode=True,
         db=db_session,
     )

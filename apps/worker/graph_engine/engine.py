@@ -486,10 +486,13 @@ class GraphExecutionEngine:
                     # back to the front of the queue before any visit,
                     # execution or trigger count is taken, and the next pass
                     # parks on the pause like any other. Steps already in
-                    # the batch still start.
+                    # the batch still start. An arrival the trigger limit
+                    # absorbs below runs nothing, so it neither pauses nor
+                    # takes the one step a resume allowed.
                     if (
                         node_type == NODE_TYPE_STEP
                         and self.flow_input.step_mode
+                        and not self._trigger_limit_absorbs(state, node_id, token)
                         and wf._step_mode_holds()
                     ):
                         state.ready_queue.appendleft((node_id, token))
@@ -3516,6 +3519,15 @@ class GraphExecutionEngine:
     # Completion and cleanup helpers
     # -------------------------------------------------------------------------
 
+    def _trigger_limit_absorbs(
+        self, state: GraphExecutionState, node_id: str, token: Token | None
+    ) -> bool:
+        """Whether the trigger limit absorbs this arrival, so the node does not run."""
+        trigger_limit = self.runtime.get_trigger_limit(node_id)
+        if trigger_limit <= 0:
+            return False
+        return state.trigger_counts.get(self._state_key(node_id, token), 0) >= trigger_limit
+
     async def _pause_for_step_mode(self, node_id: str, node: dict[str, Any]) -> None:
         """Pause the run before a step, as step mode asks (``FlowInput.step_mode``).
 
@@ -3529,11 +3541,13 @@ class GraphExecutionEngine:
         wf._step_mode_paused = True
         node_name = node.get("name", node_id)
         workflow.logger.info(f"Step mode: pausing before step {node_id}")
+        # Strict: the resume endpoint accepts only a run recorded as paused,
+        # so a lost write would leave the run parked with nothing to wake it.
         await workflow.execute_activity(
-            update_run_status,
-            args=[self.run_id, RunStatus.PAUSED.value, None, None],
+            set_run_status_strict,
+            args=[self.run_id, RunStatus.PAUSED.value],
             start_to_close_timeout=timedelta(seconds=20),
-            retry_policy=RetryPolicy(maximum_attempts=3),
+            retry_policy=STRICT_RETRY,
         )
         await workflow.execute_activity(
             emit_run_event,
