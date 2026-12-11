@@ -141,6 +141,11 @@ def jinja_expression_source(value: str) -> str | None:
     """
     if not isinstance(value, str):
         return None
+    # Checked on the text itself: ``-`` whitespace control makes the lexer
+    # drop the whitespace around ``{{- 1 -}}``, so its tokens alone would
+    # accept `` {{- 1 }}`` as if it spanned the whole value.
+    if not value.startswith("{{") or not value.removesuffix("\n").endswith("}}"):
+        return None
     try:
         tokens = list(_LEX_ENV.lex(value))
     except TemplateSyntaxError:

@@ -162,6 +162,11 @@ class TestIsJinjaExpression:
             " {{ a }}",
             "{{ a }} ",
             "{{ a }}\n\n",
+            # ``-`` strips the whitespace from the tokens, not from the value.
+            " {{- a }}",
+            "\n{{- a }}",
+            "{{ a -}} ",
+            "{{ a -}}\n\n",
             "{{ a",
             "",
         ],
