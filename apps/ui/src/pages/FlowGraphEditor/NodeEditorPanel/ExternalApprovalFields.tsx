@@ -8,13 +8,15 @@
  * in Hegemony, or an external system such as Jira.
  *
  * The choice is the node's `params.external` ({provider, config,
- * poll_interval_seconds}). The provider's settings are rendered from its
+ * poll_interval_seconds}); an older `config.external` is read when params has
+ * none, as the API and worker do, and moved to params on the first edit. The
+ * provider's settings are rendered from its
  * config schema with the same fields a step's settings use, so the Jira
  * provider's form reads like the `jira.*` steps' forms. A decision node offers
  * only providers that can answer with one of its options.
  */
 
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import {
@@ -40,11 +42,11 @@ export interface ExternalApprovalSetting {
   poll_interval_seconds?: number;
 }
 
-/** The node's external setting, or null when people decide it. */
+/** The external setting in one bag (params or config), or null when it has none. */
 export function readExternalSetting(
-  params: Record<string, unknown> | undefined,
+  bag: Record<string, unknown> | undefined,
 ): ExternalApprovalSetting | null {
-  const external = params?.external;
+  const external = bag?.external;
   if (!external || typeof external !== 'object' || Array.isArray(external)) return null;
   const provider = (external as { provider?: unknown }).provider;
   if (typeof provider !== 'string' || !provider) return null;
@@ -59,28 +61,46 @@ export function providersForNode(
   return isDecision ? providers.filter((p) => p.supports_options) : providers;
 }
 
+/** A poll interval as typed: a whole number of seconds, '' for none, or null when invalid. */
+function parsePollInterval(raw: string): number | undefined | null {
+  const trimmed = raw.trim();
+  if (trimmed === '') return undefined;
+  const parsed = Number(trimmed);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+}
+
 export function ExternalApprovalFields({
   params,
+  config,
   isDecision,
   flowId,
   nodeId,
   definitionOverride,
-  onParamsChange,
+  onChange,
 }: {
   params: Record<string, unknown> | undefined;
+  /** The node's config: an older `config.external` still decides when params has none. */
+  config?: Record<string, unknown>;
   isDecision: boolean;
   /** Variable picker context, as the step editor passes it. */
   flowId?: string;
   nodeId?: string;
   definitionOverride?: Record<string, unknown>;
-  /** Writes the node's whole params (undefined when empty). */
-  onParamsChange: (params: Record<string, unknown> | undefined) => void;
+  /**
+   * Writes the node's whole params (undefined when empty), and its config when
+   * an older `config.external` has to go so it cannot decide in params' place.
+   */
+  onChange: (updates: {
+    params: Record<string, unknown> | undefined;
+    config?: Record<string, unknown> | undefined;
+  }) => void;
 }) {
   const readOnly = useReadOnlyMode();
   const gateNoun = isDecision ? 'decision node' : 'approval';
   const { data: providers, isLoading, isError } = useApprovalProviders();
   const [advancedExpanded, setAdvancedExpanded] = useState(false);
-  const setting = readExternalSetting(params);
+  // params wins over config, as in the API and the worker.
+  const setting = readExternalSetting(params) ?? readExternalSetting(config);
   const usable = providersForNode(providers ?? [], isDecision);
   const provider = setting ? providers?.find((p) => p.id === setting.provider) : undefined;
   const providerUsable = !!provider && usable.includes(provider);
@@ -89,6 +109,10 @@ export function ExternalApprovalFields({
   // set two keys); each write starts from the latest params, not this render's.
   const latestParams = useRef(params);
   latestParams.current = params;
+  const latestConfig = useRef(config);
+  latestConfig.current = config;
+  const currentSetting = () =>
+    readExternalSetting(latestParams.current) ?? readExternalSetting(latestConfig.current);
 
   const writeExternal = useCallback(
     (next: ExternalApprovalSetting | null) => {
@@ -96,14 +120,25 @@ export function ExternalApprovalFields({
       if (next) newParams.external = next;
       else delete newParams.external;
       latestParams.current = newParams;
-      onParamsChange(Object.keys(newParams).length > 0 ? newParams : undefined);
+      const updates: Parameters<typeof onChange>[0] = {
+        params: Object.keys(newParams).length > 0 ? newParams : undefined,
+      };
+      // The setting now lives in params; an older config.external would come
+      // back the moment params lost it, so it goes, keeping the rest of config.
+      if (latestConfig.current && 'external' in latestConfig.current) {
+        const newConfig: Record<string, unknown> = { ...latestConfig.current };
+        delete newConfig.external;
+        latestConfig.current = newConfig;
+        updates.config = Object.keys(newConfig).length > 0 ? newConfig : undefined;
+      }
+      onChange(updates);
     },
-    [onParamsChange],
+    [onChange],
   );
 
   const writeConfig = useCallback(
     (patch: Record<string, unknown>) => {
-      const current = readExternalSetting(latestParams.current);
+      const current = currentSetting();
       if (!current) return;
       const config: Record<string, unknown> = { ...current.config, ...patch };
       for (const [key, value] of Object.entries(patch)) {
@@ -115,7 +150,14 @@ export function ExternalApprovalFields({
   );
 
   const fields = useMemo(
-    () => (provider ? fieldSchemasFromConfigSchema(provider.config_schema) : []),
+    () =>
+      provider
+        ? fieldSchemasFromConfigSchema(provider.config_schema).map((field) =>
+            // Provider settings hold no environment variables: a map's keys
+            // are names such as Jira statuses ("Ready for Change").
+            field.type === 'env-vars' ? { ...field, type: 'key-value' as const } : field,
+          )
+        : [],
     [provider],
   );
   const mainFields = fields.filter((f) => !f.advanced);
@@ -136,16 +178,25 @@ export function ExternalApprovalFields({
     }
   };
 
+  const pollInterval = setting?.poll_interval_seconds;
+  // What was typed: an invalid entry (0, 1.5) stays visible with an error and
+  // keeps the saved interval; only an empty field clears it.
+  const [pollDraft, setPollDraft] = useState(pollInterval?.toString() ?? '');
+  useEffect(() => {
+    setPollDraft((draft) =>
+      parsePollInterval(draft) === pollInterval ? draft : (pollInterval?.toString() ?? ''),
+    );
+  }, [pollInterval]);
+  const pollDraftInvalid = parsePollInterval(pollDraft) === null;
+
   const handlePollChange = (raw: string) => {
-    const current = readExternalSetting(latestParams.current);
-    if (!current) return;
-    const parsed = raw === '' ? undefined : Number(raw);
+    setPollDraft(raw);
+    const current = currentSetting();
+    const parsed = parsePollInterval(raw);
+    if (!current || parsed === null) return;
     const next: ExternalApprovalSetting = { ...current };
-    if (parsed !== undefined && Number.isInteger(parsed) && parsed > 0) {
-      next.poll_interval_seconds = parsed;
-    } else {
-      delete next.poll_interval_seconds;
-    }
+    if (parsed === undefined) delete next.poll_interval_seconds;
+    else next.poll_interval_seconds = parsed;
     writeExternal(next);
   };
 
@@ -166,7 +217,6 @@ export function ExternalApprovalFields({
     ));
 
   const providerLabel = (id: string) => providers?.find((p) => p.id === id)?.title ?? id;
-  const pollInterval = setting?.poll_interval_seconds;
   const minPoll = provider?.min_poll_interval_seconds;
   const pollTooLow = pollInterval !== undefined && minPoll !== undefined && pollInterval < minPoll;
 
@@ -247,15 +297,19 @@ export function ExternalApprovalFields({
                 type="number"
                 min={provider.min_poll_interval_seconds}
                 step={1}
-                value={pollInterval ?? ''}
+                value={pollDraft}
                 onChange={(e) => handlePollChange(e.target.value)}
                 placeholder={`${provider.default_poll_interval_seconds} (default)`}
               />
             )}
-            {pollTooLow ? (
+            {pollDraftInvalid ? (
               <p className="text-xs text-destructive">
-                {provider.title} is checked at most every {provider.min_poll_interval_seconds}{' '}
-                seconds.
+                Enter a whole number of seconds, or leave it empty for the default.
+              </p>
+            ) : pollTooLow ? (
+              <p className="text-xs text-destructive">
+                {provider.title} is checked no more often than every{' '}
+                {provider.min_poll_interval_seconds} seconds.
               </p>
             ) : (
               <p className="text-xs text-muted-foreground">

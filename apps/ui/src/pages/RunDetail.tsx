@@ -888,7 +888,10 @@ export default function RunDetailPage() {
       {/* Approval Review Dialog */}
       <ApprovalDialog
         approval={approvalDialogData}
-        open={showApprovalDialog}
+        // A run poll drops an approval decided elsewhere (Jira, another
+        // person) from the pending list; the dialog closes with it rather
+        // than staying open with nothing to decide.
+        open={showApprovalDialog && !!approvalDialogData}
         onOpenChange={setShowApprovalDialog}
         onDecision={handleApprovalDecision}
         onOverride={handleApprovalOverride}

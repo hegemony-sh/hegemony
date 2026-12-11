@@ -12,6 +12,7 @@ import { test, expect } from './fixtures/base';
 import type { Page } from '@playwright/test';
 import type { ApprovalListItem } from '../src/api/contract';
 import { setupApiMocks } from './mocks/api';
+import { createRunListItem } from './mocks/factories';
 
 function buildApproval(overrides: Partial<ApprovalListItem>): ApprovalListItem {
   return {
@@ -125,6 +126,70 @@ test.describe('External approvals @smoke', () => {
     checked = true;
     await expect(dialog.getByRole('link', { name: 'OPS-42' })).toBeVisible({ timeout: 20000 });
     await expect(dialog.getByText('Not checked yet')).toHaveCount(0);
+  });
+
+  test('a ticket URL that is not http(s) is shown as text, not a link', async ({ page }) => {
+    await setupApiMocks(page);
+    await overrideAllowed(page, false);
+    await serveApprovals(page, [buildApproval({ external_url: 'javascript:alert(1)' })]);
+
+    await page.goto('/approvals');
+    await page.getByRole('button', { name: 'Review' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByText('OPS-42')).toBeVisible();
+    await expect(dialog.getByRole('link', { name: 'OPS-42' })).toHaveCount(0);
+    await expect(dialog.locator('a[href^="javascript:"]')).toHaveCount(0);
+  });
+
+  test('the All Approvals tab marks a decided external approval', async ({ page }) => {
+    await setupApiMocks(page);
+    await serveApprovals(page, [
+      buildApproval({
+        status: 'APPROVED',
+        decided_by: 'jira:Jane Doe',
+        decided_at: '2026-12-11T11:00:00Z',
+      }),
+    ]);
+
+    await page.goto('/approvals');
+    await page.getByRole('tab', { name: /All Approvals/ }).click();
+    await expect(page.getByText('Jira · OPS-42')).toBeVisible();
+  });
+
+  test('the run page closes the dialog once the ticket is decided', async ({ page }) => {
+    await setupApiMocks(page);
+    await overrideAllowed(page, false);
+    let decided = false;
+    const pending = buildApproval({});
+    await page.route('**/api/runs/run-1', async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      await route.fulfill({
+        status: 200,
+        json: {
+          run: createRunListItem({
+            id: 'run-1',
+            name: 'core-change-1',
+            status: decided ? 'SUCCESS' : 'WAITING_APPROVAL',
+          }),
+          step_runs: [],
+          events: [],
+          artifacts: [],
+          approvals: [decided ? { ...pending, status: 'APPROVED' } : pending],
+          events_truncated: false,
+          latest_event_seq: null,
+        },
+      });
+    });
+
+    await page.goto('/runs/run-1');
+    await page.getByRole('button', { name: 'Review' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByText('Decided in')).toBeVisible();
+
+    // Jira decides; the next run poll drops the approval and the dialog goes,
+    // rather than staying open with Approve and Reject for nothing.
+    decided = true;
+    await expect(dialog).toBeHidden({ timeout: 15000 });
   });
 
   test('an admin overrides with a required reason', async ({ page }) => {

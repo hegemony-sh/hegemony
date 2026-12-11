@@ -350,24 +350,7 @@ export default function Approvals() {
       header: 'Title',
       accessor: (approval) => (
         <div className="flex flex-col gap-1">
-          <span className="font-medium">
-            {approval.title}
-            {approval.kind === 'decision' && (
-              <span
-                className={`ml-2 rounded border px-1.5 py-0.5 text-[10px] font-normal uppercase tracking-wide ${badgeToneClass('sky')}`}
-              >
-                Decision
-              </span>
-            )}
-            {approval.source === 'external' && (
-              <span className="ml-2 align-middle">
-                <ExternalApprovalBadge
-                  provider={approval.external_provider}
-                  reference={approval.external_ref}
-                />
-              </span>
-            )}
-          </span>
+          <ApprovalTitle approval={approval} />
           {approval.message && (
             <span className="text-sm text-muted-foreground line-clamp-1">{approval.message}</span>
           )}
@@ -488,7 +471,7 @@ export default function Approvals() {
     {
       id: 'title',
       header: 'Title',
-      accessor: 'title',
+      accessor: (approval) => <ApprovalTitle approval={approval} />,
       sortValue: (approval) => approval.title,
       filterValue: (approval) => approval.title,
     },
@@ -679,5 +662,29 @@ export default function Approvals() {
         readOnly={approvalDialogMode === 'details'}
       />
     </div>
+  );
+}
+
+/** An approval's title with its Decision and external-system badges, in both tabs. */
+function ApprovalTitle({ approval }: { approval: ApprovalListItem }) {
+  return (
+    <span className="font-medium">
+      {approval.title}
+      {approval.kind === 'decision' && (
+        <span
+          className={`ml-2 rounded border px-1.5 py-0.5 text-[10px] font-normal uppercase tracking-wide ${badgeToneClass('sky')}`}
+        >
+          Decision
+        </span>
+      )}
+      {approval.source === 'external' && (
+        <span className="ml-2 align-middle">
+          <ExternalApprovalBadge
+            provider={approval.external_provider}
+            reference={approval.external_ref}
+          />
+        </span>
+      )}
+    </span>
   );
 }

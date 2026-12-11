@@ -150,7 +150,8 @@ export function ApprovalNodeFields({
         flowId={flowId}
         nodeId={nodeId}
         definitionOverride={definitionOverride}
-        onParamsChange={(params) => onUpdate(nodeId, { params })}
+        config={data.config}
+        onChange={(updates) => onUpdate(nodeId, updates)}
       />
 
       <div className="space-y-1.5 pt-2 border-t">

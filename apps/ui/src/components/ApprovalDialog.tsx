@@ -588,6 +588,17 @@ function DecisionErrorAlert({ message }: { message: string }) {
   );
 }
 
+/** An absolute http(s) URL, or null: keeps a javascript: or data: URL out of an href. */
+export function safeHttpUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The provider's title ("Jira"), or its id while the list is not loaded. */
 export function externalProviderTitle(
   providerId: string | null | undefined,
@@ -609,7 +620,9 @@ function ExternalDecider({
   pending: boolean;
   canOverride: boolean;
 }) {
-  const ticket = approval.external_ref || approval.external_url;
+  // The provider reports the URL, so only an http(s) one becomes a link.
+  const ticketUrl = safeHttpUrl(approval.external_url);
+  const ticket = approval.external_ref || ticketUrl || approval.external_url;
   return (
     <div className="rounded-md border border-border p-4 space-y-3" aria-label="External decision">
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -619,9 +632,9 @@ function ExternalDecider({
         </div>
         <div>
           <Label className="text-xs text-muted-foreground">Ticket</Label>
-          {approval.external_url ? (
+          {ticketUrl ? (
             <a
-              href={approval.external_url}
+              href={ticketUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="flex items-center gap-1 text-sm text-primary hover:underline"

@@ -412,6 +412,13 @@ export const JIRA_APPROVAL_PROVIDER = {
       },
       api_token: { type: 'string', title: 'API Token', minLength: 1 },
       issue_key: { type: 'string', title: 'Issue Key', minLength: 1 },
+      approve_statuses: { type: 'array', title: 'Approve Statuses', items: { type: 'string' } },
+      option_statuses: {
+        type: 'object',
+        title: 'Option Statuses',
+        additionalProperties: { type: 'string' },
+        x_widget: 'env-vars',
+      },
       verify_tls: {
         type: 'boolean',
         title: 'Verify TLS certificate',

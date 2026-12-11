@@ -70,7 +70,22 @@ function decisionFlow() {
 
 type SaveCapture = { get: () => SavedGraph | null; clear: () => void };
 
-async function mockFlowRoutes(page: Page): Promise<SaveCapture> {
+type NodeShape = SavedGraph['nodes'][number];
+
+/** Serves decisionFlow(), its decision node first passed through `pick` when given. */
+async function mockFlowRoutes(
+  page: Page,
+  pick?: (node: NodeShape) => NodeShape,
+): Promise<SaveCapture> {
+  const base = decisionFlow();
+  const flow = pick
+    ? {
+        graph: {
+          ...base.graph,
+          nodes: base.graph.nodes.map((n): NodeShape => (n.id === 'pick' ? pick(n) : n)),
+        },
+      }
+    : base;
   await page.route('**/api/flows/*/versioning-info', (route) =>
     route.fulfill({
       status: 200,
@@ -89,7 +104,7 @@ async function mockFlowRoutes(page: Page): Promise<SaveCapture> {
     if (method === 'GET') {
       route.fulfill({
         status: 200,
-        json: { ...mockData.flows.preChangeChecks, definition_json: decisionFlow() },
+        json: { ...mockData.flows.preChangeChecks, definition_json: flow },
       });
       return;
     }
@@ -225,8 +240,20 @@ test.describe('Decision node', () => {
     // Username shows only for Basic authentication, the default.
     await expect(fields.getByLabel(/Username/)).toBeVisible();
     await fields.getByLabel(/Check every/).fill('10');
-    await expect(fields.getByText('Jira is checked at most every 15 seconds.')).toBeVisible();
+    await expect(
+      fields.getByText('Jira is checked no more often than every 15 seconds.'),
+    ).toBeVisible();
     await fields.getByLabel(/Check every/).fill('120');
+    // A list of statuses is one per line, saved as a list; a status name may
+    // hold spaces.
+    await fields.getByLabel(/Approve Statuses/).fill('Approved\n\nReady for Change');
+    await fields.getByLabel(/Approve Statuses/).blur();
+    await fields.getByLabel(/Option Statuses/).fill('Ready for Change=a\nRejected=b');
+    await fields.getByLabel(/Option Statuses/).blur();
+    // An invalid interval stays visible with an error and keeps the saved one.
+    await fields.getByLabel(/Check every/).fill('0');
+    await expect(fields.getByText(/Enter a whole number of seconds/)).toBeVisible();
+    await expect(fields.getByLabel(/Check every/)).toHaveValue('0');
 
     let graph = await save(page, saved);
     expect(graph.nodes.find((n) => n.id === 'pick')?.params).toEqual({
@@ -236,6 +263,8 @@ test.describe('Decision node', () => {
           url: 'https://jira.example.com',
           api_token: "{{ secret('vault://orgs/acme/secrets/jira') }}",
           issue_key: 'OPS-42',
+          approve_statuses: ['Approved', 'Ready for Change'],
+          option_statuses: { 'Ready for Change': 'a', Rejected: 'b' },
         },
         poll_interval_seconds: 120,
       },
@@ -247,6 +276,31 @@ test.describe('Decision node', () => {
     await expect(fields.getByLabel(/Issue Key/)).toHaveCount(0);
     graph = await save(page, saved);
     expect(graph.nodes.find((n) => n.id === 'pick')?.params ?? {}).toEqual({});
+  });
+
+  test('an older config.external is shown, and moved to params on edit', async ({ page }) => {
+    const saved = await mockFlowRoutes(page, (pick) => ({
+      ...pick,
+      config: {
+        keep: 'me',
+        external: { provider: 'jira', config: { issue_key: 'OPS-7' } },
+      },
+    }));
+    await openFlowEditor(page);
+
+    await graphNode(page, 'pick').dblclick({ position: { x: 30, y: 10 } });
+    const decidedBy = page.getByRole('combobox', { name: 'Decided by' });
+    await expect(decidedBy).toHaveText('Jira');
+    const fields = page.getByTestId('external-approval-fields');
+    await expect(fields.getByLabel(/Issue Key/)).toHaveValue('OPS-7');
+
+    // People decide now: neither params nor config may keep Jira deciding.
+    await decidedBy.click();
+    await page.getByRole('option', { name: 'People in Hegemony' }).click();
+    const graph = await save(page, saved);
+    const pick = graph.nodes.find((n) => n.id === 'pick');
+    expect(pick?.params ?? {}).toEqual({});
+    expect(pick?.config).toEqual({ keep: 'me' });
   });
 
   test("the provider fields' variable picker knows the flow", async ({ page }) => {

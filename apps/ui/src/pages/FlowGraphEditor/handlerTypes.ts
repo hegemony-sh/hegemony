@@ -38,6 +38,8 @@ export type FieldType =
   | 'destination-select' // Select notification destination
   | 'commands' // Textarea that parses into string[]
   | 'env-vars' // Textarea that parses KEY=VALUE lines into Record<string,string>
+  | 'key-value' // Like env-vars, but a key is any text before the first '=' (e.g. "Ready for Change")
+  | 'lines' // Textarea, one value per line, saved as string[] (blank lines dropped)
   | 'inline-files' // Structured editor for {path, content}[] inline files
   | 'cli-prompts' // Structured editor for the {command, expect, answer, repeat}[] a CLI step answers
   | 'run-flow' // Configure a nested flow launch
@@ -217,6 +219,10 @@ function fieldTypeFor(prop: JsonRecord): FieldType {
       return 'number';
     case 'boolean':
       return 'checkbox';
+    case 'array':
+      // A list of strings is one value per line; it was a single text box,
+      // which saved one string where the schema wants a list.
+      return isRecord(prop.items) && prop.items.type === 'string' ? 'lines' : 'text';
     default:
       return typeof prop.x_rows === 'number' ? 'textarea' : 'text';
   }

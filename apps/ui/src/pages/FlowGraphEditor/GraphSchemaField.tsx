@@ -75,6 +75,8 @@ import type {
   InterfacePreviewResolveResponse,
 } from '@/api/contract';
 
+/** Textarea types parsed on blur, so typing is never normalized under the cursor. */
+const DEFERRED_PARSE_TYPES = new Set(['commands', 'lines', 'env-vars', 'key-value']);
 const SELECTED_FILE_ROW_CLASS_NAME =
   'flex items-center justify-between rounded-md border bg-muted/50 px-3 py-2 text-sm';
 const DEFAULT_RUN_FLOW_RUN_NAME = '{{ run_name }}_{{ some_random_short_hash }}';
@@ -346,7 +348,9 @@ export function GraphSchemaField({
 
     case 'textarea':
     case 'commands': // Commands are newline-separated text
+    case 'lines': // One value per line, string[]
     case 'env-vars': // KEY=VALUE lines parsed into Record<string,string>
+    case 'key-value': // name=value lines, any name, Record<string,string>
       return (
         <TextareaField
           field={field}
@@ -2798,7 +2802,7 @@ function TextareaField({
       setLocalValue(newVal);
       // For commands/env-vars, only update localValue; defer onChange to handleBlur
       // to avoid silent normalization (dropping blank lines/malformed entries).
-      if (field.type !== 'commands' && field.type !== 'env-vars') {
+      if (!DEFERRED_PARSE_TYPES.has(field.type)) {
         onChange(field.key, newVal || undefined);
       }
       requestAnimationFrame(() => {
@@ -2820,7 +2824,13 @@ function TextareaField({
       // (e.g. to confirm interactive prompts like "Proceed with reload?").
       const lines = localValue.split('\n').map((l) => l.trimEnd());
       onChange(field.key, lines.length > 0 ? lines : undefined);
-    } else if (field.type === 'env-vars') {
+    } else if (field.type === 'lines') {
+      const lines = localValue
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean);
+      onChange(field.key, lines.length > 0 ? lines : undefined);
+    } else if (field.type === 'env-vars' || field.type === 'key-value') {
       // Parse KEY=VALUE lines into Record<string,string>
       const record: Record<string, string> = {};
       const malformedLines: string[] = [];
@@ -2829,7 +2839,10 @@ function TextareaField({
         if (!trimmed) continue;
         const eqIdx = trimmed.indexOf('=');
         const key = eqIdx > 0 ? trimmed.slice(0, eqIdx).trim() : '';
-        const hasValidKey = /^[A-Za-z_][A-Za-z0-9_]*$/.test(key);
+        // An environment variable needs a shell-safe name; a key-value map
+        // (Jira statuses, for example) takes any name.
+        const hasValidKey =
+          field.type === 'key-value' ? key.length > 0 : /^[A-Za-z_][A-Za-z0-9_]*$/.test(key);
         if (eqIdx > 0 && hasValidKey) {
           record[key] = trimmed.slice(eqIdx + 1);
         } else {
@@ -2839,7 +2852,10 @@ function TextareaField({
       if (malformedLines.length > 0) {
         const malformedPreview = malformedLines.slice(0, 2).join(', ');
         const malformedSuffix = malformedLines.length > 2 ? '…' : '';
-        setEnvParseWarning(`Ignored malformed env line(s): ${malformedPreview}${malformedSuffix}`);
+        const lineKind = field.type === 'key-value' ? 'name=value' : 'env';
+        setEnvParseWarning(
+          `Ignored malformed ${lineKind} line(s): ${malformedPreview}${malformedSuffix}`,
+        );
       } else {
         setEnvParseWarning(null);
       }
