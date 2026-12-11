@@ -29,7 +29,8 @@ Which API routes write an entry to the [audit log](../features/audit-log.md), an
 | `POST` | `/api-tokens` | `personal_access_token` | `create` | after |
 | `DELETE` | `/api-tokens/by-user/{username}` | `personal_access_token` | `revoke` | none |
 | `DELETE` | `/api-tokens/{token_id}` | `personal_access_token` | `revoke` | none |
-| `POST` | `/approvals/{approval_id}/decision` | `approval` | `approve`, `reject` | mixed |
+| `POST` | `/approvals/{approval_id}/decision` | `approval` | `approve`, `reject`, `decide` | mixed |
+| `POST` | `/approvals/{approval_id}/override` | `approval` | `approve`, `reject`, `decide` | mixed |
 | `POST` | `/config-exchange/operations` | `config_exchange`, `secret`, `site`, `device`, `flow`, `notification_destination`, `flow_notification_subscription`, `variable`, `schedule`, `webhook_endpoint`, `flow_attachment`, `git_repository`, `inventory_provider_config`, `permission_override`, `permission_action_override`, `permission_step_up_override`, `platform_setting` | `import`, `apply`, `create`, `update`, `delete` | mixed |
 | `POST` | `/devices` | `device` | `create` | after |
 | `POST` | `/devices/bulk/delete` | `device` | `soft_delete` | before |
@@ -98,6 +99,7 @@ Which API routes write an entry to the [audit log](../features/audit-log.md), an
 | `POST` | `/hooks/{path_token}` | `webhook_endpoint`, `run` | `trigger`, `start` | mixed |
 | `POST` | `/internal/schedules/{schedule_id}/trigger` | `run`, `schedule` | `start` | mixed |
 | `PATCH` | `/internal/approvals/{approval_id}` | `approval` | `approve`, `reject`, `expire`, `cancel`, `update` | both |
+| `POST` | `/internal/approvals/{approval_id}/external-check` | `approval` | `approve`, `reject`, `decide` | mixed |
 | `POST` | `/internal/runs/{run_id}/approvals` | `approval` | `request` | after |
 | `POST` | `/inventory/providers` | `inventory_provider_config` | `create` | after |
 | `DELETE` | `/inventory/providers/{provider_id}` | `inventory_provider_config` | `soft_delete` | both |
@@ -128,7 +130,7 @@ Which API routes write an entry to the [audit log](../features/audit-log.md), an
 | `POST` | `/runs` | `run` | `start` | after |
 | `DELETE` | `/runs/{run_id}` | `run` | `soft_delete` | before |
 | `PATCH` | `/runs/{run_id}` | `run` | `update` | both |
-| `POST` | `/runs/{run_id}/approvals/{approval_id}/decision` | `approval` | `approve`, `reject` | mixed |
+| `POST` | `/runs/{run_id}/approvals/{approval_id}/decision` | `approval` | `approve`, `reject`, `decide` | mixed |
 | `POST` | `/runs/{run_id}/cancel` | `run` | `cancel` | both |
 | `POST` | `/runs/{run_id}/pause` | `run` | `pause` | both |
 | `DELETE` | `/runs/{run_id}/permanent` | `run` | `permanent_delete` | before |

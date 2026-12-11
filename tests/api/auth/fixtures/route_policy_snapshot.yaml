@@ -101,6 +101,7 @@ service:
   - DELETE /internal/runs/{run_id}/step-access/{provider}
   - POST /internal/runs/{run_id}/approvals
   - PATCH /internal/approvals/{approval_id}
+  - POST /internal/approvals/{approval_id}/external-check
   - POST /internal/runs/{run_id}/step-runs
   - POST /api/v1/monitors
   - GET /api/v1/monitors/{monitor_db_id}
@@ -146,6 +147,7 @@ viewer:
   - GET /approvals
   - GET /approvals/node-defaults
   - GET /approvals/pending
+  - GET /approvals/providers
   - GET /approvals/{approval_id}
   # Devices (read-only)
   - GET /devices
@@ -388,6 +390,7 @@ editor:
 # ADMIN - Full access (admin only)
 # -----------------------------------------------------------------------------
 admin:
+  - POST /approvals/{approval_id}/override
   # Organization health (the caller's OWN organization only). Org-classified
   # path on purpose, and the mirror of the entry below: here an organization
   # admin satisfying this policy is exactly the intended audience.

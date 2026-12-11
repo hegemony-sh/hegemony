@@ -17,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from packages.core.enums import ApprovalKind
+from packages.core.enums import ApprovalKind, ApprovalSource
 from packages.core.settings import get_settings
 
 from ..models import (
@@ -233,6 +233,13 @@ def build_approval_context(
         context["chosen_option_label"] = next(
             (o["label"] for o in options if o["id"] == chosen), chosen
         )
+
+    # Decided by an external system (Jira, ServiceNow): name it and its ticket.
+    if getattr(approval, "source", None) == ApprovalSource.EXTERNAL.value:
+        context["source"] = ApprovalSource.EXTERNAL.value
+        context["external_provider"] = approval.external_provider
+        context["external_ref"] = approval.external_ref
+        context["external_url"] = approval.external_url
 
     # User-supplied per-node overrides (optional).
     templates = _approval_notification_templates(approval.meta_json)

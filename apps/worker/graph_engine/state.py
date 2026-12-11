@@ -197,6 +197,9 @@ class GraphExecutionState:
     # timeout_seconds); consulted by the engine to bound the approval park
     # and expire overdue branches in-workflow.
     approval_deadlines: dict[str, datetime] = field(default_factory=dict)
+    # approval_id -> running flow.approval_watch activity of an approval an
+    # external system decides; cancelled when the approval leaves the pending set.
+    approval_watches: dict[str, Any] = field(default_factory=dict)
 
     # Maintenance-window waits parked like approval branches: step_run_id ->
     # the wait (apps/worker/wait_window_step.py: WindowWait). The rest of the
@@ -379,6 +382,9 @@ class GraphExecutionState:
     ) -> tuple[dict[str, Any], Token | None, int | None] | None:
         """Remove and return a pending approval."""
         self.approval_deadlines.pop(approval_id, None)
+        watch = self.approval_watches.pop(approval_id, None)
+        if watch is not None and not watch.done():
+            watch.cancel()
         return self.pending_approval_branches.pop(approval_id, None)
 
     # =========================================================================

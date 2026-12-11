@@ -2592,6 +2592,30 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/approvals/providers': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Approval Provider Descriptions
+     * @description List the approval providers an approval node can be decided by (Jira, ServiceNow).
+     *
+     *     Each comes with the JSON Schema of its settings for the flow editor, the
+     *     settings that hold secret references, whether it can answer a decision
+     *     node, and its poll intervals.
+     */
+    get: operations['list_approval_provider_descriptions_approvals_providers_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/approvals': {
     parameters: {
       query?: never;
@@ -2683,6 +2707,33 @@ export interface paths {
      *     Returns 409 if approval is not pending (already decided/expired).
      */
     post: operations['submit_approval_decision_approvals__approval_id__decision_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/approvals/{approval_id}/override': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Override External Approval
+     * @description Decide an approval an external system decides (Jira, ServiceNow) in Hegemony instead.
+     *
+     *     The route of ``approval:override`` (admins by default; the RBAC
+     *     middleware checks the action and its step-up setting). It is the only way
+     *     a person decides an external approval: the decision routes refuse one with
+     *     403. This route refuses, with 409, an approval a person in Hegemony decides.
+     *     The decision is recorded as an override: in its comment and in the audit
+     *     entry (``override: true`` with the provider).
+     */
+    post: operations['override_external_approval_approvals__approval_id__override_post'];
     delete?: never;
     options?: never;
     head?: never;
@@ -3004,10 +3055,42 @@ export interface paths {
      * @description Internal endpoint for worker to update an approval request.
      *
      *     Used primarily for timeout/expiry or cancellation. An approval already
-     *     Approved or Rejected keeps its decision: a request to change its status
-     *     gets 409 and changes nothing.
+     *     Approved, Rejected or Decided keeps its decision: a request to change its
+     *     status gets 409, changes nothing, and carries the saved decision as the
+     *     ``approval_decision`` signal, so a workflow that timed out without hearing
+     *     it acts on it instead.
      */
     patch: operations['update_approval_request_internal_internal_approvals__approval_id__patch'];
+    trace?: never;
+  };
+  '/internal/approvals/{approval_id}/external-check': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Report External Approval Check
+     * @description The worker's watcher reports one check of an external approval.
+     *
+     *     Records the ticket reference and link, when it was checked and the
+     *     check's error, every time. With a verdict and the approval still pending,
+     *     decides it as a person's decision would (audit entry, workflow signal,
+     *     notification) and answers ``applied: true``. A verdict on an approval no
+     *     longer pending changes nothing (``applied: false``). A verdict that does
+     *     not fit its kind or options is not applied either: it is recorded as the
+     *     check's permanent error (``applied: false``), so the approval shows why it
+     *     still waits. 404 for an unknown approval, 409 for one decided in
+     *     Hegemony, 403 for a report from a step run other than the approval's own.
+     */
+    post: operations['report_external_approval_check_internal_approvals__approval_id__external_check_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
     trace?: never;
   };
   '/internal/runs/{run_id}/step-runs': {
@@ -7709,6 +7792,24 @@ export interface components {
       override_count: number;
     };
     /**
+     * ApprovalAlreadyDecidedDetail
+     * @description 409 from the worker's approval update: the approval keeps its saved decision.
+     */
+    ApprovalAlreadyDecidedDetail: {
+      /**
+       * Detail
+       * @description Human-readable error message
+       */
+      detail: string;
+      /**
+       * Decision
+       * @description The approval_decision signal for the saved decision, so a workflow that timed out without hearing it can still act on it
+       */
+      decision?: {
+        [key: string]: unknown;
+      } | null;
+    };
+    /**
      * ApprovalDecisionRequest
      * @description Request schema for making an approval decision.
      *
@@ -7788,6 +7889,36 @@ export interface components {
       options?: components['schemas']['DecisionOption'][];
       /** Chosen Option */
       chosen_option?: string | null;
+      /**
+       * @description Who decides it: a person in Hegemony or an external system
+       * @default internal
+       */
+      source: components['schemas']['ApprovalSource'];
+      /**
+       * External Provider
+       * @description Approval provider id of an external request (e.g. 'jira')
+       */
+      external_provider?: string | null;
+      /**
+       * External Ref
+       * @description The provider's reference to its ticket
+       */
+      external_ref?: string | null;
+      /**
+       * External Url
+       * @description Link to the ticket in the provider
+       */
+      external_url?: string | null;
+      /**
+       * External Checked At
+       * @description When the worker last checked the provider
+       */
+      external_checked_at?: string | null;
+      /**
+       * External Error
+       * @description The error the last check reported (null: the last check succeeded)
+       */
+      external_error?: string | null;
       /** Run Name */
       run_name?: string | null;
       /** Flow Name */
@@ -7834,6 +7965,42 @@ export interface components {
        * @description Default notification body template
        */
       body: string;
+    };
+    /**
+     * ApprovalProviderResponse
+     * @description An approval provider the flow editor can offer on an approval node.
+     */
+    ApprovalProviderResponse: {
+      /**
+       * Id
+       * @description Provider id, used in the node's params.external.provider
+       */
+      id: string;
+      /** Title */
+      title: string;
+      /** Description */
+      description: string;
+      /**
+       * Config Schema
+       * @description JSON Schema of the provider settings
+       */
+      config_schema: {
+        [key: string]: unknown;
+      };
+      /**
+       * Secret Fields
+       * @description Settings that hold secret references
+       */
+      secret_fields?: string[];
+      /**
+       * Supports Options
+       * @description Whether it can answer a decision node
+       */
+      supports_options: boolean;
+      /** Default Poll Interval Seconds */
+      default_poll_interval_seconds: number;
+      /** Min Poll Interval Seconds */
+      min_poll_interval_seconds: number;
     };
     /**
      * ApprovalRequest
@@ -7888,7 +8055,48 @@ export interface components {
        * @description ID of the option picked, once a decision request is decided
        */
       chosen_option?: string | null;
+      /**
+       * @description Who decides it: a person in Hegemony or an external system
+       * @default internal
+       */
+      source: components['schemas']['ApprovalSource'];
+      /**
+       * External Provider
+       * @description Approval provider id of an external request (e.g. 'jira')
+       */
+      external_provider?: string | null;
+      /**
+       * External Ref
+       * @description The provider's reference to its ticket
+       */
+      external_ref?: string | null;
+      /**
+       * External Url
+       * @description Link to the ticket in the provider
+       */
+      external_url?: string | null;
+      /**
+       * External Checked At
+       * @description When the worker last checked the provider
+       */
+      external_checked_at?: string | null;
+      /**
+       * External Error
+       * @description The error the last check reported (null: the last check succeeded)
+       */
+      external_error?: string | null;
     };
+    /**
+     * ApprovalSource
+     * @description Who decides an approval request.
+     *
+     *     INTERNAL: a person in Hegemony (the approval node's default).
+     *     EXTERNAL: an external system through an approval provider (Jira,
+     *     ServiceNow); the worker checks it on a schedule. An admin may still
+     *     override it in Hegemony (``approval:override``).
+     * @enum {string}
+     */
+    ApprovalSource: 'internal' | 'external';
     /**
      * ApprovalStatus
      * @description Status of an approval request.
@@ -9107,6 +9315,16 @@ export interface components {
        * @default approval
        */
       kind: components['schemas']['ApprovalKind'];
+      /**
+       * @description 'internal' (a person in Hegemony) or 'external' (an approval provider)
+       * @default internal
+       */
+      source: components['schemas']['ApprovalSource'];
+      /**
+       * External Provider
+       * @description Approval provider id; required with source 'external', refused otherwise
+       */
+      external_provider?: string | null;
     };
     /**
      * CreateChildRunInternalRequest
@@ -10406,6 +10624,97 @@ export interface components {
     ExtensionUpdate: {
       /** Enabled */
       enabled: boolean;
+    };
+    /**
+     * ExternalApprovalCheckPayload
+     * @description One check of an external approval, reported by the worker's watcher.
+     */
+    ExternalApprovalCheckPayload: {
+      /**
+       * Step Run Id
+       * Format: uuid
+       * @description The step run the reporting watch runs under; it must be the approval's own, so a step elsewhere cannot report on (or decide) this approval
+       */
+      step_run_id: string;
+      /**
+       * Ref
+       * @description The provider's ticket reference
+       */
+      ref?: string | null;
+      /**
+       * Url
+       * @description Link to the ticket
+       */
+      url?: string | null;
+      /**
+       * Checked At
+       * Format: date-time
+       * @description When the worker checked the provider
+       */
+      checked_at: string;
+      /**
+       * Error
+       * @description Why the check failed (null: it succeeded); long text is cut
+       */
+      error?: string | null;
+      /**
+       * Error Permanent
+       * @description Whether the failure will not go away by checking again
+       * @default false
+       */
+      error_permanent: boolean;
+      /** @description The decision, once the external system made one */
+      verdict?: components['schemas']['ExternalApprovalVerdict'] | null;
+    };
+    /**
+     * ExternalApprovalCheckResponse
+     * @description What an external check changed.
+     */
+    ExternalApprovalCheckResponse: {
+      /**
+       * Approval Id
+       * Format: uuid
+       */
+      approval_id: string;
+      /** @description The approval's status after the check */
+      status: components['schemas']['ApprovalStatus'];
+      /**
+       * Applied
+       * @description Whether this check's verdict decided the approval
+       */
+      applied: boolean;
+    };
+    /**
+     * ExternalApprovalVerdict
+     * @description What the external system decided, as the approval provider reported it.
+     */
+    ExternalApprovalVerdict: {
+      /**
+       * State
+       * @description 'approved'/'rejected' for an approval, 'decided' (with an option) for a decision
+       * @enum {string}
+       */
+      state: 'approved' | 'rejected' | 'decided';
+      /**
+       * Option
+       * @description ID of the option picked, with 'decided'
+       */
+      option?: string | null;
+      /**
+       * Actor
+       * @description Who decided it in the external system
+       */
+      actor?: string | null;
+      /**
+       * Decided At
+       * @description When the external system decided it
+       */
+      decided_at?: string | null;
+      /**
+       * Comment
+       * @description Comment the decider left
+       */
+      comment?: string | null;
     };
     /**
      * FieldChange
@@ -27843,6 +28152,44 @@ export interface operations {
       };
     };
   };
+  list_approval_provider_descriptions_approvals_providers_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApprovalProviderResponse'][];
+        };
+      };
+      /** @description Unauthorized - Missing or invalid authentication token */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Forbidden - Insufficient permissions for this operation */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+    };
+  };
   list_approvals_approvals_get: {
     parameters: {
       query?: {
@@ -28027,6 +28374,59 @@ export interface operations {
     };
   };
   submit_approval_decision_approvals__approval_id__decision_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        approval_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ApprovalDecisionRequest'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApprovalRequest'];
+        };
+      };
+      /** @description Unauthorized - Missing or invalid authentication token */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Forbidden - Insufficient permissions for this operation */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  override_external_approval_approvals__approval_id__override_post: {
     parameters: {
       query?: never;
       header?: never;
@@ -28699,6 +29099,50 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['ApprovalRequest'];
+        };
+      };
+      /** @description Approval already decided; it keeps its decision */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApprovalAlreadyDecidedDetail'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  report_external_approval_check_internal_approvals__approval_id__external_check_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        approval_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ExternalApprovalCheckPayload'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ExternalApprovalCheckResponse'];
         };
       };
       /** @description Validation Error */

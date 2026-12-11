@@ -95,8 +95,9 @@ async def test_decision_is_attributed_to_the_signed_in_user(
 ):
     run, approval = await _seed(db_session, default_org.id)
     signals: list[dict] = []
-    monkeypatch.setattr(approvals_router, "get_temporal_client", _recording_temporal(signals))
-    monkeypatch.setattr(runs_router, "get_temporal_client", _recording_temporal(signals))
+    monkeypatch.setattr(
+        "apps.api.services.approval_decisions.get_temporal_client", _recording_temporal(signals)
+    )
     # As an old client would send it: the key no longer exists and is ignored.
     request = ApprovalDecisionRequest.model_validate({"decision": "approve", "actor": "mallory"})
     assert "actor" not in request.model_dump()
@@ -136,7 +137,9 @@ async def test_shared_org_approval_cannot_be_decided_from_another_org(
     await db_session.commit()
     _run_row, approval = await _seed(db_session, shared.id)
     signals: list[dict] = []
-    monkeypatch.setattr(approvals_router, "get_temporal_client", _recording_temporal(signals))
+    monkeypatch.setattr(
+        "apps.api.services.approval_decisions.get_temporal_client", _recording_temporal(signals)
+    )
 
     with org_context_vars(default_org.id, shared_id=shared.id), pytest.raises(HTTPException) as exc:
         await approvals_router.submit_approval_decision(
@@ -167,7 +170,8 @@ async def test_workflow_hears_the_decision_only_after_it_is_committed(
 
     monkeypatch.setattr(db_session, "commit", _commit)
     monkeypatch.setattr(
-        approvals_router, "get_temporal_client", _recording_temporal(signals, order)
+        "apps.api.services.approval_decisions.get_temporal_client",
+        _recording_temporal(signals, order),
     )
 
     with org_context_vars(default_org.id):
@@ -196,8 +200,9 @@ async def test_workflow_hears_nothing_when_the_decision_is_not_committed(
         raise RuntimeError("database refused the write")
 
     monkeypatch.setattr(db_session, "commit", _refused_commit)
-    monkeypatch.setattr(approvals_router, "get_temporal_client", _recording_temporal(signals))
-    monkeypatch.setattr(runs_router, "get_temporal_client", _recording_temporal(signals))
+    monkeypatch.setattr(
+        "apps.api.services.approval_decisions.get_temporal_client", _recording_temporal(signals)
+    )
     request = ApprovalDecisionRequest(decision="approve")
 
     with org_context_vars(default_org.id), pytest.raises(RuntimeError):
@@ -238,8 +243,9 @@ async def test_workflow_hears_the_decision_even_if_reloading_it_fails(
         raise RuntimeError("connection lost after commit")
 
     monkeypatch.setattr(db_session, "refresh", _failed_refresh)
-    monkeypatch.setattr(approvals_router, "get_temporal_client", _recording_temporal(signals))
-    monkeypatch.setattr(runs_router, "get_temporal_client", _recording_temporal(signals))
+    monkeypatch.setattr(
+        "apps.api.services.approval_decisions.get_temporal_client", _recording_temporal(signals)
+    )
     request = ApprovalDecisionRequest(decision="approve")
 
     with org_context_vars(default_org.id), pytest.raises(RuntimeError):

@@ -181,8 +181,8 @@ def signals(monkeypatch) -> list[tuple[str, dict[str, Any]]]:
 
         return SimpleNamespace(get_workflow_handle=_handle)
 
-    for route in _DECISION_ROUTES:
-        monkeypatch.setattr(f"apps.api.routers.{route}.get_temporal_client", _temporal)
+    # Both routes signal through the shared decision service.
+    monkeypatch.setattr("apps.api.services.approval_decisions.get_temporal_client", _temporal)
     return sent
 
 
@@ -203,8 +203,8 @@ def updates(monkeypatch) -> dict[str, str | int]:
             raise
         outcomes[principal.username] = "decided"
 
-    for route in _DECISION_ROUTES:
-        monkeypatch.setattr(f"apps.api.routers.{route}.decide_pending_approval", _spy)
+    # Both routes decide through the shared decision service.
+    monkeypatch.setattr("apps.api.services.approval_decisions.decide_pending_approval", _spy)
     return outcomes
 
 
