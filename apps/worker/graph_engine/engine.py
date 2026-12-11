@@ -64,6 +64,7 @@ from ..flow_activities import (
     create_approval_request,
     create_step_run,
     emit_run_event,
+    emit_run_event_strict,
     evaluate_branch,
     evaluate_loop,
     evaluate_set_vars,
@@ -3541,33 +3542,31 @@ class GraphExecutionEngine:
         wf._step_mode_paused = True
         node_name = node.get("name", node_id)
         workflow.logger.info(f"Step mode: pausing before step {node_id}")
-        # Strict: the resume endpoint accepts only a run recorded as paused,
-        # so a lost write would leave the run parked with nothing to wake it.
+        # Both strict, and the event first. The resume endpoint accepts only a
+        # run recorded as paused, so a lost status write would leave the run
+        # parked with nothing to wake it. And it reads the event to tell that
+        # step mode made the pause, so the event must exist before a resume can.
         await workflow.execute_activity(
-            set_run_status_strict,
-            args=[self.run_id, RunStatus.PAUSED.value],
-            start_to_close_timeout=timedelta(seconds=20),
-            retry_policy=STRICT_RETRY,
-        )
-        await workflow.execute_activity(
-            emit_run_event,
+            emit_run_event_strict,
             args=[
                 self.run_id,
-                None,
                 node_id,
                 node_tags(node).get("phase"),
-                "log",
                 f"Step mode: paused before step '{node_name}'",
                 {
                     "milestone": "step_mode_pause",
                     "next_step_id": node_id,
                     "next_step_name": node_name,
                 },
-                None,
-                None,
             ],
             start_to_close_timeout=timedelta(seconds=20),
-            retry_policy=RetryPolicy(maximum_attempts=3),
+            retry_policy=STRICT_RETRY,
+        )
+        await workflow.execute_activity(
+            set_run_status_strict,
+            args=[self.run_id, RunStatus.PAUSED.value],
+            start_to_close_timeout=timedelta(seconds=20),
+            retry_policy=STRICT_RETRY,
         )
 
     async def _fail_max_executions(self, state: GraphExecutionState) -> dict[str, Any]:

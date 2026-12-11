@@ -2,7 +2,9 @@
 # SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""PostgreSQL only: a step-mode pause is not lost to the resume before it.
+"""PostgreSQL only: the row lock orders step-mode writes against each other.
+
+A step-mode pause is not lost to the resume before it.
 
 ``POST /runs/{run_id}/resume`` signals the workflow before it commits the run
 as RUNNING. In step mode the worker then runs one step and records its next
@@ -15,6 +17,9 @@ SQLite, which the rest of the suite runs on, ignores ``FOR UPDATE``. Like
 ``tests/db/test_run_events_postgresql.py``, this runs only against the
 migrated PostgreSQL database ``HEGEMONY_TEST_DATABASE_URL`` names, and skips
 otherwise.
+
+Turning step mode off takes the same lock, so a run that finishes meanwhile
+is seen as finished, and the turn-off is refused.
 """
 
 from __future__ import annotations
@@ -28,7 +33,8 @@ from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import delete, text
+from fastapi import HTTPException
+from sqlalchemy import delete, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from apps.api.auth.principal import Principal
@@ -80,7 +86,9 @@ async def sessions() -> AsyncIterator[SessionFactory]:
         await engine.dispose()
 
 
-async def _paused_step_mode_run(sessions: SessionFactory) -> UUID:
+async def _paused_step_mode_run(
+    sessions: SessionFactory, status: RunStatus = RunStatus.PAUSED
+) -> UUID:
     run_id = uuid4()
     async with sessions() as db:
         db.add(
@@ -90,8 +98,8 @@ async def _paused_step_mode_run(sessions: SessionFactory) -> UUID:
                 flow_name="flow",
                 flow_version=1,
                 workflow_id=f"wf-{run_id}",
-                status=RunStatus.PAUSED,
-                is_paused=True,
+                status=status,
+                is_paused=status == RunStatus.PAUSED,
                 step_mode=True,
                 org_id=DEFAULT_ORG_ID,
             )
@@ -169,3 +177,36 @@ async def test_a_pause_recorded_during_the_resume_survives_it(sessions, monkeypa
             text("SELECT count(*) FROM audit_logs WHERE resource_id = :id AND event_type = :e"),
             {"id": str(run_id), "e": "run.resumed"},
         )
+
+
+@pytest.mark.asyncio
+async def test_turn_off_waits_for_a_finishing_run_and_refuses(sessions, monkeypatch):
+    """The run finishes while the turn-off waits on its lock: nothing is signalled."""
+    run_id = await _paused_step_mode_run(sessions, RunStatus.RUNNING)
+    signals: list[str] = []
+
+    async def _signal(name: str, payload: Any = None) -> None:
+        signals.append(name)
+
+    async def _fake_temporal():
+        return SimpleNamespace(get_workflow_handle=lambda _wf: SimpleNamespace(signal=_signal))
+
+    monkeypatch.setattr(runs_router, "get_temporal_client", _fake_temporal)
+
+    async def _turn_off() -> None:
+        async with sessions() as db:
+            await runs_router.turn_off_step_mode(
+                run_id=run_id, principal=ALICE, org=DEFAULT_ORG_CTX, db=db
+            )
+
+    async with sessions() as finisher:
+        # The worker's write that ends the run, holding the row lock.
+        await finisher.execute(update(Run).where(Run.id == run_id).values(status=RunStatus.SUCCESS))
+        turn_off = asyncio.create_task(_turn_off())
+        await _blocked_on_lock(sessions)
+        await finisher.commit()
+
+    with pytest.raises(HTTPException) as exc:
+        await asyncio.wait_for(turn_off, _LOCK_WAIT_SECONDS)
+    assert exc.value.status_code == 409
+    assert signals == []

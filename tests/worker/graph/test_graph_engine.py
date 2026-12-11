@@ -2290,11 +2290,20 @@ class TestStepMode:
         ]
         assert len(paused_statuses) == 3
         next_steps = [
-            args[6]["next_step_id"]
+            args[4]["next_step_id"]
             for name, args in calls
-            if name == "emit_run_event" and (args[6] or {}).get("milestone") == "step_mode_pause"
+            if name == "emit_run_event_strict" and args[4].get("milestone") == "step_mode_pause"
         ]
         assert next_steps == ["a", "b", "c"]
+        # The event comes first: the resume endpoint reads it, and accepts
+        # only a run recorded as paused.
+        pause_writes = [
+            name
+            for name, args in calls
+            if name == "emit_run_event_strict"
+            or (name == "set_run_status_strict" and args[1] == "PAUSED")
+        ]
+        assert pause_writes == ["emit_run_event_strict", "set_run_status_strict"] * 3
 
     @pytest.mark.asyncio
     async def test_step_mode_off_runs_the_rest(self, monkeypatch: pytest.MonkeyPatch) -> None:

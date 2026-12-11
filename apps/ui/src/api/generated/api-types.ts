@@ -2240,6 +2240,9 @@ export interface paths {
      *
      *     A pause step mode already made stays: resume the run to carry on.
      *     Returns 409 when the run is not in step mode or has finished.
+     *
+     *     Holds the run's row lock, as resume does: a run that finishes, or a
+     *     resume that commits, meanwhile is seen before the checks below.
      */
     delete: operations['turn_off_step_mode_runs__run_id__step_mode_delete'];
     options?: never;

@@ -337,7 +337,9 @@ async def _get_run_in_org(
     criterion = org_read_filter(RunModel, org) if readable else org_filter(RunModel, org)
     stmt = select(RunModel).where(RunModel.id == run_id, criterion)
     if lock:
-        stmt = stmt.with_for_update()
+        # populate_existing: a run already loaded in this session is read
+        # again, so the checks after the lock see the locked row's values.
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
     for opt in options:
         stmt = stmt.options(opt)
     result = await db.execute(stmt)
@@ -1748,8 +1750,11 @@ async def turn_off_step_mode(
 
     A pause step mode already made stays: resume the run to carry on.
     Returns 409 when the run is not in step mode or has finished.
+
+    Holds the run's row lock, as resume does: a run that finishes, or a
+    resume that commits, meanwhile is seen before the checks below.
     """
-    run = await _get_run_in_org(db, run_id, org)
+    run = await _get_run_in_org(db, run_id, org, lock=True)
     if not run or run.deleted_at is not None:
         raise HTTPException(status_code=404, detail="Run not found")
     if not run.step_mode:

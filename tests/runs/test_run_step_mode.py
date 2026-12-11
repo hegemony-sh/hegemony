@@ -304,6 +304,37 @@ async def test_turning_off_a_finished_run_is_a_conflict(db_session, default_org,
     assert signals == []
 
 
+@pytest.mark.asyncio
+async def test_turn_off_changes_nothing_when_the_signal_fails(db_session, default_org, monkeypatch):
+    async def _failing_signal(*_a, **_k):
+        raise RuntimeError("temporal down")
+
+    async def _fake_temporal():
+        return SimpleNamespace(
+            get_workflow_handle=lambda _wf: SimpleNamespace(signal=_failing_signal)
+        )
+
+    monkeypatch.setattr("apps.api.routers.runs.get_temporal_client", _fake_temporal)
+    run = await _make_run(db_session, default_org, RunStatus.PAUSED, step_mode=True, is_paused=True)
+
+    with pytest.raises(HTTPException) as exc:
+        await runs_router.turn_off_step_mode(
+            run_id=run.id, principal=ALICE, org=org_ctx(default_org), db=db_session
+        )
+
+    assert exc.value.status_code == 502
+    await db_session.refresh(run)
+    assert run.step_mode is True
+    audits = (await db_session.execute(select(AuditLog))).scalars().all()
+    assert not [a for a in audits if a.event_type == "run.step_mode_off"]
+    events = (
+        (await db_session.execute(select(RunEvent).where(RunEvent.run_id == run.id)))
+        .scalars()
+        .all()
+    )
+    assert events == []
+
+
 # ── Resuming in step mode ─────────────────────────────────────────────────────
 
 

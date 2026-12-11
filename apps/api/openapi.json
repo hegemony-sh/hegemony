@@ -9934,7 +9934,7 @@
                     "runs"
                 ],
                 "summary": "Turn Off Step Mode",
-                "description": "Turn step mode off: the run's later steps run without pausing.\n\nA pause step mode already made stays: resume the run to carry on.\nReturns 409 when the run is not in step mode or has finished.",
+                "description": "Turn step mode off: the run's later steps run without pausing.\n\nA pause step mode already made stays: resume the run to carry on.\nReturns 409 when the run is not in step mode or has finished.\n\nHolds the run's row lock, as resume does: a run that finishes, or a\nresume that commits, meanwhile is seen before the checks below.",
                 "operationId": "turn_off_step_mode_runs__run_id__step_mode_delete",
                 "security": [
                     {
