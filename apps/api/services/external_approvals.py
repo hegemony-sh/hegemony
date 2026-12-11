@@ -46,6 +46,7 @@ from ..schemas import (
     ExternalApprovalCheckPayload,
 )
 from .approval_decisions import (
+    DECISION_BY_STATUS,
     EXTERNAL_SIGNAL_SENT_META_KEY,
     decide_pending_approval,
     decision_signal_payload,
@@ -53,6 +54,7 @@ from .approval_decisions import (
     is_external,
     mark_external_signal_sent,
     resolve_decision,
+    saved_decision,
 )
 from .run_events import append_run_event
 
@@ -69,13 +71,6 @@ SIGNAL_SENT_META_KEY = EXTERNAL_SIGNAL_SENT_META_KEY
 
 #: The decision request each verdict state stands for.
 _DECISION_BY_STATE = {"approved": "approve", "rejected": "reject", "decided": "choose"}
-
-#: The decision request a saved decision stands for, to tell the workflow again.
-_DECISION_BY_STATUS = {
-    ApprovalStatus.APPROVED: "approve",
-    ApprovalStatus.REJECTED: "reject",
-    ApprovalStatus.DECIDED: "choose",
-}
 
 
 @dataclass(frozen=True)
@@ -168,7 +163,7 @@ def _undelivered_decision(approval: ApprovalRequest) -> bool:
     report delivers it.
     """
     return (
-        approval.status in _DECISION_BY_STATUS
+        approval.status in DECISION_BY_STATUS
         and (approval.meta_json or {}).get(SIGNAL_SENT_META_KEY) is False
     )
 
@@ -184,19 +179,16 @@ async def _redeliver_decision(
     provider's or an override: no second decision and no second decision
     audit entry. A signal that fails again answers 500 again.
     """
-    request = ApprovalDecisionRequest(
-        decision=_DECISION_BY_STATUS[ApprovalStatus(approval.status)],
-        option=approval.chosen_option if approval.status == ApprovalStatus.DECIDED else None,
-        comment=approval.decision_comment,
-    )
-    resolved = resolve_decision(approval, request)
-    actor = approval.decided_by or f"{approval.external_provider}:unknown"
+    saved = saved_decision(approval)
+    if saved is None:  # callers check _undelivered_decision first
+        return
+    signal_payload, resolved = saved
     workflow_id = await db.scalar(select(Run.workflow_id).where(Run.id == approval.run_id))
     await finish_committed_decision(
         db,
         approval,
         workflow_id=workflow_id,
-        signal_payload=decision_signal_payload(approval, request, resolved, actor),
+        signal_payload=signal_payload,
         resolved=resolved,
         background_tasks=background_tasks,
     )

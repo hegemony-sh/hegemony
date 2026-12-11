@@ -13054,7 +13054,7 @@
                     "internal"
                 ],
                 "summary": "Update Approval Request Internal",
-                "description": "Internal endpoint for worker to update an approval request.\n\nUsed primarily for timeout/expiry or cancellation. An approval already\nApproved or Rejected keeps its decision: a request to change its status\ngets 409 and changes nothing.",
+                "description": "Internal endpoint for worker to update an approval request.\n\nUsed primarily for timeout/expiry or cancellation. An approval already\nApproved, Rejected or Decided keeps its decision: a request to change its\nstatus gets 409, changes nothing, and carries the saved decision as the\n``approval_decision`` signal, so a workflow that timed out without hearing\nit acts on it instead.",
                 "operationId": "update_approval_request_internal_internal_approvals__approval_id__patch",
                 "parameters": [
                     {
@@ -13085,6 +13085,16 @@
                             "application/json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/ApprovalRequest"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Approval already decided; it keeps its decision",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ApprovalAlreadyDecidedDetail"
                                 }
                             }
                         }
@@ -33205,6 +33215,34 @@
                 ],
                 "title": "ActionsListResponse",
                 "description": "Response for listing all RBAC actions."
+            },
+            "ApprovalAlreadyDecidedDetail": {
+                "properties": {
+                    "detail": {
+                        "type": "string",
+                        "title": "Detail",
+                        "description": "Human-readable error message"
+                    },
+                    "decision": {
+                        "anyOf": [
+                            {
+                                "additionalProperties": true,
+                                "type": "object"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Decision",
+                        "description": "The approval_decision signal for the saved decision, so a workflow that timed out without hearing it can still act on it"
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "detail"
+                ],
+                "title": "ApprovalAlreadyDecidedDetail",
+                "description": "409 from the worker's approval update: the approval keeps its saved decision."
             },
             "ApprovalDecisionRequest": {
                 "properties": {

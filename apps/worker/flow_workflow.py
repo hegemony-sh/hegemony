@@ -58,7 +58,10 @@ with workflow.unsafe.imports_passed_through():
         GraphRuntime,
         case_outcome,
     )
-    from .graph_engine.engine import GraphExecutionEngine
+    from .graph_engine.engine import (
+        _PATCH_TIMED_OUT_APPROVAL_TAKES_KEPT_DECISION,
+        GraphExecutionEngine,
+    )
     from .graph_engine.state import GraphExecutionState
 
 logger = logging.getLogger(__name__)
@@ -639,7 +642,7 @@ class FlowExecutionWorkflow:
             workflow.logger.warning(f"Approval step {step_id} timed out after {actual_timeout}")
 
             # Update approval status to EXPIRED
-            await workflow.execute_activity(
+            expiry = await workflow.execute_activity(
                 update_approval_status,
                 args=[
                     approval_output.approval_id,
@@ -651,51 +654,63 @@ class FlowExecutionWorkflow:
                 retry_policy=RetryPolicy(maximum_attempts=3),
             )
 
-            # Mark step FAILED
-            await workflow.execute_activity(
-                update_step_status,
-                args=[step_run_id, StepStatus.FAILED.value, "Approval timed out", None],
-                start_to_close_timeout=timedelta(seconds=20),
-                retry_policy=RetryPolicy(maximum_attempts=3),
-            )
+            # The approval was decided before it timed out, but its signal never
+            # arrived: the API kept that decision and sent it back. Act on it
+            # instead of failing the step.
+            if isinstance(expiry, dict) and workflow.patched(
+                _PATCH_TIMED_OUT_APPROVAL_TAKES_KEPT_DECISION
+            ):
+                workflow.logger.info(
+                    f"Approval step {step_id} timed out on a decision it never heard; "
+                    "acting on the saved decision"
+                )
+                self._approval_decision = expiry
+            else:
+                # Mark step FAILED
+                await workflow.execute_activity(
+                    update_step_status,
+                    args=[step_run_id, StepStatus.FAILED.value, "Approval timed out", None],
+                    start_to_close_timeout=timedelta(seconds=20),
+                    retry_policy=RetryPolicy(maximum_attempts=3),
+                )
 
-            # Emit timeout event
-            await workflow.execute_activity(
-                emit_run_event,
-                args=[
-                    run_id,
-                    step_run_id,
-                    step_id,
-                    tags.get("phase"),
-                    "error",
-                    f"Approval '{title}' timed out after {actual_timeout}",
-                    {"approval_id": approval_output.approval_id},
-                    None,
-                    None,
-                ],
-                start_to_close_timeout=timedelta(seconds=20),
-                retry_policy=RetryPolicy(maximum_attempts=3),
-            )
+                # Emit timeout event
+                await workflow.execute_activity(
+                    emit_run_event,
+                    args=[
+                        run_id,
+                        step_run_id,
+                        step_id,
+                        tags.get("phase"),
+                        "error",
+                        f"Approval '{title}' timed out after {actual_timeout}",
+                        {"approval_id": approval_output.approval_id},
+                        None,
+                        None,
+                    ],
+                    start_to_close_timeout=timedelta(seconds=20),
+                    retry_policy=RetryPolicy(maximum_attempts=3),
+                )
 
-            # Update run status to FAILED
-            result: UpdateRunStatusOutput = await workflow.execute_activity(
-                update_run_status,
-                args=[run_id, RunStatus.FAILED.value, "Approval timed out", step_id],
-                start_to_close_timeout=timedelta(seconds=20),
-                retry_policy=RetryPolicy(maximum_attempts=3),
-            )
-            await self._dispatch_notifications_if_needed(run_id, result.notification)
+                # Update run status to FAILED
+                result: UpdateRunStatusOutput = await workflow.execute_activity(
+                    update_run_status,
+                    args=[run_id, RunStatus.FAILED.value, "Approval timed out", step_id],
+                    start_to_close_timeout=timedelta(seconds=20),
+                    retry_policy=RetryPolicy(maximum_attempts=3),
+                )
+                await self._dispatch_notifications_if_needed(run_id, result.notification)
 
-            # Clear approval state (monitors stay stopped - run is failing)
-            self._pending_approval_id = None
-            self._approval_decision = None
-            self._monitors_paused = False
+                # Clear approval state (monitors stay stopped - run is failing)
+                self._pending_approval_id = None
+                self._approval_decision = None
+                self._monitors_paused = False
 
-            return {
-                "success": False,
-                "failed_at_step_id": step_id,
-                "error": "Approval timed out",
-            }
+                return {
+                    "success": False,
+                    "failed_at_step_id": step_id,
+                    "error": "Approval timed out",
+                }
 
         finally:
             # The approval is settled (decided, or timed out): stop checking.

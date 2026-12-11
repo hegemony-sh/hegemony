@@ -3055,8 +3055,10 @@ export interface paths {
      * @description Internal endpoint for worker to update an approval request.
      *
      *     Used primarily for timeout/expiry or cancellation. An approval already
-     *     Approved or Rejected keeps its decision: a request to change its status
-     *     gets 409 and changes nothing.
+     *     Approved, Rejected or Decided keeps its decision: a request to change its
+     *     status gets 409, changes nothing, and carries the saved decision as the
+     *     ``approval_decision`` signal, so a workflow that timed out without hearing
+     *     it acts on it instead.
      */
     patch: operations['update_approval_request_internal_internal_approvals__approval_id__patch'];
     trace?: never;
@@ -7788,6 +7790,24 @@ export interface components {
       total: number;
       /** Override Count */
       override_count: number;
+    };
+    /**
+     * ApprovalAlreadyDecidedDetail
+     * @description 409 from the worker's approval update: the approval keeps its saved decision.
+     */
+    ApprovalAlreadyDecidedDetail: {
+      /**
+       * Detail
+       * @description Human-readable error message
+       */
+      detail: string;
+      /**
+       * Decision
+       * @description The approval_decision signal for the saved decision, so a workflow that timed out without hearing it can still act on it
+       */
+      decision?: {
+        [key: string]: unknown;
+      } | null;
     };
     /**
      * ApprovalDecisionRequest
@@ -29079,6 +29099,15 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['ApprovalRequest'];
+        };
+      };
+      /** @description Approval already decided; it keeps its decision */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ApprovalAlreadyDecidedDetail'];
         };
       };
       /** @description Validation Error */

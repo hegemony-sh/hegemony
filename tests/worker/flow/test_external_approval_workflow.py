@@ -36,6 +36,7 @@ from temporalio.worker import Worker
 from apps.worker.flow_activities import APPROVAL_WATCH_HANDLER
 from apps.worker.flow_workflow import FlowExecutionWorkflow, FlowInput
 from apps.worker.graph_engine.engine import watch_failure
+from packages.core.enums import RunStatus, StepStatus
 from tests.worker.flow.test_durable_sleep_workflow import (  # noqa: F401 (fixtures)
     env,
     platform,
@@ -58,9 +59,15 @@ class _ApprovalPlatform:
     approvals: int = 0
     #: Watch runs that fail and return before one runs until cancelled.
     failing_watches: int = 0
+    #: What the expiry answers: the API kept a decision the workflow never heard.
+    kept_decision: dict[str, Any] | None = None
 
     def payloads(self, name: str) -> list[Any]:
         return [values[0] for call, values in self.calls if call == name]
+
+    def payloads_of(self, name: str) -> list[list[Any]]:
+        """Every argument of each call to ``name``."""
+        return [values for call, values in self.calls if call == name]
 
     @activity.defn(dynamic=True)
     async def any_activity(self, args: Sequence[RawValue]) -> Any:
@@ -103,6 +110,8 @@ class _ApprovalPlatform:
             }
         if name == "stop_run_monitors":
             return 0
+        if name == "update_approval_status" and self.kept_decision is not None:
+            return self.kept_decision
         return True
 
 
@@ -306,3 +315,51 @@ async def test_a_watch_that_fails_starts_again_while_the_approval_waits(
 )
 def test_watch_failure_says_why_a_watch_ended(result, failure) -> None:
     assert watch_failure(result) == failure
+
+
+def _timed_gate(build):
+    """``build``'s flow with a gate that times out after a minute."""
+    flow_input = build(None)
+    for node in flow_input.graph["nodes"]:
+        if node["id"] == "gate":
+            node["params"]["timeout_seconds"] = 60
+    return flow_input
+
+
+@pytest.mark.parametrize("build", [_single_gate, _gate_in_a_fork])
+@pytest.mark.parametrize("kept", [True, False])
+async def test_a_timed_out_approval_acts_on_the_decision_the_api_kept(
+    env, platform, build, kept
+) -> None:
+    """The approval was decided, but its signal never arrived before the timeout.
+
+    The expiry answers with the saved decision, and the run takes it: the
+    approved edge, not the timeout. Without one the approval expires.
+    """
+    decision = {"approval_id": "appr-1", "decision": "approve", "actor": "jira:Jane Doe"}
+    fake = _ApprovalPlatform(kept_decision=decision if kept else None)
+    client: Client = env.client
+    task_queue = f"tq-{uuid.uuid4()}"
+    async with Worker(
+        client,
+        task_queue=task_queue,
+        workflows=[FlowExecutionWorkflow],
+        activities=[fake.any_activity],
+    ):
+        handle = await client.start_workflow(
+            FlowExecutionWorkflow.run,
+            _timed_gate(build),
+            id=f"wf-{uuid.uuid4()}",
+            task_queue=task_queue,
+        )
+        await asyncio.wait_for(handle.result(), timeout=30)
+
+    assert fake.payloads_of("update_approval_status")[0][:2] == ["appr-1", "EXPIRED"]
+    gate = [v for v in fake.payloads_of("update_step_status") if v[0] == "sr-gate"]
+    run_statuses = [v[1] for v in fake.payloads_of("update_run_status")]
+    if kept:
+        assert not any(v[1] == StepStatus.FAILED.value for v in gate), gate
+        assert run_statuses[-1] == RunStatus.SUCCESS.value
+    else:
+        assert any(v[1] == StepStatus.FAILED.value for v in gate), gate
+        assert run_statuses[-1] == RunStatus.FAILED.value

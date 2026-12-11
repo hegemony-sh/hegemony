@@ -3694,13 +3694,25 @@ async def create_approval_request(approval_input: ApprovalInput) -> ApprovalOutp
         raise
 
 
+def _kept_decision(response: Any, approval_id: str) -> dict[str, Any] | None:
+    """The saved decision a 409 from the approval update carries, if it is one for ``approval_id``."""
+    try:
+        body = response.json()
+    except ValueError:
+        return None
+    decision = body.get("decision") if isinstance(body, dict) else None
+    if not isinstance(decision, dict) or decision.get("approval_id") != approval_id:
+        return None
+    return decision
+
+
 @activity.defn
 async def update_approval_status(
     approval_id: str,
     status: str,
     decided_by: str | None = None,
     comment: str | None = None,
-) -> bool:
+) -> bool | dict[str, Any]:
     """Update an approval request status.
 
     Used primarily for timeout/expiry or cancellation.
@@ -3712,7 +3724,9 @@ async def update_approval_status(
         comment: Decision comment (optional).
 
     Returns:
-        True if successful.
+        True if successful. For an approval already decided (the API kept the
+        decision, 409), the ``approval_decision`` signal of that decision, so a
+        workflow that timed out without hearing it acts on it; False otherwise.
     """
     activity.logger.info(f"Updating approval status: approval_id={approval_id}, status={status}")
 
@@ -3735,12 +3749,16 @@ async def update_approval_status(
             endpoint, "PATCH", response.status_code, time.monotonic() - start_time, success
         )
         if response.status_code == 409:
-            # A person decided this approval, but the workflow never received the
-            # decision. The API keeps the decision rather than overwrite it.
+            # The approval was decided, but the workflow never received the
+            # decision. The API keeps the decision rather than overwrite it, and
+            # sends it back for the workflow to act on.
             activity.logger.warning(
                 f"Approval {approval_id} was already decided; kept its decision instead of "
                 f"setting {status}"
             )
+            decision = _kept_decision(response, approval_id)
+            if decision is not None:
+                return decision
         return success
     except Exception as e:
         _record_http_metrics(endpoint, "PATCH", None, time.monotonic() - start_time, False)

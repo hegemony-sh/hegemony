@@ -172,6 +172,13 @@ _PATCH_UNTIL_JOIN_MONITOR_START_RESULT = "until-join-monitor-start-result"
 # met such a join before the patch replays — and carries on — as it recorded.
 _PATCH_JOIN_KEEPS_ENDED_MONITOR_STATUS = "join-keeps-ended-monitor-status"
 
+# Workflow patch: an approval that times out on a decision the API kept (it
+# was decided, but its signal never arrived) acts on that decision instead of
+# expiring: the API answers the expiry with 409 and the saved decision. Both
+# the blocking approval (flow_workflow) and a parked branch use it. A run that
+# timed out this way before the patch replays as it ran: its step failed.
+_PATCH_TIMED_OUT_APPROVAL_TAKES_KEPT_DECISION = "timed-out-approval-takes-kept-decision"
+
 # Workflow patch: a general.sleep step waits on a durable workflow timer
 # between two short activities (prepare_sleep_step renders and checks its
 # settings, finish_sleep_step records its result) instead of sleeping inside
@@ -4044,12 +4051,26 @@ class GraphExecutionEngine:
                 f"after {timeout_seconds} seconds"
             )
 
-            await workflow.execute_activity(
+            expiry = await workflow.execute_activity(
                 update_approval_status,
                 args=[approval_id, "EXPIRED", "system", "Timed out"],
                 start_to_close_timeout=timedelta(seconds=10),
                 retry_policy=RetryPolicy(maximum_attempts=3),
             )
+            if isinstance(expiry, dict) and workflow.patched(
+                _PATCH_TIMED_OUT_APPROVAL_TAKES_KEPT_DECISION
+            ):
+                # The approval was decided before it timed out, but its signal
+                # never arrived: the API kept that decision and sent it back.
+                # Park the branch again, without a deadline, and hand the
+                # decision to _process_approval_decisions like a signal.
+                workflow.logger.info(
+                    f"Approval {approval_id} timed out on a decision it never heard; "
+                    "acting on the saved decision"
+                )
+                state.track_pending_approval(approval_id, step, p_token, timeout_seconds)
+                self.wf._parallel_approval_decisions[approval_id] = expiry
+                continue
             await workflow.execute_activity(
                 update_step_status,
                 args=[

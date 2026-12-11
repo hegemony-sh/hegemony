@@ -14,6 +14,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import case, func, select
 from sqlalchemy.exc import IntegrityError
@@ -58,6 +59,7 @@ from ..models import (
     WorkerHeartbeat,
 )
 from ..schemas import (
+    ApprovalAlreadyDecidedDetail,
     ApprovalRequest as ApprovalRequestSchema,
     AttachmentContent,
     CreateApprovalPayload,
@@ -77,7 +79,7 @@ from ..schemas import (
     UpdateApprovalPayload,
     WindowWaitSettleRequest,
 )
-from ..services.approval_decisions import dispatch_approval_notification
+from ..services.approval_decisions import dispatch_approval_notification, saved_decision
 from ..services.approvals_audit import approval_snapshot, emit_approval_audit
 from ..services.external_approvals import record_external_check
 from ..services.flow_notification_templates import flow_notification_default_templates
@@ -1407,18 +1409,29 @@ async def create_approval_request_internal(
     return approval
 
 
-@router.patch("/approvals/{approval_id}", response_model=ApprovalRequestSchema)
+@router.patch(
+    "/approvals/{approval_id}",
+    response_model=ApprovalRequestSchema,
+    responses={
+        409: {
+            "description": "Approval already decided; it keeps its decision",
+            "model": ApprovalAlreadyDecidedDetail,
+        }
+    },
+)
 async def update_approval_request_internal(
     approval_id: UUID,
     payload: UpdateApprovalPayload,
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
-) -> ApprovalRequest:
+) -> ApprovalRequest | JSONResponse:
     """Internal endpoint for worker to update an approval request.
 
     Used primarily for timeout/expiry or cancellation. An approval already
-    Approved or Rejected keeps its decision: a request to change its status
-    gets 409 and changes nothing.
+    Approved, Rejected or Decided keeps its decision: a request to change its
+    status gets 409, changes nothing, and carries the saved decision as the
+    ``approval_decision`` signal, so a workflow that timed out without hearing
+    it acts on it instead.
     """
     # The workflow can time out on a decision it never heard (its signal failed
     # after the decision was saved), and its Expired must not replace what the
@@ -1443,9 +1456,13 @@ async def update_approval_request_internal(
             old_status.value,
             payload.status.value,
         )
-        raise HTTPException(
+        saved = saved_decision(approval)
+        return JSONResponse(
             status_code=409,
-            detail=f"Approval is already decided (current status: {old_status.value})",
+            content=ApprovalAlreadyDecidedDetail(
+                detail=f"Approval is already decided (current status: {old_status.value})",
+                decision=saved[0] if saved else None,
+            ).model_dump(),
         )
     before_state = approval_snapshot(approval)
 

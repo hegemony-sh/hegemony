@@ -75,7 +75,10 @@ decision stays marked as not delivered. The watch's next check, whatever the
 external system answers then, makes the API send the saved decision to the
 run (until it gets through), without deciding or auditing it a second time.
 This covers an admin's override as well: its route cannot be retried (the
-approval is no longer pending), so the watch delivers it.
+approval is no longer pending), so the watch delivers it. If the approval's
+timeout comes first, the run asks the API to expire it; the API keeps the
+saved decision and answers with it, and the run acts on that decision
+instead of timing out. This holds for any approval, not only external ones.
 
 If the watch itself ends without a decision (its settings could not be
 rendered while the API was away, or a worker lacks the

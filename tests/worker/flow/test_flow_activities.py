@@ -1139,6 +1139,45 @@ class TestUpdateApprovalStatus:
 
         assert result is False
 
+    @staticmethod
+    async def _update_answered_409(body):
+        mock_response = MagicMock()
+        mock_response.status_code = 409
+        if isinstance(body, Exception):
+            mock_response.json.side_effect = body
+        else:
+            mock_response.json.return_value = body
+        mock_client = AsyncMock()
+        mock_client.patch.return_value = mock_response
+        with patch("apps.worker.flow_activities._get_http_client", return_value=mock_client):
+            with patch("apps.worker.flow_activities.activity"):
+                return await update_approval_status("approval-789", "EXPIRED")
+
+    @pytest.mark.asyncio
+    async def test_an_approval_already_decided_returns_its_saved_decision(self):
+        """The workflow timed out on a decision it never heard: it gets that decision."""
+        decision = {"approval_id": "approval-789", "decision": "approve", "actor": "jira:alice"}
+
+        result = await self._update_answered_409(
+            {"detail": "Approval is already decided", "decision": decision}
+        )
+
+        assert result == decision
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "body",
+        [
+            {"detail": "Approval is already decided"},
+            {"detail": "x", "decision": None},
+            {"detail": "x", "decision": {"approval_id": "another", "decision": "approve"}},
+            ["not", "an", "object"],
+            ValueError("not JSON"),
+        ],
+    )
+    async def test_a_409_without_this_approvals_decision_is_a_failed_update(self, body):
+        assert await self._update_answered_409(body) is False
+
 
 class TestCreateStepRun:
     """Tests for create_step_run activity."""

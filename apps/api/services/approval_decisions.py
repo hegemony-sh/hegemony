@@ -172,6 +172,41 @@ def decision_signal_payload(
     return payload
 
 
+#: The decision request a saved decision stands for, to tell the workflow again.
+DECISION_BY_STATUS = {
+    ApprovalStatus.APPROVED: "approve",
+    ApprovalStatus.REJECTED: "reject",
+    ApprovalStatus.DECIDED: "choose",
+}
+
+
+def saved_decision(approval: ApprovalRequest) -> tuple[dict[str, Any], ResolvedDecision] | None:
+    """The ``approval_decision`` signal for ``approval``'s saved decision, and what it decides.
+
+    None while ``approval`` is undecided (pending, expired or cancelled).
+
+    Rebuilt from the row, never decided again: the watch's re-send uses it
+    after a failed signal, and the expiry route returns it to a workflow that
+    timed out on a decision it never heard.
+    """
+    decision = DECISION_BY_STATUS.get(ApprovalStatus(approval.status))
+    if decision is None:
+        return None
+    request = ApprovalDecisionRequest(
+        decision=decision,
+        option=approval.chosen_option if approval.status == ApprovalStatus.DECIDED else None,
+        comment=approval.decision_comment,
+    )
+    resolved = resolve_decision(approval, request)
+    if approval.decided_by:
+        actor = approval.decided_by
+    elif approval.external_provider:
+        actor = f"{approval.external_provider}:unknown"
+    else:
+        actor = "unknown"
+    return decision_signal_payload(approval, request, resolved, actor), resolved
+
+
 #: Kept in ``meta_json`` of an external approval once decided: False until the
 #: workflow is told about the decision, then True. While False, the watch's
 #: next report re-sends the signal

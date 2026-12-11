@@ -1290,6 +1290,19 @@ class ErrorDetail(BaseModel):
     detail: str = Field(..., description="Human-readable error message")
 
 
+class ApprovalAlreadyDecidedDetail(BaseModel):
+    """409 from the worker's approval update: the approval keeps its saved decision."""
+
+    detail: str = Field(..., description="Human-readable error message")
+    decision: dict[str, Any] | None = Field(
+        None,
+        description=(
+            "The approval_decision signal for the saved decision, so a workflow that timed "
+            "out without hearing it can still act on it"
+        ),
+    )
+
+
 class LayoutConflictOwnerDetail(BaseModel):
     """Conflicting Configuration Exchange layout owner details."""
 
