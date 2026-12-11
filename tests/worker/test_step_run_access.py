@@ -234,3 +234,33 @@ async def test_an_approval_id_that_is_not_a_uuid_makes_no_request(monkeypatch):
 
     monkeypatch.setattr(api_utils, "_post_json_with_transient_retries", post)
     assert await WorkerHandlerServices().report_external_approval_check("../../x", {}) is None
+
+
+@pytest.mark.asyncio
+async def test_the_steps_secrets_are_redacted_from_an_approval_check(monkeypatch):
+    """The API keeps a check's error and comment on the approval and in the run log."""
+    reported: list[dict] = []
+
+    async def report(approval_id: str, payload: dict) -> str:
+        reported.append(payload)
+        return "PENDING"
+
+    monkeypatch.setattr(api_utils, "report_external_approval_check", report)
+    token = bind_step_secrets()
+    try:
+        register_step_secrets("hunter2-secret")
+        await WorkerHandlerServices().report_external_approval_check(
+            APPROVAL,
+            {
+                "ref": "OPS-1",
+                "error": "401 for token hunter2-secret",
+                "error_permanent": True,
+                "verdict": {"state": "approved", "comment": "ok hunter2-secret"},
+            },
+        )
+    finally:
+        reset_step_secrets(token)
+    [payload] = reported
+    assert "hunter2-secret" not in str(payload)
+    assert payload["ref"] == "OPS-1"
+    assert payload["error_permanent"] is True

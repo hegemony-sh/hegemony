@@ -1087,14 +1087,20 @@ class WorkerHandlerServices:
 
         Returns the approval's status after the report, or None when it does
         not exist or the id is not a UUID. Raises when the API refuses it.
+        The step's secrets are redacted from the report first: the API keeps
+        its error and comment on the approval and in the run log.
         """
         from ..api_utils import report_external_approval_check
+        from ..secret_registry import current_step_secrets, redact_json
 
         try:
             approval_id = str(UUID(str(approval_id)))
         except ValueError:
             return None
-        return await report_external_approval_check(approval_id, report)
+        secrets = current_step_secrets() or set()
+        return await report_external_approval_check(
+            approval_id, redact_json(report, secrets) if secrets else report
+        )
 
     async def emit_run_event(
         self,
