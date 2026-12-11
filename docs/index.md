@@ -102,6 +102,7 @@ How the platform is put together, for readers changing it.
 Getting a real instance up, and what to change before it serves anyone.
 
 - [Instance Bootstrap](instance-bootstrap.md)
+- [Log Shipping](deployment/log-shipping.md)
 - [Personal Data Inventory](deployment/personal-data.md)
 - [Production Hardening](deployment/production-hardening.md)
 

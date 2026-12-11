@@ -1,0 +1,56 @@
+# SPDX-FileCopyrightText: 2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Log export: Splunk HTTP Event Collector (HEC), Splunk Enterprise or Splunk
+# Cloud. Splunk can also take syslog.yaml through a syslog input; HEC keeps
+# each service as its own source and needs no syslog server in between.
+#
+#   HEGEMONY_LOG_EXPORT_ENDPOINT  HEC URL, for example
+#                                 https://splunk.example.com:8088/services/collector
+#                                 (required)
+#   HEGEMONY_LOG_EXPORT_TOKEN     the HEC token (required, a secret)
+#   HEGEMONY_LOG_EXPORT_INDEX     the index; unset uses the token's default
+#
+# Lines that are JSON (Hegemony's own services) get the _json sourcetype, so
+# Splunk extracts their fields; other lines get hegemony:text. The audit trail
+# mirror carries hegemony.audit=true for a search or an index route.
+
+processors:
+  transform/splunk:
+    error_mode: ignore
+    log_statements:
+      - context: log
+        statements:
+          - set(log.attributes["com.splunk.sourcetype"], "hegemony:text")
+          - set(log.attributes["com.splunk.sourcetype"], "_json") where IsMatch(log.body, "^\\{")
+          - set(log.attributes["com.splunk.source"], resource.attributes["service.name"])
+
+exporters:
+  splunk_hec:
+    endpoint: ${env:HEGEMONY_LOG_EXPORT_ENDPOINT}
+    token: ${env:HEGEMONY_LOG_EXPORT_TOKEN}
+    index: ${env:HEGEMONY_LOG_EXPORT_INDEX}
+    source: hegemony
+    sourcetype: hegemony:text
+    tls:
+      insecure_skip_verify: false
+    sending_queue:
+      enabled: true
+    retry_on_failure:
+      enabled: true
+
+service:
+  pipelines:
+    logs:
+      processors:
+        [
+          memory_limiter,
+          filter/stack,
+          transform/stack,
+          groupbyattrs/service,
+          transform/splunk,
+          batch/logs,
+        ]
+      exporters: [splunk_hec]

@@ -651,6 +651,13 @@ subsystems:
       - docs/demo.md
     watch:
       - deploy/compose/Taskfile.yml
+  - id: log-shipping
+    docs:
+      - docs/deployment/log-shipping.md
+    watch:
+      - deploy/compose/docker-compose.logs.yml
+      - deploy/compose/otel-collector/logs.yaml
+      - deploy/compose/otel-collector/logs-export/*
   - id: production-deploy
     docs:
       - docs/deployment/production-hardening.md

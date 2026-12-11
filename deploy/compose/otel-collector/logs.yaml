@@ -1,0 +1,110 @@
+# SPDX-FileCopyrightText: 2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Log shipping: the second configuration the collector reads when the `logs`
+# overlay (docker-compose.logs.yml) is on. The collector merges it into
+# otel-collector-config.yaml, then merges the export file
+# (HEGEMONY_LOG_EXPORT_CONFIG) on top, which names where the logs go.
+#
+# It reads the json-file logs Docker writes for every container of this stack,
+# from a read-only mount of /var/lib/docker/containers. The compose files give
+# each container the compose service and project names as log labels
+# (x-logging), and only lines that carry them are shipped: other containers on
+# the host, and the collector's own output, are dropped. See
+# docs/deployment/log-shipping.md.
+
+extensions:
+  # Where each log file was read up to, so a restarted collector carries on
+  # instead of sending the files again or skipping what arrived meanwhile.
+  file_storage/logs:
+    directory: /var/lib/otelcol/file_storage
+    create_directory: true
+
+receivers:
+  file_log/containers:
+    include: [/var/lib/docker/containers/*/*-json.log]
+    # A first start ships what is logged from then on, not the files' history.
+    start_at: end
+    storage: file_storage/logs
+    # Docker writes one JSON object per line: the text, the stream and the
+    # labels (attrs). The container parser unwraps it and joins lines Docker
+    # split at 16 KiB.
+    operators:
+      - type: container
+        format: docker
+        add_metadata_from_filepath: false
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_percentage: 75
+    spike_limit_percentage: 20
+
+  # Keep only this stack's containers, and never the collector itself: its
+  # debug exporter writes every record it ships to its own log, which it would
+  # read back.
+  filter/stack:
+    error_mode: ignore
+    logs:
+      log_record:
+        - log.attributes["attrs"] == nil
+        - log.attributes["attrs"]["com.docker.compose.service"] == nil
+        - log.attributes["attrs"]["com.docker.compose.service"] == "otel-collector"
+
+  transform/stack:
+    error_mode: ignore
+    log_statements:
+      - context: log
+        statements:
+          # The compose names become the standard service attributes.
+          - set(log.attributes["service.name"], log.attributes["attrs"]["com.docker.compose.service"])
+          - set(log.attributes["service.namespace"], log.attributes["attrs"]["com.docker.compose.project"])
+          - delete_key(log.attributes, "attrs")
+          - delete_key(log.attributes, "log.file.name")
+          # Docker keeps the line's newline; the receiver does not want it.
+          - replace_pattern(log.body, "\\r?\\n$", "")
+          # Hegemony's services log one JSON object per line
+          # (packages/core/logging_setup.py). The line is shipped as it is, so
+          # a SIEM parses the same JSON; only its level is read here, to set
+          # the record's severity.
+          - set(log.cache, ParseJSON(log.body)) where IsMatch(log.body, "^\\{")
+          - set(log.severity_text, log.cache["level"]) where log.cache["level"] != nil
+          - set(log.severity_number, SEVERITY_NUMBER_DEBUG) where log.severity_text == "DEBUG"
+          - set(log.severity_number, SEVERITY_NUMBER_INFO) where log.severity_text == "INFO"
+          - set(log.severity_number, SEVERITY_NUMBER_WARN) where log.severity_text == "WARNING"
+          - set(log.severity_number, SEVERITY_NUMBER_ERROR) where log.severity_text == "ERROR"
+          - set(log.severity_number, SEVERITY_NUMBER_FATAL) where log.severity_text == "CRITICAL"
+          # The audit trail mirror (HEGEMONY_AUDIT_LOG_MIRROR) logs on the
+          # `hegemony.audit` logger; mark it so a SIEM can route it apart.
+          - set(log.attributes["hegemony.audit"], true) where log.cache["logger"] == "hegemony.audit"
+
+  # The service names move from each record to its resource, where exporters
+  # and backends look for them.
+  groupbyattrs/service:
+    keys: [service.name, service.namespace]
+
+  batch/logs:
+    timeout: 2s
+    send_batch_size: 512
+
+exporters:
+  # The default destination, replaced by the export file.
+  debug/logs:
+    verbosity: basic
+
+service:
+  extensions: [health_check, zpages, file_storage/logs]
+  pipelines:
+    logs:
+      receivers: [file_log/containers]
+      processors:
+        [
+          memory_limiter,
+          filter/stack,
+          transform/stack,
+          groupbyattrs/service,
+          batch/logs,
+        ]
+      exporters: [debug/logs]

@@ -287,7 +287,10 @@ through an independent session at once.
 
 Application code cannot modify or delete an entry: the ORM refuses at flush
 time. Set `HEGEMONY_AUDIT_LOG_MIRROR` to also write every committed entry to
-the structured log for shipping to an external system.
+the structured log for shipping to an external system. The `logs` compose
+overlay sends that log to a SIEM over syslog, Splunk HEC or OTLP, and marks
+these entries so the SIEM can file them apart; see
+[Log Shipping](../deployment/log-shipping.md).
 
 ## Access decisions
 
