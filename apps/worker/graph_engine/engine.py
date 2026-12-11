@@ -64,6 +64,7 @@ from ..flow_activities import (
     create_approval_request,
     create_step_run,
     emit_run_event,
+    emit_run_event_strict,
     evaluate_branch,
     evaluate_loop,
     evaluate_set_vars,
@@ -481,6 +482,23 @@ class GraphExecutionEngine:
                     # Skip group nodes (visual only)
                     if node_type == NODE_TYPE_GROUP:
                         continue
+
+                    # Step mode: pause before each step node. The node goes
+                    # back to the front of the queue before any visit,
+                    # execution or trigger count is taken, and the next pass
+                    # parks on the pause like any other. Steps already in
+                    # the batch still start. An arrival the trigger limit
+                    # absorbs below runs nothing, so it neither pauses nor
+                    # takes the one step a resume allowed.
+                    if (
+                        node_type == NODE_TYPE_STEP
+                        and self.flow_input.step_mode
+                        and not self._trigger_limit_absorbs(state, node_id, token)
+                        and wf._step_mode_holds()
+                    ):
+                        state.ready_queue.appendleft((node_id, token))
+                        await self._pause_for_step_mode(node_id, node)
+                        break
 
                     # Break: a token that still carries a loop frame but was
                     # routed to a node outside that loop's body has exited the
@@ -3501,6 +3519,55 @@ class GraphExecutionEngine:
     # -------------------------------------------------------------------------
     # Completion and cleanup helpers
     # -------------------------------------------------------------------------
+
+    def _trigger_limit_absorbs(
+        self, state: GraphExecutionState, node_id: str, token: Token | None
+    ) -> bool:
+        """Whether the trigger limit absorbs this arrival, so the node does not run."""
+        trigger_limit = self.runtime.get_trigger_limit(node_id)
+        if trigger_limit <= 0:
+            return False
+        return state.trigger_counts.get(self._state_key(node_id, token), 0) >= trigger_limit
+
+    async def _pause_for_step_mode(self, node_id: str, node: dict[str, Any]) -> None:
+        """Pause the run before a step, as step mode asks (``FlowInput.step_mode``).
+
+        The run goes PAUSED as a pause step makes it, so the resume endpoint
+        lets the next step start. The event names that step for the run
+        page. No run.paused notification is sent: someone is stepping
+        through the run, and a message for every step would be noise.
+        """
+        wf = self.wf
+        wf._is_paused = True
+        wf._step_mode_paused = True
+        node_name = node.get("name", node_id)
+        workflow.logger.info(f"Step mode: pausing before step {node_id}")
+        # Both strict, and the event first. The resume endpoint accepts only a
+        # run recorded as paused, so a lost status write would leave the run
+        # parked with nothing to wake it. And it reads the event to tell that
+        # step mode made the pause, so the event must exist before a resume can.
+        await workflow.execute_activity(
+            emit_run_event_strict,
+            args=[
+                self.run_id,
+                node_id,
+                node_tags(node).get("phase"),
+                f"Step mode: paused before step '{node_name}'",
+                {
+                    "milestone": "step_mode_pause",
+                    "next_step_id": node_id,
+                    "next_step_name": node_name,
+                },
+            ],
+            start_to_close_timeout=timedelta(seconds=20),
+            retry_policy=STRICT_RETRY,
+        )
+        await workflow.execute_activity(
+            set_run_status_strict,
+            args=[self.run_id, RunStatus.PAUSED.value],
+            start_to_close_timeout=timedelta(seconds=20),
+            retry_policy=STRICT_RETRY,
+        )
 
     async def _fail_max_executions(self, state: GraphExecutionState) -> dict[str, Any]:
         """Fail the run due to max executions exceeded."""

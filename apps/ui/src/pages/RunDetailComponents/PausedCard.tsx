@@ -6,7 +6,8 @@
 /**
  * PausedCard - Compact banner shown while the run is paused
  * Shows the pause-step message (when the pause came from a control.pause node)
- * and an inline Resume button.
+ * and an inline Resume button. In step mode it names the step that runs next
+ * and offers Next step (a resume) and Continue to end.
  */
 import { useEffect, useState } from 'react';
 import { PauseCircle } from 'lucide-react';
@@ -23,6 +24,14 @@ export interface PausedCardProps {
   pausedAt: string | null;
   resuming: boolean;
   onResume: () => void;
+  /** Set while the run is in step mode: the resume runs one step. */
+  stepMode?: {
+    /** The step the run paused before, when the pause was step mode's own */
+    nextStepName: string | null;
+    continuing: boolean;
+    /** Turn step mode off and resume; absent without run:debug */
+    onContinue?: () => void;
+  };
 }
 
 // Calculate remaining time until the pause step times out
@@ -51,6 +60,7 @@ export function PausedCard({
   pausedAt,
   resuming,
   onResume,
+  stepMode,
 }: PausedCardProps) {
   const [, setTick] = useState(0);
 
@@ -74,9 +84,13 @@ export function PausedCard({
           <div className="flex items-center gap-3">
             <PauseCircle className="h-5 w-5 text-primary" />
             <div>
-              <p className="font-medium text-foreground">Run paused</p>
+              <p className="font-medium text-foreground">
+                {stepMode ? 'Run paused (step mode)' : 'Run paused'}
+              </p>
               <p className="text-sm text-muted-foreground whitespace-pre-wrap break-words">
-                {message || 'Waiting for a user to resume the run.'}
+                {stepMode?.nextStepName
+                  ? `Next step: ${stepMode.nextStepName}`
+                  : message || 'Waiting for a user to resume the run.'}
               </p>
             </div>
           </div>
@@ -88,9 +102,32 @@ export function PausedCard({
                 ⏱️ {remaining.label}
               </span>
             )}
-            <Button aria-label="Resume paused run" onClick={onResume} disabled={resuming} size="sm">
-              {resuming ? 'Resuming...' : 'Resume'}
-            </Button>
+            {stepMode ? (
+              <>
+                {stepMode.onContinue && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={stepMode.onContinue}
+                    disabled={resuming || stepMode.continuing}
+                  >
+                    {stepMode.continuing ? 'Continuing...' : 'Continue to end'}
+                  </Button>
+                )}
+                <Button size="sm" onClick={onResume} disabled={resuming || stepMode.continuing}>
+                  {resuming ? 'Starting step...' : 'Next step'}
+                </Button>
+              </>
+            ) : (
+              <Button
+                aria-label="Resume paused run"
+                onClick={onResume}
+                disabled={resuming}
+                size="sm"
+              >
+                {resuming ? 'Resuming...' : 'Resume'}
+              </Button>
+            )}
           </div>
         </div>
       </CardContent>

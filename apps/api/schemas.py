@@ -4447,6 +4447,13 @@ class Run(BaseModel):
     # Pause/resume state
     is_paused: bool = False
     paused_at: datetime | None = None
+    step_mode: bool = Field(
+        False,
+        description=(
+            "Whether the run pauses before each step. Set when a person with `run:debug` "
+            "starts it with `step_mode=true`; off once they turn it off."
+        ),
+    )
     # Audit fields
     created_by: str | None = None
     updated_by: str | None = None

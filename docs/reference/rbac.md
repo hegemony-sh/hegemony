@@ -9,7 +9,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 # Permissions (RBAC)
 
-Every API route belongs to exactly one **action** - a `resource:verb` key such as `flow:view` or `run:trigger` - declared in `apps/api/auth/actions.yaml` with a default policy and a description. `apps/api/auth/routes.yaml` maps every route to its action, and the loader in `apps/api/auth/permissions.py` flattens the two files into the rule table that `RBACMiddleware` enforces on every request (most specific path wins). A route's default policy is its action's policy. This page lists the 123 actions across 47 resources, in registry order, with the 396 route rules they cover.
+Every API route belongs to exactly one **action** - a `resource:verb` key such as `flow:view` or `run:trigger` - declared in `apps/api/auth/actions.yaml` with a default policy and a description. `apps/api/auth/routes.yaml` maps every route to its action, and the loader in `apps/api/auth/permissions.py` flattens the two files into the rule table that `RBACMiddleware` enforces on every request (most specific path wins). A route's default policy is its action's policy. This page lists the 124 actions across 47 resources, in registry order, with the 397 route rules they cover.
 
 Administrators change who may do what at runtime under **Settings → Permissions**, which has two tabs:
 
@@ -325,6 +325,16 @@ Default policy: `operator` — granted to roles `admin`, `editor`, `operator`.
 | POST | `/runs/{run_id}/pause` |
 | PATCH | `/runs/{run_id}` |
 | DELETE | `/runs/{run_id}` |
+
+### `run:debug`
+
+Start runs in step mode, which pause before each step, and turn step mode off.
+
+Default policy: `operator` — granted to roles `admin`, `editor`, `operator`.
+
+| Methods | Path |
+| --- | --- |
+| DELETE | `/runs/{run_id}/step-mode` |
 
 ### `run:purge`
 

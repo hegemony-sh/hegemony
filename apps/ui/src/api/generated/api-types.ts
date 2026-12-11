@@ -2211,9 +2211,40 @@ export interface paths {
      * @description Resume a paused workflow.
      *
      *     This sends a resume signal to the workflow and updates the DB state.
+     *
+     *     The run's row stays locked from the read to the commit. The signal goes
+     *     out before the commit, and in step mode the worker may run its one step
+     *     and record its next pause in that time; its status write waits for the
+     *     lock, so it lands after this RUNNING instead of being overwritten by it.
      */
     post: operations['resume_run_runs__run_id__resume_post'];
     delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/runs/{run_id}/step-mode': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Turn Off Step Mode
+     * @description Turn step mode off: the run's later steps run without pausing.
+     *
+     *     A pause step mode already made stays: resume the run to carry on.
+     *     Returns 409 when the run is not in step mode or has finished.
+     *
+     *     Holds the run's row lock, as resume does: a run that finishes, or a
+     *     resume that commits, meanwhile is seen before the checks below.
+     */
+    delete: operations['turn_off_step_mode_runs__run_id__step_mode_delete'];
     options?: never;
     head?: never;
     patch?: never;
@@ -17185,6 +17216,12 @@ export interface components {
       is_paused: boolean;
       /** Paused At */
       paused_at?: string | null;
+      /**
+       * Step Mode
+       * @description Whether the run pauses before each step. Set when a person with `run:debug` starts it with `step_mode=true`; off once they turn it off.
+       * @default false
+       */
+      step_mode: boolean;
       /** Created By */
       created_by?: string | null;
       /** Updated By */
@@ -26254,6 +26291,8 @@ export interface operations {
       query?: {
         /** @description Admins only: start the run even though the flow has manual runs turned off. The override is recorded on the run's audit entry. */
         force?: boolean;
+        /** @description Start the run in step mode: it pauses before each step, and each resume runs one step. Needs `run:debug`. Turn it off with `DELETE /runs/{run_id}/step-mode`. */
+        step_mode?: boolean;
       };
       header?: never;
       path?: never;
@@ -26848,6 +26887,57 @@ export interface operations {
     };
   };
   resume_run_runs__run_id__resume_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        run_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': {
+            [key: string]: unknown;
+          };
+        };
+      };
+      /** @description Unauthorized - Missing or invalid authentication token */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Forbidden - Insufficient permissions for this operation */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  turn_off_step_mode_runs__run_id__step_mode_delete: {
     parameters: {
       query?: never;
       header?: never;

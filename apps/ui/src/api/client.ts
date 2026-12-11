@@ -3020,8 +3020,17 @@ export async function listRunEvents(
   return handleResponse<PaginatedEventsResponse>(response);
 }
 
-export async function createRun(request: CreateRunRequest): Promise<CreateRunResponse> {
-  const response = await fetch(`${API_BASE}/runs`, {
+/**
+ * Start a run. `stepMode` starts it in step mode: it pauses before each step
+ * (needs `run:debug`; a query parameter, as the API keeps it off the shared
+ * RunCreate payload).
+ */
+export async function createRun(
+  request: CreateRunRequest,
+  options: { stepMode?: boolean } = {},
+): Promise<CreateRunResponse> {
+  const query = options.stepMode ? '?step_mode=true' : '';
+  const response = await fetch(`${API_BASE}/runs${query}`, {
     method: 'POST',
     headers: createHeaders('application/json'),
     body: JSON.stringify(request),
@@ -3064,6 +3073,18 @@ export async function pauseRun(runId: string, pauseMonitors?: boolean): Promise<
 export async function resumeRun(runId: string): Promise<void> {
   const response = await fetch(`${API_BASE}/runs/${runId}/resume`, {
     method: 'POST',
+    headers: createHeaders(),
+  });
+  if (!response.ok) {
+    const error = await response.text();
+    throw new Error(`API Error: ${response.status} - ${error}`);
+  }
+}
+
+/** Turn a run's step mode off: its later steps run without pausing. */
+export async function turnOffRunStepMode(runId: string): Promise<void> {
+  const response = await fetch(`${API_BASE}/runs/${runId}/step-mode`, {
+    method: 'DELETE',
     headers: createHeaders(),
   });
   if (!response.ok) {

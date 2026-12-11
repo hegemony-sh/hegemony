@@ -344,7 +344,9 @@ async def update_run_internal(
     """
     from sqlalchemy import update as sql_update
 
-    result = await db.execute(select(Run).where(Run.id == run_id))
+    # Locked: a status change a person makes at the same time (a resume)
+    # commits first, and this one then reads and follows it.
+    result = await db.execute(select(Run).where(Run.id == run_id).with_for_update())
     run = result.scalar_one_or_none()
     if not run:
         raise HTTPException(status_code=404, detail="Run not found")

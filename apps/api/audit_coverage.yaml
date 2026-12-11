@@ -539,6 +539,10 @@ audited:
     resource_type: run
     actions: [resume]
     snapshot: both
+  - route: DELETE /runs/{run_id}/step-mode
+    resource_type: run
+    actions: [update]
+    snapshot: both
   - route: POST /runs/{run_id}/window
     resource_type: run
     # The run's own fields do not change; the new window is in the details.

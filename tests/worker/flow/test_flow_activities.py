@@ -25,11 +25,13 @@ from apps.worker.flow_activities import (
     CreateStepRunOutput,
     StepInput,
     StepOutput,
+    WindowWaitApiError,
     _save_artifact,
     build_approval_meta_json,
     create_approval_request,
     create_step_run,
     emit_run_event,
+    emit_run_event_strict,
     execute_step,
     update_approval_status,
     update_run_status,
@@ -1192,3 +1194,35 @@ class TestCreateStepRun:
             with patch("apps.worker.flow_activities.activity"):
                 with pytest.raises(Exception, match="Network error"):
                     await create_step_run(input_data)
+
+
+class TestEmitRunEventStrict:
+    """The strict event activity raises when the API did not store the event."""
+
+    @staticmethod
+    def _client(status_code: int) -> AsyncMock:
+        response = MagicMock()
+        response.status_code = status_code
+        response.json.return_value = {}
+        client = AsyncMock()
+        client.request.return_value = response
+        return client
+
+    @pytest.mark.asyncio
+    async def test_stored(self):
+        client = self._client(201)
+        with patch("apps.worker.flow_activities._get_http_client", return_value=client):
+            with patch("apps.worker.flow_activities.activity"):
+                assert await emit_run_event_strict("run-1", "a", None, "msg", {"k": 1}) is True
+        method, endpoint = client.request.call_args.args
+        assert (method, endpoint) == ("POST", "/internal/runs/run-1/events")
+        assert client.request.call_args.kwargs["json"]["attrs"] == {"k": 1}
+
+    @pytest.mark.asyncio
+    async def test_unavailable_api_raises_for_a_retry(self):
+        # emit_run_event returns False here, which no retry policy sees.
+        client = self._client(503)
+        with patch("apps.worker.flow_activities._get_http_client", return_value=client):
+            with patch("apps.worker.flow_activities.activity"):
+                with pytest.raises(WindowWaitApiError):
+                    await emit_run_event_strict("run-1", "a", None, "msg", {})

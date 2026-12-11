@@ -8853,6 +8853,18 @@
                             "title": "Force"
                         },
                         "description": "Admins only: start the run even though the flow has manual runs turned off. The override is recorded on the run's audit entry."
+                    },
+                    {
+                        "name": "step_mode",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "boolean",
+                            "description": "Start the run in step mode: it pauses before each step, and each resume runs one step. Needs `run:debug`. Turn it off with `DELETE /runs/{run_id}/step-mode`.",
+                            "default": false,
+                            "title": "Step Mode"
+                        },
+                        "description": "Start the run in step mode: it pauses before each step, and each resume runs one step. Needs `run:debug`. Turn it off with `DELETE /runs/{run_id}/step-mode`."
                     }
                 ],
                 "requestBody": {
@@ -9844,7 +9856,7 @@
                     "runs"
                 ],
                 "summary": "Resume Run",
-                "description": "Resume a paused workflow.\n\nThis sends a resume signal to the workflow and updates the DB state.",
+                "description": "Resume a paused workflow.\n\nThis sends a resume signal to the workflow and updates the DB state.\n\nThe run's row stays locked from the read to the commit. The signal goes\nout before the commit, and in step mode the worker may run its one step\nand record its next pause in that time; its status write waits for the\nlock, so it lands after this RUNNING instead of being overwritten by it.",
                 "operationId": "resume_run_runs__run_id__resume_post",
                 "security": [
                     {
@@ -9879,6 +9891,84 @@
                                     "type": "object",
                                     "additionalProperties": true,
                                     "title": "Response Resume Run Runs  Run Id  Resume Post"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized - Missing or invalid authentication token",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden - Insufficient permissions for this operation",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/runs/{run_id}/step-mode": {
+            "delete": {
+                "tags": [
+                    "runs"
+                ],
+                "summary": "Turn Off Step Mode",
+                "description": "Turn step mode off: the run's later steps run without pausing.\n\nA pause step mode already made stays: resume the run to carry on.\nReturns 409 when the run is not in step mode or has finished.\n\nHolds the run's row lock, as resume does: a run that finishes, or a\nresume that commits, meanwhile is seen before the checks below.",
+                "operationId": "turn_off_step_mode_runs__run_id__step_mode_delete",
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    },
+                    {
+                        "OAuth2": [
+                            "openid",
+                            "profile",
+                            "email"
+                        ]
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "run_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid",
+                            "title": "Run Id"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": true,
+                                    "title": "Response Turn Off Step Mode Runs  Run Id  Step Mode Delete"
                                 }
                             }
                         }
@@ -51341,6 +51431,12 @@
                             }
                         ],
                         "title": "Paused At"
+                    },
+                    "step_mode": {
+                        "type": "boolean",
+                        "title": "Step Mode",
+                        "description": "Whether the run pauses before each step. Set when a person with `run:debug` starts it with `step_mode=true`; off once they turn it off.",
+                        "default": false
                     },
                     "created_by": {
                         "anyOf": [

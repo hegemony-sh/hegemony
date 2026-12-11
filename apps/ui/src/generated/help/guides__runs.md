@@ -238,6 +238,11 @@ message and, when the pause step defines one, a countdown until it resumes
 automatically. Each pause and resume appears in the **Events** tab with the
 name of the person who did it.
 
+To debug a flow, start it in [step mode](../features/step-mode.md): open
+**Advanced** at the end of the new-run form and tick **Pause before each
+step**. The run then pauses before every step, and its banner offers **Next
+step** and **Continue to end**. The option needs the `run:debug` permission.
+
 If a step requests human sign-off, the run enters *waiting for approval* and
 an amber card appears with a **Review** button - see the
 [approvals guide](approvals.md). A [decision step](approvals.md#decision-steps)

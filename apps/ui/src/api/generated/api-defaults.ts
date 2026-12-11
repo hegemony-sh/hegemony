@@ -561,6 +561,7 @@ export const apiDefaults = {
   Run: {
     is_paused: false,
     shared: false,
+    step_mode: false,
   },
   RunDescendantSummary: {
     total: 0,

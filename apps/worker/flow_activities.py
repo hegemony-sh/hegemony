@@ -3385,7 +3385,9 @@ class WindowWaitApiError(RuntimeError):
     """The API did not take a maintenance-window call; the activity retries."""
 
 
-async def _window_wait_call(method: str, endpoint: str, payload: JsonDict) -> JsonDict:
+async def _window_wait_call(
+    method: str, endpoint: str, payload: JsonDict, *, ok_status: int = 200
+) -> JsonDict:
     """Call the API for a maintenance-window wait, raising when it did not work.
 
     The other status activities return ``False`` on a failure and the run
@@ -3405,7 +3407,7 @@ async def _window_wait_call(method: str, endpoint: str, payload: JsonDict) -> Js
         _record_http_metrics(endpoint, method, None, time.monotonic() - start_time, False)
         raise WindowWaitApiError(f"{method} {endpoint} failed: {type(exc).__name__}") from exc
     status_code = response.status_code
-    success = status_code == 200
+    success = status_code == ok_status
     _record_http_metrics(endpoint, method, status_code, time.monotonic() - start_time, success)
     if success:
         try:
@@ -3432,6 +3434,27 @@ async def set_run_status_strict(run_id: str, status: str) -> UpdateRunStatusOutp
     return UpdateRunStatusOutput(
         success=True, notification=notification if isinstance(notification, dict) else None
     )
+
+
+@activity.defn
+async def emit_run_event_strict(
+    run_id: str, step_id: str | None, phase: str | None, message: str, attrs: JsonDict
+) -> bool:
+    """Record a run log event, or raise so the activity is retried.
+
+    For an event the API decides on, not only shows: a step-mode pause's
+    event tells the resume endpoint that step mode made the pause.
+    ``emit_run_event`` returns ``False`` on a failure, which no retry policy
+    sees.
+    """
+    activity.logger.info(f"Emitting event (strict): run_id={run_id}, message={message}")
+    await _window_wait_call(
+        "POST",
+        f"/internal/runs/{run_id}/events",
+        {"step_id": step_id, "phase": phase, "kind": "log", "message": message, "attrs": attrs},
+        ok_status=201,
+    )
+    return True
 
 
 @dataclass
