@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from apps.api.models import ApprovalRequest
 from apps.api.services.notifications import build_approval_context
-from packages.core.enums import ApprovalStatus
+from packages.core.enums import ApprovalSource, ApprovalStatus
 
 
 def _approval(meta_json: dict) -> ApprovalRequest:
@@ -89,3 +89,46 @@ def test_build_approval_context_allows_status_overrides() -> None:
     assert context["status"] == ApprovalStatus.EXPIRED.value
     assert context["decided_by"] == "system"
     assert context["decision_comment"] == "Timed out"
+
+
+_EXTERNAL_KEYS = ("source", "external_provider", "external_ref", "external_url")
+
+
+def _external(**fields) -> ApprovalRequest:
+    approval = _approval({})
+    approval.source = ApprovalSource.EXTERNAL.value
+    approval.external_provider = "jira"
+    for name, value in fields.items():
+        setattr(approval, name, value)
+    return approval
+
+
+def test_build_approval_context_names_the_external_system_and_ticket() -> None:
+    approval = _external(external_ref="HAPPR-12", external_url="https://jira.example/HAPPR-12")
+
+    context = build_approval_context(approval)
+
+    assert {key: context[key] for key in _EXTERNAL_KEYS} == {
+        "source": "external",
+        "external_provider": "jira",
+        "external_ref": "HAPPR-12",
+        "external_url": "https://jira.example/HAPPR-12",
+    }
+
+
+def test_build_approval_context_of_an_unchecked_external_approval() -> None:
+    """Before the first check there is no ticket yet: the keys are there, empty."""
+    context = build_approval_context(_external(external_ref=None, external_url=None))
+
+    assert context["source"] == "external"
+    assert context["external_provider"] == "jira"
+    assert (context["external_ref"], context["external_url"]) == (None, None)
+
+
+def test_build_approval_context_of_an_internal_approval_has_no_external_keys() -> None:
+    approval = _approval({})
+    approval.source = ApprovalSource.INTERNAL.value
+
+    context = build_approval_context(approval)
+
+    assert not set(_EXTERNAL_KEYS) & set(context)

@@ -44,6 +44,7 @@
 "DELETE /internal/runs/{run_id}/file-links/{token_id}": [worker]
 "POST /internal/runs/{run_id}/approvals": [worker]
 "PATCH /internal/approvals/{approval_id}": [worker]
+"POST /internal/approvals/{approval_id}/external-check": [worker]
 "POST /internal/runs/{run_id}/step-runs": [worker]
 "GET /internal/runs/{run_id}/step-outputs": [worker]
 "GET /internal/runs/{run_id}/outputs": [worker]

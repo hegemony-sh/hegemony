@@ -396,7 +396,9 @@ async def test_approval_decision_is_audited_even_when_the_signal_fails(
             get_workflow_handle=lambda _id: SimpleNamespace(signal=_broken_signal)
         )
 
-    monkeypatch.setattr(f"apps.api.routers.{route}.get_temporal_client", _broken_temporal)
+    monkeypatch.setattr(
+        "apps.api.services.approval_decisions.get_temporal_client", _broken_temporal
+    )
     background_tasks = BackgroundTasks()
 
     caplog.set_level(logging.DEBUG)
@@ -470,7 +472,7 @@ async def test_approval_decision_success_records_no_signal_failure(
     async def _temporal():
         return SimpleNamespace(get_workflow_handle=lambda _id: SimpleNamespace(signal=_signal))
 
-    monkeypatch.setattr(f"apps.api.routers.{route}.get_temporal_client", _temporal)
+    monkeypatch.setattr("apps.api.services.approval_decisions.get_temporal_client", _temporal)
     background_tasks = BackgroundTasks()
 
     caplog.set_level(logging.INFO)
@@ -521,7 +523,7 @@ async def test_retry_after_a_signal_failure_gets_409_on_both_routes(
     async def _temporal():
         return SimpleNamespace(get_workflow_handle=lambda _id: SimpleNamespace(signal=_signal))
 
-    monkeypatch.setattr(f"apps.api.routers.{route}.get_temporal_client", _temporal)
+    monkeypatch.setattr("apps.api.services.approval_decisions.get_temporal_client", _temporal)
 
     with pytest.raises(HTTPException) as first:
         await _decide(

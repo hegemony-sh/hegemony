@@ -102,6 +102,8 @@ internal:run_callbacks:
   - DELETE /internal/runs/{run_id}/file-links/{token_id}
   - POST /internal/runs/{run_id}/approvals
   - PATCH /internal/approvals/{approval_id}
+  # The watcher of an external approval reports each check of the provider.
+  - POST /internal/approvals/{approval_id}/external-check
   - POST /internal/runs/{run_id}/step-runs
   - GET /internal/runs/{run_id}/step-outputs
   - GET /internal/runs/{run_id}/outputs
@@ -149,11 +151,16 @@ approval:view:
   - GET /approvals
   - GET /approvals/node-defaults
   - GET /approvals/pending
+  - GET /approvals/providers
   - GET /approvals/{approval_id}
   - GET /runs/{run_id}/approvals
 approval:decide:
   - POST /approvals/{approval_id}/decision
   - POST /runs/{run_id}/approvals/{approval_id}/decision
+approval:override:
+  # The only route that decides an external approval: both decision routes
+  # above refuse one with 403.
+  - POST /approvals/{approval_id}/override
 
 # -----------------------------------------------------------------------------
 # Inventory: sites, devices, providers, generic objects

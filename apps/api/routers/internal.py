@@ -14,6 +14,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import case, func, select
 from sqlalchemy.exc import IntegrityError
@@ -58,6 +59,7 @@ from ..models import (
     WorkerHeartbeat,
 )
 from ..schemas import (
+    ApprovalAlreadyDecidedDetail,
     ApprovalRequest as ApprovalRequestSchema,
     AttachmentContent,
     CreateApprovalPayload,
@@ -65,6 +67,8 @@ from ..schemas import (
     DueScheduleItem,
     DueSchedulesResponse,
     ErrorDetail,
+    ExternalApprovalCheckPayload,
+    ExternalApprovalCheckResponse,
     MaintenanceJobRunSummary,
     MaintenanceJobSkipSummary,
     MaintenanceTickResponse,
@@ -75,7 +79,9 @@ from ..schemas import (
     UpdateApprovalPayload,
     WindowWaitSettleRequest,
 )
+from ..services.approval_decisions import dispatch_approval_notification, saved_decision
 from ..services.approvals_audit import approval_snapshot, emit_approval_audit
+from ..services.external_approvals import record_external_check
 from ..services.flow_notification_templates import flow_notification_default_templates
 from ..services.flow_outputs import FlowOutputError, evaluate_flow_outputs
 from ..services.maintenance import run_due_jobs
@@ -290,41 +296,6 @@ def _map_run_status_to_event(old_status: RunStatus | None, new_status: RunStatus
     }
 
     return status_to_event.get(new_status)
-
-
-async def _dispatch_approval_notification_background(
-    run_id: UUID,
-    event: str,
-    approval_context: dict[str, Any],
-) -> None:
-    """Background task to trigger worker-based notification dispatch for approval events.
-
-    Creates its own database session to isolate from the request lifecycle.
-
-    Args:
-        run_id: The run ID
-        event: Notification event value (e.g., NotificationEvent.APPROVAL_REQUESTED.value)
-        approval_context: Dict with approval fields (id, title, message, status, etc.)
-    """
-    from ..db import async_session_factory
-    from ..services.notifications import trigger_notification_workflow
-
-    try:
-        async with async_session_factory() as bg_db:
-            run_result = await bg_db.execute(select(Run).where(Run.id == run_id))
-            bg_run = run_result.scalar_one_or_none()
-
-            if bg_run:
-                await trigger_notification_workflow(
-                    run=bg_run,
-                    event=event,
-                    db=bg_db,
-                    approval_context=approval_context,
-                )
-    except Exception as e:
-        logger.error(
-            f"Approval notification dispatch failed: run_id={run_id}, event={event}, error={e}"
-        )
 
 
 @router.patch("/runs/{run_id}")
@@ -1411,6 +1382,8 @@ async def create_approval_request_internal(
         timeout_seconds=payload.timeout_seconds,
         meta_json=payload.meta_json,
         kind=payload.kind.value,
+        source=payload.source.value,
+        external_provider=payload.external_provider,
     )
     db.add(approval)
     await emit_approval_audit(
@@ -1427,7 +1400,7 @@ async def create_approval_request_internal(
 
     # Trigger worker-based notification dispatch for approval.requested
     background_tasks.add_task(
-        _dispatch_approval_notification_background,
+        dispatch_approval_notification,
         run_id,
         NotificationEvent.APPROVAL_REQUESTED.value,
         build_approval_context(approval, status=ApprovalStatus.PENDING.value),
@@ -1436,18 +1409,29 @@ async def create_approval_request_internal(
     return approval
 
 
-@router.patch("/approvals/{approval_id}", response_model=ApprovalRequestSchema)
+@router.patch(
+    "/approvals/{approval_id}",
+    response_model=ApprovalRequestSchema,
+    responses={
+        409: {
+            "description": "Approval already decided; it keeps its decision",
+            "model": ApprovalAlreadyDecidedDetail,
+        }
+    },
+)
 async def update_approval_request_internal(
     approval_id: UUID,
     payload: UpdateApprovalPayload,
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
-) -> ApprovalRequest:
+) -> ApprovalRequest | JSONResponse:
     """Internal endpoint for worker to update an approval request.
 
     Used primarily for timeout/expiry or cancellation. An approval already
-    Approved or Rejected keeps its decision: a request to change its status
-    gets 409 and changes nothing.
+    Approved, Rejected or Decided keeps its decision: a request to change its
+    status gets 409, changes nothing, and carries the saved decision as the
+    ``approval_decision`` signal, so a workflow that timed out without hearing
+    it acts on it instead.
     """
     # The workflow can time out on a decision it never heard (its signal failed
     # after the decision was saved), and its Expired must not replace what the
@@ -1472,9 +1456,13 @@ async def update_approval_request_internal(
             old_status.value,
             payload.status.value,
         )
-        raise HTTPException(
+        saved = saved_decision(approval)
+        return JSONResponse(
             status_code=409,
-            detail=f"Approval is already decided (current status: {old_status.value})",
+            content=ApprovalAlreadyDecidedDetail(
+                detail=f"Approval is already decided (current status: {old_status.value})",
+                decision=saved[0] if saved else None,
+            ).model_dump(),
         )
     before_state = approval_snapshot(approval)
 
@@ -1508,13 +1496,44 @@ async def update_approval_request_internal(
 
         if notification_event:
             background_tasks.add_task(
-                _dispatch_approval_notification_background,
+                dispatch_approval_notification,
                 approval.run_id,
                 notification_event,
                 build_approval_context(approval),
             )
 
     return approval
+
+
+@router.post(
+    "/approvals/{approval_id}/external-check",
+    response_model=ExternalApprovalCheckResponse,
+)
+async def report_external_approval_check(
+    approval_id: UUID,
+    payload: ExternalApprovalCheckPayload,
+    background_tasks: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+) -> ExternalApprovalCheckResponse:
+    """The worker's watcher reports one check of an external approval.
+
+    Records the ticket reference and link, when it was checked and the
+    check's error, every time. With a verdict and the approval still pending,
+    decides it as a person's decision would (audit entry, workflow signal,
+    notification) and answers ``applied: true``. A verdict on an approval no
+    longer pending changes nothing (``applied: false``). A verdict that does
+    not fit its kind or options is not applied either: it is recorded as the
+    check's permanent error (``applied: false``), so the approval shows why it
+    still waits. 404 for an unknown approval, 409 for one decided in
+    Hegemony, 403 for a report from a step run other than the approval's own.
+    """
+    approval = await db.get(ApprovalRequest, approval_id)
+    if approval is None:
+        raise HTTPException(status_code=404, detail="Approval request not found")
+    outcome = await record_external_check(db, approval, payload, background_tasks)
+    return ExternalApprovalCheckResponse(
+        approval_id=approval_id, status=outcome.status, applied=outcome.applied
+    )
 
 
 # ============================================================
