@@ -20,7 +20,6 @@ be started.
 from __future__ import annotations
 
 import asyncio
-import logging
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -36,8 +35,7 @@ from temporalio.worker import Worker
 
 from apps.worker.flow_activities import APPROVAL_WATCH_HANDLER
 from apps.worker.flow_workflow import FlowExecutionWorkflow, FlowInput
-from apps.worker.graph_engine import engine as engine_module
-from apps.worker.graph_engine.engine import _watch_ended
+from apps.worker.graph_engine.engine import watch_failure
 from tests.worker.flow.test_durable_sleep_workflow import (  # noqa: F401 (fixtures)
     env,
     platform,
@@ -58,6 +56,8 @@ class _ApprovalPlatform:
     watch_started: asyncio.Event = field(default_factory=asyncio.Event)
     watch_cancelled: asyncio.Event = field(default_factory=asyncio.Event)
     approvals: int = 0
+    #: Watch runs that fail and return before one runs until cancelled.
+    failing_watches: int = 0
 
     def payloads(self, name: str) -> list[Any]:
         return [values[0] for call, values in self.calls if call == name]
@@ -76,6 +76,15 @@ class _ApprovalPlatform:
         if name == "update_run_status":
             return {"success": True, "notification": None}
         if name == "execute_step" and values[0]["handler"] == APPROVAL_WATCH_HANDLER:
+            if self.failing_watches:
+                self.failing_watches -= 1
+                return {
+                    "success": False,
+                    "summary": "failed",
+                    "error": "could not resolve steps.open.output.key",
+                    "metrics": {},
+                    "evidence_count": 0,
+                }
             self.watch_started.set()
             try:
                 while True:
@@ -176,6 +185,11 @@ async def _run(env, flow_input: FlowInput, fake: _ApprovalPlatform, *, decide: b
             task_queue=task_queue,
         )
         if decide:
+            # A failed watch starts again after a durable timer: move time on.
+            for _ in range(400):
+                if fake.watch_started.is_set():
+                    break
+                await env.sleep(10)
             await asyncio.wait_for(fake.watch_started.wait(), timeout=20)
             await handle.signal(
                 "approval_decision",
@@ -228,43 +242,29 @@ async def test_a_person_decided_approval_runs_no_watch(env, platform, build) -> 
     assert not [p for p in fake.payloads("execute_step") if p["handler"] == APPROVAL_WATCH_HANDLER]
 
 
-class _Ended:
-    """A finished watch task, as the done callback sees it."""
+@pytest.mark.parametrize("build", [_single_gate, _gate_beside_a_step])
+async def test_a_watch_that_fails_starts_again_while_the_approval_waits(
+    env, platform, build
+) -> None:
+    """execute_step returns a failure (no exception) when templates cannot be resolved."""
+    fake = _ApprovalPlatform(failing_watches=2)
 
-    def __init__(self, *, cancelled=False, error=None, result=None) -> None:
-        self._cancelled, self._error, self._result = cancelled, error, result
+    events = await _run(env, build(EXTERNAL), fake, decide=True)
 
-    def cancelled(self) -> bool:
-        return self._cancelled
-
-    def exception(self):
-        return self._error
-
-    def result(self):
-        return self._result
+    watches = [p for p in fake.payloads("execute_step") if p["handler"] == APPROVAL_WATCH_HANDLER]
+    assert len(watches) == 3
+    assert events.count(EventType.EVENT_TYPE_TIMER_STARTED) >= 2
+    assert EventType.EVENT_TYPE_ACTIVITY_TASK_CANCEL_REQUESTED in events
 
 
 @pytest.mark.parametrize(
-    ("task", "logged"),
+    ("result", "failure"),
     [
-        (_Ended(cancelled=True), None),
-        (_Ended(result=SimpleNamespace(success=True)), None),
-        (
-            _Ended(result=SimpleNamespace(success=False, error="Unknown handler: x")),
-            "Unknown handler: x",
-        ),
-        (_Ended(error=RuntimeError("boom")), "boom"),
+        (SimpleNamespace(success=True), None),
+        (SimpleNamespace(success=False, error="Unknown handler: x"), "Unknown handler: x"),
+        (SimpleNamespace(success=False, error=None), "the watch step failed"),
+        (RuntimeError("boom"), "boom"),
     ],
 )
-def test_a_watch_that_ends_on_its_own_is_logged(monkeypatch, caplog, task, logged) -> None:
-    """Cancelled by the workflow is the normal end; a failed watch must not pass unseen."""
-    # workflow.logger needs a workflow's event loop; the callback's logic does not.
-    monkeypatch.setattr(engine_module.workflow, "logger", logging.getLogger("watch-test"))
-    with caplog.at_level(logging.WARNING):
-        _watch_ended("appr-1")(task)
-    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
-    if logged is None:
-        assert warnings == []
-    else:
-        assert len(warnings) == 1
-        assert "appr-1" in warnings[0] and logged in warnings[0]
+def test_watch_failure_says_why_a_watch_ended(result, failure) -> None:
+    assert watch_failure(result) == failure

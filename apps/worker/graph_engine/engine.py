@@ -285,32 +285,51 @@ STEP_HEARTBEAT_TIMEOUT_SECONDS = 600
 APPROVAL_WATCH_HEARTBEAT_TIMEOUT_SECONDS = 120
 
 
-def _watch_ended(approval_id: str) -> Callable[[Any], None]:
-    """A done callback that reports an approval watch that ended on its own.
+#: First pause before a watch that ended on its own starts again; it doubles
+#: up to :data:`APPROVAL_WATCH_RESTART_MAX_SECONDS`.
+APPROVAL_WATCH_RESTART_SECONDS = 60
+APPROVAL_WATCH_RESTART_MAX_SECONDS = 1800
 
-    The workflow cancels the watch when the approval ends, so a cancel is the
-    normal end. A watch that fails instead (a worker without the
-    ``flow.approval_watch`` handler, or a provider that is not installed)
-    leaves the approval waiting for its timeout or an admin's override: say
-    so in the worker log rather than drop it.
+
+def watch_failure(result: Any) -> str | None:
+    """Why a finished watch run failed, or None when it ended with the approval decided.
+
+    ``result`` is the step's output, or the exception its activity raised.
     """
+    if isinstance(result, BaseException):
+        return str(result) or type(result).__name__
+    if getattr(result, "success", True):
+        return None
+    return getattr(result, "error", None) or "the watch step failed"
 
-    def _done(task: Any) -> None:
-        if task.cancelled():
+
+async def _keep_watching(start: Callable[[], Any], approval_id: str) -> None:
+    """Run an approval's watch until it ends with a decision, or the workflow cancels it.
+
+    Temporal retries the watch activity when it raises, but a watch step can
+    also fail and return (its templates could not be resolved while the API
+    was away, its provider is not installed on this worker). The approval
+    still waits, so the watch starts again after a pause that doubles, up to
+    half an hour, with a warning each time. The workflow cancels this task
+    when the approval ends; the cancel reaches the running watch activity.
+    """
+    delay = APPROVAL_WATCH_RESTART_SECONDS
+    while True:
+        try:
+            result: Any = await start()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # the activity failed for good (retries exhausted)
+            result = exc
+        failure = watch_failure(result)
+        if failure is None:
             return
-        error = task.exception()
-        if error is None:
-            result = task.result()
-            if getattr(result, "success", True):
-                return
-            error = getattr(result, "error", None) or "the watch step failed"
         workflow.logger.warning(
-            "External approval watch ended without a decision "
-            f"(approval_id={approval_id}): {error}. The approval waits for its "
-            "timeout or an admin's override."
+            f"External approval watch ended without a decision (approval_id={approval_id}): "
+            f"{failure}. Starting it again in {delay} s; the approval still waits."
         )
-
-    return _done
+        await workflow.sleep(delay)
+        delay = min(delay * 2, APPROVAL_WATCH_RESTART_MAX_SECONDS)
 
 
 class GraphExecutionEngine:
@@ -3205,8 +3224,8 @@ class GraphExecutionEngine:
     ) -> Any | None:
         """Start the ``flow.approval_watch`` step for an externally decided approval.
 
-        Returns the activity handle, or None when a person decides the
-        approval. The watch runs next to the approval's wait, under its step
+        Returns the task that runs the watch (and starts it again if it ends
+        on its own), or None when a person decides the approval. The watch runs next to the approval's wait, under its step
         run, and is not tracked as branch work: the approval's own wait
         decides when the branch moves on, and the caller cancels the watch
         when the approval ends. Each check happens inside this one activity,
@@ -3235,27 +3254,30 @@ class GraphExecutionEngine:
         watch_timeout = (timeout_seconds or DEFAULT_APPROVAL_WAIT_SECONDS) + 300
         step_input = self._build_step_input(watch_step, node_id, step["name"], token)
         step_input.timeout_seconds = watch_timeout
-        handle = workflow.start_activity(
-            execute_step,
-            step_input,
-            task_queue=self._resolve_step_task_queue(node_id),
-            start_to_close_timeout=timedelta(seconds=watch_timeout + 30),
-            # Short, so the cancel sent when the approval ends reaches the watch
-            # within about a minute (the SDK delivers it with a heartbeat).
-            heartbeat_timeout=timedelta(seconds=APPROVAL_WATCH_HEARTBEAT_TIMEOUT_SECONDS),
-            # A worker that dies mid-watch: the heartbeat timeout notices and a
-            # retry carries on checking. The watch never decides on its own,
-            # so retrying until the approval ends is always safe.
-            retry_policy=RetryPolicy(
-                initial_interval=timedelta(seconds=10),
-                maximum_interval=timedelta(minutes=5),
-                maximum_attempts=0,
-            ),
-        )
-        # Nobody awaits the watch: its end is retrieved here, so it is never
-        # reported as an unretrieved error, and a watch that fails is logged.
-        handle.add_done_callback(_watch_ended(approval_id))
-        return handle
+        task_queue = self._resolve_step_task_queue(node_id)
+
+        def start() -> Any:
+            return workflow.start_activity(
+                execute_step,
+                step_input,
+                task_queue=task_queue,
+                start_to_close_timeout=timedelta(seconds=watch_timeout + 30),
+                # Short, so the cancel sent when the approval ends reaches the
+                # watch within about a minute (the SDK delivers it with a heartbeat).
+                heartbeat_timeout=timedelta(seconds=APPROVAL_WATCH_HEARTBEAT_TIMEOUT_SECONDS),
+                # A worker that dies mid-watch: the heartbeat timeout notices and
+                # a retry carries on checking. The watch never decides on its
+                # own, so retrying until the approval ends is always safe.
+                retry_policy=RetryPolicy(
+                    initial_interval=timedelta(seconds=10),
+                    maximum_interval=timedelta(minutes=5),
+                    maximum_attempts=0,
+                ),
+            )
+
+        # A watch that ends on its own while the approval waits starts again
+        # (_keep_watching); nobody awaits the task, the caller cancels it.
+        return asyncio.create_task(_keep_watching(start, approval_id))
 
     async def _run_durable_sleep(
         self, step_input: StepInput, node_id: str, step_timeout: int

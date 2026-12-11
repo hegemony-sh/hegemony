@@ -61,19 +61,26 @@ the run, the watch reports the verdict again at its next check, and the API
 sends the saved decision to the run then (once it gets through), without
 deciding or auditing it a second time.
 
-If the watch itself cannot run (for example a worker without the
-`flow.approval_watch` step), the worker logs a warning naming the approval,
-and the approval waits for its timeout or an admin's override.
+If the watch itself ends without a decision (its settings could not be
+rendered while the API was away, or a worker lacks the
+`flow.approval_watch` step), the worker logs a warning naming the approval
+and starts the watch again after a minute, then after twice as long each
+time, up to half an hour, until the approval ends.
+
+Only the watch running under the approval's own step run may report on it:
+the API refuses a report from any other step run with 403, so a watch step
+placed elsewhere in a flow cannot decide someone else's approval.
 
 ## Overriding in Hegemony
 
 An approval decided by an external system can still be decided in Hegemony,
 but only by someone with the `approval:override` permission (admins by
-default). Everyone else gets 403 and is pointed at the external record.
-
-An admin decides through the usual approve and reject routes, or through
-`POST /approvals/{approval_id}/override`, which takes the same body and
-refuses an internal approval. The decision's comment starts with
+default), and only through `POST /approvals/{approval_id}/override`. It
+takes the same body as a decision and refuses an internal approval. The
+usual approve and reject routes answer 403 for an external approval, for
+admins too, and point at the external record: the override route is where
+the permission and its step-up setting (a recent sign-in, if configured)
+are checked. The decision's comment starts with
 "Overridden in Hegemony", and the audit entry is marked as an override with
 the provider and ticket it overrode.
 
