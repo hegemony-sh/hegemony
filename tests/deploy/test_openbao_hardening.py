@@ -307,6 +307,16 @@ def test_tls_auto_reload_needs_the_openbao_release_that_has_it() -> None:
             assert (major, minor) >= (2, 7), f"{name}: {image} predates tls_auto_reload"
 
 
+def test_prep_and_the_renewer_use_the_same_lifetimes() -> None:
+    """A renewal must issue what first boot issued, and judge it by the same window."""
+    services = _services(OVERLAY)
+    for name in ("OPENBAO_TLS_CERT_DAYS", "OPENBAO_TLS_RENEW_WITHIN_SECONDS", "OPENBAO_TLS_SANS"):
+        assert (
+            services["openbao-prep"]["environment"][name]
+            == services["openbao-certs"]["environment"][name]
+        ), name
+
+
 def test_a_long_lived_service_renews_the_certificate() -> None:
     """Renewal must run on its own, also after a host reboot.
 
@@ -356,9 +366,11 @@ def test_an_expiring_certificate_turns_the_renewal_service_unhealthy() -> None:
     assert "-checkend" in check
     assert "/openbao/tls/server.crt" in check
     assert "/openbao/tls/ca.crt" in check
-    warn = int(certs["environment"]["OPENBAO_TLS_WARN_WITHIN_SECONDS"])
-    # Inside the 30-day renewal window, so the warning means renewal did not happen.
-    assert 0 < warn < 30 * 86400
+    env = certs["environment"]
+    warn = int(_compose_default(env["OPENBAO_TLS_WARN_WITHIN_SECONDS"]))
+    renew = int(_compose_default(env["OPENBAO_TLS_RENEW_WITHIN_SECONDS"]))
+    # Inside the renewal window, so the warning means renewal did not happen.
+    assert 0 < warn < renew
     # A late certificate must not take the stack down before it actually expires.
     for name, service in services.items():
         assert "openbao-certs" not in service.get("depends_on", {}), (
@@ -683,3 +695,34 @@ def test_the_api_uses_transit_keys_but_cannot_manage_them() -> None:
     assert 'path "sys/mounts/transit"' in bootstrap
     script = _read(OPENBAO_DIR / "bootstrap.sh")
     assert "ensure_transit_mount\n" in script
+
+
+def test_ci_watches_a_renewal_reach_the_running_server() -> None:
+    """The static tests above pin the wiring; this job proves the lifecycle live."""
+    ci = _read(REPO_ROOT / ".github" / "workflows" / "ci.yml")
+    job = re.split(
+        r"\n  [a-z][\w-]*:\n", ci.split("\n  openbao-tls-lifecycle:\n", 1)[1], maxsplit=1
+    )[0]
+    assert "run: python3 scripts/check-openbao-tls-lifecycle.py" in job
+    assert "needs.changes.outputs.openbao_tls == 'true'" in job
+    watched = ci.split("            openbao_tls:\n", 1)[1].split(":\n", 1)[0]
+    for path in (
+        "deploy/openbao/prep.sh",
+        "deploy/openbao/config.hcl",
+        "deploy/compose/docker-compose.openbao-internal.yml",
+        "scripts/check-openbao-tls-lifecycle.py",
+    ):
+        assert f"              - '{path}'" in watched, path
+    gate = ci.split("\n  ci:\n", 1)[1]
+    assert "openbao-tls-lifecycle," in gate.split("]", 1)[0], "the CI gate must wait for the job"
+
+
+def test_the_lifecycle_check_runs_the_real_overlay_with_short_lifetimes() -> None:
+    """Short lifetimes come in through the overlay's own variables, nothing else."""
+    script = _read(REPO_ROOT / "scripts" / "check-openbao-tls-lifecycle.py")
+    assert 'OVERLAY = COMPOSE_DIR / "docker-compose.openbao-internal.yml"' in script
+    certs_env = _services(OVERLAY)["openbao-certs"]["environment"]
+    for name in re.findall(r'"(OPENBAO_TLS_[A-Z_]+)":', script):
+        assert name in certs_env, f"{name} is not a variable openbao-certs reads"
+    # Nothing under deploy/openbao is swapped out: the reload is the production one.
+    assert '"openbao" /' not in script and "deploy/openbao" not in script

@@ -203,7 +203,20 @@ To run the check now rather than wait for the next one:
 task compose:openbao:renew-tls:prod
 ```
 
-It renews only when the certificate is due. Use
+To watch a whole renewal happen with lifetimes short enough to wait for, run:
+
+```bash
+task compose:openbao:tls-lifecycle
+```
+
+It starts a throwaway copy of the bundled OpenBao with a one-day certificate
+that `openbao-certs` renews every 20 seconds, then checks that the running
+server serves two renewed certificates under the same CA, with no restart,
+and that the expiry warning fires. It leaves your stack alone and removes
+everything it created. CI runs the same check on every change to the
+renewal path.
+
+`renew-tls` renews only when the certificate is due. Use
 `task compose:openbao:renew-tls:dev` for the dev stack, and pass `SERVICES` if
 you start the stack with a different overlay list.
 

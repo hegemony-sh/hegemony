@@ -671,6 +671,14 @@ tasks:
         vars:
           ENV: dev
 
+  # The live check CI's openbao-tls-lifecycle job runs: a throwaway project with a
+  # one-day certificate renewed every 20 seconds, until the running server has
+  # served two renewals under the same CA without a restart. Touches no stack.
+  openbao:tls-lifecycle:
+    desc: "Watch the bundled OpenBao certificate renew and reload live, with short lifetimes"
+    cmds:
+      - python3 "{{.COMPOSE_DIR}}/../../scripts/check-openbao-tls-lifecycle.py"
+
   openbao:renew-tls:prod:
     desc: "Renew the bundled OpenBao certificate now if it expires within 30 days"
     vars:

@@ -60,6 +60,10 @@ services:
       OPENBAO_UID: "${OPENBAO_UID:-100}"
       OPENBAO_GID: "${OPENBAO_GID:-1000}"
       OPENBAO_TLS_SANS: "${OPENBAO_TLS_SANS:-DNS:openbao,DNS:localhost,IP:127.0.0.1}"
+      # Lifetimes. Keep openbao-certs below in step: it renews with the same values.
+      # scripts/check-openbao-tls-lifecycle.py shortens them to watch a renewal live.
+      OPENBAO_TLS_CERT_DAYS: "${OPENBAO_TLS_CERT_DAYS:-365}"
+      OPENBAO_TLS_RENEW_WITHIN_SECONDS: "${OPENBAO_TLS_RENEW_WITHIN_SECONDS:-2592000}"
     volumes:
       - ../openbao/prep.sh:/openbao/prep.sh:ro
       - openbao-seal:/openbao/seal
@@ -105,10 +109,13 @@ services:
       OPENBAO_UID: "${OPENBAO_UID:-100}"
       OPENBAO_GID: "${OPENBAO_GID:-1000}"
       OPENBAO_TLS_SANS: "${OPENBAO_TLS_SANS:-DNS:openbao,DNS:localhost,IP:127.0.0.1}"
+      OPENBAO_TLS_CERT_DAYS: "${OPENBAO_TLS_CERT_DAYS:-365}"
+      # 30 days.
+      OPENBAO_TLS_RENEW_WITHIN_SECONDS: "${OPENBAO_TLS_RENEW_WITHIN_SECONDS:-2592000}"
       # Daily. The renewal window is 30 days, so this has plenty of chances.
       OPENBAO_TLS_CHECK_INTERVAL_SECONDS: "${OPENBAO_TLS_CHECK_INTERVAL_SECONDS:-86400}"
       # 14 days. The healthcheck below reads the same value.
-      OPENBAO_TLS_WARN_WITHIN_SECONDS: "1209600"
+      OPENBAO_TLS_WARN_WITHIN_SECONDS: "${OPENBAO_TLS_WARN_WITHIN_SECONDS:-1209600}"
     volumes:
       - ../openbao/prep.sh:/openbao/prep.sh:ro
       - openbao-tls:/openbao/tls
