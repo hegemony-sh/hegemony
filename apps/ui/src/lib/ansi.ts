@@ -31,13 +31,14 @@ export interface AnsiSegment {
   style: AnsiStyle;
 }
 
-// CSI sequences (ESC [ params intermediates final), OSC sequences ending in
-// BEL or ST, and other escapes (ESC, optional intermediates such as
-// the `(` of a charset switch, final). The first group captures an SGR's
-// parameters; everything else matched is dropped.
+// CSI sequences (ESC [ parameter bytes, intermediates, final); string
+// controls (OSC, DCS, SOS, PM, APC) with their payload, up to BEL or ST; and
+// other escapes (ESC, optional intermediates such as the `(` of a charset
+// switch, final). The first group captures a CSI's parameters; everything
+// matched is dropped, and only a plain SGR (final `m`) styles the text.
 // eslint-disable-next-line no-control-regex
 const ESCAPE_RE =
-  /\x1b\[([0-9;:?]*)[ -/]*([@-~])|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[ -/]*[0-~]?/g;
+  /\x1b\[([0-?]*)[ -/]*([@-~])|\x1b[\]PX^_][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[ -/]*[0-~]?/g;
 // Other control characters a terminal would not print; tab stays.
 // eslint-disable-next-line no-control-regex
 const CONTROL_RE = /[\x00-\x08\x0b-\x1f\x7f]/g;
@@ -69,7 +70,7 @@ function applySgr(params: string, style: AnsiStyle): AnsiStyle {
     else if (code === 38 || code === 48) {
       // Extended color: 5;n (256-color) or 2;r;g;b, in its own parameters or
       // as subparameters. A 256-color index in the first 16 is a standard
-      // color; the rest have no theme shade and keep the default.
+      // color; the rest have no theme shade and show the default color.
       // Backgrounds are not shown.
       let mode: number;
       let index: string | undefined;
@@ -85,7 +86,9 @@ function applySgr(params: string, style: AnsiStyle): AnsiStyle {
           i += 4;
         }
       }
-      if (code === 38 && index !== undefined && num(index) < 16) next.fg = num(index);
+      if (code === 38 && (mode === 5 || mode === 2)) {
+        next.fg = index !== undefined && num(index) < 16 ? num(index) : undefined;
+      }
     }
   }
   return next;
@@ -106,7 +109,7 @@ export function parseAnsi(text: string): AnsiSegment[] {
   for (const match of text.matchAll(ESCAPE_RE)) {
     push(text.slice(last, match.index));
     last = match.index + match[0].length;
-    if (match[2] === 'm' && !match[1]?.startsWith('?')) {
+    if (match[2] === 'm' && !/[<=>?]/.test(match[1] ?? '')) {
       style = applySgr(match[1] ?? '', style);
     }
   }

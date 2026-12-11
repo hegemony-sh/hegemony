@@ -19,13 +19,17 @@ test('@smoke splits a colored line into styled segments', () => {
   ]);
 });
 
-test('@smoke maps 256-color codes in the first 16 and ignores the rest', () => {
-  expect(parseAnsi(`${ESC}[38;5;4mblue${ESC}[38;5;200mstill blue`)).toEqual([
+test('@smoke maps 256-color codes in the first 16, and shows the rest in the default', () => {
+  expect(parseAnsi(`${ESC}[38;5;4mblue${ESC}[38;5;200mdefault`)).toEqual([
     { text: 'blue', style: { fg: 4 } },
-    { text: 'still blue', style: { fg: 4 } },
+    { text: 'default', style: {} },
   ]);
-  // Truecolor and backgrounds consume their arguments, so 2 is not "dim".
-  expect(parseAnsi(`${ESC}[38;2;1;2;3;48;5;2mx`)).toEqual([{ text: 'x', style: {} }]);
+  // Truecolor and backgrounds consume their arguments, so 2 is not "dim";
+  // a truecolor foreground clears red, a background leaves it.
+  expect(parseAnsi(`${ESC}[1;31m${ESC}[38;2;1;2;3;48;5;2mx${ESC}[31;48;2;0;0;31my`)).toEqual([
+    { text: 'x', style: { bold: true } },
+    { text: 'y', style: { bold: true, fg: 1 } },
+  ]);
 });
 
 test('@smoke keeps colon subparameters together', () => {
@@ -39,6 +43,13 @@ test('@smoke keeps colon subparameters together', () => {
     { text: 'curly', style: { fg: 2, underline: true } },
     { text: 'plain', style: { fg: 2, underline: false } },
   ]);
+});
+
+test('@smoke drops private CSI sequences and string controls whole', () => {
+  expect(stripAnsi(`A${ESC}P$qm${ESC}\\B${ESC}_apc${ESC}\\C${ESC}[>0cD`)).toBe('ABCD');
+  expect(parseAnsi(`${ESC}[31m${ESC}[>4;2mred`)).toEqual([{ text: 'red', style: { fg: 1 } }]);
+  // A background in colon form never changes the foreground.
+  expect(parseAnsi(`${ESC}[48:2::0:0:31mx`)).toEqual([{ text: 'x', style: {} }]);
 });
 
 test('@smoke drops escapes it does not render, and stray control characters', () => {
