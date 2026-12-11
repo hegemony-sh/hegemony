@@ -25,9 +25,17 @@ set -eu
 
 SEAL_DIR="${SEAL_DIR:-/openbao/seal}"
 TLS_DIR="${TLS_DIR:-/openbao/tls}"
+# The CA private key has a volume of its own, mounted only into openbao-prep and
+# openbao-certs. The TLS volume is mounted -- as root, in openbao-init and openbao-token
+# -- by containers that need only the public certificate, and a key there would be
+# readable to them.
+CA_DIR="${CA_DIR:-/openbao/ca}"
 
 SEAL_KEY_FILE="${SEAL_DIR}/seal.key"
-CA_KEY_FILE="${TLS_DIR}/ca.key"
+CA_KEY_FILE="${CA_DIR}/ca.key"
+CA_SERIAL_FILE="${CA_DIR}/ca.srl"
+# Where the CA key lived before it had its own volume. Moved out on the next run.
+LEGACY_CA_KEY_FILE="${TLS_DIR}/ca.key"
 CA_CERT_FILE="${TLS_DIR}/ca.crt"
 SERVER_KEY_FILE="${TLS_DIR}/server.key"
 SERVER_CERT_FILE="${TLS_DIR}/server.crt"
@@ -154,6 +162,27 @@ pair_mismatch() {
     [ -n "$cert_pub" ] && [ -n "$key_pub" ] && [ "$cert_pub" != "$key_pub" ]
 }
 
+# Move a CA key left in the TLS volume by an older release into its own volume. Copy,
+# then delete, so a failure in between leaves a key behind rather than none. A key
+# already in the CA volume wins; the old one is then left alone (it may be a different
+# key the operator mounted there) and reported.
+if [ -s "$LEGACY_CA_KEY_FILE" ]; then
+    if [ -s "$CA_KEY_FILE" ]; then
+        warn "${LEGACY_CA_KEY_FILE} is still in the TLS volume, where openbao-init can" \
+            "read it; ${CA_KEY_FILE} is the one in use. Remove the old one."
+    else
+        log "moving the CA key out of the TLS volume into ${CA_DIR}"
+        mkdir -p "$CA_DIR"
+        cp "$LEGACY_CA_KEY_FILE" "$CA_KEY_FILE"
+        ensure_mode 400 "$CA_KEY_FILE"
+        ensure_owner 0:0 "$CA_KEY_FILE"
+        if ! rm -f "$LEGACY_CA_KEY_FILE" 2>/dev/null; then
+            warn "could not remove ${LEGACY_CA_KEY_FILE} (read-only mount?); remove it" \
+                "from the TLS volume, where openbao-init can read it"
+        fi
+    fi
+fi
+
 needs_cert=0
 renewing=0
 if [ ! -s "$SERVER_CERT_FILE" ] || [ ! -s "$SERVER_KEY_FILE" ] || [ ! -s "$CA_CERT_FILE" ]; then
@@ -194,6 +223,7 @@ if [ "$needs_cert" -eq 1 ]; then
         exit 1
     else
         log "generating a CA"
+        mkdir -p "$CA_DIR"
         openssl req -x509 -newkey rsa:4096 -sha256 -nodes \
             -days "$CA_DAYS" \
             -keyout "$CA_KEY_FILE" -out "$CA_CERT_FILE" \
@@ -218,7 +248,7 @@ if [ "$needs_cert" -eq 1 ]; then
         -keyout "$new_key" -out "$csr_file" \
         -subj "/CN=${CERT_CN}" >/dev/null 2>&1
     openssl x509 -req -in "$csr_file" -sha256 \
-        -CA "$CA_CERT_FILE" -CAkey "$CA_KEY_FILE" -CAcreateserial \
+        -CA "$CA_CERT_FILE" -CAkey "$CA_KEY_FILE" -CAserial "$CA_SERIAL_FILE" -CAcreateserial \
         -days "$CERT_DAYS" -extfile "$ext_file" \
         -out "$new_cert" >/dev/null 2>&1
     # Final mode and owner before the rename, so the key is never readable by the wrong
@@ -240,8 +270,8 @@ else
     log "certificate is current - keeping it"
 fi
 
-# The CA private key stays root-owned and unreadable by OpenBao: OpenBao never needs it,
-# and keeping it out of reach means a compromised server container cannot mint new
+# The CA private key stays root-owned, in a volume only prep and openbao-certs mount:
+# nothing that serves requests or talks to OpenBao can read it, so none of them can mint
 # certificates for itself.
 # Guarded because the key can legitimately be absent: an operator who bind-mounts
 # server.crt, server.key and ca.crt keeps their CA offline, which the header calls a

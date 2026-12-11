@@ -64,6 +64,7 @@ services:
       - ../openbao/prep.sh:/openbao/prep.sh:ro
       - openbao-seal:/openbao/seal
       - openbao-tls:/openbao/tls
+      - openbao-ca:/openbao/ca
 
   # Long-lived, and for one reason: renewing the server certificate. openbao-prep renews
   # it too, but only when something runs it, and a host reboot does not. This container
@@ -111,6 +112,7 @@ services:
     volumes:
       - ../openbao/prep.sh:/openbao/prep.sh:ro
       - openbao-tls:/openbao/tls
+      - openbao-ca:/openbao/ca
     entrypoint:
       - /bin/sh
       - -ec
@@ -367,6 +369,9 @@ volumes:
   # One volume per trust boundary, so no container holds more than it needs.
   openbao-seal: # the auto-unseal key; readable only by openbao
   openbao-tls: # CA + server certificate; api/worker mount it read-only for the CA
+  # The CA private key, on its own so that nothing mounting openbao-tls -- openbao-init
+  # and openbao-token run as root -- can read it. openbao-prep and openbao-certs only.
+  openbao-ca:
   openbao-data: # encrypted storage (Raft)
   openbao-creds: # AppRole credentials for api/worker
   openbao-bootstrap-creds: # the scoped bootstrap AppRole; openbao-init only

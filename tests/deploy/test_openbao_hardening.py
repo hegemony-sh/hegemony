@@ -335,7 +335,11 @@ def test_the_renewal_service_holds_the_ca_key_and_nothing_else() -> None:
     """
     certs = _services(OVERLAY)["openbao-certs"]
     mounts = sorted(str(v) for v in certs["volumes"])
-    assert mounts == ["../openbao/prep.sh:/openbao/prep.sh:ro", "openbao-tls:/openbao/tls"]
+    assert mounts == [
+        "../openbao/prep.sh:/openbao/prep.sh:ro",
+        "openbao-ca:/openbao/ca",
+        "openbao-tls:/openbao/tls",
+    ]
     assert certs["network_mode"] == "none"
     assert "networks" not in certs and "ports" not in certs
     assert certs["cap_drop"] == ["ALL"]
@@ -368,6 +372,16 @@ def _holders(services: dict, volume: str) -> list[str]:
         for name, service in services.items()
         if any(str(v).startswith(f"{volume}:") for v in service.get("volumes", []))
     ]
+
+
+def test_only_the_signing_containers_mount_the_ca_key() -> None:
+    """The CA key can mint certificates OpenBao's clients trust.
+
+    It used to sit in openbao-tls, which openbao-init and openbao-token mount as
+    root, so they could read it. Its own volume keeps it with the two containers
+    that sign, neither of which serves requests.
+    """
+    assert sorted(_holders(_services(OVERLAY), "openbao-ca")) == ["openbao-certs", "openbao-prep"]
 
 
 def test_bootstrap_creds_stay_with_the_init_container() -> None:

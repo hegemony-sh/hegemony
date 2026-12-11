@@ -207,14 +207,14 @@ you start the stack with a different overlay list.
 
 The CA itself is not renewed: it lasts ten years, and a new CA would break the
 API and worker until they restart. The warning above covers it too. To replace
-it, reset the `openbao-tls` volume and restart the stack.
+it, reset the `openbao-tls` and `openbao-ca` volumes and restart the stack.
 
 Only one renewal runs at a time: `openbao-certs` and a manual run take a lock in
 the TLS volume. A key and certificate that do not match are reissued on the next
 check rather than left in place.
 
 A certificate you supply yourself ([A real certificate](#1-a-real-certificate))
-has its own renewal process. If `ca.key` is not in the volume, `openbao-certs`
+has its own renewal process. If there is no `ca.key` in `openbao-ca`, `openbao-certs`
 never renews or replaces anything; it only warns. If only one of `ca.key` and
 `ca.crt` is there and a server certificate is missing, prep stops with an error
 rather than generate a CA over yours. After you replace the files, OpenBao loads
@@ -227,15 +227,20 @@ One volume per trust boundary, so no container holds more than it needs:
 | Volume | Contents | Who mounts it |
 | --- | --- | --- |
 | `openbao-seal` | The auto-unseal key, mode `0400` | `openbao-prep` writes, `openbao` reads |
-| `openbao-tls` | CA and server certificate, plus the server key | `openbao-prep` and `openbao-certs` write; `openbao` reads; the API and worker mount it read-only for the CA alone |
+| `openbao-tls` | CA and server certificate, plus the server key | `openbao-prep` and `openbao-certs` write; `openbao` reads; the API, worker, `openbao-init` and `openbao-token` mount it read-only for the CA certificate |
+| `openbao-ca` | The CA private key, mode `0400`, root-owned | `openbao-prep` and `openbao-certs` only |
 | `openbao-data` | Encrypted integrated storage (Raft) | `openbao` |
 | `openbao-creds` | API and worker AppRole credentials | `openbao-init` writes, API and worker read-only |
 | `openbao-bootstrap-creds` | The scoped bootstrap AppRole | `openbao-init` only |
 | `openbao-recovery` | Recovery keys from `operator init` | `openbao-init` only |
 
-The CA private key stays root-owned and unreadable by OpenBao: OpenBao never needs
-it, and keeping it out of reach means a compromised server container cannot mint
-new certificates for itself.
+The CA private key has a volume of its own. The TLS volume is mounted by
+containers that only need the CA certificate, and `openbao-init` and
+`openbao-token` run as root, so a key there would be readable to them. Only the
+two containers that sign certificates mount `openbao-ca`, and neither serves
+requests. A stack set up before this moves its key on the next run of
+`openbao-prep` or `openbao-certs`, which logs `moving the CA key out of the TLS
+volume`.
 
 ## Recovery keys and the seal key
 
@@ -492,7 +497,7 @@ permission requirements:
 | File | Mode | Numeric owner in the prep container |
 | --- | --- | --- |
 | `seal.key`, `server.key` | `0400` | `OPENBAO_UID:OPENBAO_GID` (default `100:1000`) |
-| `ca.key`, if supplied | `0400` | `0:0` |
+| `ca.key`, if supplied (mounted at `/openbao/ca/ca.key`) | `0400` | `0:0` |
 | `server.crt`, `ca.crt` | `0444` | Any owner |
 
 Prep leaves matching metadata alone and hardens writable files as before. If it
@@ -503,9 +508,10 @@ certificate is yours to renew, and `openbao-certs` only warns when it nears
 expiry. With `ca.key`, renewal needs writable TLS outputs.
 
 Mount the same supplied seal/server material into `openbao`, and the supplied CA
-into the API, worker and bootstrap consumers as well as `openbao-prep`. Give
-`openbao-certs` the same `server.crt`, `server.key` and CA files as `openbao`
-(never the seal key): it checks the files it can see, so a pair mounted into
+certificate into the API, worker and bootstrap consumers as well as
+`openbao-prep`. A supplied `ca.key` goes only to `openbao-prep` and
+`openbao-certs`, at `/openbao/ca/ca.key`. Give `openbao-certs` the same
+`server.crt`, `server.key` and CA files as `openbao` (never the seal key): it checks the files it can see, so a pair mounted into
 `openbao` alone would leave it watching, and warning about, the wrong
 certificate. A mount on the prep service alone does not replace files in the
 shared named volumes.

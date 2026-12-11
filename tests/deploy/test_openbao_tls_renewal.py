@@ -42,6 +42,7 @@ def env(tmp_path: Path) -> dict[str, str]:
         **os.environ,
         "SEAL_DIR": str(tmp_path / "seal"),
         "TLS_DIR": str(tmp_path / "tls"),
+        "CA_DIR": str(tmp_path / "ca"),
         "OPENBAO_UID": str(os.getuid()),
         "OPENBAO_GID": str(os.getgid()),
         "PATH": f"{commands}:{os.environ['PATH']}",
@@ -56,6 +57,10 @@ def _run(env: dict[str, str], **extra: str) -> subprocess.CompletedProcess[str]:
 
 def _tls(env: dict[str, str], name: str) -> Path:
     return Path(env["TLS_DIR"]) / name
+
+
+def _ca_key(env: dict[str, str]) -> Path:
+    return Path(env["CA_DIR"]) / "ca.key"
 
 
 def _openssl(*args: str) -> str:
@@ -74,7 +79,7 @@ def _assert_matching_pair_signed_by_the_ca(env: dict[str, str]) -> None:
 def test_a_renewal_keeps_the_ca_and_issues_a_matching_pair(env: dict[str, str]) -> None:
     first = _run(env)
     assert first.returncode == 0, first.stderr
-    ca_key, ca_crt = _tls(env, "ca.key").read_bytes(), _tls(env, "ca.crt").read_bytes()
+    ca_key, ca_crt = _ca_key(env).read_bytes(), _tls(env, "ca.crt").read_bytes()
     old_cert = _tls(env, "server.crt").read_bytes()
 
     renewal = _run(env, OPENBAO_PREP_SCOPE="tls", OPENBAO_TLS_RENEW_WITHIN_SECONDS=ALWAYS_DUE)
@@ -82,7 +87,7 @@ def test_a_renewal_keeps_the_ca_and_issues_a_matching_pair(env: dict[str, str]) 
     assert renewal.returncode == 0, renewal.stderr
     assert "renewing" in renewal.stdout
     # The CA the API and worker verify against must not change.
-    assert _tls(env, "ca.key").read_bytes() == ca_key
+    assert _ca_key(env).read_bytes() == ca_key
     assert _tls(env, "ca.crt").read_bytes() == ca_crt
     assert _tls(env, "server.crt").read_bytes() != old_cert
     # Signed by that CA, and the key and certificate belong together.
@@ -109,14 +114,14 @@ def test_a_certificate_without_its_ca_key_is_never_renewed(env: dict[str, str]) 
     the operator's ca.crt, which breaks every client that pinned the real one.
     """
     assert _run(env).returncode == 0
-    _tls(env, "ca.key").unlink()
+    _ca_key(env).unlink()
     before = {n: _tls(env, n).read_bytes() for n in ("ca.crt", "server.crt", "server.key")}
 
     result = _run(env, OPENBAO_PREP_SCOPE="tls", OPENBAO_TLS_RENEW_WITHIN_SECONDS=ALWAYS_DUE)
 
     assert result.returncode == 0, result.stderr
     assert "managed outside Hegemony" in result.stdout
-    assert not _tls(env, "ca.key").exists()
+    assert not _ca_key(env).exists()
     assert {n: _tls(env, n).read_bytes() for n in before} == before
 
 
@@ -149,7 +154,7 @@ def test_half_a_ca_is_never_overwritten(env: dict[str, str], missing: str) -> No
     client pinned. Not a renewal, so the renewal guard alone did not cover it.
     """
     assert _run(env).returncode == 0
-    _tls(env, "ca.key").unlink()
+    _ca_key(env).unlink()
     _tls(env, missing).unlink()
     ca_crt = _tls(env, "ca.crt").read_bytes()
 
@@ -158,7 +163,7 @@ def test_half_a_ca_is_never_overwritten(env: dict[str, str], missing: str) -> No
     assert result.returncode == 1
     assert "only one of ca.key and ca.crt" in result.stderr
     assert _tls(env, "ca.crt").read_bytes() == ca_crt
-    assert not _tls(env, "ca.key").exists()
+    assert not _ca_key(env).exists()
     assert not _tls(env, missing).exists()
 
 
@@ -226,3 +231,48 @@ def test_overlapping_renewals_publish_one_matching_pair(env: dict[str, str]) -> 
         _out, err = run.communicate(timeout=120)
         assert run.returncode == 0, err
     _assert_matching_pair_signed_by_the_ca(env)
+
+
+def test_the_ca_key_never_lands_in_the_tls_volume(env: dict[str, str]) -> None:
+    """openbao-init and openbao-token mount the TLS volume as root; the key stays out."""
+    assert _run(env).returncode == 0
+    assert _ca_key(env).exists()
+    assert not _tls(env, "ca.key").exists()
+    assert not _tls(env, "ca.srl").exists()
+
+
+def test_a_ca_key_in_the_tls_volume_is_moved_out_and_still_used(env: dict[str, str]) -> None:
+    """A stack set up before the CA volume existed keeps its CA, now out of reach."""
+    assert _run(env).returncode == 0
+    legacy = _tls(env, "ca.key")
+    legacy.write_bytes(_ca_key(env).read_bytes())
+    key_bytes = legacy.read_bytes()
+    _ca_key(env).unlink()
+    ca_crt = _tls(env, "ca.crt").read_bytes()
+
+    result = _run(env, OPENBAO_PREP_SCOPE="tls", OPENBAO_TLS_RENEW_WITHIN_SECONDS=ALWAYS_DUE)
+
+    assert result.returncode == 0, result.stderr
+    assert "moving the CA key out of the TLS volume" in result.stdout
+    assert not legacy.exists()
+    assert _ca_key(env).read_bytes() == key_bytes
+    assert oct(_ca_key(env).stat().st_mode & 0o777) == "0o400"
+    # The same CA signed the renewal, so pinned clients keep working.
+    assert _tls(env, "ca.crt").read_bytes() == ca_crt
+    _assert_matching_pair_signed_by_the_ca(env)
+
+
+def test_a_second_ca_key_left_in_the_tls_volume_is_reported_not_used(
+    env: dict[str, str],
+) -> None:
+    assert _run(env).returncode == 0
+    legacy = _tls(env, "ca.key")
+    legacy.write_text("some other key")
+    in_use = _ca_key(env).read_bytes()
+
+    result = _run(env, OPENBAO_PREP_SCOPE="tls")
+
+    assert result.returncode == 0, result.stderr
+    assert "is still in the TLS volume" in result.stderr
+    assert legacy.read_text() == "some other key"
+    assert _ca_key(env).read_bytes() == in_use
