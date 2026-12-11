@@ -14,6 +14,7 @@ This workflow executes a FlowDefinition by:
 
 import asyncio
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
@@ -43,6 +44,7 @@ with workflow.unsafe.imports_passed_through():
         create_approval_request,
         dispatch_notification,
         emit_run_event,
+        external_approval_setting,
         pause_run_monitors,
         record_notification_event,
         resume_run_monitors,
@@ -439,10 +441,14 @@ class FlowExecutionWorkflow:
             org_id=flow_input.org_id or "",
             org_slug=flow_input.org_slug or "",
             kind="decision" if step.get("options") else "approval",
+            external_provider=(external_approval_setting(step) or {}).get("provider"),
         )
 
     async def _execute_approval_step(
-        self, step: dict[str, Any], flow_input: FlowInput
+        self,
+        step: dict[str, Any],
+        flow_input: FlowInput,
+        start_watch: Callable[[str, int | None], Any] | None = None,
     ) -> dict[str, Any]:
         """Execute an approval step (control.approval handler).
 
@@ -452,6 +458,11 @@ class FlowExecutionWorkflow:
         3. Emits event "Run is pending approval"
         4. Waits for approval_decision signal (or timeout)
         5. Returns result based on decision
+
+        ``start_watch(approval_id, timeout_seconds)`` starts the
+        ``flow.approval_watch`` step when an external system decides the
+        approval (the engine passes it); the watch is cancelled as soon as the
+        wait ends, however it ends.
 
         Returns:
             dict with success, error, and optional failed_at_step_id
@@ -574,6 +585,7 @@ class FlowExecutionWorkflow:
         # Wait for approval decision signal (with optional timeout)
         wait_timeout = timedelta(seconds=timeout_seconds) if timeout_seconds else timedelta(days=7)
 
+        watch = start_watch(approval_output.approval_id, timeout_seconds) if start_watch else None
         try:
             await workflow.wait_condition(
                 lambda: self._approval_decision is not None,
@@ -642,6 +654,11 @@ class FlowExecutionWorkflow:
                 "failed_at_step_id": step_id,
                 "error": "Approval timed out",
             }
+
+        finally:
+            # The approval is settled (decided, or timed out): stop checking.
+            if watch is not None and not watch.done():
+                watch.cancel()
 
         # Decision received - process it
         decision = self._approval_decision

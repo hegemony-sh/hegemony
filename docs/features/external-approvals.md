@@ -1,0 +1,92 @@
+<!--
+SPDX-FileCopyrightText: 2026 Rexonix s.r.o.
+SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+
+SPDX-License-Identifier: AGPL-3.0-or-later
+-->
+
+# External Approvals
+
+An approval node is normally decided by a person in Hegemony. It can instead
+be decided by an external system, such as a Jira ticket that reaches the
+"Approved" status. People keep approving changes where they already do, and
+the run continues or stops on their decision.
+
+Hegemony never has to be reachable from that system. The worker asks it, on
+a schedule, with outbound requests only.
+
+## How it works
+
+1. A run reaches an approval node whose **Decided by** setting names an
+   approval provider (for example `jira`), with that provider's settings:
+   which site, which credentials, which ticket, which statuses mean approve
+   and reject.
+2. Hegemony creates the approval as usual. It shows **Decided by Jira** and,
+   after the first check, the ticket key with a link to it.
+3. Next to the approval's wait, the workflow starts a hidden step,
+   `flow.approval_watch`, under the approval's step run. Every poll interval
+   (the provider's default, usually 60 seconds, or the node's own) it asks
+   the provider for the external system's decision and reports the answer to
+   the API.
+4. When the system has decided, the API decides the approval exactly as a
+   person's decision would: one race-safe write, an audit entry naming the
+   external approver (`jira:Jane Doe`), the usual notifications, and the
+   signal that lets the run continue or stop.
+5. The watch ends as soon as the approval is no longer pending, whoever
+   decided it. Its checks run inside one step, so a wait of days adds
+   nothing to the run's workflow history.
+
+A check runs like any step: under the flow's egress policy, with the run
+organization's secret references (redacted in every log and output) and its
+trusted CAs. Templates in the provider's settings render on the worker, so a
+ticket key can come from an earlier step, for example
+`{{ steps.open_ticket.output.key }}` after `jira.issue.create`.
+
+## Errors never decide
+
+A check that fails does not approve or reject anything. The error is shown on
+the approval and once in the run log, and the watch keeps checking:
+
+- after a transient error (a timeout, a 5xx answer, a rate limit) at the
+  usual interval;
+- after a permanent one (the ticket does not exist, the credentials have no
+  access to it) five times slower, at most every 15 minutes, so a fix made
+  in the external system is picked up without restarting the run.
+
+The approval's own timeout ends the wait as for any approval, and its
+expiry is recorded and notified as usual.
+
+## Overriding in Hegemony
+
+An approval decided by an external system can still be decided in Hegemony,
+but only by someone with the `approval:override` permission (admins by
+default). Everyone else gets 403 and is pointed at the external record. An
+override is audited as one, with the provider it overrode.
+
+## Settings on the approval node
+
+The node's `params.external`:
+
+| Key | Meaning |
+|---|---|
+| `provider` | The approval provider's id, e.g. `jira`. The flow is refused on save if no installed provider has it. |
+| `config` | The provider's own settings; the editor builds the form from the provider's schema (`GET /approvals/providers`). |
+| `poll_interval_seconds` | Optional. Seconds between checks; never below the provider's minimum. |
+
+A decision node (pick one of several options) can be decided externally only
+by a provider that supports options; its settings then map the external
+system's answers to the node's option ids.
+
+## Writing a provider
+
+A provider is a plugin wheel registered under the
+`hegemony.approval_providers` entry-point group. It implements
+`hegemony_step_sdk.BaseApprovalProvider`: a `provider_id`, a `config_model`
+(the settings form), and `check(config, ctx)`, which reads the external
+system and returns an `ApprovalVerdict` (pending, approved, rejected, or an
+option), or raises `ApprovalCheckError` (transient or permanent). A provider
+only reads. Everything a decision does stays the platform's. See the SDK
+module `hegemony_step_sdk.approvals` for the contract.
+
+The Jira provider and the `jira.*` steps (create, comment, transition, get
+and wait on issues) ship in `hegemony-steps-jira`.

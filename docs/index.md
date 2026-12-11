@@ -52,6 +52,7 @@ How individual subsystems behave, including the parts you configure once and the
 - [Container Registries](features/container-registries.md)
 - [Extensions](features/extensions.md)
 - [File Repository Storage and Connections](features/file-repositories.md)
+- [External Approvals](features/external-approvals.md)
 - [Flow Interface Builder](features/flow-interface-builder.md)
 - [Flow Run Limits](features/run-limits.md)
 - [Git Integration](features/git-integration.md)

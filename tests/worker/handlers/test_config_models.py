@@ -123,6 +123,13 @@ EXAMPLE_CONFIGS: dict[str, dict] = {
         "title": "[{{ run.flow_name }}]",
         "message": "Done",
     },
+    "flow.approval_watch": {
+        "approval_id": "appr-1",
+        "provider": "jira",
+        "poll_interval_seconds": 60,
+        "provider_config": {"issue_key": "HAPPR-12"},
+        "approval": {"kind": "approval", "options": []},
+    },
     "flow.run": {
         "flow_id": "3fbb61f4-6a3e-4a8b-9a1e-000000000000",
         "version": 3,
@@ -273,7 +280,7 @@ def test_every_visible_handler_has_editor_metadata():
 
 def test_hidden_handlers_are_the_internal_ones():
     hidden = {info.handler_id for info in _all_registered() if info.hidden}
-    assert hidden == {"general.noop"}
+    assert hidden == {"general.noop", "flow.approval_watch"}
 
 
 @pytest.mark.parametrize(

@@ -1,0 +1,225 @@
+# SPDX-FileCopyrightText: 2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""An approval an external system decides: the workflow runs its watch next to the wait.
+
+The real ``FlowExecutionWorkflow`` on Temporal's time-skipping test server
+(shared fixtures from ``test_durable_sleep_workflow``). The platform is fake:
+``create_approval_request`` answers an id, and the ``flow.approval_watch``
+step heartbeats until it is cancelled, recording that it was. The decision
+arrives as the ``approval_decision`` signal, as the API sends it after the
+watch reported the external system's verdict. Skips when no test server can
+be started.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import uuid
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+import pytest
+from temporalio import activity
+from temporalio.api.enums.v1 import EventType
+from temporalio.client import Client
+from temporalio.common import RawValue
+from temporalio.worker import Worker
+
+from apps.worker.flow_activities import APPROVAL_WATCH_HANDLER
+from apps.worker.flow_workflow import FlowExecutionWorkflow, FlowInput
+from tests.worker.flow.test_durable_sleep_workflow import (  # noqa: F401 (fixtures)
+    env,
+    platform,
+)
+
+EXTERNAL = {
+    "provider": "jira",
+    "poll_interval_seconds": 30,
+    "config": {"site_url": "https://jira.example", "issue_key": "{{ steps.open.output.key }}"},
+}
+
+
+@dataclass
+class _ApprovalPlatform:
+    """Fake activities: approvals get ids, the watch runs until cancelled."""
+
+    calls: list[tuple[str, list[Any]]] = field(default_factory=list)
+    watch_started: asyncio.Event = field(default_factory=asyncio.Event)
+    watch_cancelled: asyncio.Event = field(default_factory=asyncio.Event)
+    approvals: int = 0
+
+    def payloads(self, name: str) -> list[Any]:
+        return [values[0] for call, values in self.calls if call == name]
+
+    @activity.defn(dynamic=True)
+    async def any_activity(self, args: Sequence[RawValue]) -> Any:
+        name = activity.info().activity_type
+        converter = activity.payload_converter()
+        values = [converter.from_payload(arg.payload) for arg in args]
+        self.calls.append((name, values))
+        if name == "create_step_run":
+            return {"step_run_id": f"sr-{values[0]['step_id']}", "sequence": len(self.calls)}
+        if name == "create_approval_request":
+            self.approvals += 1
+            return {"approval_id": f"appr-{self.approvals}", "status": "PENDING"}
+        if name == "update_run_status":
+            return {"success": True, "notification": None}
+        if name == "execute_step" and values[0]["handler"] == APPROVAL_WATCH_HANDLER:
+            self.watch_started.set()
+            try:
+                while True:
+                    activity.heartbeat("watching")
+                    await asyncio.sleep(0.05)
+            except asyncio.CancelledError:
+                self.watch_cancelled.set()
+                raise
+        if name == "execute_step":
+            return {
+                "success": True,
+                "summary": "ok",
+                "error": None,
+                "metrics": {},
+                "evidence_count": 0,
+            }
+        if name == "stop_run_monitors":
+            return 0
+        return True
+
+
+def _flow(nodes: list[dict[str, Any]], edges: list[tuple[str, str, str]]) -> FlowInput:
+    return FlowInput(
+        run_id=f"run-{uuid.uuid4()}",
+        flow_name="Change",
+        target_devices_by_role={},
+        params={},
+        graph={
+            "nodes": [
+                {"id": "start", "type": "start"},
+                *nodes,
+                {"id": "end", "type": "terminal", "terminal_status": "success"},
+                {"id": "end_fail", "type": "terminal", "terminal_status": "failure"},
+            ],
+            "edges": [
+                {"source": source, "source_outcome": outcome, "target": target}
+                for source, outcome, target in edges
+            ],
+            "start_node_id": "start",
+        },
+    )
+
+
+def _approval_node(external: dict[str, Any] | None) -> dict[str, Any]:
+    params: dict[str, Any] = {"title": "Approve the change"}
+    if external is not None:
+        params["external"] = external
+    return {
+        "id": "gate",
+        "type": "approval",
+        "name": "Gate",
+        "handler": "control.approval",
+        "params": params,
+    }
+
+
+def _single_gate(external: dict[str, Any] | None) -> FlowInput:
+    return _flow(
+        [_approval_node(external)],
+        [("start", "start", "gate"), ("gate", "approved", "end"), ("gate", "rejected", "end_fail")],
+    )
+
+
+def _gate_beside_a_step(external: dict[str, Any] | None) -> FlowInput:
+    """The gate on one branch of a fork, so the engine parks it as a branch approval."""
+    step = {
+        "id": "work",
+        "type": "step",
+        "name": "Work",
+        "handler": "general.noop",
+        "config": {},
+    }
+    return _flow(
+        [_approval_node(external), step],
+        [
+            ("start", "start", "gate"),
+            ("start", "start", "work"),
+            ("gate", "approved", "end"),
+            ("gate", "rejected", "end_fail"),
+            ("work", "success", "end"),
+        ],
+    )
+
+
+async def _run(env, flow_input: FlowInput, fake: _ApprovalPlatform, *, decide: bool) -> Any:
+    client: Client = env.client
+    task_queue = f"tq-{uuid.uuid4()}"
+    async with Worker(
+        client,
+        task_queue=task_queue,
+        workflows=[FlowExecutionWorkflow],
+        activities=[fake.any_activity],
+    ):
+        handle = await client.start_workflow(
+            FlowExecutionWorkflow.run,
+            flow_input,
+            id=f"wf-{uuid.uuid4()}",
+            task_queue=task_queue,
+        )
+        if decide:
+            await asyncio.wait_for(fake.watch_started.wait(), timeout=20)
+            await handle.signal(
+                "approval_decision",
+                {"approval_id": "appr-1", "decision": "approve", "actor": "jira:Jane Doe"},
+            )
+        else:
+            for _ in range(200):
+                if fake.payloads("create_approval_request"):
+                    break
+                await asyncio.sleep(0.05)
+            await handle.signal(
+                "approval_decision",
+                {"approval_id": "appr-1", "decision": "approve", "actor": "alice"},
+            )
+        await asyncio.wait_for(handle.result(), timeout=30)
+        history = await handle.fetch_history()
+        return [event.event_type for event in history.events]
+
+
+@pytest.mark.parametrize("build", [_single_gate, _gate_beside_a_step])
+async def test_external_approval_runs_its_watch_until_decided(env, platform, build) -> None:
+    fake = _ApprovalPlatform()
+
+    events = await _run(env, build(EXTERNAL), fake, decide=True)
+
+    (approval,) = fake.payloads("create_approval_request")
+    assert approval["external_provider"] == "jira"
+    watches = [
+        p for p in fake.payloads("execute_step") if p["handler"] == APPROVAL_WATCH_HANDLER
+    ]
+    assert len(watches) == 1
+    watch = watches[0]
+    assert watch["step_run_id"] == "sr-gate"
+    assert watch["config"]["approval_id"] == "appr-1"
+    assert watch["config"]["provider"] == "jira"
+    assert watch["config"]["poll_interval_seconds"] == 30
+    # Templates stay unrendered: the watch renders them on the worker.
+    assert watch["config"]["provider_config"] == EXTERNAL["config"]
+    assert watch["config"]["approval"] == {"kind": "approval", "options": []}
+    # The decision ended the wait, and the workflow cancelled the watch.
+    assert EventType.EVENT_TYPE_ACTIVITY_TASK_CANCEL_REQUESTED in events
+
+
+@pytest.mark.parametrize("build", [_single_gate, _gate_beside_a_step])
+async def test_a_person_decided_approval_runs_no_watch(env, platform, build) -> None:
+    fake = _ApprovalPlatform()
+
+    await _run(env, build(None), fake, decide=False)
+
+    (approval,) = fake.payloads("create_approval_request")
+    assert approval["external_provider"] is None
+    assert not [
+        p for p in fake.payloads("execute_step") if p["handler"] == APPROVAL_WATCH_HANDLER
+    ]

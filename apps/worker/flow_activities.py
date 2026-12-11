@@ -3112,6 +3112,9 @@ class ApprovalInput:
     org_slug: str = ""
     # "approval" (approve/reject) or "decision" (pick one of meta_json["options"])
     kind: str = "approval"
+    # The approval provider deciding it (node ``params.external.provider``), or
+    # None for a person in Hegemony.
+    external_provider: str | None = None
 
 
 APPROVAL_HANDLER = "control.approval"
@@ -3119,6 +3122,51 @@ APPROVAL_HANDLER = "control.approval"
 
 DECISION_HANDLER = "control.decision"
 """Handler of a decision node: pick one of the node's options."""
+
+APPROVAL_WATCH_HANDLER = "flow.approval_watch"
+"""Hidden step that checks an external approval provider (``hegemony-steps-flow``)."""
+
+#: How long an approval waits when its node sets no timeout (the workflow's default).
+DEFAULT_APPROVAL_WAIT_SECONDS = 7 * 24 * 3600
+
+
+def external_approval_setting(step: dict[str, Any]) -> dict[str, Any] | None:
+    """The node's ``params.external`` when an approval provider decides it, else None.
+
+    ``{"provider": id, "config": {...}, "poll_interval_seconds": n}``. The API
+    checked it when the flow was saved; a node without a provider id is an
+    ordinary approval.
+    """
+    params = {**(step.get("config") or {}), **(step.get("params") or {})}
+    external = params.get("external")
+    if isinstance(external, dict) and isinstance(external.get("provider"), str):
+        return external if external["provider"] else None
+    return None
+
+
+def approval_watch_params(
+    external: dict[str, Any], approval_id: str, kind: str, options: list[Any] | None
+) -> JsonDict:
+    """Settings of the ``flow.approval_watch`` step for one external approval.
+
+    The provider's settings stay as the node wrote them: the step renders
+    them on the worker like any step's, so templates and secret references
+    never resolve in the workflow.
+    """
+    return {
+        "approval_id": approval_id,
+        "provider": external["provider"],
+        "poll_interval_seconds": external.get("poll_interval_seconds"),
+        "provider_config": dict(external.get("config") or {}),
+        "approval": {
+            "kind": kind,
+            "options": [
+                {"id": str(o["id"]), "label": str(o.get("label") or o["id"])}
+                for o in (options or [])
+                if isinstance(o, dict) and o.get("id")
+            ],
+        },
+    }
 
 
 def approval_prompt_defaults(step: dict[str, Any]) -> tuple[str, str]:
@@ -3598,6 +3646,8 @@ async def create_approval_request(approval_input: ApprovalInput) -> ApprovalOutp
                 "timeout_seconds": approval_input.timeout_seconds,
                 "meta_json": meta_json,
                 "kind": approval_input.kind,
+                "source": "external" if approval_input.external_provider else "internal",
+                "external_provider": approval_input.external_provider,
             },
             timeout=30,  # Longer timeout for approval creation
         )
