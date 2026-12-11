@@ -14,6 +14,9 @@ watch reported the external system's verdict. Skips when no test server can
 be started.
 """
 
+# The shared fixtures are imported, then named as test parameters.
+# ruff: noqa: F811
+
 from __future__ import annotations
 
 import asyncio

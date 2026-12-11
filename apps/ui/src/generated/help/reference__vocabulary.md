@@ -397,6 +397,20 @@ Status of an approval request.
 | `EXPIRED` | `EXPIRED` |
 | `CANCELLED` | `CANCELLED` |
 
+## ApprovalSource
+
+Who decides an approval request.
+
+INTERNAL: a person in Hegemony (the approval node's default).
+EXTERNAL: an external system through an approval provider (Jira,
+ServiceNow); the worker checks it on a schedule. An admin may still
+override it in Hegemony (``approval:override``).
+
+| Name | Value |
+| --- | --- |
+| `INTERNAL` | `internal` |
+| `EXTERNAL` | `external` |
+
 ## ApprovalKind
 
 What a person is asked on a human gate.
