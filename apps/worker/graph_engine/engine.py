@@ -16,6 +16,7 @@ import asyncio
 import contextlib
 import logging
 from collections import deque
+from collections.abc import Callable
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any, cast
 
@@ -284,10 +285,32 @@ STEP_HEARTBEAT_TIMEOUT_SECONDS = 600
 APPROVAL_WATCH_HEARTBEAT_TIMEOUT_SECONDS = 120
 
 
-def _ignore_watch_result(task: Any) -> None:
-    """Retrieve an approval watch's outcome so its end is never logged as unhandled."""
-    if not task.cancelled():
-        task.exception()
+def _watch_ended(approval_id: str) -> Callable[[Any], None]:
+    """A done callback that reports an approval watch that ended on its own.
+
+    The workflow cancels the watch when the approval ends, so a cancel is the
+    normal end. A watch that fails instead (a worker without the
+    ``flow.approval_watch`` handler, or a provider that is not installed)
+    leaves the approval waiting for its timeout or an admin's override: say
+    so in the worker log rather than drop it.
+    """
+
+    def _done(task: Any) -> None:
+        if task.cancelled():
+            return
+        error = task.exception()
+        if error is None:
+            result = task.result()
+            if getattr(result, "success", True):
+                return
+            error = getattr(result, "error", None) or "the watch step failed"
+        workflow.logger.warning(
+            "External approval watch ended without a decision "
+            f"(approval_id={approval_id}): {error}. The approval waits for its "
+            "timeout or an admin's override."
+        )
+
+    return _done
 
 
 class GraphExecutionEngine:
@@ -3229,9 +3252,9 @@ class GraphExecutionEngine:
                 maximum_attempts=0,
             ),
         )
-        # Nobody awaits the watch: keep its end (cancelled, or failed after
-        # the approval ended) from being reported as an unretrieved error.
-        handle.add_done_callback(_ignore_watch_result)
+        # Nobody awaits the watch: its end is retrieved here, so it is never
+        # reported as an unretrieved error, and a watch that fails is logged.
+        handle.add_done_callback(_watch_ended(approval_id))
         return handle
 
     async def _run_durable_sleep(

@@ -20,9 +20,11 @@ be started.
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -34,6 +36,8 @@ from temporalio.worker import Worker
 
 from apps.worker.flow_activities import APPROVAL_WATCH_HANDLER
 from apps.worker.flow_workflow import FlowExecutionWorkflow, FlowInput
+from apps.worker.graph_engine import engine as engine_module
+from apps.worker.graph_engine.engine import _watch_ended
 from tests.worker.flow.test_durable_sleep_workflow import (  # noqa: F401 (fixtures)
     env,
     platform,
@@ -222,3 +226,45 @@ async def test_a_person_decided_approval_runs_no_watch(env, platform, build) -> 
     (approval,) = fake.payloads("create_approval_request")
     assert approval["external_provider"] is None
     assert not [p for p in fake.payloads("execute_step") if p["handler"] == APPROVAL_WATCH_HANDLER]
+
+
+class _Ended:
+    """A finished watch task, as the done callback sees it."""
+
+    def __init__(self, *, cancelled=False, error=None, result=None) -> None:
+        self._cancelled, self._error, self._result = cancelled, error, result
+
+    def cancelled(self) -> bool:
+        return self._cancelled
+
+    def exception(self):
+        return self._error
+
+    def result(self):
+        return self._result
+
+
+@pytest.mark.parametrize(
+    ("task", "logged"),
+    [
+        (_Ended(cancelled=True), None),
+        (_Ended(result=SimpleNamespace(success=True)), None),
+        (
+            _Ended(result=SimpleNamespace(success=False, error="Unknown handler: x")),
+            "Unknown handler: x",
+        ),
+        (_Ended(error=RuntimeError("boom")), "boom"),
+    ],
+)
+def test_a_watch_that_ends_on_its_own_is_logged(monkeypatch, caplog, task, logged) -> None:
+    """Cancelled by the workflow is the normal end; a failed watch must not pass unseen."""
+    # workflow.logger needs a workflow's event loop; the callback's logic does not.
+    monkeypatch.setattr(engine_module.workflow, "logger", logging.getLogger("watch-test"))
+    with caplog.at_level(logging.WARNING):
+        _watch_ended("appr-1")(task)
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    if logged is None:
+        assert warnings == []
+    else:
+        assert len(warnings) == 1
+        assert "appr-1" in warnings[0] and logged in warnings[0]

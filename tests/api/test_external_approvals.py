@@ -349,6 +349,65 @@ async def test_a_verdict_on_a_decided_approval_changes_nothing(db_session, defau
     assert await _audit(db_session, approval.id) == []
 
 
+async def test_a_failed_signal_is_sent_again_on_the_next_report(
+    db_session, default_org, monkeypatch
+):
+    """The decision is saved but the workflow never heard it: the next report re-sends it."""
+    _, approval = await _seed(db_session, default_org.id)
+    sent: list[dict] = []
+    outage = {"on": True}
+
+    async def _signal(_name, payload):
+        if outage["on"]:
+            raise RuntimeError("temporal unreachable")
+        sent.append(payload)
+
+    async def _client():
+        return SimpleNamespace(get_workflow_handle=lambda _wf: SimpleNamespace(signal=_signal))
+
+    monkeypatch.setattr("apps.api.services.approval_decisions.get_temporal_client", _client)
+    verdict = _check(verdict={"state": "approved", "actor": "bob", "comment": "ok"})
+
+    with pytest.raises(HTTPException) as failed:
+        await _report(db_session, approval.id, verdict)
+    assert failed.value.status_code == 500
+    assert (await _row(db_session, approval.id)).status == ApprovalStatus.APPROVED
+
+    outage["on"] = False
+    background_tasks = BackgroundTasks()
+    result = await _report(db_session, approval.id, verdict, background_tasks)
+
+    assert (result.status, result.applied) == (ApprovalStatus.APPROVED, False)
+    assert sent == [
+        {
+            "approval_id": str(approval.id),
+            "decision": "approve",
+            "actor": f"{PROVIDER}:bob",
+            "comment": "ok",
+        }
+    ]
+    assert len(background_tasks.tasks) == 1
+    # One decision entry and one failed-signal entry: the re-send decides nothing.
+    assert sorted(e.event_type for e in await _audit(db_session, approval.id)) == [
+        "approval.approved",
+        "approval.signal_failed",
+    ]
+
+    # Delivered now: a further report sends nothing.
+    await _report(db_session, approval.id, verdict)
+    assert len(sent) == 1
+
+
+async def test_a_delivered_decision_is_not_sent_again(db_session, default_org, signals):
+    _, approval = await _seed(db_session, default_org.id)
+    verdict = _check(verdict={"state": "rejected", "actor": "bob"})
+
+    await _report(db_session, approval.id, verdict)
+    await _report(db_session, approval.id, verdict)
+
+    assert len(signals) == 1
+
+
 @pytest.mark.parametrize(
     ("kind", "verdict"),
     [
@@ -510,6 +569,16 @@ def test_a_flow_naming_an_unknown_provider_does_not_commit():
         _approval_flow({"provider": "no-such-provider", "config": {}})
     )
     assert errors == [
+        "Node 'gate': external.provider: unknown approval provider 'no-such-provider'"
+    ]
+
+
+def test_the_legacy_config_field_is_checked_as_the_worker_reads_it():
+    """The worker overlays ``params`` on ``config``: settings under ``config`` are checked too."""
+    flow = _approval_flow({"provider": "no-such-provider", "config": {}})
+    gate = flow["graph"]["nodes"][1]
+    gate["config"] = {"external": gate["params"].pop("external")}
+    assert _control_flow_commit_errors(flow) == [
         "Node 'gate': external.provider: unknown approval provider 'no-such-provider'"
     ]
 

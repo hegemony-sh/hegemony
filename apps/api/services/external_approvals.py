@@ -18,7 +18,9 @@ A report with a verdict decides a pending approval exactly as a person's
 decision does (:mod:`apps.api.services.approval_decisions`): the same
 race-safe UPDATE, an audit entry, the workflow signal and the notification.
 The decider is recorded as ``<provider>:<actor>``. A verdict on an approval
-that is no longer pending changes nothing: the watcher only stops.
+that is no longer pending changes nothing: the watcher only stops. The one
+exception is the provider's own decision whose workflow signal failed: a
+later report of it sends the signal again (:func:`_redeliver_decision`).
 """
 
 from __future__ import annotations
@@ -50,8 +52,19 @@ logger = logging.getLogger(__name__)
 #: change of it is reported once.
 ERROR_PERMANENT_META_KEY = "external_error_permanent"
 
+#: Kept in ``meta_json``: the workflow was told about the provider's decision.
+#: Until then a later report of it re-sends the signal (and the notification).
+SIGNAL_SENT_META_KEY = "external_signal_sent"
+
 #: The decision request each verdict state stands for.
 _DECISION_BY_STATE = {"approved": "approve", "rejected": "reject", "decided": "choose"}
+
+#: The decision request a saved decision stands for, to tell the workflow again.
+_DECISION_BY_STATUS = {
+    ApprovalStatus.APPROVED: "approve",
+    ApprovalStatus.REJECTED: "reject",
+    ApprovalStatus.DECIDED: "choose",
+}
 
 
 @dataclass(frozen=True)
@@ -131,6 +144,58 @@ async def _note_error_change(
     )
 
 
+def _undelivered_provider_decision(approval: ApprovalRequest) -> bool:
+    """Whether the provider decided ``approval`` and the workflow may never have heard it.
+
+    The external decision is recorded as ``<provider>:<actor>``; a person's
+    override carries their username and is delivered by their own request.
+    """
+    return (
+        approval.status in _DECISION_BY_STATUS
+        and (approval.decided_by or "").startswith(f"{approval.external_provider}:")
+        and not (approval.meta_json or {}).get(SIGNAL_SENT_META_KEY)
+    )
+
+
+async def _mark_signal_sent(db: AsyncSession, approval: ApprovalRequest) -> None:
+    approval.meta_json = {**(approval.meta_json or {}), SIGNAL_SENT_META_KEY: True}
+    await db.commit()
+
+
+async def _redeliver_decision(
+    db: AsyncSession, approval: ApprovalRequest, background_tasks: BackgroundTasks
+) -> None:
+    """Signal the workflow again with the provider's saved decision (never re-decide it).
+
+    The first signal failed after the decision was committed (the route
+    answered 500). The watch reports the verdict again, and this retries the
+    delivery from the saved decision: no second decision and no second
+    decision audit entry. A signal that fails again answers 500 again.
+    """
+    request = ApprovalDecisionRequest(
+        decision=_DECISION_BY_STATUS[ApprovalStatus(approval.status)],
+        option=approval.chosen_option if approval.status == ApprovalStatus.DECIDED else None,
+        comment=approval.decision_comment,
+    )
+    resolved = resolve_decision(approval, request)
+    actor = approval.decided_by or f"{approval.external_provider}:unknown"
+    workflow_id = await db.scalar(select(Run.workflow_id).where(Run.id == approval.run_id))
+    await finish_committed_decision(
+        db,
+        approval,
+        workflow_id=workflow_id,
+        signal_payload=decision_signal_payload(approval, request, resolved, actor),
+        resolved=resolved,
+        background_tasks=background_tasks,
+    )
+    await _mark_signal_sent(db, approval)
+    logger.info(
+        "Re-sent external approval decision: approval=%s provider=%s",
+        approval.id,
+        approval.external_provider,
+    )
+
+
 async def record_external_check(
     db: AsyncSession,
     approval: ApprovalRequest,
@@ -170,6 +235,10 @@ async def record_external_check(
     )
     await db.commit()
 
+    if not pending:
+        if payload.verdict is not None and _undelivered_provider_decision(approval):
+            await _redeliver_decision(db, approval, background_tasks)
+        return ExternalCheckOutcome(status=approval.status, applied=False)
     if request is None or payload.verdict is None:
         return ExternalCheckOutcome(status=approval.status, applied=False)
 
@@ -209,6 +278,7 @@ async def record_external_check(
         resolved=resolved,
         background_tasks=background_tasks,
     )
+    await _mark_signal_sent(db, approval)
     logger.info(
         "External approval decided: approval=%s provider=%s status=%s",
         approval.id,

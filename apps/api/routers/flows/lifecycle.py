@@ -2772,8 +2772,14 @@ def _external_approval_errors(node_id: str, node: dict[str, Any]) -> list[str]:
         kind = "approval"
     else:
         return []
-    params = node.get("params")
-    external = params.get("external") if isinstance(params, dict) else None
+    # The worker reads ``config`` overlaid by ``params``
+    # (apps/worker/flow_activities.external_approval_setting): check the same.
+    config, params = node.get("config"), node.get("params")
+    merged = {
+        **(config if isinstance(config, dict) else {}),
+        **(params if isinstance(params, dict) else {}),
+    }
+    external = merged.get("external")
     if external is None:
         return []
     return [f"Node '{node_id}': {e}" for e in validate_external_approval(external, kind=kind)]

@@ -58,6 +58,15 @@ the approval and once in the run log, and the watch keeps checking:
 The approval's own timeout ends the wait as for any approval, and its
 expiry is recorded and notified as usual.
 
+If the API saves the external decision but cannot reach Temporal to resume
+the run, the watch reports the verdict again at its next check, and the API
+sends the saved decision to the run then (once it gets through), without
+deciding or auditing it a second time.
+
+If the watch itself cannot run (for example a worker without the
+`flow.approval_watch` step), the worker logs a warning naming the approval,
+and the approval waits for its timeout or an admin's override.
+
 ## Overriding in Hegemony
 
 An approval decided by an external system can still be decided in Hegemony,
