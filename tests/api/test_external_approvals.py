@@ -839,6 +839,41 @@ def test_the_provider_sees_the_same_options_at_commit_and_at_run_time(provider, 
     ]
 
 
+_JIRA_CONFIG = {
+    "url": "https://example.atlassian.net",
+    "issue_key": "OPS-1",
+    "username": "ops@example.com",
+    "api_token": "secret:jira/token",
+}
+
+
+@pytest.mark.parametrize(
+    ("option_statuses", "expected"),
+    [
+        ({"Approved": "now"}, []),
+        ({"Approved": "{{ inputs.pick }}"}, []),
+        (
+            {"Approved": "gone"},
+            [
+                "external.config.option_statuses names options the decision does not have: "
+                "gone (it has later, now)"
+            ],
+        ),
+        (
+            {},
+            [
+                "external.config.a decision node needs option_statuses: "
+                "which status picks which option"
+            ],
+        ),
+    ],
+)
+def test_the_pinned_jira_provider_checks_a_decisions_option_map(option_statuses, expected):
+    """The installed Jira plugin refuses, at commit, a map that could never pick an option."""
+    external = {"provider": "jira", "config": {**_JIRA_CONFIG, "option_statuses": option_statuses}}
+    assert validate_external_approval(external, kind="decision", options=OPTIONS) == expected
+
+
 class _StrictConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
     project: str
