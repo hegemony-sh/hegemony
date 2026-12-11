@@ -60,7 +60,8 @@ paused.
 
 Step mode's own pauses send no *run paused* notification, and resuming one
 sends no *run resumed*, even with **Continue to end**: a message for every
-step would be noise. A pause a person makes still sends both, as on any run.
+step would be noise. A pause a person makes still sends both, as on any run,
+and so does a Pause step in the flow.
 The run's other notifications (started, failed, completed and so on) go out
 as usual.
 

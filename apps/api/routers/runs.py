@@ -144,6 +144,8 @@ _STEP_MODE_LIVE_STATUSES = (
 _PERSON_PAUSE_PREFIX = "Run paused by "
 # The worker marks the pause it makes before each step in step mode with this.
 _STEP_MODE_PAUSE_MILESTONE = "step_mode_pause"
+# The worker marks a Pause step's wait with this. That pause sends run.paused.
+_PAUSE_STEP_MILESTONE = "pause_wait"
 
 
 async def _pause_came_from_step_mode(db: AsyncSession, run: "RunModel") -> bool:
@@ -151,14 +153,18 @@ async def _pause_came_from_step_mode(db: AsyncSession, run: "RunModel") -> bool:
 
     Step mode's pauses send no run.paused, so a resume that ends one sends no
     run.resumed either. Only the newest pause counts: a person can pause a
-    run in step mode, and turn step mode off while it is paused.
+    run in step mode, and turn step mode off while it is paused. A Pause
+    step's wait counts too: it sends run.paused, so its resume sends
+    run.resumed even after an earlier step-mode pause.
     """
     newest = await db.scalar(
         select(RunEventModel.attrs["milestone"].as_string())
         .where(
             RunEventModel.run_id == run.id,
             or_(
-                RunEventModel.attrs["milestone"].as_string() == _STEP_MODE_PAUSE_MILESTONE,
+                RunEventModel.attrs["milestone"]
+                .as_string()
+                .in_((_STEP_MODE_PAUSE_MILESTONE, _PAUSE_STEP_MILESTONE)),
                 RunEventModel.message.startswith(_PERSON_PAUSE_PREFIX, autoescape=True),
             ),
         )
