@@ -146,6 +146,23 @@ def list_approval_providers() -> list[ApprovalProviderInfo]:
     return [describe_approval_provider(p) for p in providers]
 
 
+def approval_options(options: Any) -> list[dict[str, str]]:
+    """A decision node's options as a provider sees them, at commit and at run time.
+
+    Each option is ``{"id": str, "label": str}``; one without an id is left
+    out, and a missing label falls back to the id. One shape in both places
+    means a provider cannot pass a flow at commit and then act differently
+    when the approval runs.
+    """
+    if not isinstance(options, list):
+        return []
+    return [
+        {"id": str(o["id"]), "label": str(o.get("label") or o["id"])}
+        for o in options
+        if isinstance(o, dict) and o.get("id")
+    ]
+
+
 def validate_external_approval(external: Any, *, kind: str, options: Any = None) -> list[str]:
     """Check an approval node's ``external`` setting; return the problems found.
 
@@ -153,8 +170,9 @@ def validate_external_approval(external: Any, *, kind: str, options: Any = None)
     ``kind`` is ``"approval"`` or ``"decision"``, and ``options`` a decision
     node's options. An unknown provider is a problem: a flow saved with it
     could never be decided. The provider's ``validate_config`` gets the node's
-    kind and options under ``_approval``, as ``check`` does at run time, so it
-    can refuse settings that could never pick one of the options.
+    kind and options under ``_approval``, in the shape ``check`` gets at run
+    time (see :func:`approval_options`), so it can refuse settings that could
+    never pick one of the options.
     """
     if not isinstance(external, dict):
         return ["external: must be an object with 'provider' and 'config'"]
@@ -181,7 +199,7 @@ def validate_external_approval(external: Any, *, kind: str, options: Any = None)
     clean = {k: v for k, v in config.items() if k != APPROVAL_INFO_CONFIG_KEY}
     clean[APPROVAL_INFO_CONFIG_KEY] = {
         "kind": kind,
-        "options": [o for o in options if isinstance(o, dict)] if isinstance(options, list) else [],
+        "options": approval_options(options),
     }
     errors.extend(
         f"external.config.{e}"

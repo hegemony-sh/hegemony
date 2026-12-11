@@ -43,6 +43,7 @@ from hegemony_step_sdk import BaseApprovalProvider
 from packages.core.approval_providers import (
     register_approval_provider_class,
     unregister_approval_provider,
+    validate_external_approval,
 )
 from packages.core.enums import (
     ApprovalKind,
@@ -807,6 +808,34 @@ def test_the_provider_check_sees_a_decision_nodes_options(provider, monkeypatch)
     gate["params"]["external"]["config"]["pick"] = "never"
     assert _control_flow_commit_errors(flow) == [
         "Node 'gate': external.config.pick: names no option of the decision"
+    ]
+
+
+def test_the_provider_sees_the_same_options_at_commit_and_at_run_time(provider, monkeypatch):
+    """Ids become strings, labels fall back to ids, and options without an id drop out."""
+    from apps.worker.flow_activities import approval_watch_params
+
+    seen: list[dict] = []
+
+    def validate_config(self, config: dict) -> list[str]:
+        seen.append(config["_approval"])
+        return []
+
+    monkeypatch.setattr(_FakeProvider, "validate_config", validate_config)
+    options = [
+        {"id": "now", "label": "Upgrade now", "color": "green"},
+        {"id": 7},
+        {"label": "No id"},
+        "not an option",
+    ]
+    external = {"provider": PROVIDER, "config": {"project": "OPS"}}
+
+    assert validate_external_approval(external, kind="decision", options=options) == []
+    at_run = approval_watch_params(external, "a1", "decision", options)["approval"]
+    assert seen[-1] == at_run
+    assert at_run["options"] == [
+        {"id": "now", "label": "Upgrade now"},
+        {"id": "7", "label": "7"},
     ]
 
 
