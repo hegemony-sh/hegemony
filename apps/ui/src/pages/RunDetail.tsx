@@ -85,6 +85,9 @@ type TabType = 'events' | 'artifacts' | 'monitors' | 'graph' | 'logs';
  * Read off the definition the run executed, not the flow's current one: a step
  * that inherits its timeout should report the number that applied to this run.
  */
+// The run events the pause and resume routes write for a person's action.
+const PERSON_PAUSE_OR_RESUME = /^Run (paused|resumed) by /;
+
 interface FlowGraphDefaults {
   executionAffinity?: FlowDefinitionJson['execution_affinity'];
   stepTimeoutSeconds?: number;
@@ -624,7 +627,9 @@ export default function RunDetailPage() {
 
   // Step mode: the step the run paused before, from step mode's own pause
   // event. A pause or resume by a person after it means this pause is not
-  // that one, so the search stops there. The milestone history comes first:
+  // that one, so the search stops there. Only those events stop it: others
+  // carry an actor too (an approval decision in a parallel branch, say) and
+  // leave the run in step mode's pause. The milestone history comes first:
   // the run detail holds only the newest events, and output from a step
   // still running in another branch can push the pause event out of them.
   const stepModeNextStep = (() => {
@@ -635,7 +640,9 @@ export default function RunDetailPage() {
         if (attrs?.milestone === 'step_mode_pause') {
           return typeof attrs.next_step_name === 'string' ? attrs.next_step_name : null;
         }
-        if (attrs && 'actor' in attrs) return null;
+        if (attrs && 'actor' in attrs && PERSON_PAUSE_OR_RESUME.test(source[i].message ?? '')) {
+          return null;
+        }
       }
     }
     return null;
