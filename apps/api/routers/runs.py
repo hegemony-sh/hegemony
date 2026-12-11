@@ -299,15 +299,18 @@ def _duration_sort_expression(db: AsyncSession):
 
 
 async def _get_run_in_org(
-    db: AsyncSession, run_id, org, options=(), *, readable: bool = False
+    db: AsyncSession, run_id, org, options=(), *, readable: bool = False, lock: bool = False
 ) -> "RunModel | None":
     """Fetch a run by id within the active org (db.get would bypass scoping).
 
     ``readable`` additionally admits the designated shared org's runs (view
     endpoints only; mutations — cancel/pause/approve/delete — stay strict).
+    ``lock`` takes the run's row lock until the transaction ends.
     """
     criterion = org_read_filter(RunModel, org) if readable else org_filter(RunModel, org)
     stmt = select(RunModel).where(RunModel.id == run_id, criterion)
+    if lock:
+        stmt = stmt.with_for_update()
     for opt in options:
         stmt = stmt.options(opt)
     result = await db.execute(stmt)
@@ -1635,8 +1638,13 @@ async def resume_run(
     """Resume a paused workflow.
 
     This sends a resume signal to the workflow and updates the DB state.
+
+    The run's row stays locked from the read to the commit. The signal goes
+    out before the commit, and in step mode the worker may run its one step
+    and record its next pause in that time; its status write waits for the
+    lock, so it lands after this RUNNING instead of being overwritten by it.
     """
-    run = await _get_run_in_org(db, run_id, org)
+    run = await _get_run_in_org(db, run_id, org, lock=True)
     if not run:
         raise HTTPException(status_code=404, detail="Run not found")
 

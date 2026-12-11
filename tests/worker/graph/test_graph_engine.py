@@ -2353,3 +2353,36 @@ class TestStepMode:
         await self._run(monkeypatch, wf, engine, timeline, start=("a", "a"))
 
         assert timeline == ["paused", "step:a", "paused", "step:b", "paused", "step:c"]
+
+    @pytest.mark.asyncio
+    async def test_step_mode_off_before_the_run_starts_stays_off(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A run still queued for a worker can be turned off before run() reads its input."""
+        from apps.worker import flow_workflow as flow_workflow_module
+
+        monkeypatch.setattr(
+            flow_workflow_module.workflow, "logger", SimpleNamespace(info=lambda *a, **k: None)
+        )
+        wf = flow_workflow_module.FlowExecutionWorkflow()
+        seen: list[bool] = []
+
+        async def fake_run_graph(flow_input):
+            seen.append(wf._step_mode)
+            return {}
+
+        monkeypatch.setattr(wf, "_run_graph", fake_run_graph)
+
+        await wf.step_mode_off()
+        await wf.run(
+            FlowInput(
+                run_id="run-early-off",
+                flow_name="Linear Flow",
+                target_devices_by_role={},
+                params={},
+                graph={},
+                step_mode=True,
+            )
+        )
+
+        assert seen == [False]

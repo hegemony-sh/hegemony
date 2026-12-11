@@ -1311,7 +1311,9 @@ jobs:
     # migrations: DDL rollback, the migrate lock and the registry's renamed table
     # (tests/db/test_extension_migrations_postgresql.py), a run's finished
     # event written once when two paths end the run together
-    # (tests/db/test_run_events_postgresql.py), two decisions on one approval at
+    # (tests/db/test_run_events_postgresql.py), a step-mode pause the worker
+    # records while a resume is still committing, which waits for the resume's
+    # row lock (tests/db/test_step_mode_resume_postgresql.py), two decisions on one approval at
     # once, where the second waits for the first's row lock and then changes
     # nothing (tests/api/test_approval_decision_race.py, whose SQLite cases also
     # run in the suite above), the recursive child-run queries
@@ -1399,6 +1401,7 @@ jobs:
             tests/db/test_platform_extensions_postgresql.py \
             tests/db/test_extension_migrations_postgresql.py \
             tests/db/test_run_events_postgresql.py \
+            tests/db/test_step_mode_resume_postgresql.py \
             tests/db/test_internal_idempotency_postgresql.py \
             tests/api/test_approval_decision_race.py \
             tests/db/test_flow_yaml_apply_race_postgresql.py \

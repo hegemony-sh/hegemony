@@ -157,6 +157,9 @@ class FlowExecutionWorkflow:
         # The run pauses before each step node; a resume of such a pause lets
         # exactly one step start (_step_budget) before the next pause.
         self._step_mode = False
+        # Set by step_mode_off for good, so a signal that arrives before
+        # run() starts is not undone by run() reading the input.
+        self._step_mode_turned_off = False
         self._step_mode_paused = False
         self._step_budget = 0
 
@@ -203,6 +206,7 @@ class FlowExecutionWorkflow:
         """
         workflow.logger.info("Received step_mode_off signal")
         self._step_mode = False
+        self._step_mode_turned_off = True
 
     def _step_mode_holds(self) -> bool:
         """Whether step mode pauses the run before the step about to start.
@@ -1452,5 +1456,5 @@ class FlowExecutionWorkflow:
         self._org_id = flow_input.org_id
         self._org_slug = flow_input.org_slug
         self._shared_org_slug = flow_input.shared_org_slug
-        self._step_mode = flow_input.step_mode
+        self._step_mode = flow_input.step_mode and not self._step_mode_turned_off
         return await self._run_graph(flow_input)

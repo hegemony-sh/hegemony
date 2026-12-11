@@ -2599,9 +2599,34 @@ test.describe('Run step mode @smoke', () => {
     expect(createUrl).toMatch(/\/api\/runs\?step_mode=true$/);
   });
 
-  test('a run paused by step mode names the next step and continues to the end', async ({
-    page,
-  }) => {
+  const stepModePauseEvent = {
+    id: 'step-mode-event',
+    run_id: 'stepped-run',
+    step_run_id: null,
+    step_id: 'backup',
+    ts: new Date(Date.now() - 30_000).toISOString(),
+    seq: 1,
+    phase: null,
+    kind: 'log',
+    message: "Step mode: paused before step 'Back up config'",
+    attrs: {
+      milestone: 'step_mode_pause',
+      next_step_id: 'backup',
+      next_step_name: 'Back up config',
+    },
+    target_role: null,
+    device_id: null,
+  };
+
+  /**
+   * Open a run paused by step mode. `detailEvents` are what the run detail
+   * returns (its newest events only); `historyEvents` what the event history
+   * endpoint pages in.
+   */
+  async function openSteppedRun(
+    page: Page,
+    { detailEvents, historyEvents }: { detailEvents: unknown[]; historyEvents: unknown[] },
+  ) {
     const pausedAt = new Date(Date.now() - 30_000).toISOString();
     const steppedRun = {
       ...createRunListItem({
@@ -2631,6 +2656,12 @@ test.describe('Run step mode @smoke', () => {
         body: 'event: connected\ndata: {"run_id":"stepped-run"}\n\n',
       }),
     );
+    await page.route(/\/api\/runs\/stepped-run\/events(\?.*)?$/, (route) =>
+      route.fulfill({
+        status: 200,
+        json: { events: historyEvents, next_seq: null, has_more: false },
+      }),
+    );
     await page.route('**/api/runs/stepped-run', (route) =>
       route.request().method() !== 'GET'
         ? route.fallback()
@@ -2639,31 +2670,18 @@ test.describe('Run step mode @smoke', () => {
             json: {
               run: steppedRun,
               step_runs: [],
-              events: [
-                {
-                  id: 'step-mode-event',
-                  run_id: steppedRun.id,
-                  step_run_id: null,
-                  step_id: 'backup',
-                  ts: pausedAt,
-                  seq: 1,
-                  phase: null,
-                  kind: 'log',
-                  message: "Step mode: paused before step 'Back up config'",
-                  attrs: {
-                    milestone: 'step_mode_pause',
-                    next_step_id: 'backup',
-                    next_step_name: 'Back up config',
-                  },
-                  target_role: null,
-                  device_id: null,
-                },
-              ],
+              events: detailEvents,
               artifacts: [],
               approvals: [],
             },
           }),
     );
+    await openRunDetailPage(page, steppedRun.id);
+  }
+
+  test('a run paused by step mode names the next step and continues to the end', async ({
+    page,
+  }) => {
     const calls: string[] = [];
     await page.route('**/api/runs/stepped-run/step-mode', async (route) => {
       calls.push(`${route.request().method()} step-mode`);
@@ -2673,8 +2691,7 @@ test.describe('Run step mode @smoke', () => {
       calls.push(`${route.request().method()} resume`);
       await route.fulfill({ status: 200, json: { status: 'running' } });
     });
-
-    await openRunDetailPage(page, steppedRun.id);
+    await openSteppedRun(page, { detailEvents: [stepModePauseEvent], historyEvents: [] });
 
     await expect(page.getByText('Run paused (step mode)')).toBeVisible();
     await expect(page.getByText('Next step: Back up config')).toBeVisible();
@@ -2684,5 +2701,24 @@ test.describe('Run step mode @smoke', () => {
 
     // Step mode goes off before the resume, or the run would pause again.
     await expect.poll(() => calls).toEqual(['DELETE step-mode', 'POST resume']);
+  });
+
+  test('the next step is named when the pause event is only in the history', async ({ page }) => {
+    // Output from a step still running in another branch has pushed the
+    // pause event out of the run detail's newest events.
+    const laterEvent = {
+      ...stepModePauseEvent,
+      id: 'later-event',
+      step_id: 'probe',
+      seq: 40,
+      message: 'Probe still running',
+      attrs: {},
+    };
+    await openSteppedRun(page, {
+      detailEvents: [laterEvent],
+      historyEvents: [stepModePauseEvent],
+    });
+
+    await expect(page.getByText('Next step: Back up config')).toBeVisible();
   });
 });

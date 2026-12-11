@@ -603,15 +603,19 @@ export default function RunDetailPage() {
 
   // Step mode: the step the run paused before, from step mode's own pause
   // event. A pause or resume by a person after it means this pause is not
-  // that one, so the search stops there.
+  // that one, so the search stops there. The milestone history comes first:
+  // the run detail holds only the newest events, and output from a step
+  // still running in another branch can push the pause event out of them.
   const stepModeNextStep = (() => {
     if (!run.step_mode || run.status !== 'PAUSED') return null;
-    for (let i = events.length - 1; i >= 0; i--) {
-      const attrs = events[i].attrs as Record<string, unknown> | undefined;
-      if (attrs?.milestone === 'step_mode_pause') {
-        return typeof attrs.next_step_name === 'string' ? attrs.next_step_name : null;
+    for (const source of [visibleEvents, events]) {
+      for (let i = source.length - 1; i >= 0; i--) {
+        const attrs = source[i].attrs as Record<string, unknown> | undefined;
+        if (attrs?.milestone === 'step_mode_pause') {
+          return typeof attrs.next_step_name === 'string' ? attrs.next_step_name : null;
+        }
+        if (attrs && 'actor' in attrs) return null;
       }
-      if (attrs && 'actor' in attrs) return null;
     }
     return null;
   })();
