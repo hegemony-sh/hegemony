@@ -24,7 +24,7 @@ what `docker compose logs` shows.
 | Shipped | Not shipped |
 | --- | --- |
 | The log of every container in this stack: API, worker, scheduler, UI, Keycloak, OpenBao, Temporal, PostgreSQL and the rest | Containers on the same host that are not part of the stack, another Hegemony stack included (dev beside prod): each stack's collector ships only its own compose project |
-| Audit entries, when `HEGEMONY_AUDIT_LOG_MIRROR=true` (logger `hegemony.audit`) | The collector's own log |
+| Audit entries, when `HEGEMONY_AUDIT_LOG_MIRROR=true` (logger `hegemony.audit`) | The collector's own log, and `openbao-token`'s, which prints a live OpenBao token |
 | Failed sign-ins that name nobody (no credential, unknown token), which are always logged under `hegemony.audit` | Run events, step output and evidence: they stay in the database and object store |
 | Entries the audit trail could not commit, which are always logged | Lines written before the overlay first started |
 

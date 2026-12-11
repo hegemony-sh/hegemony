@@ -191,6 +191,15 @@ def test_the_collector_never_ships_its_own_log() -> None:
     )
 
 
+def test_a_helper_that_prints_a_token_is_never_shipped() -> None:
+    """openbao-token prints a live OpenBao token; no redactor sees that output."""
+    assert "client_token" in (REPO_ROOT / "deploy" / "openbao" / "ui-token.sh").read_text(
+        encoding="utf-8"
+    )
+    rules = _load(COLLECTOR_DIR / "logs.yaml")["processors"]["filter/stack"]["logs"]["log_record"]
+    assert 'log.attributes["attrs"]["com.docker.compose.service"] == "openbao-token"' in rules
+
+
 def test_the_collector_ships_only_its_own_stack() -> None:
     """Dev beside prod on one host label their lines alike; only the project tells them apart."""
     rules = _load(COLLECTOR_DIR / "logs.yaml")["processors"]["filter/stack"]["logs"]["log_record"]

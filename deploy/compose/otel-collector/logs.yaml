@@ -65,6 +65,10 @@ processors:
         - log.attributes["attrs"] == nil
         - log.attributes["attrs"]["com.docker.compose.service"] == nil
         - log.attributes["attrs"]["com.docker.compose.service"] == "otel-collector"
+        # openbao-token prints a live OpenBao token for the UI login
+        # (deploy/openbao/ui-token.sh). It never passes the services' secret
+        # redactor, so it stays on this host.
+        - log.attributes["attrs"]["com.docker.compose.service"] == "openbao-token"
         - log.attributes["attrs"]["com.docker.compose.project"] != "${env:HEGEMONY_LOG_COMPOSE_PROJECT}"
 
   transform/stack:
