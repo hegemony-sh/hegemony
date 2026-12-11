@@ -36,6 +36,10 @@ services:
     # needs. Unset ones arrive empty, and an export file that needs one fails
     # at start.
     environment:
+      # This stack's compose project name, which Compose fills in itself; the
+      # collector ships only containers that carry it. A Compose too old to
+      # fill it in stops here instead of shipping nothing.
+      HEGEMONY_LOG_COMPOSE_PROJECT: ${COMPOSE_PROJECT_NAME:?the logs overlay needs a Compose that sets COMPOSE_PROJECT_NAME}
       HEGEMONY_LOG_EXPORT_HOST: ${HEGEMONY_LOG_EXPORT_HOST:-}
       HEGEMONY_LOG_EXPORT_PORT: ${HEGEMONY_LOG_EXPORT_PORT:-}
       HEGEMONY_LOG_EXPORT_ENDPOINT: ${HEGEMONY_LOG_EXPORT_ENDPOINT:-}

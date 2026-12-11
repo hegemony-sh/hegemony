@@ -162,8 +162,10 @@ def test_every_export_file_completes_a_pipeline(export_file: Path) -> None:
     assert processors[-1].startswith("batch"), "batch must run last"
 
 
-@pytest.mark.parametrize("export_file", EXPORT_FILES, ids=lambda p: p.name)
-def test_export_files_read_only_variables_the_overlay_passes(export_file: Path) -> None:
+@pytest.mark.parametrize(
+    "export_file", [COLLECTOR_DIR / "logs.yaml", *EXPORT_FILES], ids=lambda p: p.name
+)
+def test_collector_files_read_only_variables_the_overlay_passes(export_file: Path) -> None:
     passed = set(_load(LOGS_OVERLAY)["services"]["otel-collector"].get("environment") or {})
     read = set(_ENV_REFERENCE_RE.findall(export_file.read_text(encoding="utf-8")))
     assert read <= passed, (
@@ -187,6 +189,25 @@ def test_the_collector_never_ships_its_own_log() -> None:
     assert any(rule.endswith('["attrs"] == nil') for rule in rules), (
         "unlabelled lines must be dropped"
     )
+
+
+def test_the_collector_ships_only_its_own_stack() -> None:
+    """Dev beside prod on one host label their lines alike; only the project tells them apart."""
+    rules = _load(COLLECTOR_DIR / "logs.yaml")["processors"]["filter/stack"]["logs"]["log_record"]
+    assert (
+        'log.attributes["attrs"]["com.docker.compose.project"]'
+        ' != "${env:HEGEMONY_LOG_COMPOSE_PROJECT}"'
+    ) in rules
+    environment = _load(LOGS_OVERLAY)["services"]["otel-collector"]["environment"]
+    assert environment["HEGEMONY_LOG_COMPOSE_PROJECT"].startswith("${COMPOSE_PROJECT_NAME:?")
+
+
+def test_the_receiver_survives_rotation_and_backpressure() -> None:
+    """Rotated files stay in reach after a restart, and a refused batch is resent, not dropped."""
+    receiver = _load(COLLECTOR_DIR / "logs.yaml")["receivers"]["file_log/containers"]
+    assert receiver["include"] == ["/var/lib/docker/containers/*/*-json.log*"]
+    assert receiver["storage"] == "file_storage/logs"
+    assert receiver["retry_on_failure"] == {"enabled": True, "max_elapsed_time": 0}
 
 
 def test_the_default_export_sends_nothing_anywhere() -> None:

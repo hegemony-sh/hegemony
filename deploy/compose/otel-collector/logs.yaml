@@ -24,10 +24,21 @@ extensions:
 
 receivers:
   file_log/containers:
-    include: [/var/lib/docker/containers/*/*-json.log]
+    # The current file and the rotated ones Docker keeps (-json.log.1, ...):
+    # a file that rotated while the collector was stopped still holds lines it
+    # had not read, and the saved offsets find them there by content, so
+    # nothing is read twice.
+    include: [/var/lib/docker/containers/*/*-json.log*]
     # A first start ships what is logged from then on, not the files' history.
     start_at: end
     storage: file_storage/logs
+    # When the pipeline refuses a batch (memory_limiter under pressure, or a
+    # full export queue while the destination is down), wait and resend it
+    # instead of dropping it. Reading pauses meanwhile; the lines wait in
+    # Docker's files, for as long as rotation keeps them.
+    retry_on_failure:
+      enabled: true
+      max_elapsed_time: 0
     # Docker writes one JSON object per line: the text, the stream and the
     # labels (attrs). The container parser unwraps it and joins lines Docker
     # split at 16 KiB.
@@ -44,7 +55,9 @@ processors:
 
   # Keep only this stack's containers, and never the collector itself: its
   # debug exporter writes every record it ships to its own log, which it would
-  # read back.
+  # read back. Another stack on the same host (dev beside prod, a perf stack)
+  # carries the same labels under its own project name, so the project must
+  # match too: its logs go through its own collector, to its own destination.
   filter/stack:
     error_mode: ignore
     logs:
@@ -52,6 +65,7 @@ processors:
         - log.attributes["attrs"] == nil
         - log.attributes["attrs"]["com.docker.compose.service"] == nil
         - log.attributes["attrs"]["com.docker.compose.service"] == "otel-collector"
+        - log.attributes["attrs"]["com.docker.compose.project"] != "${env:HEGEMONY_LOG_COMPOSE_PROJECT}"
 
   transform/stack:
     error_mode: ignore

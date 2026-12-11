@@ -23,7 +23,7 @@ what `docker compose logs` shows.
 
 | Shipped | Not shipped |
 | --- | --- |
-| The log of every container in this stack: API, worker, scheduler, UI, Keycloak, OpenBao, Temporal, PostgreSQL and the rest | Containers on the same host that are not part of the stack |
+| The log of every container in this stack: API, worker, scheduler, UI, Keycloak, OpenBao, Temporal, PostgreSQL and the rest | Containers on the same host that are not part of the stack, another Hegemony stack included (dev beside prod): each stack's collector ships only its own compose project |
 | Audit entries, when `HEGEMONY_AUDIT_LOG_MIRROR=true` (logger `hegemony.audit`) | The collector's own log |
 | Failed sign-ins that name nobody (no credential, unknown token), which are always logged under `hegemony.audit` | Run events, step output and evidence: they stay in the database and object store |
 | Entries the audit trail could not commit, which are always logged | Lines written before the overlay first started |
@@ -40,15 +40,20 @@ truth. The mirror is a copy for a SIEM to search, correlate and keep.
    `/var/lib/docker/containers` read-only into the collector and adds two
    configuration files to it: `otel-collector/logs.yaml` and the export file
    named by `HEGEMONY_LOG_EXPORT_CONFIG`.
-3. `logs.yaml` keeps only lines that carry the labels, drops the collector's
-   own, sets `service.name` and `service.namespace` from the labels, reads the
+3. `logs.yaml` keeps only lines that carry the labels with this stack's
+   compose project name (Compose passes it to the collector), drops the
+   collector's own, sets `service.name` and `service.namespace` from the labels, reads the
    level from JSON lines to set each record's severity, and marks audit
    entries with `hegemony.audit=true`.
 4. The export file adds the exporter for your destination.
 
 The collector remembers how far it has read each file (volume
-`otel-log-state`), so a restart neither repeats nor skips lines. When the
-destination is down, each exporter queues in memory and retries.
+`otel-log-state`), so a restart neither repeats nor skips lines. It also reads
+the rotated files Docker keeps, so lines that rotated out of the current file
+while it was stopped are still shipped. When the destination is down, each
+exporter queues in memory and retries; once that queue is full, the collector
+pauses reading and resends rather than dropping lines, which wait in Docker's
+files meanwhile.
 
 ## Log rotation
 
@@ -61,9 +66,10 @@ Rotation applies to every stack, with or without the overlay:
 
 A container therefore keeps at most `HEGEMONY_LOG_MAX_SIZE` ×
 `HEGEMONY_LOG_MAX_FILES` of log on the host. The collector reads a file as it
-is written, so rotation loses nothing while the collector runs. If the
-collector is down for long enough that a container writes more than that, the
-oldest lines are gone before they are shipped.
+is written, and reads rotated files too, so rotation loses nothing while the
+collector keeps up. If the collector is down, or the destination is, for long
+enough that a container writes more than that, the oldest lines are gone
+before they are shipped.
 
 A change to these variables reaches a container only when it is recreated
 (`docker compose up -d --force-recreate`).
@@ -203,7 +209,8 @@ resource attributes and the severity as the record's own.
   are readable by root only. It gets the logs directory read-only and no
   Docker socket, so it can read logs but not control containers.
 - **The logs directory holds every container on the host.** The collector
-  drops lines without this stack's labels, but it can read them. Where other
+  drops lines without this stack's labels and project name, but it can read
+  them. Where other
   workloads share the host, run the stack on a host of its own or ship from
   Docker's daemon instead.
 - **Use TLS** (`syslog.yaml`, an `https` HEC or OTLP endpoint) wherever the
