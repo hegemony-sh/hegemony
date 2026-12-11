@@ -25,8 +25,8 @@ history. The sidebar badge next to **Approvals** counts pending requests.
    anyone who looks at the approval later.
 4. Click **Approve** to let the run continue, or **Reject** to stop it.
 
-Deciding requires an approver or admin role in the run's organization; the
-dialog tells you if your role is not enough. If someone else decided first,
+Deciding requires an approver or admin role in the run's organization. If
+the API refuses your decision, the dialog shows the reason it gives. If someone else decided first,
 even at the same moment, you get a conflict telling you the approval is no
 longer pending, with its current status. Only the first decision is saved and
 sent to the run. You get the same conflict if the request expired just before
@@ -115,6 +115,29 @@ the run continues from the output of the option that was picked.
   option to an **End** step with a failure status.
 - Later steps can read the choice: `{{ steps['<step id>'].output.option }}`
   is the option id, and `.label`, `.actor` and `.comment` hold the rest.
+
+## Decided in Jira
+
+An approval or decision step can be decided in an external system instead
+of in Hegemony: today Jira, by the status of an issue. Pick the system
+under **Decided by** in the step panel (the default is *People in
+Hegemony*) and fill in its settings: for Jira, the site address, the
+sign-in, the issue key, and which statuses approve or reject (or, on a
+decision step, which status picks which option). **Check every** sets how
+often Hegemony looks; it cannot go below the provider's minimum. A decision
+step lists only systems that can answer with an option.
+
+While it waits, the request shows up in **Approvals** and on the run with
+the system and ticket, for example *Jira · OPS-42*. Its dialog has no
+Approve or Reject buttons. It shows a link to the ticket, when Hegemony last
+checked it, and the last check's error if the check failed (Hegemony keeps
+checking). The run continues as soon as the ticket is decided there.
+
+An admin can still decide it in Hegemony: the dialog then shows
+**Override** buttons, and the override needs a reason. It is recorded as
+an override in the audit log. See
+[external approvals](../features/external-approvals.md) for how the checks
+work.
 
 ## Getting notified
 
