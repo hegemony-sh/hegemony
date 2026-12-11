@@ -204,12 +204,20 @@ async def record_external_check(
 ) -> ExternalCheckOutcome:
     """Record one check of an external ``approval`` and apply its verdict if it has one.
 
-    409 for an approval a person in Hegemony decides, 422 for a verdict that
+    409 for an approval a person in Hegemony decides, 403 for a report from
+    any step run but the approval's own, 422 for a verdict that
     does not fit the approval's kind or options (nothing is written then).
     """
     if not is_external(approval):
         raise HTTPException(
             status_code=409, detail="This approval is not decided by an external system"
+        )
+    if approval.step_run_id is None or payload.step_run_id != approval.step_run_id:
+        # Only the watch the workflow started under the approval's own step
+        # run may report: a watch step placed anywhere else (another run,
+        # another node) must not decide it. Nothing is written.
+        raise HTTPException(
+            status_code=403, detail="This report does not come from the approval's own step"
         )
     pending = approval.status == ApprovalStatus.PENDING
     request = _verdict_request(approval, payload) if pending else None

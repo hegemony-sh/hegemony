@@ -1503,8 +1503,9 @@ async def report_external_approval_check(
     decides it as a person's decision would (audit entry, workflow signal,
     notification) and answers ``applied: true``. A verdict on an approval no
     longer pending changes nothing (``applied: false``). 404 for an unknown
-    approval, 409 for one decided in Hegemony, 422 for a verdict that does
-    not fit its kind or options.
+    approval, 409 for one decided in Hegemony, 403 for a report from a step
+    run other than the approval's own, 422 for a verdict that does not fit
+    its kind or options.
     """
     approval = await db.get(ApprovalRequest, approval_id)
     if approval is None:

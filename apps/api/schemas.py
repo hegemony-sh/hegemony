@@ -6455,6 +6455,13 @@ class ExternalApprovalVerdict(BaseModel):
 class ExternalApprovalCheckPayload(BaseModel):
     """One check of an external approval, reported by the worker's watcher."""
 
+    step_run_id: UUID = Field(
+        ...,
+        description=(
+            "The step run the reporting watch runs under; it must be the approval's own, "
+            "so a step elsewhere cannot report on (or decide) this approval"
+        ),
+    )
     ref: str | None = Field(None, max_length=255, description="The provider's ticket reference")
     url: str | None = Field(None, max_length=2048, description="Link to the ticket")
     checked_at: datetime = Field(..., description="When the worker checked the provider")

@@ -360,6 +360,7 @@
       "error": false,
       "error_permanent": false,
       "ref": false,
+      "step_run_id": true,
       "url": false,
       "verdict": false,
       "verdict.actor": false,

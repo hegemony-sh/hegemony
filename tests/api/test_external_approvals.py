@@ -17,7 +17,7 @@ an unknown provider does not validate or commit.
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi import BackgroundTasks, HTTPException
@@ -106,9 +106,19 @@ async def _seed(
         status=RunStatus.WAITING_APPROVAL,
         org_id=org_id,
     )
+    step_run = StepRun(
+        id=uuid4(),
+        run_id=run.id,
+        step_id="gate",
+        name="gate",
+        handler="control.approval",
+        sequence=1,
+        status=StepStatus.RUNNING,
+    )
     approval = ApprovalRequest(
         id=uuid4(),
         run_id=run.id,
+        step_run_id=step_run.id,
         step_id="gate",
         title="Change window",
         status=status,
@@ -119,18 +129,35 @@ async def _seed(
         external_provider=PROVIDER if external else None,
         external_ref="OPS-7" if external else None,
     )
-    db.add_all([run, approval])
+    db.add(run)
+    await db.flush()
+    db.add(step_run)
+    await db.flush()
+    db.add(approval)
     await db.commit()
     return run, approval
 
 
+#: Stands for "the approval's own step run" until :func:`_report` fills it in.
+OWN_STEP_RUN = UUID(int=0)
+
+
 def _check(**kwargs) -> ExternalApprovalCheckPayload:
     return ExternalApprovalCheckPayload.model_validate(
-        {"checked_at": datetime(2026, 12, 11, 10, 0, tzinfo=UTC), **kwargs}
+        {
+            "step_run_id": OWN_STEP_RUN,
+            "checked_at": datetime(2026, 12, 11, 10, 0, tzinfo=UTC),
+            **kwargs,
+        }
     )
 
 
 async def _report(db, approval_id, payload, background_tasks=None):
+    if payload.step_run_id == OWN_STEP_RUN:
+        own = await db.scalar(
+            select(ApprovalRequest.step_run_id).where(ApprovalRequest.id == approval_id)
+        )
+        payload = payload.model_copy(update={"step_run_id": own or uuid4()})
     return await report_external_approval_check(
         approval_id=approval_id,
         payload=payload,
@@ -253,6 +280,27 @@ async def test_a_check_records_the_ticket_and_reports_error_changes_once(db_sess
         ApprovalStatus.PENDING,
     )
     assert await _audit(db_session, approval.id) == []
+
+
+async def test_a_report_from_another_step_run_is_refused(db_session, default_org, signals):
+    """A watch step placed elsewhere (another node, another run) cannot decide the approval."""
+    _, approval = await _seed(db_session, default_org.id)
+
+    with pytest.raises(HTTPException) as refused:
+        await _report(
+            db_session,
+            approval.id,
+            _check(step_run_id=uuid4(), ref="EVIL-1", verdict={"state": "approved"}),
+        )
+
+    assert refused.value.status_code == 403
+    row = await _row(db_session, approval.id)
+    assert (row.status, row.external_ref, row.external_checked_at) == (
+        ApprovalStatus.PENDING,
+        "OPS-7",
+        None,
+    )
+    assert signals == []
 
 
 async def test_a_check_of_an_internal_approval_is_refused(db_session, default_org):
@@ -464,32 +512,32 @@ async def _person_decides(route, run, approval, default_org, role, db, comment=N
     return await _call(route, run, kwargs, db)
 
 
+@pytest.mark.parametrize("role", ["approver", "admin"])
 @pytest.mark.parametrize("route", ["approvals", "runs"])
-async def test_an_approver_cannot_decide_an_external_approval(
-    db_session, default_org, signals, provider, route
+async def test_the_decision_routes_refuse_an_external_approval(
+    db_session, default_org, signals, provider, route, role
 ):
+    """Only the override route decides one: the middleware guards it with
+    approval:override and that action's step-up setting, which these routes would skip."""
     run, approval = await _seed(db_session, default_org.id)
 
     with pytest.raises(HTTPException) as refused:
-        await _person_decides(route, run, approval, default_org, "approver", db_session)
+        await _person_decides(route, run, approval, default_org, role, db_session)
 
     assert refused.value.status_code == 403
     assert refused.value.detail == (
-        "This approval is decided by Fake Ticketing (OPS-7); "
-        "only an admin can override it in Hegemony"
+        "This approval is decided by Fake Ticketing (OPS-7); only an admin can override it "
+        f"in Hegemony, with /approvals/{approval.id}/override"
     )
     assert (await _row(db_session, approval.id)).status == ApprovalStatus.PENDING
     assert signals == []
 
 
-@pytest.mark.parametrize("route", ["approvals", "runs", "override"])
-async def test_an_admin_overrides_an_external_approval(
-    db_session, default_org, signals, provider, route
-):
+async def test_an_admin_overrides_an_external_approval(db_session, default_org, signals, provider):
     run, approval = await _seed(db_session, default_org.id)
 
     result = await _person_decides(
-        route, run, approval, default_org, "admin", db_session, comment="CAB is down"
+        "override", run, approval, default_org, "admin", db_session, comment="CAB is down"
     )
 
     assert result.status == ApprovalStatus.APPROVED

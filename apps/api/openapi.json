@@ -11968,7 +11968,7 @@
                     "approvals"
                 ],
                 "summary": "Override External Approval",
-                "description": "Decide an approval an external system decides (Jira, ServiceNow) in Hegemony instead.\n\nThe route of ``approval:override`` (admins by default). Both decision\nroutes accept the same override from a caller allowed this action; this\none also refuses, with 409, an approval that a person in Hegemony decides.\nThe decision is recorded as an override: in its comment and in the audit\nentry (``override: true`` with the provider).",
+                "description": "Decide an approval an external system decides (Jira, ServiceNow) in Hegemony instead.\n\nThe route of ``approval:override`` (admins by default; the RBAC\nmiddleware checks the action and its step-up setting). It is the only way\na person decides an external approval: the decision routes refuse one with\n403. This route refuses, with 409, an approval a person in Hegemony decides.\nThe decision is recorded as an override: in its comment and in the audit\nentry (``override: true`` with the provider).",
                 "operationId": "override_external_approval_approvals__approval_id__override_post",
                 "security": [
                     {
@@ -13024,7 +13024,7 @@
                     "internal"
                 ],
                 "summary": "Report External Approval Check",
-                "description": "The worker's watcher reports one check of an external approval.\n\nRecords the ticket reference and link, when it was checked and the\ncheck's error, every time. With a verdict and the approval still pending,\ndecides it as a person's decision would (audit entry, workflow signal,\nnotification) and answers ``applied: true``. A verdict on an approval no\nlonger pending changes nothing (``applied: false``). 404 for an unknown\napproval, 409 for one decided in Hegemony, 422 for a verdict that does\nnot fit its kind or options.",
+                "description": "The worker's watcher reports one check of an external approval.\n\nRecords the ticket reference and link, when it was checked and the\ncheck's error, every time. With a verdict and the approval still pending,\ndecides it as a person's decision would (audit entry, workflow signal,\nnotification) and answers ``applied: true``. A verdict on an approval no\nlonger pending changes nothing (``applied: false``). 404 for an unknown\napproval, 409 for one decided in Hegemony, 403 for a report from a step\nrun other than the approval's own, 422 for a verdict that does not fit\nits kind or options.",
                 "operationId": "report_external_approval_check_internal_approvals__approval_id__external_check_post",
                 "parameters": [
                     {
@@ -38622,6 +38622,12 @@
             },
             "ExternalApprovalCheckPayload": {
                 "properties": {
+                    "step_run_id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "title": "Step Run Id",
+                        "description": "The step run the reporting watch runs under; it must be the approval's own, so a step elsewhere cannot report on (or decide) this approval"
+                    },
                     "ref": {
                         "anyOf": [
                             {
@@ -38686,6 +38692,7 @@
                 },
                 "type": "object",
                 "required": [
+                    "step_run_id",
                     "checked_at"
                 ],
                 "title": "ExternalApprovalCheckPayload",

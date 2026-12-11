@@ -26,8 +26,10 @@ finish alike (:func:`finish_committed_decision`): signal the workflow, record a
 failed signal, and dispatch the notification.
 
 An approval that an external system decides (``source`` ``external``) takes a
-person's decision only from a caller allowed ``approval:override``
-(:func:`check_human_may_decide`); that decision is recorded as an override.
+person's decision only through the override route, whose action
+(``approval:override``) the RBAC middleware enforces with its step-up
+setting (:func:`check_human_may_decide`); that decision is recorded as an
+override.
 """
 
 from __future__ import annotations
@@ -54,8 +56,6 @@ from packages.core.enums import (
 )
 
 from ..audit import emit_audit_log_now
-from ..auth import lookup_permission
-from ..auth.org_resolution import effective_org_roles
 from ..auth.principal import Principal
 from ..models import ApprovalRequest, Run
 from ..schemas import ApprovalDecisionRequest
@@ -359,39 +359,25 @@ def external_decider_label(approval: ApprovalRequest) -> str:
     return f"{title} ({approval.external_ref})" if approval.external_ref else title
 
 
-def may_override(principal: Principal, org: OrgContext, approval_id: UUID) -> bool:
-    """Whether the caller holds ``approval:override`` in ``org``.
-
-    Resolved through the registry like the middleware does, so an allocation
-    of the action (Settings -> Permissions) moves this with it.
-    """
-    rule = lookup_permission("POST", OVERRIDE_ROUTE.format(approval_id=approval_id))
-    if rule is None:
-        return False
-    if rule.policy == "authenticated":
-        return True
-    return rule.policy == "roles" and bool(
-        effective_org_roles(principal, org) & rule.required_roles
-    )
-
-
-def check_human_may_decide(
-    approval: ApprovalRequest, principal: Principal, org: OrgContext
-) -> bool:
+def check_human_may_decide(approval: ApprovalRequest, *, via_override: bool) -> bool:
     """Whether a person's decision on ``approval`` is an override; 403 if not allowed.
 
-    An internal approval: ``False``, decided as usual. An external one: only
-    a caller allowed ``approval:override`` may decide it, and the decision is
-    an override (``True``).
+    An internal approval: ``False``, decided as usual. An external one is
+    decided by a person only through the override route (``via_override``),
+    which the RBAC middleware guards with ``approval:override`` and that
+    action's step-up setting; the decision is then an override (``True``).
+    The ordinary decision routes refuse it with 403: deciding it there would
+    pass only ``approval:decide``'s checks.
     """
     if not is_external(approval):
         return False
-    if not may_override(principal, org, approval.id):
+    if not via_override:
         raise HTTPException(
             status_code=403,
             detail=(
                 f"This approval is decided by {external_decider_label(approval)}; "
-                "only an admin can override it in Hegemony"
+                "only an admin can override it in Hegemony, with "
+                + OVERRIDE_ROUTE.format(approval_id=approval.id)
             ),
         )
     return True
@@ -424,15 +410,17 @@ async def decide_as_person(
     org: OrgContext,
     workflow_id: str | None,
     background_tasks: BackgroundTasks,
+    via_override: bool = False,
 ) -> None:
     """Decide ``approval``, read pending, as ``principal``; then signal and notify.
 
-    What both decision routes do once they found the approval pending. A
-    decision on an approval an external system decides is an override:
-    allowed only with ``approval:override`` (403 otherwise) and recorded as
-    one, in the comment and in the audit entry's details.
+    What the decision routes and the override route do once they found the
+    approval pending. A decision on an approval an external system decides
+    is an override: taken only through the override route (``via_override``,
+    403 otherwise) and recorded as one, in the comment and in the audit
+    entry's details.
     """
-    override = check_human_may_decide(approval, principal, org)
+    override = check_human_may_decide(approval, via_override=via_override)
     if override:
         request = override_request(approval, request)
     resolved = resolve_decision(approval, request)

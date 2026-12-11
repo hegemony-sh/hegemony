@@ -2695,9 +2695,10 @@ export interface paths {
      * Override External Approval
      * @description Decide an approval an external system decides (Jira, ServiceNow) in Hegemony instead.
      *
-     *     The route of ``approval:override`` (admins by default). Both decision
-     *     routes accept the same override from a caller allowed this action; this
-     *     one also refuses, with 409, an approval that a person in Hegemony decides.
+     *     The route of ``approval:override`` (admins by default; the RBAC
+     *     middleware checks the action and its step-up setting). It is the only way
+     *     a person decides an external approval: the decision routes refuse one with
+     *     403. This route refuses, with 409, an approval a person in Hegemony decides.
      *     The decision is recorded as an override: in its comment and in the audit
      *     entry (``override: true`` with the provider).
      */
@@ -3047,8 +3048,9 @@ export interface paths {
      *     decides it as a person's decision would (audit entry, workflow signal,
      *     notification) and answers ``applied: true``. A verdict on an approval no
      *     longer pending changes nothing (``applied: false``). 404 for an unknown
-     *     approval, 409 for one decided in Hegemony, 422 for a verdict that does
-     *     not fit its kind or options.
+     *     approval, 409 for one decided in Hegemony, 403 for a report from a step
+     *     run other than the approval's own, 422 for a verdict that does not fit
+     *     its kind or options.
      */
     post: operations['report_external_approval_check_internal_approvals__approval_id__external_check_post'];
     delete?: never;
@@ -10576,6 +10578,12 @@ export interface components {
      * @description One check of an external approval, reported by the worker's watcher.
      */
     ExternalApprovalCheckPayload: {
+      /**
+       * Step Run Id
+       * Format: uuid
+       * @description The step run the reporting watch runs under; it must be the approval's own, so a step elsewhere cannot report on (or decide) this approval
+       */
+      step_run_id: string;
       /**
        * Ref
        * @description The provider's ticket reference

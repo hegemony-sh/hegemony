@@ -416,9 +416,10 @@ async def override_external_approval(
 ) -> ApprovalRequest:
     """Decide an approval an external system decides (Jira, ServiceNow) in Hegemony instead.
 
-    The route of ``approval:override`` (admins by default). Both decision
-    routes accept the same override from a caller allowed this action; this
-    one also refuses, with 409, an approval that a person in Hegemony decides.
+    The route of ``approval:override`` (admins by default; the RBAC
+    middleware checks the action and its step-up setting). It is the only way
+    a person decides an external approval: the decision routes refuse one with
+    403. This route refuses, with 409, an approval a person in Hegemony decides.
     The decision is recorded as an override: in its comment and in the audit
     entry (``override: true`` with the provider).
     """
@@ -436,5 +437,6 @@ async def override_external_approval(
         org=org,
         workflow_id=approval.run.workflow_id if approval.run else None,
         background_tasks=background_tasks,
+        via_override=True,
     )
     return ApprovalRequest.model_validate(approval)

@@ -1086,7 +1086,8 @@ class WorkerHandlerServices:
         """Report one check of an external approval (``flow.approval_watch``).
 
         Returns the approval's status after the report, or None when it does
-        not exist or the id is not a UUID. Raises when the API refuses it.
+        not exist or the id is not a UUID. Raises when the API refuses it,
+        also when this step run is not the approval's own.
         The step's secrets are redacted from the report first: the API keeps
         its error and comment on the approval and in the run log.
         """
@@ -1097,10 +1098,13 @@ class WorkerHandlerServices:
             approval_id = str(UUID(str(approval_id)))
         except ValueError:
             return None
+        bound = _require_step_run("an approval check")
         secrets = current_step_secrets() or set()
-        return await report_external_approval_check(
-            approval_id, redact_json(report, secrets) if secrets else report
-        )
+        payload = redact_json(report, secrets) if secrets else dict(report)
+        # The step run comes from the step's own binding, never from the
+        # report: the API accepts a report only from the approval's step run.
+        payload["step_run_id"] = bound.step_run_id
+        return await report_external_approval_check(approval_id, payload)
 
     async def emit_run_event(
         self,
