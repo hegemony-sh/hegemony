@@ -199,9 +199,7 @@ async def test_external_approval_runs_its_watch_until_decided(env, platform, bui
 
     (approval,) = fake.payloads("create_approval_request")
     assert approval["external_provider"] == "jira"
-    watches = [
-        p for p in fake.payloads("execute_step") if p["handler"] == APPROVAL_WATCH_HANDLER
-    ]
+    watches = [p for p in fake.payloads("execute_step") if p["handler"] == APPROVAL_WATCH_HANDLER]
     assert len(watches) == 1
     watch = watches[0]
     assert watch["step_run_id"] == "sr-gate"
@@ -223,6 +221,4 @@ async def test_a_person_decided_approval_runs_no_watch(env, platform, build) -> 
 
     (approval,) = fake.payloads("create_approval_request")
     assert approval["external_provider"] is None
-    assert not [
-        p for p in fake.payloads("execute_step") if p["handler"] == APPROVAL_WATCH_HANDLER
-    ]
+    assert not [p for p in fake.payloads("execute_step") if p["handler"] == APPROVAL_WATCH_HANDLER]
