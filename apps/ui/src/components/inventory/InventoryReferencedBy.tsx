@@ -10,7 +10,7 @@
  * grouped by type and relationship with a count, so a group of thousands costs one
  * count until someone opens it, and then one page at a time.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ChevronRight } from 'lucide-react';
 
@@ -53,14 +53,33 @@ function GroupRows({
     group.object_type,
     { rel: group.rel, page, per_page: PAGE_SIZE },
   );
+  // A page emptied since it was opened (objects removed) moves to the last page there is.
+  useEffect(() => {
+    if (data && data.items.length === 0 && data.page > 1) {
+      setPage(Math.max(1, data.total_pages));
+    }
+  }, [data]);
   if (isError) {
-    return <p className="text-sm text-destructive">Failed to load these objects.</p>;
+    return (
+      <div className="flex items-center gap-2">
+        <p className="text-sm text-destructive">Failed to load these objects.</p>
+        {page > 1 && (
+          <Button variant="outline" size="sm" onClick={() => setPage(1)}>
+            Back to first page
+          </Button>
+        )}
+      </div>
+    );
   }
   if (!data) {
     return <p className="text-sm text-muted-foreground">{isLoading ? 'Loading…' : ''}</p>;
   }
   if (data.items.length === 0) {
-    return <p className="text-sm text-muted-foreground">None any more.</p>;
+    return (
+      <p className="text-sm text-muted-foreground">
+        {data.page > 1 ? 'Loading…' : 'None any more.'}
+      </p>
+    );
   }
   const first = (data.page - 1) * data.per_page + 1;
   const last = first + data.items.length - 1;
@@ -78,7 +97,7 @@ function GroupRows({
           </li>
         ))}
       </ul>
-      {data.total > data.per_page && (
+      {(data.total > data.per_page || data.page > 1) && (
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
           <span>
             {first}–{last} of {data.total}

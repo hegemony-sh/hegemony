@@ -1074,3 +1074,39 @@ test('moving to another object closes its referenced-by groups', async ({ page }
   await rohanDevices.click();
   await expect(page.getByRole('link', { name: 'rohan-edge-01' })).toBeVisible();
 });
+
+test('a referenced-by page that fails offers the way back to the first page', async ({ page }) => {
+  const tenant = {
+    ...prefix(810, 'netbox:prod'),
+    object_type: 'tenant',
+    external_id: '9',
+    name: 'arnor',
+    display_name: 'Arnor',
+    attributes: {},
+  };
+  const devices = Array.from({ length: 30 }, (_, index) => ({
+    ...prefix(950 + index, 'netbox:prod'),
+    object_type: 'device',
+    external_id: `a${index}`,
+    name: `arnor-${String(index).padStart(2, '0')}`,
+    display_name: `arnor-${String(index).padStart(2, '0')}`,
+    relationships: [{ rel: 'tenant', target_object_type: 'tenant', target_external_id: '9' }],
+  }));
+  await setupApiMocks(page, {
+    inventoryProviders: [provider('netbox:prod', 'Middle Earth')],
+    inventoryObjects: [tenant, ...devices],
+  });
+  await page.route(/\/api\/inventory\/objects\/tenant\/[^/?]+$/, (route) =>
+    route.fulfill({ json: tenant }),
+  );
+  await page.route(/\/referenced-by\/device\?(.*&)?page=2(&|$)/, (route) =>
+    route.fulfill({ status: 400, json: { detail: 'bad page' } }),
+  );
+
+  await page.goto(`/inventory/tenant/${tenant.id}`);
+  await page.getByRole('button', { name: /Device via Tenant\s*30/ }).click();
+  await page.getByRole('button', { name: 'Next' }).click();
+  await expect(page.getByText('Failed to load these objects.')).toBeVisible();
+  await page.getByRole('button', { name: 'Back to first page' }).click();
+  await expect(page.getByRole('link', { name: 'arnor-00' })).toBeVisible();
+});

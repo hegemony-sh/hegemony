@@ -186,6 +186,8 @@ export default function Sites() {
         ? { key, dir: current.dir === 'asc' ? 'desc' : 'asc' }
         : { key, dir: 'asc' },
     );
+  const ariaSort = (key: SiteSortKey) =>
+    siteSort.key === key ? (siteSort.dir === 'asc' ? 'ascending' : 'descending') : undefined;
   const sortHeader = (key: SiteSortKey, label: string) => (
     <button
       type="button"
@@ -626,10 +628,16 @@ export default function Sites() {
                               }
                             />
                           </TableHead>
-                          <TableHead className="w-75">{sortHeader('name', 'Name')}</TableHead>
-                          <TableHead>{sortHeader('description', 'Description')}</TableHead>
-                          <TableHead>{sortHeader('location', 'Location')}</TableHead>
-                          <TableHead className="text-center w-20">
+                          <TableHead className="w-75" aria-sort={ariaSort('name')}>
+                            {sortHeader('name', 'Name')}
+                          </TableHead>
+                          <TableHead aria-sort={ariaSort('description')}>
+                            {sortHeader('description', 'Description')}
+                          </TableHead>
+                          <TableHead aria-sort={ariaSort('location')}>
+                            {sortHeader('location', 'Location')}
+                          </TableHead>
+                          <TableHead className="text-center w-20" aria-sort={ariaSort('devices')}>
                             {sortHeader('devices', 'Devices')}
                           </TableHead>
                           <TableHead>Tags</TableHead>

@@ -220,7 +220,10 @@ async def test_referenced_by_is_scoped_to_the_callers_org(
 
 @pytest.mark.asyncio
 async def test_the_site_read_names_its_live_source_object(db_session: AsyncSession) -> None:
-    """The site page asks what points at the site through the object named here."""
+    """The site page asks what points at the site through the object named here.
+
+    The site list names it under the same rule, so the two reads never disagree.
+    """
     from apps.api.routers import sites as sites_router
 
     source = await _add(db_session, "netbox.site", "1")
@@ -234,8 +237,17 @@ async def test_the_site_read_names_its_live_source_object(db_session: AsyncSessi
     plain = await sites_router.get_site(local.id, db_session)
     assert (plain.source_object_id, plain.source_object_type) == (None, None)
 
+    async def listed() -> dict:
+        rows = await sites_router.list_sites(
+            db_session, include_children=True, include_deleted=False, deleted_only=False
+        )
+        return {row.name: (row.source_object_id, row.source_object_type) for row in rows}
+
+    assert await listed() == {"Prague": (source.id, "netbox.site"), "Lab": (None, None)}
+
     # A soft-deleted object is no source, even before the next sync clears the link.
     source.deleted_at = source.created_at
     await db_session.commit()
     gone = await sites_router.get_site(site.id, db_session)
     assert (gone.source_object_id, gone.source_object_type) == (None, None)
+    assert (await listed())["Prague"] == (None, None)

@@ -6,7 +6,7 @@
 /**
  * SiteDetail Page - Shows detailed view of a site
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { ArrowLeft, Copy, Trash2, MapPin, Building, Pencil, Server, Network } from 'lucide-react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -40,6 +40,12 @@ function SiteDevices({ siteId }: { siteId: string }) {
     sort_by: 'name',
     sort_dir: 'asc',
   });
+  // A page emptied since it was opened (devices moved or deleted) moves to the last one.
+  useEffect(() => {
+    if (data && data.items.length === 0 && data.page > 1) {
+      setPage(Math.max(1, data.total_pages));
+    }
+  }, [data]);
   const first = data ? (data.page - 1) * data.per_page + 1 : 0;
   const last = data ? first + data.items.length - 1 : 0;
   return (
@@ -66,9 +72,16 @@ function SiteDevices({ siteId }: { siteId: string }) {
           Include devices at child sites
         </label>
         {isError ? (
-          <p className="text-sm text-destructive">Failed to load the devices at this site.</p>
-        ) : !data ? (
-          <p className="text-sm text-muted-foreground">{isLoading ? 'Loading…' : ''}</p>
+          <div className="flex items-center gap-2">
+            <p className="text-sm text-destructive">Failed to load the devices at this site.</p>
+            {page > 1 && (
+              <Button variant="outline" size="sm" onClick={() => setPage(1)}>
+                Back to first page
+              </Button>
+            )}
+          </div>
+        ) : !data || (data.items.length === 0 && data.page > 1) ? (
+          <p className="text-sm text-muted-foreground">{isLoading || data ? 'Loading…' : ''}</p>
         ) : data.items.length === 0 ? (
           <p className="text-sm text-muted-foreground">No devices at this site.</p>
         ) : (
@@ -86,7 +99,7 @@ function SiteDevices({ siteId }: { siteId: string }) {
                 </li>
               ))}
             </ul>
-            {data.total > data.per_page && (
+            {(data.total > data.per_page || data.page > 1) && (
               <div className="flex items-center gap-2 text-xs text-muted-foreground">
                 <span>
                   {first}–{last} of {data.total}
@@ -117,18 +130,32 @@ function SiteDevices({ siteId }: { siteId: string }) {
 }
 
 /** The sites directly below this one. */
-function ChildSites({ sites }: { sites: Site[] }) {
+function ChildSites({
+  sites,
+  isLoading,
+  isError,
+}: {
+  sites: Site[];
+  isLoading: boolean;
+  isError: boolean;
+}) {
   return (
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <Network className="h-5 w-5" />
           Child sites
-          <span className="text-sm font-normal text-muted-foreground">{sites.length}</span>
+          {!isLoading && !isError && (
+            <span className="text-sm font-normal text-muted-foreground">{sites.length}</span>
+          )}
         </CardTitle>
       </CardHeader>
       <CardContent>
-        {sites.length === 0 ? (
+        {isError ? (
+          <p className="text-sm text-destructive">Failed to load the child sites.</p>
+        ) : isLoading ? (
+          <p className="text-sm text-muted-foreground">Loading…</p>
+        ) : sites.length === 0 ? (
           <p className="text-sm text-muted-foreground">No child sites.</p>
         ) : (
           <ul className="divide-y divide-border">
@@ -167,7 +194,11 @@ export default function SiteDetail() {
     enabled: !!siteId,
   });
 
-  const { data: allSites = [] } = useQuery({
+  const {
+    data: allSites = [],
+    isLoading: sitesLoading,
+    isError: sitesError,
+  } = useQuery({
     queryKey: ['sites'],
     queryFn: () => listSites(undefined, true),
   });
@@ -403,7 +434,11 @@ export default function SiteDetail() {
       <div className="grid gap-6 md:grid-cols-2">
         {/* Keyed by site so the page and filter reset when a link opens another site. */}
         <SiteDevices key={site.id} siteId={site.id} />
-        <ChildSites sites={allSites.filter((other) => other.parent_id === site.id)} />
+        <ChildSites
+          sites={allSites.filter((other) => other.parent_id === site.id)}
+          isLoading={sitesLoading}
+          isError={sitesError}
+        />
       </div>
 
       <InventoryReferencedBy
