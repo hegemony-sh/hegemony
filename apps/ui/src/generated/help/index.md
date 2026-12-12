@@ -29,6 +29,7 @@ Task-shaped guides to the screens in the application. Read these if you are runn
 - [API Tokens](guides/api-tokens.md)
 - [Approvals](guides/approvals.md)
 - [Approving Changes in Jira](guides/jira-approvals.md)
+- [Approving Changes in ServiceNow](guides/servicenow-approvals.md)
 - [Binary Artifacts](guides/binary-artifacts.md)
 - [Building Flows](guides/flows.md)
 - [Configuration Exchange](guides/configuration-exchange.md)

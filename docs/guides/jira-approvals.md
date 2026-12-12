@@ -104,6 +104,26 @@ post the run's result on the ticket, **jira.issue.transition** to close it,
 **jira.issue.get** to read it (and fail if it is not in a given status), and
 **jira.issue.wait** to wait for any status without an approval.
 
+## Using an issue created by hand
+
+The issue does not have to come from the flow. Someone can raise it in Jira
+first and give its key when they start the run:
+
+1. In the flow's run form, add a text field, for example `issue_key`. See
+   [Flow interface builder](../features/flow-interface-builder.md).
+2. Set the approval's **Issue Key** to `{{ inputs.issue_key }}`, and leave
+   out the **jira.issue.create** step.
+3. Optionally, add a **jira.issue.get** step first with the same issue key.
+   It fails at once on a key that does not exist or that the account cannot
+   see, and with **Required Status** it also checks that the issue is in the
+   expected status, before the flow touches the network.
+
+The key is checked when the run reaches the step, not when the flow is
+committed. A wrong key never decides the approval: it keeps waiting, its
+dialog shows the error, and Hegemony checks again more slowly, at most every
+15 minutes, until the key is fixed or the step times out. To stop the run
+at once instead, use the **jira.issue.get** step above.
+
 ## When something goes wrong
 
 - **The last check failed.** The dialog shows the error and Hegemony keeps

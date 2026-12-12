@@ -250,7 +250,7 @@ an amber card appears with a **Review** button - see the
 waits the same way; its card lists the options and has a **Decide** button,
 and the run graph highlights the output of the option picked. A step that
 an external system decides shows that system and its ticket on the card,
-for example *Jira · OPS-42* (see [Decided in Jira](approvals.md#decided-in-jira)).
+for example *Jira · OPS-42* (see [Decided in Jira or ServiceNow](approvals.md#decided-in-jira-or-servicenow)).
 
 ## Run again
 

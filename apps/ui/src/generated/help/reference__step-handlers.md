@@ -795,6 +795,116 @@ Store files from the run's shared workspace or values in the organization's secr
 | `swap_with` | string | `""` | Swap with — Path of the other secret, under the organization's secret root. Both secrets must exist; each ends up holding the other's keys. |
 | `missing_ok` | boolean | `true` | Succeed when absent — On (the default): deleting a secret that does not exist succeeds. Off: the step fails when there is nothing to delete. |
 
+## `servicenow.change.comment`
+
+**Comment on ServiceNow Change** · category: ServiceNow · kinds: `ACTION`
+
+Add a work note or an additional comment to a ServiceNow change request, such as a run's result or a link to it.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `change` | string |  | Change — The change request's number, such as CHG0030001, or its sys_id. May use templates such as &#123;&#123; steps.change.output.number }}. (required) |
+| `url` | string |  | Instance URL — Address of the ServiceNow instance, such as https://acme.service-now.com, without /api. Record links in the output are built from it. May use templates such as &#123;&#123; vars.SERVICENOW.url }}. (required) |
+| `auth_type` | enum: basic, bearer | `"basic"` | Authentication — How the step signs in. Basic, the default, sends a ServiceNow user's name and password. Bearer sends Password as Authorization: Bearer, for an OAuth access token. |
+| `username` | string | `""` | Username — For Basic: the ServiceNow user's name (user_name). May use templates. |
+| `password` | string |  | Password or Token — The user's password (Basic) or an OAuth access token (Bearer): a secret reference such as vault://orgs/acme/secrets/servicenow/password, a &#123;&#123; secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user only the roles the flow needs, such as itil. (required) |
+| `allow_insecure_auth` | boolean | `false` | Allow password over HTTP — Send the password or token to a plain http:// instance URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal instance that offers no HTTPS. |
+| `verify_tls` | boolean | `true` | Verify TLS certificate — Validate the instance's certificate on HTTPS. Turn off only for a test instance with a self-signed certificate, and prefer CA Bundle. On by default. |
+| `ca_bundle` | string | `""` | CA Bundle — PEM certificates to trust for the instance instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a &#123;&#123; secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off. |
+| `request_timeout_seconds` | integer | `30` | Request Timeout (sec) — Time limit for each request to ServiceNow, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120. |
+| `comment` | string | `""` | Comment — The text to add, as plain text. May use templates such as Run &#123;&#123; run_id }} finished. |
+| `journal_field` | enum: work_notes, comments | `"work_notes"` | Add As — Where the text goes: a work note (work_notes, the default), which only fulfillers see, or an additional comment (comments), which the caller sees too. |
+
+## `servicenow.change.create`
+
+**Create ServiceNow Change** · category: ServiceNow · kinds: `ACTION`
+
+Open a ServiceNow change request with a short description, type, assignment group, configuration item, planned dates and other fields, and return its number and link for later steps.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `url` | string |  | Instance URL — Address of the ServiceNow instance, such as https://acme.service-now.com, without /api. Record links in the output are built from it. May use templates such as &#123;&#123; vars.SERVICENOW.url }}. (required) |
+| `auth_type` | enum: basic, bearer | `"basic"` | Authentication — How the step signs in. Basic, the default, sends a ServiceNow user's name and password. Bearer sends Password as Authorization: Bearer, for an OAuth access token. |
+| `username` | string | `""` | Username — For Basic: the ServiceNow user's name (user_name). May use templates. |
+| `password` | string |  | Password or Token — The user's password (Basic) or an OAuth access token (Bearer): a secret reference such as vault://orgs/acme/secrets/servicenow/password, a &#123;&#123; secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user only the roles the flow needs, such as itil. (required) |
+| `allow_insecure_auth` | boolean | `false` | Allow password over HTTP — Send the password or token to a plain http:// instance URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal instance that offers no HTTPS. |
+| `verify_tls` | boolean | `true` | Verify TLS certificate — Validate the instance's certificate on HTTPS. Turn off only for a test instance with a self-signed certificate, and prefer CA Bundle. On by default. |
+| `ca_bundle` | string | `""` | CA Bundle — PEM certificates to trust for the instance instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a &#123;&#123; secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off. |
+| `request_timeout_seconds` | integer | `30` | Request Timeout (sec) — Time limit for each request to ServiceNow, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120. |
+| `short_description` | string |  | Short Description — The change request's one-line title, at most 160 characters. May use templates such as Upgrade &#123;&#123; inputs.site }}. (required) |
+| `description` | string | `""` | Description — The change request's description, as plain text. May use templates. |
+| `type` | enum: normal, standard, emergency | `"normal"` | Type — The change's type: normal (the default), standard or emergency. |
+| `assignment_group` | string | `""` | Assignment Group — The group the change is assigned to: its name, such as Network, or its sys_id. Empty leaves it unset. A name ServiceNow cannot match is kept as written, without a group, so prefer the sys_id. |
+| `cmdb_ci` | string | `""` | Configuration Item — The configuration item the change is about: its name or sys_id. Empty leaves it unset. May use templates such as &#123;&#123; device.name }}. |
+| `start_date` | string | `""` | Planned Start — When the change is planned to start: 2026-12-20 01:00:00 (UTC) or ISO 8601 with an offset, such as 2026-12-20T02:00:00+01:00. Empty leaves it unset. |
+| `end_date` | string | `""` | Planned End — When the change is planned to end, in the form of Planned Start. Empty leaves it unset. |
+| `fields` | object |  | Other Fields — More change request fields as JSON, by field name, such as {"risk": "3", "justification": "Firmware fix"}. Values are text, numbers or true/false. The fields above have their own settings. |
+
+## `servicenow.change.get`
+
+**Get ServiceNow Change** · category: ServiceNow · kinds: `CHECK`
+
+Read a ServiceNow change request's state, approval and chosen fields, and optionally require a state or an approval, such as an approved change.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `change` | string |  | Change — The change request's number, such as CHG0030001, or its sys_id. May use templates such as &#123;&#123; steps.change.output.number }}. (required) |
+| `url` | string |  | Instance URL — Address of the ServiceNow instance, such as https://acme.service-now.com, without /api. Record links in the output are built from it. May use templates such as &#123;&#123; vars.SERVICENOW.url }}. (required) |
+| `auth_type` | enum: basic, bearer | `"basic"` | Authentication — How the step signs in. Basic, the default, sends a ServiceNow user's name and password. Bearer sends Password as Authorization: Bearer, for an OAuth access token. |
+| `username` | string | `""` | Username — For Basic: the ServiceNow user's name (user_name). May use templates. |
+| `password` | string |  | Password or Token — The user's password (Basic) or an OAuth access token (Bearer): a secret reference such as vault://orgs/acme/secrets/servicenow/password, a &#123;&#123; secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user only the roles the flow needs, such as itil. (required) |
+| `allow_insecure_auth` | boolean | `false` | Allow password over HTTP — Send the password or token to a plain http:// instance URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal instance that offers no HTTPS. |
+| `verify_tls` | boolean | `true` | Verify TLS certificate — Validate the instance's certificate on HTTPS. Turn off only for a test instance with a self-signed certificate, and prefer CA Bundle. On by default. |
+| `ca_bundle` | string | `""` | CA Bundle — PEM certificates to trust for the instance instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a &#123;&#123; secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off. |
+| `request_timeout_seconds` | integer | `30` | Request Timeout (sec) — Time limit for each request to ServiceNow, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120. |
+| `fields` | array of string |  | Fields — More fields to read, by field name, such as risk, start_date or cmdb_ci; later steps read steps.&lt;id&gt;.output.fields.&lt;field&gt;.value and .display_value. Number, state, approval, short description, type and assignment group are always read. |
+| `require_state` | array of string |  | Required State — States the change must be in, by value or name, case ignored, such as -2 (Scheduled) or -1 (Implement); the step fails when it is in any other. Names follow the account's language; values do not. Empty requires none. |
+| `require_approval` | array of string |  | Required Approval — Approval values the change must have, case ignored, such as approved; the step fails on any other. Empty requires none. |
+
+## `servicenow.change.update`
+
+**Update ServiceNow Change** · category: ServiceNow · kinds: `ACTION`
+
+Move a ServiceNow change request to a state, such as Implement or Closed, and set other fields, such as close notes.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `change` | string |  | Change — The change request's number, such as CHG0030001, or its sys_id. May use templates such as &#123;&#123; steps.change.output.number }}. (required) |
+| `url` | string |  | Instance URL — Address of the ServiceNow instance, such as https://acme.service-now.com, without /api. Record links in the output are built from it. May use templates such as &#123;&#123; vars.SERVICENOW.url }}. (required) |
+| `auth_type` | enum: basic, bearer | `"basic"` | Authentication — How the step signs in. Basic, the default, sends a ServiceNow user's name and password. Bearer sends Password as Authorization: Bearer, for an OAuth access token. |
+| `username` | string | `""` | Username — For Basic: the ServiceNow user's name (user_name). May use templates. |
+| `password` | string |  | Password or Token — The user's password (Basic) or an OAuth access token (Bearer): a secret reference such as vault://orgs/acme/secrets/servicenow/password, a &#123;&#123; secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user only the roles the flow needs, such as itil. (required) |
+| `allow_insecure_auth` | boolean | `false` | Allow password over HTTP — Send the password or token to a plain http:// instance URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal instance that offers no HTTPS. |
+| `verify_tls` | boolean | `true` | Verify TLS certificate — Validate the instance's certificate on HTTPS. Turn off only for a test instance with a self-signed certificate, and prefer CA Bundle. On by default. |
+| `ca_bundle` | string | `""` | CA Bundle — PEM certificates to trust for the instance instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a &#123;&#123; secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off. |
+| `request_timeout_seconds` | integer | `30` | Request Timeout (sec) — Time limit for each request to ServiceNow, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120. |
+| `state` | string | `""` | State — The state to move the change to: its name as ServiceNow shows it, such as Implement or Closed (ServiceNow matches the case), or its value, such as -1. A change already in it is left alone, so a re-run passes. Empty sets only Other Fields. |
+| `fields` | object |  | Other Fields — Fields to set as JSON, by field name, such as {"close_code": "successful", "close_notes": "Done"}. Values are text, numbers or true/false. Written before the state. |
+
+## `servicenow.change.wait`
+
+**Wait For ServiceNow Change** · category: ServiceNow · kinds: `WAIT`
+
+Wait until a ServiceNow change request reaches a state or an approval, such as approved or Scheduled, and fail early on another, such as rejected or Canceled.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `change` | string |  | Change — The change request's number, such as CHG0030001, or its sys_id. May use templates such as &#123;&#123; steps.change.output.number }}. (required) |
+| `url` | string |  | Instance URL — Address of the ServiceNow instance, such as https://acme.service-now.com, without /api. Record links in the output are built from it. May use templates such as &#123;&#123; vars.SERVICENOW.url }}. (required) |
+| `auth_type` | enum: basic, bearer | `"basic"` | Authentication — How the step signs in. Basic, the default, sends a ServiceNow user's name and password. Bearer sends Password as Authorization: Bearer, for an OAuth access token. |
+| `username` | string | `""` | Username — For Basic: the ServiceNow user's name (user_name). May use templates. |
+| `password` | string |  | Password or Token — The user's password (Basic) or an OAuth access token (Bearer): a secret reference such as vault://orgs/acme/secrets/servicenow/password, a &#123;&#123; secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user only the roles the flow needs, such as itil. (required) |
+| `allow_insecure_auth` | boolean | `false` | Allow password over HTTP — Send the password or token to a plain http:// instance URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal instance that offers no HTTPS. |
+| `verify_tls` | boolean | `true` | Verify TLS certificate — Validate the instance's certificate on HTTPS. Turn off only for a test instance with a self-signed certificate, and prefer CA Bundle. On by default. |
+| `ca_bundle` | string | `""` | CA Bundle — PEM certificates to trust for the instance instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a &#123;&#123; secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off. |
+| `request_timeout_seconds` | integer | `30` | Request Timeout (sec) — Time limit for each request to ServiceNow, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120. |
+| `until_states` | array of string |  | Until States — States that end the wait with success, by value or name, case ignored, such as -2 (Scheduled) or -1 (Implement). Names follow the account's language; values do not. |
+| `until_approvals` | array of string |  | Until Approvals — Approval values that end the wait with success, case ignored, such as approved. Give these, Until States, or both. |
+| `fail_states` | array of string |  | Fail States — States that end the wait with failure at once, such as 4 (Canceled). Empty waits until success or Max Wait. |
+| `fail_approvals` | array of string |  | Fail Approvals — Approval values that end the wait with failure at once, such as rejected. |
+| `poll_interval_seconds` | integer | `60` | Poll Interval (sec) — Seconds from the start of one read of the change to the start of the next. Defaults to 60; at least 15, to spare the instance. |
+| `max_wait_seconds` | integer | `3600` | Max Wait (sec) — Time limit for the whole step, in seconds; the step fails when the change has not reached Until States or Until Approvals by then. Defaults to 3600; at most 86400 (24 hours). The step's timeout is raised to cover it. |
+
 ## `shell.execute`
 
 **Execute Shell** · category: Actions · kinds: `ACTION`, `EXECUTE`
