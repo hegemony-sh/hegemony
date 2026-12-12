@@ -1426,6 +1426,7 @@ jobs:
             tests/api/test_approval_decision_race.py \
             tests/db/test_flow_yaml_apply_race_postgresql.py \
             tests/db/test_run_tree_postgresql.py \
+            tests/db/test_inventory_references_postgresql.py \
             tests/db/test_migration_baseline_postgresql.py \
             tests/db/test_stored_file_fields_migration_postgresql.py \
             tests/db/test_ticket_store_settings_migration_postgresql.py \

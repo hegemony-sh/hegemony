@@ -2134,6 +2134,14 @@ class Site(BaseModel):
     deleted_by: str | None = None
     sync_status: Literal["active", "stale"] = "active"
     last_seen_at: datetime | None = None
+    source_object_id: UUID | None = Field(
+        None,
+        description="The stored inventory object this site was projected from, if any.",
+    )
+    source_object_type: str | None = Field(
+        None,
+        description="That object's type. Set on the single-site read only.",
+    )
     shared: bool = Field(
         False,
         description="True when this site belongs to the designated shared "
@@ -5445,6 +5453,40 @@ class InventoryObjectListResponse(BaseModel):
     """One page of inventory objects."""
 
     items: list[InventoryObjectRead]
+    total: int = Field(ge=0)
+    page: int = Field(ge=1)
+    per_page: int = Field(ge=1, le=500)
+    total_pages: int = Field(ge=0)
+
+
+class InventoryReferenceGroup(BaseModel):
+    """Objects of one type that point at a target through one relationship."""
+
+    object_type: str = Field(description="Type of the objects that carry the edge")
+    rel: str = Field(description="The relationship name on those objects")
+    count: int = Field(ge=0, description="How many active objects carry it")
+
+
+class InventoryReferencedBy(BaseModel):
+    """What points at one inventory object, grouped by source type and relationship."""
+
+    groups: list[InventoryReferenceGroup]
+    total: int = Field(ge=0, description="Distinct active objects pointing at the target")
+
+
+class InventoryReferencingObject(InventoryObjectRead):
+    """An object pointing at the target, with the device or site projected from it."""
+
+    device_id: UUID | None = Field(
+        None, description="The device projected from this object, if any"
+    )
+    site_id: UUID | None = Field(None, description="The site projected from this object, if any")
+
+
+class InventoryReferencingListResponse(BaseModel):
+    """One page of the objects of one type that point at a target."""
+
+    items: list[InventoryReferencingObject]
     total: int = Field(ge=0)
     page: int = Field(ge=1)
     per_page: int = Field(ge=1, le=500)

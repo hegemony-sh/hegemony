@@ -51,6 +51,12 @@ The detail page has two cards, and two more when the object has them:
   beside the attributes.
 - **Relationships** - the objects this one is linked to, each a link to that
   object.
+- **Referenced by** - the other direction: the objects that link to this one,
+  for example a tenant's devices and prefixes. They are grouped by type and
+  relationship, each with a count, so a tenant with thousands of devices shows
+  one number until you open the group. An open group lists its objects by name,
+  25 at a time. A device or site row opens the device or site page; any other
+  row opens the object. Only active objects from the same provider count.
 
 ## These pages are read-only
 

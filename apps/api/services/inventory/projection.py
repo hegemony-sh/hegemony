@@ -40,7 +40,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal
 
-from sqlalchemy import literal, or_, select, update
+from sqlalchemy import ColumnElement, func, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.models import Device, InventoryObject, Site
@@ -432,7 +432,7 @@ async def mark_unbacked_sites_stale(
             InventoryObject.object_type == binding.object_type,
             InventoryObject.sync_status == "active",
             InventoryObject.deleted_at.is_(None),
-            literal(binding.external_id_prefix) + InventoryObject.external_id == Site.external_id,
+            *_object_is_site_source(binding.external_id_prefix),
         )
         .exists()
         for binding in bindings
@@ -667,7 +667,71 @@ async def project_bound_families(
             .values(source_object_id=source_id)
             .execution_options(synchronize_session=False)
         )
+    if site_bindings:
+        await _link_site_sources(db, provider_id=provider_id, bindings=site_bindings)
     return outcome
+
+
+def _object_is_site_source(prefix: str) -> tuple[ColumnElement[bool], ColumnElement[bool]]:
+    """Match a site keyed ``<prefix><object external id>`` to its object.
+
+    The prefix is cut from the site's key rather than added to the object's id, so the
+    object side stays a plain equality the ``(object_type, provider_id, external_id)``
+    unique index answers; one lookup per site, not a scan of the family per site.
+    """
+    return (
+        Site.external_id.startswith(prefix, autoescape=True),
+        InventoryObject.external_id == func.substr(Site.external_id, len(prefix) + 1),
+    )
+
+
+async def _link_site_sources(
+    db: AsyncSession, *, provider_id: str, bindings: Sequence[ProjectionBinding]
+) -> None:
+    """Point each projected site at the stored object it came from, as a device is.
+
+    A site row is keyed ``<binding prefix><object external id>``, so the object is the
+    one of a bound family whose prefixed id is the site's. A link whose object was
+    soft-deleted is cleared, like a device's: a tombstone is absent to projection.
+    """
+    tombstoned = (
+        select(InventoryObject.id)
+        .where(
+            InventoryObject.id == Site.source_object_id,
+            InventoryObject.deleted_at.is_not(None),
+        )
+        .correlate(Site)
+        .exists()
+    )
+    await db.execute(
+        update(Site)
+        .where(Site.provider_id == provider_id, Site.source_object_id.is_not(None), tombstoned)
+        .values(source_object_id=None)
+        .execution_options(synchronize_session=False)
+    )
+    for binding in bindings:
+        source_id = (
+            select(InventoryObject.id)
+            .where(
+                InventoryObject.provider_id == Site.provider_id,
+                InventoryObject.org_id == Site.org_id,
+                InventoryObject.object_type == binding.object_type,
+                *_object_is_site_source(binding.external_id_prefix),
+                InventoryObject.deleted_at.is_(None),
+            )
+            .correlate(Site)
+            .scalar_subquery()
+        )
+        await db.execute(
+            update(Site)
+            .where(
+                Site.provider_id == provider_id,
+                source_id.is_not(None),
+                Site.source_object_id.is_distinct_from(source_id),
+            )
+            .values(source_object_id=source_id)
+            .execution_options(synchronize_session=False)
+        )
 
 
 @dataclass(frozen=True, slots=True)

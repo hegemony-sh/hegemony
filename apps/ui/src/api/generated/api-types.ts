@@ -3819,6 +3819,53 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/inventory/objects/{object_type}/{object_id}/referenced-by': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Inventory Object Referenced By
+     * @description Count the objects that point at this one, by their type and relationship.
+     *
+     *     The reverse of ``relationships``: a tenant's devices, a site's prefixes. Only
+     *     active objects of the same provider count. Read one group with
+     *     ``GET /inventory/objects/{object_type}/{object_id}/referenced-by/{source_object_type}``.
+     */
+    get: operations['get_inventory_object_referenced_by_inventory_objects__object_type___object_id__referenced_by_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/inventory/objects/{object_type}/{object_id}/referenced-by/{source_object_type}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Inventory Object Referenced By
+     * @description One page, by name, of the ``source_object_type`` objects pointing at this one.
+     *
+     *     Each item names the device or site projected from it, so a list of a tenant's
+     *     devices links to the device pages.
+     */
+    get: operations['list_inventory_object_referenced_by_inventory_objects__object_type___object_id__referenced_by__source_object_type__get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/internal/runtime/env-keys': {
     parameters: {
       query?: never;
@@ -14412,6 +14459,112 @@ export interface components {
       items: components['schemas']['InventoryProviderTypeInfo'][];
     };
     /**
+     * InventoryReferenceGroup
+     * @description Objects of one type that point at a target through one relationship.
+     */
+    InventoryReferenceGroup: {
+      /**
+       * Object Type
+       * @description Type of the objects that carry the edge
+       */
+      object_type: string;
+      /**
+       * Rel
+       * @description The relationship name on those objects
+       */
+      rel: string;
+      /**
+       * Count
+       * @description How many active objects carry it
+       */
+      count: number;
+    };
+    /**
+     * InventoryReferencedBy
+     * @description What points at one inventory object, grouped by source type and relationship.
+     */
+    InventoryReferencedBy: {
+      /** Groups */
+      groups: components['schemas']['InventoryReferenceGroup'][];
+      /**
+       * Total
+       * @description Distinct active objects pointing at the target
+       */
+      total: number;
+    };
+    /**
+     * InventoryReferencingListResponse
+     * @description One page of the objects of one type that point at a target.
+     */
+    InventoryReferencingListResponse: {
+      /** Items */
+      items: components['schemas']['InventoryReferencingObject'][];
+      /** Total */
+      total: number;
+      /** Page */
+      page: number;
+      /** Per Page */
+      per_page: number;
+      /** Total Pages */
+      total_pages: number;
+    };
+    /**
+     * InventoryReferencingObject
+     * @description An object pointing at the target, with the device or site projected from it.
+     */
+    InventoryReferencingObject: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Object Type */
+      object_type: string;
+      /** Provider Id */
+      provider_id: string;
+      /** External Id */
+      external_id?: string | null;
+      /** Name */
+      name: string;
+      /** Display Name */
+      display_name?: string | null;
+      /** Attributes */
+      attributes?: {
+        [key: string]: unknown;
+      };
+      /** Descriptive */
+      descriptive?: {
+        [key: string]: unknown;
+      };
+      /** Relationships */
+      relationships?: {
+        [key: string]: unknown;
+      }[];
+      /** Sync Status */
+      sync_status: string;
+      /** Maintenance State */
+      maintenance_state: string;
+      /** Last Seen At */
+      last_seen_at?: string | null;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /** Updated At */
+      updated_at?: string | null;
+      /**
+       * Device Id
+       * @description The device projected from this object, if any
+       */
+      device_id?: string | null;
+      /**
+       * Site Id
+       * @description The site projected from this object, if any
+       */
+      site_id?: string | null;
+    };
+    /**
      * InventorySyncHealth
      * @description External inventory provider sync health over some set of providers.
      *
@@ -19018,6 +19171,16 @@ export interface components {
       sync_status: 'active' | 'stale';
       /** Last Seen At */
       last_seen_at?: string | null;
+      /**
+       * Source Object Id
+       * @description The stored inventory object this site was projected from, if any.
+       */
+      source_object_id?: string | null;
+      /**
+       * Source Object Type
+       * @description That object's type. Set on the single-site read only.
+       */
+      source_object_type?: string | null;
       /**
        * Shared
        * @description True when this site belongs to the designated shared organization rather than the active one (read-only).
@@ -30762,6 +30925,132 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['InventoryProviderSyncHistoryResponse'];
+        };
+      };
+      /** @description Unauthorized - Missing or invalid authentication token */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Forbidden - Insufficient permissions for this operation */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Provider config not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  get_inventory_object_referenced_by_inventory_objects__object_type___object_id__referenced_by_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        object_type: string;
+        object_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['InventoryReferencedBy'];
+        };
+      };
+      /** @description Unauthorized - Missing or invalid authentication token */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Forbidden - Insufficient permissions for this operation */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Provider config not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  list_inventory_object_referenced_by_inventory_objects__object_type___object_id__referenced_by__source_object_type__get: {
+    parameters: {
+      query?: {
+        /** @description Only objects pointing here through this relationship */
+        rel?: string | null;
+        /** @description Page number (1-based) */
+        page?: number;
+        /** @description Items per page */
+        per_page?: number;
+      };
+      header?: never;
+      path: {
+        object_type: string;
+        object_id: string;
+        source_object_type: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['InventoryReferencingListResponse'];
         };
       };
       /** @description Unauthorized - Missing or invalid authentication token */

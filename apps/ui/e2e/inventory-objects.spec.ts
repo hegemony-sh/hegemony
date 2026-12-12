@@ -13,7 +13,7 @@
 import { test, expect } from './fixtures/base';
 import type { Page } from '@playwright/test';
 import { setupApiMocks } from './mocks/api';
-import { createInventoryProvider } from './mocks/factories';
+import { createDevice, createInventoryProvider } from './mocks/factories';
 import type { InventoryObjectRead, InventoryProviderConfigRead } from '../src/api/contract';
 
 function provider(id: string, name: string): InventoryProviderConfigRead {
@@ -855,7 +855,7 @@ test('IP assignment relationships resolve their targets by exact id, not by subs
     // The exact resolve route knows every lookalike; only one of them is device 7.
     inventoryObjects: lookalikes,
   });
-  await page.route(/\/api\/inventory\/objects\/ip_address\//, (route) =>
+  await page.route(/\/api\/inventory\/objects\/ip_address\/[^/?]+$/, (route) =>
     route.fulfill({ json: ip }),
   );
   // The list route answers the way the API does -- substring match, name order --
@@ -950,4 +950,163 @@ test('custom Git objects use declared columns and detail attributes', async ({ p
   await page.getByRole('cell', { name: 'Customer portal', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Customer portal' })).toBeVisible();
   await expect(page.getByText('production', { exact: false })).toBeVisible();
+});
+
+test('a tenant lists what points at it and links a device row to its device page', async ({
+  page,
+}) => {
+  const tenant = {
+    ...prefix(500, 'netbox:prod'),
+    object_type: 'tenant',
+    external_id: '7',
+    name: 'gondor',
+    display_name: 'Gondor',
+    attributes: {},
+  };
+  const deviceObjects = [1, 2, 3].map((index) => ({
+    ...prefix(600 + index, 'netbox:prod'),
+    object_type: 'device',
+    external_id: String(index),
+    name: `mt1-edge-0${index}`,
+    display_name: `mt1-edge-0${index}`,
+    relationships: [{ rel: 'tenant', target_object_type: 'tenant', target_external_id: '7' }],
+  }));
+  const tenantPrefix = {
+    ...prefix(700, 'netbox:prod'),
+    relationships: [{ rel: 'tenant', target_object_type: 'tenant', target_external_id: '7' }],
+  };
+  // Same tenant id in another provider: never counted.
+  const foreign = {
+    ...prefix(701, 'netbox:other'),
+    relationships: [{ rel: 'tenant', target_object_type: 'tenant', target_external_id: '7' }],
+  };
+  await setupApiMocks(page, {
+    inventoryProviders: [provider('netbox:prod', 'Gondor')],
+    inventoryObjects: [tenant, ...deviceObjects, tenantPrefix, foreign],
+    devices: [
+      createDevice({
+        id: 'device-mt1-edge-01',
+        name: 'mt1-edge-01',
+        provider_id: 'netbox:prod',
+        external_id: '1',
+        source_object_id: deviceObjects[0].id,
+      }),
+    ],
+  });
+  await page.route(/\/api\/inventory\/objects\/tenant\/[^/?]+$/, (route) =>
+    route.fulfill({ json: tenant }),
+  );
+
+  await page.goto(`/inventory/tenant/${tenant.id}`);
+  await expect(page.getByText('4 objects')).toBeVisible();
+  const devices = page.getByRole('button', { name: /Device via Tenant\s*3/ });
+  await expect(devices).toBeVisible();
+  await expect(page.getByRole('button', { name: /via Tenant\s*1/ })).toBeVisible();
+
+  await devices.click();
+  // A device projected from the object opens the device page; the others its object.
+  await expect(page.getByRole('link', { name: 'mt1-edge-01' })).toHaveAttribute(
+    'href',
+    '/devices/device-mt1-edge-01',
+  );
+  await expect(page.getByRole('link', { name: 'mt1-edge-02' })).toHaveAttribute(
+    'href',
+    `/inventory/device/${deviceObjects[1].id}`,
+  );
+});
+
+test('moving to another object closes its referenced-by groups', async ({ page }) => {
+  const rohan = {
+    ...prefix(800, 'netbox:prod'),
+    object_type: 'tenant',
+    external_id: '8',
+    name: 'rohan',
+    display_name: 'Rohan',
+    attributes: {},
+  };
+  const gondor = {
+    ...rohan,
+    ...prefix(801, 'netbox:prod'),
+    object_type: 'tenant',
+    external_id: '7',
+    name: 'gondor',
+    display_name: 'Gondor',
+    attributes: {},
+    relationships: [{ rel: 'parent', target_object_type: 'tenant', target_external_id: '8' }],
+  };
+  const pointingAt = (externalId: string, name: string, index: number) => ({
+    ...prefix(900 + index, 'netbox:prod'),
+    object_type: 'device',
+    external_id: `d${index}`,
+    name,
+    display_name: name,
+    relationships: [
+      { rel: 'tenant', target_object_type: 'tenant', target_external_id: externalId },
+    ],
+  });
+  const gondorDevices = Array.from({ length: 30 }, (_, index) =>
+    pointingAt('7', `gondor-${String(index).padStart(2, '0')}`, index),
+  );
+  const rohanDevice = pointingAt('8', 'rohan-edge-01', 99);
+  const tenants = [rohan, gondor];
+  await setupApiMocks(page, {
+    inventoryProviders: [provider('netbox:prod', 'Middle Earth')],
+    inventoryObjects: [...tenants, ...gondorDevices, rohanDevice],
+  });
+  await page.route(/\/api\/inventory\/objects\/tenant\/[^/?]+$/, (route) => {
+    const id = new URL(route.request().url()).pathname.split('/').pop();
+    return route.fulfill({ json: tenants.find((tenant) => tenant.id === id) });
+  });
+
+  // Rohan first, so its record is cached when Gondor links back to it.
+  await page.goto(`/inventory/tenant/${rohan.id}`);
+  const rohanDevices = page.getByRole('button', { name: /Device via Tenant\s*1/ });
+  await expect(rohanDevices).toBeVisible();
+  await page.getByRole('button', { name: /via Parent\s*1/ }).click();
+  await page.getByRole('link', { name: 'Gondor' }).click();
+
+  await page.getByRole('button', { name: /Device via Tenant\s*30/ }).click();
+  await page.getByRole('button', { name: 'Next' }).click();
+  await expect(page.getByRole('link', { name: 'gondor-29' })).toBeVisible();
+
+  await page.getByRole('link', { name: 'Rohan' }).click();
+  await expect(rohanDevices).toHaveAttribute('aria-expanded', 'false');
+  await rohanDevices.click();
+  await expect(page.getByRole('link', { name: 'rohan-edge-01' })).toBeVisible();
+});
+
+test('a referenced-by page that fails offers the way back to the first page', async ({ page }) => {
+  const tenant = {
+    ...prefix(810, 'netbox:prod'),
+    object_type: 'tenant',
+    external_id: '9',
+    name: 'arnor',
+    display_name: 'Arnor',
+    attributes: {},
+  };
+  const devices = Array.from({ length: 30 }, (_, index) => ({
+    ...prefix(950 + index, 'netbox:prod'),
+    object_type: 'device',
+    external_id: `a${index}`,
+    name: `arnor-${String(index).padStart(2, '0')}`,
+    display_name: `arnor-${String(index).padStart(2, '0')}`,
+    relationships: [{ rel: 'tenant', target_object_type: 'tenant', target_external_id: '9' }],
+  }));
+  await setupApiMocks(page, {
+    inventoryProviders: [provider('netbox:prod', 'Middle Earth')],
+    inventoryObjects: [tenant, ...devices],
+  });
+  await page.route(/\/api\/inventory\/objects\/tenant\/[^/?]+$/, (route) =>
+    route.fulfill({ json: tenant }),
+  );
+  await page.route(/\/referenced-by\/device\?(.*&)?page=2(&|$)/, (route) =>
+    route.fulfill({ status: 400, json: { detail: 'bad page' } }),
+  );
+
+  await page.goto(`/inventory/tenant/${tenant.id}`);
+  await page.getByRole('button', { name: /Device via Tenant\s*30/ }).click();
+  await page.getByRole('button', { name: 'Next' }).click();
+  await expect(page.getByText('Failed to load these objects.')).toBeVisible();
+  await page.getByRole('button', { name: 'Back to first page' }).click();
+  await expect(page.getByRole('link', { name: 'arnor-00' })).toBeVisible();
 });
