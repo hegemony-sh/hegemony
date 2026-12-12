@@ -59,11 +59,11 @@
       "groupName": "python base image"
     },
     {
-      "description": "Same invariant for the uv binary copied into all three Python images.",
-      "matchManagers": ["dockerfile"],
-      "matchPackageNames": ["ghcr.io/astral-sh/uv"],
+      "description": "Same invariant for uv, across two managers: the binary copied into all three Python images (dockerfile, ghcr.io/astral-sh/uv) and the version every astral-sh/setup-uv step in the workflows installs (github-actions, astral-sh/uv). CI must run `uv sync --frozen` with the uv that builds the images, or a resolver change can pass CI and fail only in the image build. One group puts both in one PR. The two datasources do not always agree on the release age (ghcr.io tags carry no timestamp, GitHub releases do), so the group branch can open with only the Dockerfiles; tests/deploy/test_uv_ci_parity.py fails it until the workflow side joins a week later. The daily schedule matches the image rule above, so the workflow side is not held to the Monday default.",
+      "matchPackageNames": ["ghcr.io/astral-sh/uv", "astral-sh/uv"],
       "minimumReleaseAge": "7 days",
-      "groupName": "uv base image"
+      "schedule": ["before 05:00"],
+      "groupName": "uv"
     },
     {
       "description": "Dockerfile.ui is the dev image: Node is the RUNTIME there, a long-lived dev server, so a floating tag picking up Node security rebuilds is what it wants. Dockerfile.ui.prod is the opposite case -- Node is the compiler that produces the bundle which ships -- and stays digest-pinned. Do not pin this one.",
