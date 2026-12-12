@@ -179,7 +179,9 @@ export function InventoryReferencedBy({
           <div className="divide-y divide-border">
             {data.groups.map((group) => (
               <Group
-                key={`${group.object_type}:${group.rel}`}
+                // The object is part of the key so an open group and its page do not
+                // carry over when the page moves to another object.
+                key={`${objectId}:${group.object_type}:${group.rel}`}
                 objectType={objectType}
                 objectId={objectId}
                 group={group}

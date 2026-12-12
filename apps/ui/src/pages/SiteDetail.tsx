@@ -401,7 +401,8 @@ export default function SiteDetail() {
       </div>
 
       <div className="grid gap-6 md:grid-cols-2">
-        <SiteDevices siteId={site.id} />
+        {/* Keyed by site so the page and filter reset when a link opens another site. */}
+        <SiteDevices key={site.id} siteId={site.id} />
         <ChildSites sites={allSites.filter((other) => other.parent_id === site.id)} />
       </div>
 

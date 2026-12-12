@@ -1014,3 +1014,63 @@ test('a tenant lists what points at it and links a device row to its device page
     `/inventory/device/${deviceObjects[1].id}`,
   );
 });
+
+test('moving to another object closes its referenced-by groups', async ({ page }) => {
+  const rohan = {
+    ...prefix(800, 'netbox:prod'),
+    object_type: 'tenant',
+    external_id: '8',
+    name: 'rohan',
+    display_name: 'Rohan',
+    attributes: {},
+  };
+  const gondor = {
+    ...rohan,
+    ...prefix(801, 'netbox:prod'),
+    object_type: 'tenant',
+    external_id: '7',
+    name: 'gondor',
+    display_name: 'Gondor',
+    attributes: {},
+    relationships: [{ rel: 'parent', target_object_type: 'tenant', target_external_id: '8' }],
+  };
+  const pointingAt = (externalId: string, name: string, index: number) => ({
+    ...prefix(900 + index, 'netbox:prod'),
+    object_type: 'device',
+    external_id: `d${index}`,
+    name,
+    display_name: name,
+    relationships: [
+      { rel: 'tenant', target_object_type: 'tenant', target_external_id: externalId },
+    ],
+  });
+  const gondorDevices = Array.from({ length: 30 }, (_, index) =>
+    pointingAt('7', `gondor-${String(index).padStart(2, '0')}`, index),
+  );
+  const rohanDevice = pointingAt('8', 'rohan-edge-01', 99);
+  const tenants = [rohan, gondor];
+  await setupApiMocks(page, {
+    inventoryProviders: [provider('netbox:prod', 'Middle Earth')],
+    inventoryObjects: [...tenants, ...gondorDevices, rohanDevice],
+  });
+  await page.route(/\/api\/inventory\/objects\/tenant\/[^/?]+$/, (route) => {
+    const id = new URL(route.request().url()).pathname.split('/').pop();
+    return route.fulfill({ json: tenants.find((tenant) => tenant.id === id) });
+  });
+
+  // Rohan first, so its record is cached when Gondor links back to it.
+  await page.goto(`/inventory/tenant/${rohan.id}`);
+  const rohanDevices = page.getByRole('button', { name: /Device via Tenant\s*1/ });
+  await expect(rohanDevices).toBeVisible();
+  await page.getByRole('button', { name: /via Parent\s*1/ }).click();
+  await page.getByRole('link', { name: 'Gondor' }).click();
+
+  await page.getByRole('button', { name: /Device via Tenant\s*30/ }).click();
+  await page.getByRole('button', { name: 'Next' }).click();
+  await expect(page.getByRole('link', { name: 'gondor-29' })).toBeVisible();
+
+  await page.getByRole('link', { name: 'Rohan' }).click();
+  await expect(rohanDevices).toHaveAttribute('aria-expanded', 'false');
+  await rohanDevices.click();
+  await expect(page.getByRole('link', { name: 'rohan-edge-01' })).toBeVisible();
+});

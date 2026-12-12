@@ -250,6 +250,36 @@ test.describe('Site relations and ordering', () => {
     await expect.poll(names).toEqual(['South', 'North', 'N-Alpha', 'N-Beta']);
   });
 
+  test('moving to another site starts its device list on the first page', async ({ page }) => {
+    const site = createSite({ id: 'site-big', name: 'Big Site' });
+    const room = createSite({ id: 'site-small', name: 'Small Room', parent_id: site.id });
+    await setupApiMocks(page, {
+      sites: [site, room],
+      devices: [
+        ...Array.from({ length: 30 }, (_, index) =>
+          createDevice({
+            id: `device-big-${index}`,
+            name: `big-${String(index).padStart(2, '0')}`,
+            site_id: site.id,
+          }),
+        ),
+        createDevice({ id: 'device-small-1', name: 'small-sw-1', site_id: room.id }),
+      ],
+    });
+
+    // Open the small room first, so its record is cached when the link leads back to it.
+    await page.goto(`/sites/${room.id}`);
+    await expect(page.getByRole('link', { name: 'small-sw-1' })).toBeVisible();
+    await page.getByRole('link', { name: 'Big Site', exact: true }).click();
+    await page.getByRole('button', { name: 'Next' }).click();
+    await expect(page.getByRole('link', { name: 'big-29' })).toBeVisible();
+
+    await page.getByRole('link', { name: 'Small Room' }).click();
+    // The previous list stays on screen until the new one arrives, so wait for it to go.
+    await expect(page.getByRole('link', { name: 'big-29' })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'small-sw-1' })).toBeVisible();
+  });
+
   test('a site page lists its devices, child sites and what points at it @smoke', async ({
     page,
   }) => {
