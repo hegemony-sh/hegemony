@@ -228,6 +228,7 @@ ui_routes:
     docs:
       - docs/guides/approvals.md
       - docs/guides/jira-approvals.md
+      - docs/guides/servicenow-approvals.md
     watch:
       - apps/ui/src/pages/Approvals.tsx
       - apps/ui/src/components/ApprovalDialog.tsx

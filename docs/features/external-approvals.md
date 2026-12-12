@@ -144,4 +144,6 @@ get the node's kind and options under the reserved `_approval` key of
 module `hegemony_step_sdk.approvals` for the contract.
 
 The Jira provider and the `jira.*` steps (create, comment, transition, get
-and wait on issues) ship in `hegemony-steps-jira`.
+and wait on issues) ship in `hegemony-steps-jira`. The ServiceNow provider and
+the `servicenow.change.*` steps (create, comment, update, get and wait on
+change requests) ship in `hegemony-steps-servicenow`.

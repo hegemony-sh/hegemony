@@ -116,14 +116,16 @@ the run continues from the output of the option that was picked.
 - Later steps can read the choice: `{{ steps['<step id>'].output.option }}`
   is the option id, and `.label`, `.actor` and `.comment` hold the rest.
 
-## Decided in Jira
+## Decided in Jira or ServiceNow
 
 An approval or decision step can be decided in an external system instead
-of in Hegemony: today Jira, by the status of an issue. Pick the system
+of in Hegemony: today Jira, by the status of an issue, or ServiceNow, by a
+change request's approval or state. Pick the system
 under **Decided by** in the step panel (the default is *People in
 Hegemony*) and fill in its settings: for Jira, the site address, the
 sign-in, the issue key, and which statuses approve or reject (or, on a
-decision step, which status picks which option). **Check every** sets how
+decision step, which status picks which option); for ServiceNow, the change
+request instead of the issue. **Check every** sets how
 often Hegemony looks; it cannot go below the provider's minimum. A decision
 step lists only systems that can answer with an option.
 
@@ -136,7 +138,8 @@ checking). The run continues as soon as the ticket is decided there.
 An admin can still decide it in Hegemony: the dialog then shows
 **Override** buttons, and the override needs a reason. It is recorded as
 an override in the audit log. See
-[Approving Changes in Jira](jira-approvals.md) for a walkthrough, and
+[Approving Changes in Jira](jira-approvals.md) and
+[Approving Changes in ServiceNow](servicenow-approvals.md) for walkthroughs, and
 [external approvals](../features/external-approvals.md) for how the checks
 work.
 
