@@ -61,6 +61,9 @@ esac
 FILES="-f ./docker-compose.${ENV}.yml"
 PROD_LOCAL_ADDED=0
 OTEL_ADDED=0
+# Which file in ./logging/ every service takes its logging from: fluentd
+# sends each line to the logs overlay's collector, json-file keeps it local.
+LOG_DRIVER=json-file
 
 # The bundled OpenBao's dev-only settings (its web UI) ride with the overlay in a
 # companion file rather than in docker-compose.dev.yml: the base file is also
@@ -83,7 +86,7 @@ if [ "$SERVICES" != "core" ]; then
         if [ "$OTEL_ADDED" -ne 1 ]; then
           echo "The logs overlay needs otel before it in SERVICES (e.g. SERVICES=otel,logs)" >&2; exit 1
         fi
-        FILES="$FILES -f ./docker-compose.logs.yml" ;;
+        FILES="$FILES -f ./docker-compose.logs.yml"; LOG_DRIVER=fluentd ;;
       https) FILES="$FILES -f ./docker-compose.https.yml" ;;
       registry) FILES="$FILES -f ./docker-compose.registry.yml" ;;
       openbao-internal) FILES="$FILES $OPENBAO_FILES" ;;
@@ -164,6 +167,13 @@ if [ -n "${EXTRA_FILES:-}" ]; then
   # A trailing flag with no file after it is passed on for compose to reject.
   FILES="$FILES$EXTRA${FLAG:+ $FLAG}"
 fi
+
+# The logging follows SERVICES, never the env file: an env file that picked
+# json-file under the logs overlay would ship nothing and say nothing.
+if grep -Eq '^[[:space:]]*(export[[:space:]]+)?HEGEMONY_LOG_DRIVER=' "./.env.${ENV}" 2>/dev/null; then
+  echo "Remove HEGEMONY_LOG_DRIVER from .env.${ENV}: SERVICES sets it (logs ships, otherwise json-file)" >&2; exit 1
+fi
+export HEGEMONY_LOG_DRIVER="$LOG_DRIVER"
 
 # Through with-env-file.sh, so a setting the env file holds comes from the file
 # even when the calling shell exports a variable of the same name.

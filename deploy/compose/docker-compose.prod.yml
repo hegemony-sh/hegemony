@@ -29,24 +29,16 @@
 # reboot").
 name: hegemony-prod
 
-# Every container's log goes to Docker's json-file driver, rotated so a busy
-# service cannot fill the disk (HEGEMONY_LOG_MAX_SIZE per file, at most
-# HEGEMONY_LOG_MAX_FILES files). Each line also carries the compose service
-# and project names, which the log-shipping overlay (docker-compose.logs.yml)
-# uses to tell the services apart. Each compose file repeats this block
-# because YAML anchors do not reach across files; keep the copies equal
-# (tests/deploy/test_container_logging.py checks them).
-x-logging: &hegemony-logging
-  driver: json-file
-  options:
-    max-size: ${HEGEMONY_LOG_MAX_SIZE:-50m}
-    max-file: ${HEGEMONY_LOG_MAX_FILES:-3}
-    labels: com.docker.compose.service,com.docker.compose.project
+# Each service takes its logging from ./logging/ through `extends`: a rotated
+# local json-file by default, or the log-shipping overlay's fluentd when dc.sh
+# or the compose Taskfile set HEGEMONY_LOG_DRIVER (see logging/json-file.yml).
 
 services:
   # Application PostgreSQL database
   postgres-app:
-    logging: *hegemony-logging
+    extends:
+      file: ./logging/${HEGEMONY_LOG_DRIVER:-json-file}.yml
+      service: hegemony-logging
     image: postgres:15-alpine
     restart: unless-stopped
     environment:
@@ -65,7 +57,9 @@ services:
 
   # Temporal PostgreSQL database
   postgres-temporal:
-    logging: *hegemony-logging
+    extends:
+      file: ./logging/${HEGEMONY_LOG_DRIVER:-json-file}.yml
+      service: hegemony-logging
     image: postgres:15-alpine
     restart: unless-stopped
     environment:
@@ -113,7 +107,9 @@ services:
   # before its server has run, and the schema then looks done. While a release
   # is recorded, this job refuses to start Temporal.
   temporal-schema:
-    logging: *hegemony-logging
+    extends:
+      file: ./logging/${HEGEMONY_LOG_DRIVER:-json-file}.yml
+      service: hegemony-logging
     image: temporalio/admin-tools:1.32.2
     depends_on:
       postgres-temporal:
@@ -215,7 +211,9 @@ services:
 
   # Temporal server
   temporal:
-    logging: *hegemony-logging
+    extends:
+      file: ./logging/${HEGEMONY_LOG_DRIVER:-json-file}.yml
+      service: hegemony-logging
     # tini as PID 1, with the server beneath it, so signals reach the server
     # and anything it leaves behind is reaped.
     init: true
@@ -275,7 +273,9 @@ services:
   # deployments must change it by hand - see
   # docs/operations/temporal-history-limits.md.
   temporal-namespace:
-    logging: *hegemony-logging
+    extends:
+      file: ./logging/${HEGEMONY_LOG_DRIVER:-json-file}.yml
+      service: hegemony-logging
     image: temporalio/admin-tools:1.32.2
     depends_on:
       temporal:
@@ -318,7 +318,9 @@ services:
   # Open it on demand with `task compose:temporal:ui:prod`, then close it again; see
   # docs/operations/temporal-admin-access.md.
   temporal-ui:
-    logging: *hegemony-logging
+    extends:
+      file: ./logging/${HEGEMONY_LOG_DRIVER:-json-file}.yml
+      service: hegemony-logging
     image: temporalio/ui:2.59.0
     profiles: ["temporal-ui"]
     restart: "no"
@@ -334,7 +336,9 @@ services:
 
   # Hegemony API (GHCR image by default)
   api:
-    logging: *hegemony-logging
+    extends:
+      file: ./logging/${HEGEMONY_LOG_DRIVER:-json-file}.yml
+      service: hegemony-logging
     # tini as PID 1, with python beneath it, so orphaned grandchildren get
     # reaped. Without it python holds PID 1 and never waits on children it did
     # not spawn: git's `gc --auto` forks, setsids and lets its parent exit, and
@@ -381,7 +385,9 @@ services:
   # run's subdirectory at /shared via volume-subpath (requires Docker 26.1+).
   # No host path or root provisioning needed.
   worker:
-    logging: *hegemony-logging
+    extends:
+      file: ./logging/${HEGEMONY_LOG_DRIVER:-json-file}.yml
+      service: hegemony-logging
     init: true
     image: ghcr.io/hegemony-sh/hegemony/worker:${HEGEMONY_IMAGE_TAG:?HEGEMONY_IMAGE_TAG is required}
     restart: unless-stopped
@@ -428,7 +434,9 @@ services:
 
   # Hegemony Scheduler (GHCR image by default)
   scheduler:
-    logging: *hegemony-logging
+    extends:
+      file: ./logging/${HEGEMONY_LOG_DRIVER:-json-file}.yml
+      service: hegemony-logging
     init: true
     image: ghcr.io/hegemony-sh/hegemony/scheduler:${HEGEMONY_IMAGE_TAG:?HEGEMONY_IMAGE_TAG is required}
     restart: unless-stopped
@@ -452,7 +460,9 @@ services:
 
   # Hegemony UI (GHCR: nginx serving static build + API proxy)
   ui:
-    logging: *hegemony-logging
+    extends:
+      file: ./logging/${HEGEMONY_LOG_DRIVER:-json-file}.yml
+      service: hegemony-logging
     image: ghcr.io/hegemony-sh/hegemony/ui:${HEGEMONY_IMAGE_TAG:?HEGEMONY_IMAGE_TAG is required}
     restart: unless-stopped
     depends_on:
@@ -494,7 +504,9 @@ services:
   # explicit "no" keeps a blanket restart-policy sweep from turning a command
   # that exits 0 into an infinite restart loop.
   migrate:
-    logging: *hegemony-logging
+    extends:
+      file: ./logging/${HEGEMONY_LOG_DRIVER:-json-file}.yml
+      service: hegemony-logging
     image: ghcr.io/hegemony-sh/hegemony/api:${HEGEMONY_IMAGE_TAG:?HEGEMONY_IMAGE_TAG is required}
     restart: "no"
     env_file:

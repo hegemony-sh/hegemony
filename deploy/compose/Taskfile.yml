@@ -95,6 +95,15 @@ tasks:
       # removes a profiled service someone started by hand; no `up` path does,
       # because a routine `up -d` must not kill an admin's console session.
       PROFILE_FLAGS: '{{.PROFILE_FLAGS | default ""}}'
+      # Which file in ./logging/ every service takes its logging from, as in
+      # dc.sh: the logs overlay ships through fluentd, any other stack keeps
+      # a local json-file.
+      LOG_DRIVER:
+        sh: |
+          case ",{{.SERVICES}}," in
+            *,logs,*) echo fluentd ;;
+            *) echo json-file ;;
+          esac
       # Build overlay -f flags from SERVICES list, then the mandatory sandbox
       OVERLAY_FLAGS:
         sh: |
@@ -136,10 +145,15 @@ tasks:
           # sandbox is what gives the worker its flow-container daemon, so no
           # SERVICES value may leave it out.
           echo "$FLAGS -f {{.COMPOSE_DIR}}/docker-compose.dind.yml"
+    # The logging follows SERVICES, never the env file, as in dc.sh.
+    preconditions:
+      - sh: "! grep -Eq '^[[:space:]]*(export[[:space:]]+)?HEGEMONY_LOG_DRIVER=' {{.ENV_FILE}}"
+        msg: "Remove HEGEMONY_LOG_DRIVER from {{.ENV_FILE}}: SERVICES sets it (logs ships, otherwise json-file)"
     cmds:
       # Through with-env-file.sh, as in dc.sh: a setting the env file holds comes
       # from the file even when the calling shell exports a variable of the same name.
       - >-
+        HEGEMONY_LOG_DRIVER={{.LOG_DRIVER}}
         bash {{.COMPOSE_DIR}}/with-env-file.sh {{.ENV_FILE}}
         docker compose -f {{.BASE_FILE}} {{.OVERLAY_FLAGS}} --env-file {{.ENV_FILE}}
         {{.PROJECT_NAME_FLAG}} {{.PROFILE_FLAGS}} {{.CMD}}

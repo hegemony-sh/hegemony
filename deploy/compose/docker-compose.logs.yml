@@ -8,46 +8,41 @@
 # Collector to a SIEM or log platform. It extends the `otel` overlay's
 # collector, so it goes after `otel`: SERVICES=...,otel,logs.
 #
-# The collector reads the json-file logs Docker writes for the containers of
-# this stack (x-logging in each compose file labels them), parses Hegemony's
-# JSON lines for their level, and sends them on as the export file says.
-# HEGEMONY_LOG_EXPORT_CONFIG picks that file; the shipped ones are in
-# otel-collector/logs-export/ (debug, syslog, syslog-tcp, splunk-hec, otlp).
+# With this overlay, dc.sh and the compose Taskfile set
+# HEGEMONY_LOG_DRIVER=fluentd, so every service of the stack logs through
+# logging/fluentd.yml: the Docker daemon sends each line to the collector's
+# Fluent Forward port, published here on the host's loopback. The collector
+# parses Hegemony's JSON lines for their level and sends them on as the export
+# file says. HEGEMONY_LOG_EXPORT_CONFIG picks that file; the shipped ones are
+# in otel-collector/logs-export/ (debug, syslog, syslog-tcp, splunk-hec, otlp).
 # See docs/deployment/log-shipping.md.
 #
-# What this costs: the collector runs as root (Docker's log files are root's,
-# mode 0640) with a read-only view of /var/lib/docker/containers. That folder
-# holds more than logs: each container's config.v2.json carries its whole
-# environment, so the collector can read every secret passed by environment,
-# this stack's env file included, for every container on the host. Treat the
-# collector as holding the platform's secrets. Docker's socket is not mounted,
-# and lines from containers outside this stack are dropped before export.
+# The collector keeps its usual user and mounts nothing of the host's: it gets
+# the lines Docker sends it and nothing else.
 
 services:
   otel-collector:
-    user: "0:0"
     command:
       - --config=/etc/otel-collector-config.yaml
       - --config=/etc/otelcol/logs.yaml
       - --config=/etc/otelcol/logs-export.yaml
     volumes:
-      - /var/lib/docker/containers:/var/lib/docker/containers:ro
       - ./otel-collector/logs.yaml:/etc/otelcol/logs.yaml:ro
       - ${HEGEMONY_LOG_EXPORT_CONFIG:-./otel-collector/logs-export/debug.yaml}:/etc/otelcol/logs-export.yaml:ro
-      - otel-log-state:/var/lib/otelcol/file_storage
+    ports:
+      # Loopback only: the daemon connects from the host, and nothing else
+      # should be able to put lines into the stack's log.
+      - "127.0.0.1:${HEGEMONY_LOG_FORWARD_PORT:-24224}:24224"
     # Read by the export files as ${env:...}; each file lists the ones it
     # needs. Unset ones arrive empty, and an export file that needs one fails
     # at start.
     environment:
       # This stack's compose project name, which Compose fills in itself; the
-      # collector ships only containers that carry it. A Compose too old to
-      # fill it in stops here instead of shipping nothing.
+      # collector ships only lines that carry it. A Compose too old to fill it
+      # in stops here instead of shipping nothing.
       HEGEMONY_LOG_COMPOSE_PROJECT: ${COMPOSE_PROJECT_NAME:?the logs overlay needs a Compose that sets COMPOSE_PROJECT_NAME}
       HEGEMONY_LOG_EXPORT_HOST: ${HEGEMONY_LOG_EXPORT_HOST:-}
       HEGEMONY_LOG_EXPORT_PORT: ${HEGEMONY_LOG_EXPORT_PORT:-}
       HEGEMONY_LOG_EXPORT_ENDPOINT: ${HEGEMONY_LOG_EXPORT_ENDPOINT:-}
       HEGEMONY_LOG_EXPORT_TOKEN: ${HEGEMONY_LOG_EXPORT_TOKEN:-}
       HEGEMONY_LOG_EXPORT_INDEX: ${HEGEMONY_LOG_EXPORT_INDEX:-}
-
-volumes:
-  otel-log-state:

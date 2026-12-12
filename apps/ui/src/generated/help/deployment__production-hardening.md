@@ -422,12 +422,13 @@ planning around:
 
 ## Container logs
 
-Every container logs through Docker's `json-file` driver, rotated at
+Every container keeps its log in a local file rotated at
 `HEGEMONY_LOG_MAX_SIZE` (default `50m`) with at most `HEGEMONY_LOG_MAX_FILES`
 files (default `3`), so no service can fill the disk with its log. The host
-keeps only those files: for retention, search and alerting, ship them to a
-SIEM with the `logs` overlay, and set `HEGEMONY_AUDIT_LOG_MIRROR=true` so the
-audit trail goes with them. See [Log Shipping](log-shipping.md).
+keeps only those files: for retention, search and alerting, ship the logs to a
+SIEM with the `logs` overlay, which has Docker send every line to the
+collector, and set `HEGEMONY_AUDIT_LOG_MIRROR=true` so the audit trail goes
+with them. See [Log Shipping](log-shipping.md).
 
 ## Multi-replica deployments
 
