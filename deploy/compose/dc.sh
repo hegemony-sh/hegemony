@@ -10,8 +10,8 @@
 # Environment variables:
 #   ENV       dev|prod            (default: dev)
 #   SERVICES  Comma-separated:    auth,s3,otel,logs,https,openbao-internal,prod-local
-#             `logs` ships every container's log to a SIEM through the collector,
-#             so it needs `otel` before it (docs/deployment/log-shipping.md).
+#             `logs` ships every container's log to a SIEM through a collector
+#             of its own (docs/deployment/log-shipping.md).
 #             Defaults by ENV: dev=auth,s3,otel,openbao-internal; prod=auth,s3,otel
 #             Set to "core" for a minimal stack with no optional services; it
 #             still carries the Docker-in-Docker sandbox, like every stack.
@@ -60,9 +60,8 @@ esac
 
 FILES="-f ./docker-compose.${ENV}.yml"
 PROD_LOCAL_ADDED=0
-OTEL_ADDED=0
 # Which file in ./logging/ every service takes its logging from: fluentd
-# sends each line to the logs overlay's collector, json-file keeps it local.
+# sends each line to the logs overlay's log-shipper, json-file keeps it local.
 LOG_DRIVER=json-file
 
 # The bundled OpenBao's dev-only settings (its web UI) ride with the overlay in a
@@ -79,14 +78,8 @@ if [ "$SERVICES" != "core" ]; then
     case "$svc" in
       auth) FILES="$FILES -f ./docker-compose.auth.yml" ;;
       s3)   FILES="$FILES -f ./docker-compose.s3.yml" ;;
-      otel) FILES="$FILES -f ./docker-compose.otel.yml"; OTEL_ADDED=1 ;;
-      # Log shipping adds to the collector the otel overlay defines, so it
-      # has to come after it.
-      logs)
-        if [ "$OTEL_ADDED" -ne 1 ]; then
-          echo "The logs overlay needs otel before it in SERVICES (e.g. SERVICES=otel,logs)" >&2; exit 1
-        fi
-        FILES="$FILES -f ./docker-compose.logs.yml"; LOG_DRIVER=fluentd ;;
+      otel) FILES="$FILES -f ./docker-compose.otel.yml" ;;
+      logs) FILES="$FILES -f ./docker-compose.logs.yml"; LOG_DRIVER=fluentd ;;
       https) FILES="$FILES -f ./docker-compose.https.yml" ;;
       registry) FILES="$FILES -f ./docker-compose.registry.yml" ;;
       openbao-internal) FILES="$FILES $OPENBAO_FILES" ;;

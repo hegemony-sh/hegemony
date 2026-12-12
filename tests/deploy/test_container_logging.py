@@ -49,19 +49,19 @@ SHARED_LOGGING = {
 LOCAL_LOGGING = {"file": "./logging/json-file.yml", "service": "hegemony-logging"}
 
 # Services whose log must never leave the host, so they keep json-file under
-# the logs overlay too: the collector would read its own debug output back
-# forever, and openbao-token prints a live OpenBao token that no redactor sees.
-LOCAL_ONLY_SERVICES = frozenset({"otel-collector", "openbao-token"})
+# the logs overlay too: log-shipper would read its own debug output back
+# forever, otel-collector's debug exporter dumps every trace it gets, and
+# openbao-token prints a live OpenBao token that no redactor sees.
+LOCAL_ONLY_SERVICES = frozenset({"log-shipper", "otel-collector", "openbao-token"})
 
 # Files that define no container of their own: their stanzas merge onto a base
 # file's services (prod-local adds build contexts, perf adds ports and
-# replicas, the logs and OpenBao dev files add settings), which bring their
-# logging with them.
+# replicas, the OpenBao dev file adds settings), which bring their logging
+# with them.
 MERGE_ONLY_FILES = frozenset(
     {
         "docker-compose.prod-local.yml",
         "docker-compose.perf.yml",
-        "docker-compose.logs.yml",
         "docker-compose.openbao-internal-dev.yml",
     }
 )
@@ -132,7 +132,7 @@ def test_docker_sends_to_the_port_the_overlay_publishes_on_loopback() -> None:
     """The daemon connects from the host; nothing else should reach the port."""
     address = _logging("fluentd")["options"]["fluentd-address"]
     assert address == "127.0.0.1:${HEGEMONY_LOG_FORWARD_PORT:-24224}"
-    collector = _load(LOGS_OVERLAY)["services"]["otel-collector"]
+    collector = _load(LOGS_OVERLAY)["services"]["log-shipper"]
     assert collector["ports"] == ["127.0.0.1:${HEGEMONY_LOG_FORWARD_PORT:-24224}:24224"]
     receiver = _load(COLLECTOR_DIR / "logs.yaml")["receivers"]["fluent_forward/containers"]
     assert receiver["endpoint"].endswith(":24224")
@@ -140,11 +140,29 @@ def test_docker_sends_to_the_port_the_overlay_publishes_on_loopback() -> None:
 
 def test_the_collector_needs_no_host_access() -> None:
     """No root, no host folder: Docker hands it the lines and nothing else."""
-    collector = _load(LOGS_OVERLAY)["services"]["otel-collector"]
+    collector = _load(LOGS_OVERLAY)["services"]["log-shipper"]
     assert "user" not in collector
     assert all(
         volume.startswith(("./", "${HEGEMONY_LOG_EXPORT_CONFIG")) for volume in collector["volumes"]
     )
+
+
+def test_log_shipper_is_alone_on_its_network() -> None:
+    """Fluent Forward trusts whatever the sender says; only the daemon may reach the port.
+
+    Docker keeps separate bridge networks apart, so a container of the stack,
+    or a flow container behind the sandbox daemon, cannot forge a line that
+    claims to be the API's audit mirror.
+    """
+    shipper = _load(LOGS_OVERLAY)["services"]["log-shipper"]
+    assert shipper["networks"] == ["log-forward"]
+    sharing = sorted(
+        f"{path.name}:{name}"
+        for path in COMPOSE_DIR.glob("docker-compose*.yml")
+        for name, spec in (_load(path).get("services") or {}).items()
+        if name != "log-shipper" and "log-forward" in ((spec or {}).get("networks") or [])
+    )
+    assert not sharing, f"these services join log-shipper's network: {sharing}"
 
 
 def test_merge_only_files_leave_logging_to_the_base_file() -> None:
@@ -158,7 +176,7 @@ def test_merge_only_files_leave_logging_to_the_base_file() -> None:
 
 
 def _merged_collector_config(export_file: Path) -> dict[str, Any]:
-    """The base, logs and export configs merged as the collector does: maps merge, lists replace."""
+    """log-shipper's logs and export configs merged as the collector does: maps merge, lists replace."""
 
     def merge(base: dict[str, Any], top: dict[str, Any]) -> dict[str, Any]:
         out = dict(base)
@@ -170,11 +188,7 @@ def _merged_collector_config(export_file: Path) -> dict[str, Any]:
         return out
 
     config: dict[str, Any] = {}
-    for path in (
-        COLLECTOR_DIR / "otel-collector-config.yaml",
-        COLLECTOR_DIR / "logs.yaml",
-        export_file,
-    ):
+    for path in (COLLECTOR_DIR / "logs.yaml", export_file):
         config = merge(config, _load(path))
     return config
 
@@ -191,7 +205,9 @@ def test_every_export_file_completes_a_pipeline(export_file: Path) -> None:
         undefined = [name for name in pipeline[kind] if name not in (config.get(kind) or {})]
         assert not undefined, f"{export_file.name}: undefined {kind} {undefined}"
     extensions = [
-        name for name in config["service"]["extensions"] if name not in config["extensions"]
+        name
+        for name in config["service"].get("extensions") or []
+        if name not in (config.get("extensions") or {})
     ]
     assert not extensions, f"{export_file.name}: undefined extensions {extensions}"
     processors = pipeline["processors"]
@@ -205,7 +221,7 @@ def test_every_export_file_completes_a_pipeline(export_file: Path) -> None:
     "export_file", [COLLECTOR_DIR / "logs.yaml", *EXPORT_FILES], ids=lambda p: p.name
 )
 def test_collector_files_read_only_variables_the_overlay_passes(export_file: Path) -> None:
-    passed = set(_load(LOGS_OVERLAY)["services"]["otel-collector"].get("environment") or {})
+    passed = set(_load(LOGS_OVERLAY)["services"]["log-shipper"].get("environment") or {})
     read = set(_ENV_REFERENCE_RE.findall(export_file.read_text(encoding="utf-8")))
     assert read <= passed, (
         f"{export_file.name} reads {sorted(read - passed)}, which the overlay does not pass"
@@ -224,7 +240,7 @@ def test_export_files_check_certificates_unless_they_say_otherwise(export_file: 
 def test_the_collector_never_ships_its_own_log() -> None:
     """Its debug exporter writes every record to its own log; reading that back loops forever."""
     rules = _filter_rules()
-    assert 'log.attributes["com.docker.compose.service"] == "otel-collector"' in rules
+    assert 'log.attributes["com.docker.compose.service"] == "log-shipper"' in rules
     assert 'log.attributes["com.docker.compose.service"] == nil' in rules, (
         "unlabelled lines must be dropped"
     )
@@ -243,12 +259,12 @@ def test_the_collector_ships_only_its_own_stack() -> None:
     assert (
         'log.attributes["com.docker.compose.project"] != "${env:HEGEMONY_LOG_COMPOSE_PROJECT}"'
     ) in _filter_rules()
-    environment = _load(LOGS_OVERLAY)["services"]["otel-collector"]["environment"]
+    environment = _load(LOGS_OVERLAY)["services"]["log-shipper"]["environment"]
     assert environment["HEGEMONY_LOG_COMPOSE_PROJECT"].startswith("${COMPOSE_PROJECT_NAME:?")
 
 
 def test_the_default_export_sends_nothing_anywhere() -> None:
-    volumes = _load(LOGS_OVERLAY)["services"]["otel-collector"]["volumes"]
+    volumes = _load(LOGS_OVERLAY)["services"]["log-shipper"]["volumes"]
     assert [v for v in volumes if v.endswith(":/etc/otelcol/logs-export.yaml:ro")] == [
         "${HEGEMONY_LOG_EXPORT_CONFIG:-./otel-collector/logs-export/debug.yaml}:/etc/otelcol/logs-export.yaml:ro"
     ]
@@ -299,20 +315,18 @@ def _taskfile_script(var: str, services: str) -> subprocess.CompletedProcess[str
 
 
 @pytest.mark.parametrize("launcher", ["dc.sh", "Taskfile"])
-def test_launchers_put_logs_after_otel(tmp_path: Path, launcher: str) -> None:
-    def run(services: str) -> subprocess.CompletedProcess[str]:
-        if launcher == "dc.sh":
-            return _run_dc_sh(tmp_path, services)
-        return _taskfile_script("OVERLAY_FLAGS", services)
-
-    accepted = run("auth,otel,logs")
-    assert accepted.returncode == 0, accepted.stderr
-    names = [Path(token).name for token in accepted.stdout.split() if token.endswith(".yml")]
-    assert names.index("docker-compose.logs.yml") == names.index("docker-compose.otel.yml") + 1
-    for refused in ("logs", "logs,otel", "auth,logs"):
-        result = run(refused)
-        assert result.returncode != 0, f"{launcher} accepted SERVICES={refused}"
-        assert "needs otel before it" in result.stderr
+@pytest.mark.parametrize("services", ["auth,logs", "logs,otel", "auth,otel,logs"])
+def test_launchers_add_the_logs_overlay_with_or_without_otel(
+    tmp_path: Path, launcher: str, services: str
+) -> None:
+    """log-shipper is a collector of its own; the otel overlay's is not involved."""
+    if launcher == "dc.sh":
+        result = _run_dc_sh(tmp_path, services)
+    else:
+        result = _taskfile_script("OVERLAY_FLAGS", services)
+    assert result.returncode == 0, result.stderr
+    names = [Path(token).name for token in result.stdout.split() if token.endswith(".yml")]
+    assert "docker-compose.logs.yml" in names
 
 
 @pytest.mark.parametrize("launcher", ["dc.sh", "Taskfile"])
@@ -370,7 +384,7 @@ def _run_taskfile_guard(env_file: Path) -> subprocess.CompletedProcess[str]:
 @pytest.mark.parametrize("setting", _DRIVER_SETTINGS, ids=repr)
 def test_the_env_file_cannot_pick_the_logging_driver(tmp_path: Path, setting: str) -> None:
     """with-env-file.sh lets the env file win; json-file under the overlay would ship nothing."""
-    result = _run_dc_sh(tmp_path, "auth,otel,logs", env_file=setting)
+    result = _run_dc_sh(tmp_path, "auth,logs", env_file=setting)
     assert result.returncode != 0, result.stdout
     assert "Remove HEGEMONY_LOG_DRIVER" in result.stderr
     env_file = tmp_path / "env"
@@ -384,7 +398,7 @@ def test_the_env_file_cannot_pick_the_logging_driver(tmp_path: Path, setting: st
 )
 def test_an_env_file_without_the_setting_passes_the_guard(tmp_path: Path, env_file: str) -> None:
     """A comment, or a line inside a quoted value, sets nothing."""
-    result = _run_dc_sh(tmp_path, "auth,otel,logs", env_file=env_file)
+    result = _run_dc_sh(tmp_path, "auth,logs", env_file=env_file)
     assert result.returncode == 0, result.stderr
     path = tmp_path / "env"
     path.write_text(env_file, encoding="utf-8")

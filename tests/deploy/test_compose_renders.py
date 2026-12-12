@@ -65,6 +65,7 @@ _STACKS = [
     ("prod", "auth,s3,otel,openbao-internal", False),
     ("prod", "auth,s3,registry", False),
     ("prod", "auth,s3,otel,logs", False),  # log shipping (docs/deployment/log-shipping.md)
+    ("prod", "auth,logs", False),  # log shipping without the otel overlay
 ]
 
 
@@ -492,7 +493,7 @@ def test_every_launcher_stack_logs_where_its_overlays_say(
     docker: str, tmp_path: Path, env: str, services: str, dev_ui: bool
 ) -> None:
     """Every container rotates its local log, and only a stack with the logs
-    overlay sends it to the collector. The collector and openbao-token keep
+    overlay sends it to log-shipper. log-shipper, otel-collector and openbao-token keep
     json-file either way (tests/deploy/test_container_logging.py says why).
 
     The driver is the one dc.sh exports for the stack.
@@ -501,7 +502,9 @@ def test_every_launcher_stack_logs_where_its_overlays_say(
     driver = "fluentd" if "docker-compose.logs.yml" in _compose_files(argv) else "json-file"
     rendered = _render(docker, argv, env, tmp_path, log_driver=driver)["services"]
     for name, service in rendered.items():
-        expected = "json-file" if name in {"otel-collector", "openbao-token"} else driver
+        expected = (
+            "json-file" if name in {"log-shipper", "otel-collector", "openbao-token"} else driver
+        )
         logging = service.get("logging") or {}
         assert logging.get("driver") == expected, f"{name}: {logging}"
         options = logging.get("options") or {}

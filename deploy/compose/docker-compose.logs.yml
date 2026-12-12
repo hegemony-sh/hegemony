@@ -4,35 +4,47 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 # docker-compose.logs.yml
-# Opt-in overlay: ship every container's log through the OpenTelemetry
-# Collector to a SIEM or log platform. It extends the `otel` overlay's
-# collector, so it goes after `otel`: SERVICES=...,otel,logs.
+# Opt-in overlay: ship every container's log to a SIEM or log platform through
+# a collector of its own, `log-shipper`: SERVICES=...,logs.
 #
 # With this overlay, dc.sh and the compose Taskfile set
 # HEGEMONY_LOG_DRIVER=fluentd, so every service of the stack logs through
-# logging/fluentd.yml: the Docker daemon sends each line to the collector's
-# Fluent Forward port, published here on the host's loopback. The collector
-# parses Hegemony's JSON lines for their level and sends them on as the export
-# file says. HEGEMONY_LOG_EXPORT_CONFIG picks that file; the shipped ones are
-# in otel-collector/logs-export/ (debug, syslog, syslog-tcp, splunk-hec, otlp).
+# logging/fluentd.yml: the Docker daemon sends each line to log-shipper's
+# Fluent Forward port, published on the host's loopback. log-shipper parses
+# Hegemony's JSON lines for their level and sends them on as the export file
+# says. HEGEMONY_LOG_EXPORT_CONFIG picks that file; the shipped ones are in
+# otel-collector/logs-export/ (debug, syslog, syslog-tcp, splunk-hec, otlp).
 # See docs/deployment/log-shipping.md.
 #
-# The collector keeps its usual user and mounts nothing of the host's: it gets
-# the lines Docker sends it and nothing else.
+# Fluent Forward has no authentication, and the service and project names a
+# line carries are the sender's word. So log-shipper sits alone on its own
+# network: no other container of the stack, and no flow container behind the
+# sandbox's daemon, can reach its port. It runs as its image's usual user and
+# mounts nothing of the host's.
 
 services:
-  otel-collector:
+  log-shipper:
+    # A local json-file, whatever HEGEMONY_LOG_DRIVER says: its debug exporter
+    # writes what it ships to its own log, which would come back to it.
+    extends:
+      file: ./logging/json-file.yml
+      service: hegemony-logging
+    image: otel/opentelemetry-collector-contrib:0.166.0
+    restart: unless-stopped
     command:
-      - --config=/etc/otel-collector-config.yaml
       - --config=/etc/otelcol/logs.yaml
       - --config=/etc/otelcol/logs-export.yaml
     volumes:
       - ./otel-collector/logs.yaml:/etc/otelcol/logs.yaml:ro
       - ${HEGEMONY_LOG_EXPORT_CONFIG:-./otel-collector/logs-export/debug.yaml}:/etc/otelcol/logs-export.yaml:ro
     ports:
-      # Loopback only: the daemon connects from the host, and nothing else
-      # should be able to put lines into the stack's log.
+      # Loopback only: the daemon connects from the host, and nothing off the
+      # host should be able to put lines into the stack's log.
       - "127.0.0.1:${HEGEMONY_LOG_FORWARD_PORT:-24224}:24224"
+    # Its own network and no other: Docker keeps separate bridge networks
+    # apart, so the stack's containers cannot open this port.
+    networks:
+      - log-forward
     # Read by the export files as ${env:...}; each file lists the ones it
     # needs. Unset ones arrive empty, and an export file that needs one fails
     # at start.
@@ -46,3 +58,6 @@ services:
       HEGEMONY_LOG_EXPORT_ENDPOINT: ${HEGEMONY_LOG_EXPORT_ENDPOINT:-}
       HEGEMONY_LOG_EXPORT_TOKEN: ${HEGEMONY_LOG_EXPORT_TOKEN:-}
       HEGEMONY_LOG_EXPORT_INDEX: ${HEGEMONY_LOG_EXPORT_INDEX:-}
+
+networks:
+  log-forward:

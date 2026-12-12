@@ -3,10 +3,10 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-# Log shipping: the second configuration the collector reads when the `logs`
-# overlay (docker-compose.logs.yml) is on. The collector merges it into
-# otel-collector-config.yaml, then merges the export file
-# (HEGEMONY_LOG_EXPORT_CONFIG) on top, which names where the logs go.
+# Log shipping: the configuration of the `log-shipper` collector that the
+# `logs` overlay (docker-compose.logs.yml) runs. The collector merges the
+# export file (HEGEMONY_LOG_EXPORT_CONFIG) on top, which names where the logs
+# go.
 #
 # Docker sends every line of this stack's containers here with its fluentd
 # log driver (logging/fluentd.yml), along with the compose service and project
@@ -15,8 +15,9 @@
 # docs/deployment/log-shipping.md.
 
 receivers:
-  # The overlay publishes this port on the host's loopback only: the Docker
-  # daemon makes the connection, from the host.
+  # The overlay publishes this port on the host's loopback only, and puts
+  # log-shipper on a network no other container joins: the Docker daemon makes
+  # the connection, from the host.
   fluent_forward/containers:
     endpoint: 0.0.0.0:24224
 
@@ -29,14 +30,15 @@ processors:
   # Keep only this stack's services. Another stack on the same host (dev
   # beside prod, a perf stack) carries the same labels under its own project
   # name, so the project must match too: its logs go through its own
-  # collector, to its own destination. The collector itself and openbao-token
-  # log to a local json-file and never reach this port; the rules for them
-  # hold should one be pointed here by mistake.
+  # collector, to its own destination. log-shipper, otel-collector and
+  # openbao-token log to a local json-file and never reach this port; the rules
+  # for them hold should one be pointed here by mistake.
   filter/stack:
     error_mode: ignore
     logs:
       log_record:
         - log.attributes["com.docker.compose.service"] == nil
+        - log.attributes["com.docker.compose.service"] == "log-shipper"
         - log.attributes["com.docker.compose.service"] == "otel-collector"
         # openbao-token prints a live OpenBao token for the UI login
         # (deploy/openbao/ui-token.sh). It never passes the services' secret

@@ -14,8 +14,8 @@
 
 services:
   otel-collector:
-    # Always a local json-file, whatever HEGEMONY_LOG_DRIVER says: the collector
-    # would otherwise ship its own log back to itself.
+    # Always a local json-file, whatever HEGEMONY_LOG_DRIVER says: its debug
+    # exporter writes every trace it receives to its log.
 
     extends:
       file: ./logging/json-file.yml
