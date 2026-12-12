@@ -7,6 +7,7 @@
 
 import json
 import logging
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from typing import Any, Literal, cast
 from uuid import UUID, uuid4
@@ -18,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..audit import emit_audit_log, entity_to_dict, get_actor_info
 from ..auth import CurrentPrincipal
 from ..db import get_db
-from ..models import Device, Site as SiteModel
+from ..models import Device, InventoryObject, Site as SiteModel
 from ..schemas import (
     AUTH_ERROR_RESPONSES,
     BulkResourceActionRequest,
@@ -414,12 +415,50 @@ async def list_sites(
 
     result = await db.execute(query)
     sites = result.scalars().all()
+    sources = await _live_sources(db, sites)
     items = []
     for s in sites:
         item = Site.model_validate(s)
         item.shared = is_shared_org_row(s)
+        _set_source(item, sources.get(s.id))
         items.append(item)
     return items
+
+
+async def _live_sources(
+    db: AsyncSession, sites: Sequence[SiteModel]
+) -> dict[UUID, InventoryObject]:
+    """The source object of each site whose link is readable, keyed by site id.
+
+    A link is read only while its object is live and the site's own: a tombstone, or
+    a row of another org or provider, is no source. Projection clears such links on
+    the next sync; until then a read must not show them. One query for all sites.
+    """
+    linked = [site for site in sites if site.source_object_id is not None]
+    if not linked:
+        return {}
+    objects = {
+        obj.id: obj
+        for obj in (
+            await db.execute(
+                select(InventoryObject).where(
+                    InventoryObject.id.in_({site.source_object_id for site in linked}),
+                    InventoryObject.deleted_at.is_(None),
+                )
+            )
+        ).scalars()
+    }
+    sources: dict[UUID, InventoryObject] = {}
+    for site in linked:
+        obj = objects.get(site.source_object_id)
+        if obj is not None and obj.org_id == site.org_id and obj.provider_id == site.provider_id:
+            sources[site.id] = obj
+    return sources
+
+
+def _set_source(response: Site, source: InventoryObject | None) -> None:
+    response.source_object_id = source.id if source is not None else None
+    response.source_object_type = source.object_type if source is not None else None
 
 
 @router.post(
@@ -566,6 +605,7 @@ async def get_site(
         raise HTTPException(status_code=404, detail="Site not found")
     response = Site.model_validate(site)
     response.shared = is_shared_org_row(site)
+    _set_source(response, (await _live_sources(db, [site])).get(site.id))
     return response
 
 

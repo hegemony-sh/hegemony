@@ -1260,6 +1260,84 @@ export async function setupApiMocks(page: Page, options: MockApiOptions = {}): P
     }
   });
 
+  // "Referenced by": the objects whose edges point at one object, derived from the
+  // mocked store the way the API reads it -- same provider, active, an edge whose
+  // target type and external id are the object's. Served by default so every detail
+  // page that shows the card stays inside the unmocked-request check.
+  type MockEdge = { rel?: string; target_object_type?: string; target_external_id?: string };
+  const pointingEdges = (target: InventoryObjectRead, source: InventoryObjectRead): MockEdge[] =>
+    source.provider_id === target.provider_id &&
+    source.id !== target.id &&
+    (source.sync_status ?? 'active') === 'active'
+      ? ((source.relationships ?? []) as MockEdge[]).filter(
+          (edge) =>
+            edge.target_object_type === target.object_type &&
+            edge.target_external_id === target.external_id,
+        )
+      : [];
+  await page.route(
+    /\/api\/inventory\/objects\/[^/?]+\/[^/?]+\/referenced-by(\/[^/?]+)?(\?.*)?$/,
+    async (route) => {
+      if (route.request().method() !== 'GET') {
+        await route.fallback();
+        return;
+      }
+      const url = new URL(route.request().url());
+      const [, objectId, , sourceType] = url.pathname
+        .split('/inventory/objects/')[1]
+        .split('/')
+        .map(decodeURIComponent);
+      const target = inventoryObjects.find((item) => item.id === objectId);
+      const pointing = target
+        ? inventoryObjects.filter((item) => pointingEdges(target, item).length > 0)
+        : [];
+      if (!sourceType) {
+        const counts = new Map<string, { object_type: string; rel: string; count: number }>();
+        for (const item of pointing) {
+          for (const rel of new Set(pointingEdges(target!, item).map((edge) => edge.rel ?? ''))) {
+            const key = `${item.object_type}:${rel}`;
+            const group = counts.get(key) ?? { object_type: item.object_type, rel, count: 0 };
+            group.count += 1;
+            counts.set(key, group);
+          }
+        }
+        await route.fulfill({
+          status: 200,
+          json: {
+            groups: [...counts.values()].sort((a, b) => b.count - a.count),
+            total: pointing.length,
+          },
+        });
+        return;
+      }
+      const rel = url.searchParams.get('rel');
+      const matching = pointing
+        .filter(
+          (item) =>
+            item.object_type === sourceType &&
+            (!rel || pointingEdges(target!, item).some((edge) => edge.rel === rel)),
+        )
+        .sort((a, b) => a.name.localeCompare(b.name));
+      const pageNumber = Math.max(1, Number(url.searchParams.get('page') || 1));
+      const perPage = Math.max(1, Math.min(500, Number(url.searchParams.get('per_page') || 25)));
+      const offset = (pageNumber - 1) * perPage;
+      await route.fulfill({
+        status: 200,
+        json: {
+          items: matching.slice(offset, offset + perPage).map((item) => ({
+            ...item,
+            device_id: devices.find((device) => device.source_object_id === item.id)?.id ?? null,
+            site_id: sites.find((site) => site.source_object_id === item.id)?.id ?? null,
+          })),
+          total: matching.length,
+          page: pageNumber,
+          per_page: perPage,
+          total_pages: Math.max(1, Math.ceil(matching.length / perPage)),
+        },
+      });
+    },
+  );
+
   await page.route('**/api/inventory/provider-inventory', async (route) => {
     if (route.request().method() !== 'GET') {
       await route.fallback();
