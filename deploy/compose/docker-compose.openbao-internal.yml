@@ -364,7 +364,7 @@ services:
   # The volume is mounted read-only -- this reads credentials, it never writes them.
   openbao-token:
     # Always a local json-file, whatever HEGEMONY_LOG_DRIVER says: this helper
-    # prints a root token, which must never leave the host.
+    # prints a live OpenBao token, which must never leave the host.
 
     extends:
       file: ./logging/json-file.yml
