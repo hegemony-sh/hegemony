@@ -844,3 +844,49 @@ async def test_a_failing_reader_stops_the_other_one():
 
     assert other.reads == reads
     process.kill.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("device", "short_ref", "message"),
+    [
+        (DEVICE, "deploy-pass", "device 192.0.2.10: access_config.ssh.password_ref"),
+        (
+            DEVICE
+            | {
+                "access_config": {
+                    "ssh": {"username_ref": "deploy", "password_ref": "deploy-pass"},
+                    "enable": {"password_ref": "enable-ref"},
+                }
+            },
+            "enable-ref",
+            "device 192.0.2.10: access_config.enable.password_ref",
+        ),
+        (JUMP_DEVICE, "jump-pass-ref", "jump host dind: access_config.jump_host.password_ref"),
+    ],
+    ids=["device-password", "enable-secret", "jump-password"],
+)
+async def test_open_shell_transport_refuses_a_credential_below_the_redaction_floor(
+    monkeypatch, device, short_ref, message
+):
+    """Shell and NETCONF share connect_device_ssh: a short credential never dials."""
+
+    async def fake_connect(host, **kwargs):  # pragma: no cover - must not run
+        raise AssertionError("must not dial")
+
+    resolved = _RESOLVED | {
+        "deploy": "deploy-user",
+        "deploy-pass": "s3cret",
+        "enable-ref": "en4ble",
+    }
+
+    async def fake_resolve(ref, *, source):
+        if ref == short_ref:
+            return "q7Z"
+        return resolved.get(ref, "") if ref else None
+
+    monkeypatch.setattr("asyncssh.connect", fake_connect)
+    monkeypatch.setattr("apps.worker.template_resolver.resolve_template_ref", fake_resolve)
+
+    with pytest.raises(ValueError, match=message) as caught:
+        await open_shell_transport(device, connect_timeout=7)
+    assert "q7Z" not in str(caught.value)
