@@ -239,6 +239,7 @@ test.describe('External approvals @smoke', () => {
     await page.goto('/approvals');
     await page.getByRole('button', { name: 'Decide' }).click();
     const dialog = page.getByRole('dialog');
+    await expect(dialog.getByText(/Jira decides this decision;/)).toBeVisible();
     await expect(dialog.getByRole('button', { name: 'Go', exact: true })).toHaveCount(0);
     await dialog.getByLabel(/Reason for the override/).fill('Change board agreed');
     await dialog.getByRole('button', { name: 'Override: Stop' }).click();

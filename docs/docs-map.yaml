@@ -227,6 +227,7 @@ ui_routes:
   - route: "approvals"
     docs:
       - docs/guides/approvals.md
+      - docs/guides/jira-approvals.md
     watch:
       - apps/ui/src/pages/Approvals.tsx
       - apps/ui/src/components/ApprovalDialog.tsx

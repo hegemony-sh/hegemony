@@ -36,6 +36,7 @@ from temporalio import activity
 
 from hegemony_step_sdk import InvalidConfigError
 from packages.core import add_context_to_span, bind_log_context, get_settings, get_tracer
+from packages.core.approval_providers import approval_options
 from packages.core.enums import ArtifactKind, MonitorStatus, StepStatus
 
 # Metrics imports
@@ -3197,11 +3198,7 @@ def approval_watch_params(
         "provider_config": dict(external.get("config") or {}),
         "approval": {
             "kind": kind,
-            "options": [
-                {"id": str(o["id"]), "label": str(o.get("label") or o["id"])}
-                for o in (options or [])
-                if isinstance(o, dict) and o.get("id")
-            ],
+            "options": approval_options(options),
         },
     }
 

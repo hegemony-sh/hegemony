@@ -421,7 +421,13 @@ function formatApiErrorDetail(detail: unknown): string | null {
       return formatApiErrorDetail(record.detail);
     }
     if (typeof record.message === 'string') {
-      return record.message;
+      // A refusal that lists its reasons ({message, errors: [...]}, as a
+      // flow commit does) shows them: the headline alone does not say what
+      // to fix.
+      const reasons = Array.isArray(record.errors)
+        ? record.errors.filter((e): e is string => typeof e === 'string')
+        : [];
+      return reasons.length > 0 ? `${record.message}: ${reasons.join('; ')}` : record.message;
     }
     try {
       return JSON.stringify(detail);

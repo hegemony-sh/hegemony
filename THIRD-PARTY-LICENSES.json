@@ -205,7 +205,7 @@
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-step-sdk==1.2.0": {
+    "hegemony-step-sdk==1.2.1": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
@@ -241,7 +241,7 @@
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-steps-jira==0.60.0": {
+    "hegemony-steps-jira==0.61.1": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
@@ -277,19 +277,19 @@
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-transport-asyncssh==0.60.0": {
+    "hegemony-transport-asyncssh==0.61.1": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-transport-netmiko==0.60.0": {
+    "hegemony-transport-netmiko==0.61.1": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-transport-scrapli==0.60.0": {
+    "hegemony-transport-scrapli==0.61.1": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-transport-support==0.60.0": {
+    "hegemony-transport-support==0.61.1": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },

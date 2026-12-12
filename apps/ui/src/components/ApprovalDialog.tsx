@@ -441,6 +441,7 @@ export function ApprovalDialog({
               <ExternalDecider
                 approval={approval}
                 providerTitle={providerTitle}
+                noun={isDecision ? 'decision' : 'approval'}
                 pending={isPending}
                 canOverride={overrideControlsVisible}
               />
@@ -612,11 +613,14 @@ export function externalProviderTitle(
 function ExternalDecider({
   approval,
   providerTitle,
+  noun,
   pending,
   canOverride,
 }: {
   approval: ApprovalData;
   providerTitle: string;
+  /** "approval" or "decision": what the provider decides. */
+  noun: 'approval' | 'decision';
   pending: boolean;
   canOverride: boolean;
 }) {
@@ -667,8 +671,8 @@ function ExternalDecider({
       {pending && (
         <p className="text-sm text-muted-foreground">
           {canOverride
-            ? `${providerTitle} decides this approval; the run continues when the ticket is decided there. As an admin you can override it here; the override is recorded in the audit log.`
-            : `${providerTitle} decides this approval; the run continues when the ticket is decided there. Only an admin can override it in Hegemony.`}
+            ? `${providerTitle} decides this ${noun}; the run continues when the ticket is decided there. As an admin you can override it here; the override is recorded in the audit log.`
+            : `${providerTitle} decides this ${noun}; the run continues when the ticket is decided there. Only an admin can override it in Hegemony.`}
         </p>
       )}
     </div>
