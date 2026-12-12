@@ -127,17 +127,22 @@ repository.
 
 A decision node (pick one of several options) can be decided externally only
 by a provider that supports options; its settings then map the external
-system's answers to the node's option ids.
+system's answers to the node's option ids. The provider checks that map when
+the flow is committed: a map that names an option the node does not have, or
+picks no option at all, is a validation error.
 
 ## Writing a provider
 
 A provider is a plugin wheel registered under the
 `hegemony.approval_providers` entry-point group. It implements
 `hegemony_step_sdk.BaseApprovalProvider`: a `provider_id`, a `config_model`
-(the settings form), and `check(config, ctx)`, which reads the external
+(the settings form), `validate_config(config)`, which runs when a flow is
+committed, and `check(config, ctx)`, which reads the external
 system and returns an `ApprovalVerdict` (pending, approved, rejected, or an
 option), or raises `ApprovalCheckError` (transient or permanent). A provider
-only reads. Everything a decision does stays the platform's. See the SDK
+only reads. Everything a decision does stays the platform's. Both methods
+get the node's kind and options under the reserved `_approval` key of
+`config`; keys that start with `_` belong to the platform. See the SDK
 module `hegemony_step_sdk.approvals` for the contract.
 
 The Jira provider and the `jira.*` steps (create, comment, transition, get

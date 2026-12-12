@@ -21,7 +21,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi import BackgroundTasks, HTTPException
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -39,9 +39,11 @@ from apps.api.schemas import (
     ExternalApprovalCheckPayload,
 )
 from apps.api.tenancy import OrgContext
+from hegemony_step_sdk import BaseApprovalProvider
 from packages.core.approval_providers import (
     register_approval_provider_class,
     unregister_approval_provider,
+    validate_external_approval,
 )
 from packages.core.enums import (
     ApprovalKind,
@@ -780,6 +782,129 @@ def test_params_external_wins_over_config_external(provider, valid_under):
         assert errors == []
     else:
         assert errors == ["Node 'gate': external.config.project: required"]
+
+
+def test_the_provider_check_sees_a_decision_nodes_options(provider, monkeypatch):
+    """The provider gets the node's kind and options, so it can refuse a map that picks none."""
+    seen: list[dict] = []
+
+    def validate_config(self, config: dict) -> list[str]:
+        seen.append(config)
+        info = config["_approval"]
+        known = {o["id"] for o in info["options"]}
+        return [] if config.get("pick") in known else ["pick: names no option of the decision"]
+
+    monkeypatch.setattr(_FakeProvider, "validate_config", validate_config)
+    flow = _approval_flow({"provider": PROVIDER, "config": {"project": "OPS", "pick": "now"}})
+    gate = flow["graph"]["nodes"][1]
+    gate.update(type="decision", handler="control.decision", options=OPTIONS)
+    flow["graph"]["edges"][1:] = [
+        {"source": "gate", "source_outcome": f"case:{o['id']}", "target": "end"} for o in OPTIONS
+    ]
+
+    assert _control_flow_commit_errors(flow) == []
+    assert seen[-1]["_approval"] == {"kind": "decision", "options": OPTIONS}
+
+    gate["params"]["external"]["config"]["pick"] = "never"
+    assert _control_flow_commit_errors(flow) == [
+        "Node 'gate': external.config.pick: names no option of the decision"
+    ]
+
+
+def test_the_provider_sees_the_same_options_at_commit_and_at_run_time(provider, monkeypatch):
+    """Ids become strings, labels fall back to ids, and options without an id drop out."""
+    from apps.worker.flow_activities import approval_watch_params
+
+    seen: list[dict] = []
+
+    def validate_config(self, config: dict) -> list[str]:
+        seen.append(config["_approval"])
+        return []
+
+    monkeypatch.setattr(_FakeProvider, "validate_config", validate_config)
+    options = [
+        {"id": "now", "label": "Upgrade now", "color": "green"},
+        {"id": 7},
+        {"label": "No id"},
+        "not an option",
+    ]
+    external = {"provider": PROVIDER, "config": {"project": "OPS"}}
+
+    assert validate_external_approval(external, kind="decision", options=options) == []
+    at_run = approval_watch_params(external, "a1", "decision", options)["approval"]
+    assert seen[-1] == at_run
+    assert at_run["options"] == [
+        {"id": "now", "label": "Upgrade now"},
+        {"id": "7", "label": "7"},
+    ]
+
+
+_JIRA_CONFIG = {
+    "url": "https://example.atlassian.net",
+    "issue_key": "OPS-1",
+    "username": "ops@example.com",
+    "api_token": "secret:jira/token",
+}
+
+
+@pytest.mark.parametrize(
+    ("option_statuses", "expected"),
+    [
+        ({"Approved": "now"}, []),
+        ({"Approved": "{{ inputs.pick }}"}, []),
+        (
+            {"Approved": "gone"},
+            [
+                "external.config.option_statuses names options the decision does not have: "
+                "gone (it has later, now)"
+            ],
+        ),
+        (
+            {},
+            [
+                "external.config.a decision node needs option_statuses: "
+                "which status picks which option"
+            ],
+        ),
+    ],
+)
+def test_the_pinned_jira_provider_checks_a_decisions_option_map(option_statuses, expected):
+    """The installed Jira plugin refuses, at commit, a map that could never pick an option."""
+    external = {"provider": "jira", "config": {**_JIRA_CONFIG, "option_statuses": option_statuses}}
+    assert validate_external_approval(external, kind="decision", options=OPTIONS) == expected
+
+
+class _StrictConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    project: str
+
+
+class _StrictProvider(BaseApprovalProvider):
+    """The SDK's default ``validate_config`` on a model that forbids unknown keys."""
+
+    provider_id = "strict-ticketing"
+    config_model = _StrictConfig
+    supports_options = True
+
+    async def check(self, config, ctx):  # pragma: no cover - never called here
+        raise NotImplementedError
+
+
+def test_a_strict_provider_is_not_refused_over_the_hosts_own_key():
+    """Older SDKs validate the whole dict: ``_approval`` must not fail a valid flow."""
+    register_approval_provider_class(_StrictProvider)
+    try:
+        flow = _approval_flow({"provider": "strict-ticketing", "config": {"project": "OPS"}})
+        assert _control_flow_commit_errors(flow) == []
+
+        flow = _approval_flow(
+            {"provider": "strict-ticketing", "config": {"project": "OPS", "other": 1}}
+        )
+        assert _control_flow_commit_errors(flow) == [
+            "Node 'gate': external.config.other: Extra inputs are not permitted"
+        ]
+    finally:
+        unregister_approval_provider("strict-ticketing")
 
 
 def test_a_flow_with_a_provider_commits_once_its_settings_are_valid(provider):

@@ -136,6 +136,7 @@ checking). The run continues as soon as the ticket is decided there.
 An admin can still decide it in Hegemony: the dialog then shows
 **Override** buttons, and the override needs a reason. It is recorded as
 an override in the audit log. See
+[Approving Changes in Jira](jira-approvals.md) for a walkthrough, and
 [external approvals](../features/external-approvals.md) for how the checks
 work.
 

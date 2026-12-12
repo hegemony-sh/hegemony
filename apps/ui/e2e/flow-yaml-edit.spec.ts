@@ -612,6 +612,38 @@ test.describe('Flow editor YAML tab: editing', () => {
     await page.getByRole('button', { name: 'Stay on page' }).click();
     await expect(page.locator('.cm-content')).toContainText('Check OSPF');
   });
+
+  test('a refused commit lists the reasons the API gives', async ({ page }) => {
+    await openYamlTab(page);
+    await page.route('**/api/flows/*/commit', (route) =>
+      route.fulfill({
+        status: 400,
+        json: {
+          detail: {
+            message: 'Flow has control-flow errors that must be fixed before committing',
+            errors: [
+              "Node 'gate': external.config.option_statuses names options the decision does not have: cancel (it has later, now)",
+            ],
+          },
+        },
+      }),
+    );
+    await page.route(/\/api\/flows\/[^/]+(\?.*)?$/, async (route) => {
+      if (route.request().method() !== 'PUT') {
+        await route.fallback();
+        return;
+      }
+      await route.fulfill({ status: 200, json: mockData.flows.preChangeChecks });
+    });
+
+    await renameFlowFromHeader(page, 'Renamed checks');
+    await page.getByRole('button', { name: 'Commit', exact: true }).click();
+    await page.getByRole('button', { name: /^Commit v\d+$/ }).click();
+
+    await expect(
+      page.getByText(/options the decision does not have: cancel \(it has later, now\)/).first(),
+    ).toBeVisible();
+  });
 });
 
 async function renameFlowFromHeader(page: Page, name: string) {
