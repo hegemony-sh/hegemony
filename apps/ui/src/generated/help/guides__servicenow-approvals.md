@@ -133,8 +133,10 @@ in ServiceNow first and give its number when they start the run:
    touches the network.
 
 The number is checked when the run reaches the step, not when the flow is
-committed. A wrong number makes the approval fail with an error; it never
-approves.
+committed. A wrong number never decides the approval: it keeps waiting, its
+dialog shows the error, and Hegemony checks again more slowly, at most every
+15 minutes, until the number is fixed or the step times out. To stop the run
+at once instead, use the **servicenow.change.get** step above.
 
 ## When something goes wrong
 

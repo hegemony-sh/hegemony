@@ -121,8 +121,10 @@ first and give its key when they start the run:
    expected status, before the flow touches the network.
 
 The key is checked when the run reaches the step, not when the flow is
-committed. A wrong key makes the approval fail with an error; it never
-approves.
+committed. A wrong key never decides the approval: it keeps waiting, its
+dialog shows the error, and Hegemony checks again more slowly, at most every
+15 minutes, until the key is fixed or the step times out. To stop the run
+at once instead, use the **jira.issue.get** step above.
 
 ## When something goes wrong
 
