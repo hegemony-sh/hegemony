@@ -28,7 +28,7 @@ version: "3"
 #   task compose:dev:up SERVICES=core            # Dev core + sandbox (no auth/s3/otel/openbao-internal)
 #   task compose:prod:up SERVICES=auth,s3        # Prod GHCR + auth + s3
 #   task compose:dev:up SERVICES=auth,https      # Dev + Keycloak + HTTPS proxy
-#   task compose:prod:up SERVICES=auth,s3,otel,logs  # Prod + log shipping to a SIEM (needs otel first)
+#   task compose:prod:up SERVICES=auth,s3,otel,logs  # Prod + log shipping to a SIEM
 #   task compose:prod:up SERVICES=auth,s3,otel,openbao-internal,prod-local  # Prod from source + bundled OpenBao
 #
 # PROFILES
@@ -95,6 +95,18 @@ tasks:
       # removes a profiled service someone started by hand; no `up` path does,
       # because a routine `up -d` must not kill an admin's console session.
       PROFILE_FLAGS: '{{.PROFILE_FLAGS | default ""}}'
+      # Which file in ./logging/ every service takes its logging from, as in
+      # dc.sh: the logs overlay ships through fluentd, any other stack keeps
+      # a local json-file.
+      LOG_DRIVER:
+        # SERVICES is split as OVERLAY_FLAGS splits it, so a value it accepts
+        # (such as "otel, logs") picks the same driver.
+        sh: |
+          DRIVER=json-file
+          for svc in $(echo "{{.SERVICES}}" | tr ',' ' '); do
+            if [ "$svc" = "logs" ]; then DRIVER=fluentd; fi
+          done
+          echo "$DRIVER"
       # Build overlay -f flags from SERVICES list, then the mandatory sandbox
       OVERLAY_FLAGS:
         sh: |
@@ -102,7 +114,6 @@ tasks:
           FLAGS=""
           if [ "$SVCS" != "core" ]; then
             VALID_OVERLAYS="auth s3 otel logs https registry openbao-internal prod-local"
-            OTEL_ADDED=0
             for svc in $(echo "$SVCS" | tr ',' ' '); do
               case " $VALID_OVERLAYS " in
                 *" $svc "*) ;;
@@ -111,12 +122,6 @@ tasks:
                   exit 1
                   ;;
               esac
-              # Log shipping adds to the collector the otel overlay defines, as in dc.sh.
-              if [ "$svc" = "otel" ]; then OTEL_ADDED=1; fi
-              if [ "$svc" = "logs" ] && [ "$OTEL_ADDED" -ne 1 ]; then
-                echo "The logs overlay needs otel before it in SERVICES (e.g. SERVICES=otel,logs)" >&2
-                exit 1
-              fi
               FILE="{{.COMPOSE_DIR}}/docker-compose.${svc}.yml"
               if [ ! -f "$FILE" ]; then
                 echo "Overlay file not found: $FILE" >&2
@@ -136,10 +141,19 @@ tasks:
           # sandbox is what gives the worker its flow-container daemon, so no
           # SERVICES value may leave it out.
           echo "$FLAGS -f {{.COMPOSE_DIR}}/docker-compose.dind.yml"
+    # The logging follows SERVICES, never the env file, as in dc.sh.
+    preconditions:
+      # with-env-file.sh itself says whether the file sets it: the name is
+      # gone from the environment it hands on exactly when the file wins.
+      - sh: >-
+          HEGEMONY_LOG_DRIVER=launcher bash {{.COMPOSE_DIR}}/with-env-file.sh {{.ENV_FILE}}
+          bash -c '[ -n "${HEGEMONY_LOG_DRIVER+set}" ]'
+        msg: "Remove HEGEMONY_LOG_DRIVER from {{.ENV_FILE}}: SERVICES sets it (logs ships, otherwise json-file)"
     cmds:
       # Through with-env-file.sh, as in dc.sh: a setting the env file holds comes
       # from the file even when the calling shell exports a variable of the same name.
       - >-
+        HEGEMONY_LOG_DRIVER={{.LOG_DRIVER}}
         bash {{.COMPOSE_DIR}}/with-env-file.sh {{.ENV_FILE}}
         docker compose -f {{.BASE_FILE}} {{.OVERLAY_FLAGS}} --env-file {{.ENV_FILE}}
         {{.PROJECT_NAME_FLAG}} {{.PROFILE_FLAGS}} {{.CMD}}

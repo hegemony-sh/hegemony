@@ -134,6 +134,7 @@ jobs:
               - 'deploy/compose/dc.sh'
               - 'deploy/compose/Taskfile.yml'
               - 'deploy/compose/docker-compose.*.yml'
+              - 'deploy/compose/logging/*.yml'
               # The shell scripts under scripts/ and deploy/ are held by tests
               # in tests/ too: the object store backup to dc.sh's file list and
               # the sandbox by tests/deploy/test_objectstore_backup.py, every

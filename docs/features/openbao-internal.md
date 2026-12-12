@@ -353,6 +353,9 @@ task compose:openbao:token:dev
 
 This logs in with the **`hegemony-api` AppRole** — the same credential the Hegemony
 API uses — and prints the resulting token. Paste it into the UI's token login.
+The token stays in that container's local log: with
+[log shipping](../deployment/log-shipping.md) on, `openbao-token` still logs to a
+local file, so the token never reaches a SIEM.
 
 It is deliberately not a root token, and not for want of trying: there is no root
 token to hand out (bootstrap revokes it) and the recovery keys cannot mint one, for

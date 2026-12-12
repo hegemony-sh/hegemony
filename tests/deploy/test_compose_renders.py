@@ -65,6 +65,7 @@ _STACKS = [
     ("prod", "auth,s3,otel,openbao-internal", False),
     ("prod", "auth,s3,registry", False),
     ("prod", "auth,s3,otel,logs", False),  # log shipping (docs/deployment/log-shipping.md)
+    ("prod", "auth,logs", False),  # log shipping without the otel overlay
 ]
 
 
@@ -329,7 +330,9 @@ def _placeholders(env: str) -> dict[str, str]:
     return {name: "0" for name in sorted(required) if not values.get(name)}
 
 
-def _render(docker: str, argv: list[str], env: str, project_dir: Path) -> dict[str, Any]:
+def _render(
+    docker: str, argv: list[str], env: str, project_dir: Path, log_driver: str = ""
+) -> dict[str, Any]:
     """``docker compose config`` for a launcher's argv, read against the env example.
 
     ``--no-env-resolution`` leaves the contents of each service's ``env_file:``
@@ -345,6 +348,10 @@ def _render(docker: str, argv: list[str], env: str, project_dir: Path) -> dict[s
     assert args[0] == "compose", args
     args[args.index("--env-file") + 1] = str(COMPOSE_DIR / f".env.{env}.example")
     (project_dir / f".env.{env}").touch()
+    # Each service's `extends` names ./logging/, which compose opens from the
+    # project directory too; the launchers' project directory has it.
+    if not (project_dir / "logging").exists():
+        (project_dir / "logging").symlink_to(COMPOSE_DIR / "logging")
     args[1:1] = ["--project-directory", str(project_dir)]
     result = subprocess.run(
         [docker, *args, "--format", "json", "--no-env-resolution"],
@@ -352,7 +359,11 @@ def _render(docker: str, argv: list[str], env: str, project_dir: Path) -> dict[s
         capture_output=True,
         text=True,
         check=False,
-        env={**_cli_env(), **_placeholders(env)},
+        env={
+            **_cli_env(),
+            **_placeholders(env),
+            **({"HEGEMONY_LOG_DRIVER": log_driver} if log_driver else {}),
+        },
     )
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout)
@@ -475,3 +486,27 @@ def test_an_openbao_overlay_in_extra_files_renders_with_the_ui_only_in_dev(
         assert environment.get("BAO_UI") == "true", environment
     else:
         assert "BAO_UI" not in environment, environment
+
+
+@pytest.mark.parametrize(("env", "services", "dev_ui"), _STACKS)
+def test_every_launcher_stack_logs_where_its_overlays_say(
+    docker: str, tmp_path: Path, env: str, services: str, dev_ui: bool
+) -> None:
+    """Every container rotates its local log, and only a stack with the logs
+    overlay sends it to log-shipper. log-shipper, otel-collector and openbao-token keep
+    json-file either way (tests/deploy/test_container_logging.py says why).
+
+    The driver is the one dc.sh exports for the stack.
+    """
+    argv = _dc_sh_argv(tmp_path, env, services)
+    driver = "fluentd" if "docker-compose.logs.yml" in _compose_files(argv) else "json-file"
+    rendered = _render(docker, argv, env, tmp_path, log_driver=driver)["services"]
+    for name, service in rendered.items():
+        expected = (
+            "json-file" if name in {"log-shipper", "otel-collector", "openbao-token"} else driver
+        )
+        logging = service.get("logging") or {}
+        assert logging.get("driver") == expected, f"{name}: {logging}"
+        options = logging.get("options") or {}
+        assert options.get("labels") == "com.docker.compose.service,com.docker.compose.project"
+        assert options.get("max-size") or options.get("cache-max-size"), f"{name} never rotates"

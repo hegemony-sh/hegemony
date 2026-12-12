@@ -8,11 +8,12 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 # Log Shipping
 
 Hegemony's services write their logs to standard output as one JSON object per
-line. Docker keeps those lines in a file per container and rotates it. The
-optional `logs` overlay reads the files with the OpenTelemetry Collector the
-`otel` overlay already runs, and sends them to a SIEM (security information and
-event management system) or any log store: over syslog, to Splunk's HTTP Event
-Collector (HEC), or over OTLP (the OpenTelemetry protocol).
+line. Docker keeps those lines in a file per container and rotates it. With the
+optional `logs` overlay, Docker also sends every line to `log-shipper`, an
+OpenTelemetry Collector of its own, which passes them on to a SIEM
+(security information and event management system) or any log store: over
+syslog, to Splunk's HTTP Event Collector (HEC), or over OTLP (the OpenTelemetry
+protocol).
 
 The services do not talk to the SIEM themselves. The logs they write have
 already been through the secret redactor in `packages/core/logging_setup.py`,
@@ -24,7 +25,7 @@ what `docker compose logs` shows.
 | Shipped | Not shipped |
 | --- | --- |
 | The log of every container in this stack: API, worker, scheduler, UI, Keycloak, OpenBao, Temporal, PostgreSQL and the rest | Containers on the same host that are not part of the stack, another Hegemony stack included (dev beside prod): each stack's collector ships only its own compose project |
-| Audit entries, when `HEGEMONY_AUDIT_LOG_MIRROR=true` (logger `hegemony.audit`) | The collector's own log, and `openbao-token`'s, which prints a live OpenBao token |
+| Audit entries, when `HEGEMONY_AUDIT_LOG_MIRROR=true` (logger `hegemony.audit`) | The logs of `log-shipper` itself, of the `otel` overlay's collector (a dump of the traces it receives), and of `openbao-token`, which prints a live OpenBao token |
 | Failed sign-ins that name nobody (no credential, unknown token), which are always logged under `hegemony.audit` | Run events, step output and evidence: they stay in the database and object store |
 | Entries the audit trail could not commit, which are always logged | Lines written before the overlay first started |
 
@@ -33,31 +34,61 @@ truth. The mirror is a copy for a SIEM to search, correlate and keep.
 
 ## How it works
 
-1. Every compose file gives each container Docker's `json-file` log driver
-   with rotation (`x-logging` at the top of the file). Each line also carries
-   the compose service and project names as labels.
-2. The `logs` overlay (`deploy/compose/docker-compose.logs.yml`) mounts
-   `/var/lib/docker/containers` read-only into the collector and adds two
-   configuration files to it: `otel-collector/logs.yaml` and the export file
-   named by `HEGEMONY_LOG_EXPORT_CONFIG`.
+1. Every container takes its logging from `deploy/compose/logging/` through
+   Compose's `extends`. `HEGEMONY_LOG_DRIVER` picks the file: `json-file.yml`
+   by default, a rotated local file, or `fluentd.yml`, which sends each line
+   to `log-shipper` and keeps a rotated local copy for `docker logs`. Either
+   way each line carries the compose service and project names as labels.
+2. With `logs` in `SERVICES`, `dc.sh` and the compose Taskfile set
+   `HEGEMONY_LOG_DRIVER=fluentd`. The overlay
+   (`deploy/compose/docker-compose.logs.yml`) adds the `log-shipper` service.
+   Its Fluent Forward port is published on the host's loopback
+   (`127.0.0.1:24224`), where the Docker daemon delivers the lines, and it
+   sits alone on a network of its own. It reads two configuration files:
+   `otel-collector/logs.yaml` and the export file named by
+   `HEGEMONY_LOG_EXPORT_CONFIG`.
 3. `logs.yaml` keeps only lines that carry the labels with this stack's
-   compose project name (Compose passes it to the collector), drops the
-   collector's own, sets `service.name` and `service.namespace` from the labels, reads the
-   level from JSON lines to set each record's severity, and marks audit
-   entries with `hegemony.audit=true`.
+   compose project name (Compose passes it to `log-shipper`), sets
+   `service.name` and `service.namespace` from the labels, reads the level from
+   JSON lines to set each record's severity, and marks audit entries with
+   `hegemony.audit=true`.
 4. The export file adds the exporter for your destination.
 
-The collector remembers how far it has read each file (volume
-`otel-log-state`), so a restart neither repeats nor skips lines. It also reads
-the rotated files Docker keeps, so lines that rotated out of the current file
-while it was stopped are still shipped. When the destination is down, each
-exporter queues in memory and retries; once that queue is full, the collector
-pauses reading and resends rather than dropping lines, which wait in Docker's
-files meanwhile.
+`log-shipper`, the `otel` overlay's `otel-collector` and `openbao-token`
+always log to a local json-file: `log-shipper` would otherwise ship its own
+output back to itself, `otel-collector` dumps every trace it receives, and
+`openbao-token` prints a live OpenBao token. The `logs` overlay does not need
+the `otel` overlay.
+
+Docker sends lines in the background, so a container starts and runs while
+the collector is down. It holds up to `HEGEMONY_LOG_FORWARD_BUFFER` lines per
+container in memory, retries until the collector is back, and resends any line
+the collector did not acknowledge.
+
+The collector acknowledges a line once it holds it in memory, not once the
+destination has it. Shipping is therefore best effort, and a line is lost from
+the shipped copy (the local copy still has it, until it rotates) when:
+
+- Docker holds more than `HEGEMONY_LOG_FORWARD_BUFFER` lines for a container
+  while the collector is unreachable;
+- the collector stops or crashes while lines wait in its batch or export queue;
+- the destination is down long enough that an exporter's in-memory queue
+  fills, after which the exporter drops batches.
+
+The audit log in the database is the record that must not lose an entry; the
+shipped mirror is a copy for searching and alerting.
+
+Docker splits a line longer than 16 KiB into parts, and the collector cannot
+join them again. Each part is shipped as its own record with the attributes
+`partial_message`, `partial_id`, `partial_ordinal` and `partial_last`, and a
+split JSON line gets neither a severity nor the audit mark. Splunk and OTLP
+keep those attributes, so the parts can be joined by `partial_id` there;
+syslog carries only the text.
 
 ## Log rotation
 
-Rotation applies to every stack, with or without the overlay:
+Rotation applies to every stack, with or without the overlay. With it, the
+same limits apply to the local copy Docker keeps for `docker logs`:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -65,19 +96,20 @@ Rotation applies to every stack, with or without the overlay:
 | `HEGEMONY_LOG_MAX_FILES` | `3` | Files kept per container, the current one included |
 
 A container therefore keeps at most `HEGEMONY_LOG_MAX_SIZE` ×
-`HEGEMONY_LOG_MAX_FILES` of log on the host. The collector reads a file as it
-is written, and reads rotated files too, so rotation loses nothing while the
-collector keeps up. If the collector is down, or the destination is, for long
-enough that a container writes more than that, the oldest lines are gone
-before they are shipped.
+`HEGEMONY_LOG_MAX_FILES` of log on the host. Shipping does not read these
+files, so rotation never costs a shipped line.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `HEGEMONY_LOG_FORWARD_PORT` | `24224` | Host loopback port where the collector takes lines from Docker |
+| `HEGEMONY_LOG_FORWARD_BUFFER` | `100000` | Lines Docker holds in memory per container while the collector is unreachable |
 
 A change to these variables reaches a container only when it is recreated
 (`docker compose up -d --force-recreate`).
 
 ## Turn it on
 
-1. Add `otel,logs` to `SERVICES`, in that order: `logs` adds to the collector
-   the `otel` overlay defines, and both launchers refuse it otherwise.
+1. Add `logs` to `SERVICES`:
 
    ```bash
    task compose:prod:up SERVICES=auth,s3,otel,logs
@@ -85,14 +117,26 @@ A change to these variables reaches a container only when it is recreated
 
 2. With no other setting the overlay uses `logs-export/debug.yaml`, which
    sends nothing anywhere and prints a count of shipped records to the
-   collector's own log. Check that the count grows:
+   `log-shipper`'s own log. Check that the count grows:
 
    ```bash
-   task compose:prod:logs SERVICES=auth,s3,otel,logs -- otel-collector
+   task compose:prod:logs SERVICES=auth,s3,otel,logs -- log-shipper
    ```
 
-3. Pick a destination below, set its variables in `.env.prod`, and restart the
-   collector.
+3. Pick a destination below, set its variables in `.env.prod`, and restart
+   `log-shipper`.
+
+Turning the overlay on or off changes every container's logging, so `up -d`
+recreates them all. Do not set `HEGEMONY_LOG_DRIVER` in the env file: the
+launchers set it from `SERVICES` and refuse an env file that sets it, because
+`json-file` under the overlay would ship nothing. If you run `docker compose`
+yourself, export `HEGEMONY_LOG_DRIVER=fluentd` together with the overlay, and
+run it from `deploy/compose` (or pass that as `--project-directory`), where
+`./logging/` is found.
+
+The overlay needs Docker Engine 20.10 or later, which keeps a local copy of
+logs sent through the `fluentd` driver. It is tested with rootful Docker on
+Linux, where the daemon reaches the collector on the host's loopback.
 4. To ship audit entries too, set `HEGEMONY_AUDIT_LOG_MIRROR=true` and restart
    the API.
 
@@ -133,7 +177,7 @@ compose file of your own, which `dc.sh` takes through `EXTRA_FILES`
 
 ```yaml
 services:
-  otel-collector:
+  log-shipper:
     volumes:
       - /etc/hegemony/siem-ca.crt:/etc/otelcol/syslog-ca.crt:ro
 ```
@@ -205,21 +249,22 @@ resource attributes and the severity as the record's own.
 
 ## Security
 
-- **The collector runs as root** with the overlay, because Docker's log files
-  are readable by root only. It gets `/var/lib/docker/containers` read-only
-  and no Docker socket, so it cannot control containers.
-- **That folder holds every container's environment, not only its log.** Each
-  container's `config.v2.json` there lists its environment variables, so the
-  collector can read every secret passed that way: this stack's env file
-  (database passwords, client secrets and the rest) and those of every other
-  container on the host. The `include` pattern limits what the collector ships,
-  not what it can read. Treat the collector as holding the platform's secrets:
-  keep its image pinned, keep its OTLP ports (4317, 4318) off public networks,
-  and run the stack on a host of its own. Passing secrets as files
-  (`/run/secrets/`) instead of environment variables keeps them out of that
-  folder.
-- **It can read other workloads' logs.** The collector drops lines without
-  this stack's labels and project name, but it can read them.
+- **`log-shipper` gets only what Docker sends it.** It runs as its image's
+  usual user and mounts nothing from the host: no Docker folder and no Docker
+  socket. It never sees another container's environment or another
+  workload's log.
+- **Fluent Forward trusts the sender.** It has no authentication, and the
+  service and project names on a line are whatever the sender says, so a
+  sender that knows the project name can write lines that look like the API's
+  audit mirror. That is why the port is reachable only by the Docker daemon:
+  `log-shipper` sits alone on a network of its own, which Docker keeps apart
+  from the stack's, so no container of the stack and no flow container behind
+  the sandbox daemon can open it, and the port is published on `127.0.0.1`
+  only, so nothing off the host reaches it.
+- **The host's own processes can still reach the port.** Treat shell access
+  to the host as able to add lines to the shipped log, `hegemony.audit` lines
+  included. A SIEM should treat those lines as a copy to search and alert on;
+  the audit log in the database is the record.
 - **Use TLS** (`syslog.yaml`, an `https` HEC or OTLP endpoint) wherever the
   logs leave a trusted network. Logs name users, devices and client addresses
   (see [Personal data](personal-data.md)).

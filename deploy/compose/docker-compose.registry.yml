@@ -48,23 +48,15 @@
 # The zot and daemon configurations are inline `configs` with variable
 # substitution, which needs Docker Compose 2.23.1 or later.
 
-# Every container's log goes to Docker's json-file driver, rotated so a busy
-# service cannot fill the disk (HEGEMONY_LOG_MAX_SIZE per file, at most
-# HEGEMONY_LOG_MAX_FILES files). Each line also carries the compose service
-# and project names, which the log-shipping overlay (docker-compose.logs.yml)
-# uses to tell the services apart. Each compose file repeats this block
-# because YAML anchors do not reach across files; keep the copies equal
-# (tests/deploy/test_container_logging.py checks them).
-x-logging: &hegemony-logging
-  driver: json-file
-  options:
-    max-size: ${HEGEMONY_LOG_MAX_SIZE:-50m}
-    max-file: ${HEGEMONY_LOG_MAX_FILES:-3}
-    labels: com.docker.compose.service,com.docker.compose.project
+# Each service takes its logging from ./logging/ through `extends`: a rotated
+# local json-file by default, or the log-shipping overlay's fluentd when dc.sh
+# or the compose Taskfile set HEGEMONY_LOG_DRIVER (see logging/json-file.yml).
 
 services:
   registry:
-    logging: *hegemony-logging
+    extends:
+      file: ./logging/${HEGEMONY_LOG_DRIVER:-json-file}.yml
+      service: hegemony-logging
     image: ghcr.io/project-zot/zot:${HEGEMONY_REGISTRY_IMAGE_TAG:-v2.1.23}
     restart: unless-stopped
     # The image's own command is `serve /etc/zot/config.json`; the file is

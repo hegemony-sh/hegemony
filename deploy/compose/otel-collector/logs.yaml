@@ -3,49 +3,23 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-# Log shipping: the second configuration the collector reads when the `logs`
-# overlay (docker-compose.logs.yml) is on. The collector merges it into
-# otel-collector-config.yaml, then merges the export file
-# (HEGEMONY_LOG_EXPORT_CONFIG) on top, which names where the logs go.
+# Log shipping: the configuration of the `log-shipper` collector that the
+# `logs` overlay (docker-compose.logs.yml) runs. The collector merges the
+# export file (HEGEMONY_LOG_EXPORT_CONFIG) on top, which names where the logs
+# go.
 #
-# It reads the json-file logs Docker writes for every container of this stack,
-# from a read-only mount of /var/lib/docker/containers. The compose files give
-# each container the compose service and project names as log labels
-# (x-logging), and only lines that carry them are shipped: other containers on
-# the host, and the collector's own output, are dropped. See
+# Docker sends every line of this stack's containers here with its fluentd
+# log driver (logging/fluentd.yml), along with the compose service and project
+# names as labels. Only lines that carry them are shipped: anything else that
+# reaches the port, and lines of another stack, are dropped. See
 # docs/deployment/log-shipping.md.
 
-extensions:
-  # Where each log file was read up to, so a restarted collector carries on
-  # instead of sending the files again or skipping what arrived meanwhile.
-  file_storage/logs:
-    directory: /var/lib/otelcol/file_storage
-    create_directory: true
-
 receivers:
-  file_log/containers:
-    # The current file and the rotated ones Docker keeps (-json.log.1, ...):
-    # a file that rotated while the collector was stopped still holds lines it
-    # had not read, and the saved offsets find them there by content, so
-    # nothing is read twice.
-    include: [/var/lib/docker/containers/*/*-json.log*]
-    # A first start ships what is logged from then on, not the files' history.
-    start_at: end
-    storage: file_storage/logs
-    # When the pipeline refuses a batch (memory_limiter under pressure, or a
-    # full export queue while the destination is down), wait and resend it
-    # instead of dropping it. Reading pauses meanwhile; the lines wait in
-    # Docker's files, for as long as rotation keeps them.
-    retry_on_failure:
-      enabled: true
-      max_elapsed_time: 0
-    # Docker writes one JSON object per line: the text, the stream and the
-    # labels (attrs). The container parser unwraps it and joins lines Docker
-    # split at 16 KiB.
-    operators:
-      - type: container
-        format: docker
-        add_metadata_from_filepath: false
+  # The overlay publishes this port on the host's loopback only, and puts
+  # log-shipper on a network no other container joins: the Docker daemon makes
+  # the connection, from the host.
+  fluent_forward/containers:
+    endpoint: 0.0.0.0:24224
 
 processors:
   memory_limiter:
@@ -53,35 +27,37 @@ processors:
     limit_percentage: 75
     spike_limit_percentage: 20
 
-  # Keep only this stack's containers, and never the collector itself: its
-  # debug exporter writes every record it ships to its own log, which it would
-  # read back. Another stack on the same host (dev beside prod, a perf stack)
-  # carries the same labels under its own project name, so the project must
-  # match too: its logs go through its own collector, to its own destination.
+  # Keep only this stack's services. Another stack on the same host (dev
+  # beside prod, a perf stack) carries the same labels under its own project
+  # name, so the project must match too: its logs go through its own
+  # collector, to its own destination. log-shipper, otel-collector and
+  # openbao-token log to a local json-file and never reach this port; the rules
+  # for them hold should one be pointed here by mistake.
   filter/stack:
     error_mode: ignore
     logs:
       log_record:
-        - log.attributes["attrs"] == nil
-        - log.attributes["attrs"]["com.docker.compose.service"] == nil
-        - log.attributes["attrs"]["com.docker.compose.service"] == "otel-collector"
+        - log.attributes["com.docker.compose.service"] == nil
+        - log.attributes["com.docker.compose.service"] == "log-shipper"
+        - log.attributes["com.docker.compose.service"] == "otel-collector"
         # openbao-token prints a live OpenBao token for the UI login
         # (deploy/openbao/ui-token.sh). It never passes the services' secret
         # redactor, so it stays on this host.
-        - log.attributes["attrs"]["com.docker.compose.service"] == "openbao-token"
-        - log.attributes["attrs"]["com.docker.compose.project"] != "${env:HEGEMONY_LOG_COMPOSE_PROJECT}"
+        - log.attributes["com.docker.compose.service"] == "openbao-token"
+        - log.attributes["com.docker.compose.project"] != "${env:HEGEMONY_LOG_COMPOSE_PROJECT}"
 
   transform/stack:
     error_mode: ignore
     log_statements:
       - context: log
         statements:
-          # The compose names become the standard service attributes.
-          - set(log.attributes["service.name"], log.attributes["attrs"]["com.docker.compose.service"])
-          - set(log.attributes["service.namespace"], log.attributes["attrs"]["com.docker.compose.project"])
-          - delete_key(log.attributes, "attrs")
-          - delete_key(log.attributes, "log.file.name")
-          # Docker keeps the line's newline; the receiver does not want it.
+          # The compose names become the standard service attributes. The rest
+          # of what Docker sends (container id and name, tag, stream) stays as
+          # it is.
+          - set(log.attributes["service.name"], log.attributes["com.docker.compose.service"])
+          - set(log.attributes["service.namespace"], log.attributes["com.docker.compose.project"])
+          - delete_key(log.attributes, "com.docker.compose.service")
+          - delete_key(log.attributes, "com.docker.compose.project")
           - replace_pattern(log.body, "\\r?\\n$", "")
           # Hegemony's services log one JSON object per line
           # (packages/core/logging_setup.py). The line is shipped as it is, so
@@ -113,10 +89,9 @@ exporters:
     verbosity: basic
 
 service:
-  extensions: [health_check, zpages, file_storage/logs]
   pipelines:
     logs:
-      receivers: [file_log/containers]
+      receivers: [fluent_forward/containers]
       processors:
         [
           memory_limiter,

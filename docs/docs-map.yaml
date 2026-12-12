@@ -659,6 +659,7 @@ subsystems:
       - deploy/compose/docker-compose.logs.yml
       - deploy/compose/otel-collector/logs.yaml
       - deploy/compose/otel-collector/logs-export/*
+      - deploy/compose/logging/*
   - id: production-deploy
     docs:
       - docs/deployment/production-hardening.md
