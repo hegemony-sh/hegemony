@@ -366,6 +366,16 @@ this repository ships is an error.
   version (the lockfile records the requirement strings too, and a plain
   `uv lock` would keep a newer patch release the window still admits). Commit `pyproject.toml` and `uv.lock` on the Renovate branch.
 
+uv itself is pinned twice: the API, worker and scheduler Dockerfiles copy
+`ghcr.io/astral-sh/uv:<version>`, and every `astral-sh/setup-uv` step in the
+workflows, `release.yml` and `docker-publish.yml` included, installs uv by its
+`version:` input. Both must name the same version, so `uv sync --frozen` in
+CI runs the resolver that builds the released images.
+`tests/deploy/test_uv_ci_parity.py` fails when they differ. Renovate's *uv*
+rule groups both into one pull request. ghcr.io tags carry no release time, so
+the Dockerfile side can arrive a week before the workflow side; the test keeps
+that pull request red until both have moved.
+
 ### Bumping a plugin pin in one command
 
 `task release:pins:bump` does a whole pin bump for one plugin repository. It
