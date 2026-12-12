@@ -170,10 +170,13 @@ fi
 
 # The logging follows SERVICES, never the env file: an env file that picked
 # json-file under the logs overlay would ship nothing and say nothing.
-if grep -Eq '^[[:space:]]*(export[[:space:]]+)?HEGEMONY_LOG_DRIVER=' "./.env.${ENV}" 2>/dev/null; then
+# with-env-file.sh itself says whether the file sets it: the name is gone from
+# the environment it hands on exactly when the file wins, in every form the
+# file can spell it.
+export HEGEMONY_LOG_DRIVER="$LOG_DRIVER"
+if ! bash ./with-env-file.sh "./.env.${ENV}" bash -c '[ -n "${HEGEMONY_LOG_DRIVER+set}" ]'; then
   echo "Remove HEGEMONY_LOG_DRIVER from .env.${ENV}: SERVICES sets it (logs ships, otherwise json-file)" >&2; exit 1
 fi
-export HEGEMONY_LOG_DRIVER="$LOG_DRIVER"
 
 # Through with-env-file.sh, so a setting the env file holds comes from the file
 # even when the calling shell exports a variable of the same name.

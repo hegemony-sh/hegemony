@@ -62,10 +62,27 @@ collector would otherwise ship its own output back to itself, and
 Docker sends lines in the background, so a container starts and runs while
 the collector is down. It holds up to `HEGEMONY_LOG_FORWARD_BUFFER` lines per
 container in memory, retries until the collector is back, and resends any line
-the collector did not acknowledge. A line past that limit is not shipped,
-though it stays in the local copy. When the destination is down, each exporter
-queues in memory and retries; once that queue is full, the collector refuses
-new lines and Docker holds and resends them.
+the collector did not acknowledge.
+
+The collector acknowledges a line once it holds it in memory, not once the
+destination has it. Shipping is therefore best effort, and a line is lost from
+the shipped copy (the local copy still has it, until it rotates) when:
+
+- Docker holds more than `HEGEMONY_LOG_FORWARD_BUFFER` lines for a container
+  while the collector is unreachable;
+- the collector stops or crashes while lines wait in its batch or export queue;
+- the destination is down long enough that an exporter's in-memory queue
+  fills, after which the exporter drops batches.
+
+The audit log in the database is the record that must not lose an entry; the
+shipped mirror is a copy for searching and alerting.
+
+Docker splits a line longer than 16 KiB into parts, and the collector cannot
+join them again. Each part is shipped as its own record with the attributes
+`partial_message`, `partial_id`, `partial_ordinal` and `partial_last`, and a
+split JSON line gets neither a severity nor the audit mark. Splunk and OTLP
+keep those attributes, so the parts can be joined by `partial_id` there;
+syslog carries only the text.
 
 ## Log rotation
 

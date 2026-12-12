@@ -99,11 +99,14 @@ tasks:
       # dc.sh: the logs overlay ships through fluentd, any other stack keeps
       # a local json-file.
       LOG_DRIVER:
+        # SERVICES is split as OVERLAY_FLAGS splits it, so a value it accepts
+        # (such as "otel, logs") picks the same driver.
         sh: |
-          case ",{{.SERVICES}}," in
-            *,logs,*) echo fluentd ;;
-            *) echo json-file ;;
-          esac
+          DRIVER=json-file
+          for svc in $(echo "{{.SERVICES}}" | tr ',' ' '); do
+            if [ "$svc" = "logs" ]; then DRIVER=fluentd; fi
+          done
+          echo "$DRIVER"
       # Build overlay -f flags from SERVICES list, then the mandatory sandbox
       OVERLAY_FLAGS:
         sh: |
@@ -147,7 +150,11 @@ tasks:
           echo "$FLAGS -f {{.COMPOSE_DIR}}/docker-compose.dind.yml"
     # The logging follows SERVICES, never the env file, as in dc.sh.
     preconditions:
-      - sh: "! grep -Eq '^[[:space:]]*(export[[:space:]]+)?HEGEMONY_LOG_DRIVER=' {{.ENV_FILE}}"
+      # with-env-file.sh itself says whether the file sets it: the name is
+      # gone from the environment it hands on exactly when the file wins.
+      - sh: >-
+          HEGEMONY_LOG_DRIVER=launcher bash {{.COMPOSE_DIR}}/with-env-file.sh {{.ENV_FILE}}
+          bash -c '[ -n "${HEGEMONY_LOG_DRIVER+set}" ]'
         msg: "Remove HEGEMONY_LOG_DRIVER from {{.ENV_FILE}}: SERVICES sets it (logs ships, otherwise json-file)"
     cmds:
       # Through with-env-file.sh, as in dc.sh: a setting the env file holds comes

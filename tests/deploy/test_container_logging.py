@@ -318,7 +318,13 @@ def test_launchers_put_logs_after_otel(tmp_path: Path, launcher: str) -> None:
 @pytest.mark.parametrize("launcher", ["dc.sh", "Taskfile"])
 @pytest.mark.parametrize(
     ("services", "driver"),
-    [("auth,s3,otel,logs", "fluentd"), ("auth,s3,otel", "json-file"), ("core", "json-file")],
+    [
+        ("auth,s3,otel,logs", "fluentd"),
+        # Split as the overlay list is, so a stack that gets the overlay ships.
+        ("auth, otel, logs", "fluentd"),
+        ("auth,s3,otel", "json-file"),
+        ("core", "json-file"),
+    ],
 )
 def test_launchers_ship_through_fluentd_only_with_the_logs_overlay(
     tmp_path: Path, launcher: str, services: str, driver: str
@@ -335,10 +341,52 @@ def test_launchers_ship_through_fluentd_only_with_the_logs_overlay(
     assert (LOGGING_DIR / f"{driver}.yml").is_file()
 
 
-def test_the_env_file_cannot_pick_the_logging_driver(tmp_path: Path) -> None:
-    """With-env-file.sh lets the env file win; json-file under the overlay would ship nothing."""
-    result = _run_dc_sh(tmp_path, "auth,otel,logs", env_file="HEGEMONY_LOG_DRIVER=json-file\n")
-    assert result.returncode != 0
+# Every form compose's env-file reader takes as a setting of the name.
+_DRIVER_SETTINGS = [
+    "HEGEMONY_LOG_DRIVER=json-file\n",
+    "export HEGEMONY_LOG_DRIVER=json-file\n",
+    "  HEGEMONY_LOG_DRIVER = json-file\n",
+    "HEGEMONY_LOG_DRIVER: json-file\n",
+    "\ufeffHEGEMONY_LOG_DRIVER=json-file\n",
+]
+
+
+def _run_taskfile_guard(env_file: Path) -> subprocess.CompletedProcess[str]:
+    taskfile = yaml.safe_load(COMPOSE_TASKFILE.read_text(encoding="utf-8"))
+    [guard] = taskfile["tasks"]["_compose"]["preconditions"]
+    script = guard["sh"]
+    for name, value in (("COMPOSE_DIR", str(COMPOSE_DIR)), ("ENV_FILE", str(env_file))):
+        script = script.replace("{{." + name + "}}", value)
+    assert "{{" not in script
+    return subprocess.run(
+        ["bash", "-c", script],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={"PATH": "/usr/bin:/bin"},
+    )
+
+
+@pytest.mark.parametrize("setting", _DRIVER_SETTINGS, ids=repr)
+def test_the_env_file_cannot_pick_the_logging_driver(tmp_path: Path, setting: str) -> None:
+    """with-env-file.sh lets the env file win; json-file under the overlay would ship nothing."""
+    result = _run_dc_sh(tmp_path, "auth,otel,logs", env_file=setting)
+    assert result.returncode != 0, result.stdout
     assert "Remove HEGEMONY_LOG_DRIVER" in result.stderr
-    taskfile = COMPOSE_TASKFILE.read_text(encoding="utf-8")
-    assert "Remove HEGEMONY_LOG_DRIVER from {{.ENV_FILE}}" in taskfile
+    env_file = tmp_path / "env"
+    env_file.write_text(setting, encoding="utf-8")
+    assert _run_taskfile_guard(env_file).returncode != 0
+
+
+@pytest.mark.parametrize(
+    "env_file",
+    ["", "# HEGEMONY_LOG_DRIVER=json-file\nOTHER=1\n", "X='\nHEGEMONY_LOG_DRIVER=a\n'\n"],
+)
+def test_an_env_file_without_the_setting_passes_the_guard(tmp_path: Path, env_file: str) -> None:
+    """A comment, or a line inside a quoted value, sets nothing."""
+    result = _run_dc_sh(tmp_path, "auth,otel,logs", env_file=env_file)
+    assert result.returncode == 0, result.stderr
+    path = tmp_path / "env"
+    path.write_text(env_file, encoding="utf-8")
+    assert _run_taskfile_guard(path).returncode == 0
+    assert _run_taskfile_guard(tmp_path / "missing").returncode == 0
