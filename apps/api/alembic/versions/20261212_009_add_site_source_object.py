@@ -16,7 +16,8 @@ as a projected device already does. Projection fills the link on the next sync.
 
 The "referenced by" read asks which objects carry an edge to one target. A GIN
 index with ``jsonb_path_ops`` serves that containment query
-(``relationships @> '[{...}]'``) without reading every object.
+(``relationships @> '[{...}]'``) without reading every object. It is built
+CONCURRENTLY, so syncs keep writing objects while it builds.
 
 Adds:
 - column sites.source_object_id (uuid, nullable, FK inventory_objects.id ON DELETE SET NULL)
@@ -36,7 +37,29 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    """Add the site link and the edge index."""
+    """Add the edge index, then the site link."""
+    # === Indexes ===
+    # inventory_objects can be large and syncs write to it, so the GIN index is
+    # built CONCURRENTLY: writes go on while it builds. That cannot run in a
+    # transaction, so it comes first, in an autocommit block of its own; a build
+    # that failed half-way leaves an INVALID index, dropped here before a retry.
+    with op.get_context().autocommit_block():
+        op.drop_index(
+            "ix_inventory_objects_relationships_gin",
+            table_name="inventory_objects",
+            if_exists=True,
+            postgresql_concurrently=True,
+        )
+        op.create_index(
+            "ix_inventory_objects_relationships_gin",
+            "inventory_objects",
+            ["relationships"],
+            unique=False,
+            postgresql_using="gin",
+            postgresql_ops={"relationships": "jsonb_path_ops"},
+            postgresql_concurrently=True,
+        )
+
     # === Columns ===
     op.add_column("sites", sa.Column("source_object_id", sa.UUID(), nullable=True))
 
@@ -50,21 +73,17 @@ def upgrade() -> None:
         ondelete="SET NULL",
     )
 
-    # === Indexes ===
     op.create_index("ix_sites_source_object_id", "sites", ["source_object_id"], unique=False)
-    op.create_index(
-        "ix_inventory_objects_relationships_gin",
-        "inventory_objects",
-        ["relationships"],
-        unique=False,
-        postgresql_using="gin",
-        postgresql_ops={"relationships": "jsonb_path_ops"},
-    )
 
 
 def downgrade() -> None:
     """Drop the edge index and the site link."""
-    op.drop_index("ix_inventory_objects_relationships_gin", table_name="inventory_objects")
     op.drop_index("ix_sites_source_object_id", table_name="sites")
     op.drop_constraint("fk_sites_source_object", "sites", type_="foreignkey")
     op.drop_column("sites", "source_object_id")
+    with op.get_context().autocommit_block():
+        op.drop_index(
+            "ix_inventory_objects_relationships_gin",
+            table_name="inventory_objects",
+            postgresql_concurrently=True,
+        )

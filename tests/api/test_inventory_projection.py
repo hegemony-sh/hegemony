@@ -400,6 +400,34 @@ async def test_a_projected_site_links_to_the_object_it_came_from(
 
 
 @pytest.mark.asyncio
+async def test_a_site_prefix_is_matched_literally_when_linking_its_source(
+    db_session: AsyncSession,
+) -> None:
+    """The prefix is cut from the site's key with LIKE, where ``_`` means any character.
+
+    Read as a pattern, ``zone_`` would also match a site keyed ``zoneX2`` and link it to
+    zone ``2``. Only the site keyed ``zone_2`` comes from that object.
+    """
+    zone_binding = ProjectionBinding(
+        target="site", object_type="zone", name="name", external_id_prefix="zone_"
+    )
+    await _object(db_session, "zone", "2", "z2", attributes={"name": "Zone 2"})
+    db_session.add(Site(name="other", provider_id=PROVIDER, external_id="zoneX2"))
+    await db_session.commit()
+
+    await project_bound_families(
+        db_session, provider_id=PROVIDER, bindings=[zone_binding], seen_at=datetime.now(UTC)
+    )
+
+    zone = (await db_session.execute(select(InventoryObject))).scalars().one()
+    sites = {
+        site.external_id: site for site in (await db_session.execute(select(Site))).scalars().all()
+    }
+    assert sites["zone_2"].source_object_id == zone.id
+    assert sites["zoneX2"].source_object_id is None
+
+
+@pytest.mark.asyncio
 async def test_provider_defaults_start_the_access_config_and_the_device_wins(
     db_session: AsyncSession,
 ) -> None:

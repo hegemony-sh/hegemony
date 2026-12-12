@@ -40,7 +40,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal
 
-from sqlalchemy import literal, or_, select, update
+from sqlalchemy import ColumnElement, func, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.models import Device, InventoryObject, Site
@@ -432,7 +432,7 @@ async def mark_unbacked_sites_stale(
             InventoryObject.object_type == binding.object_type,
             InventoryObject.sync_status == "active",
             InventoryObject.deleted_at.is_(None),
-            literal(binding.external_id_prefix) + InventoryObject.external_id == Site.external_id,
+            *_object_is_site_source(binding.external_id_prefix),
         )
         .exists()
         for binding in bindings
@@ -672,6 +672,19 @@ async def project_bound_families(
     return outcome
 
 
+def _object_is_site_source(prefix: str) -> tuple[ColumnElement[bool], ColumnElement[bool]]:
+    """Match a site keyed ``<prefix><object external id>`` to its object.
+
+    The prefix is cut from the site's key rather than added to the object's id, so the
+    object side stays a plain equality the ``(object_type, provider_id, external_id)``
+    unique index answers; one lookup per site, not a scan of the family per site.
+    """
+    return (
+        Site.external_id.startswith(prefix, autoescape=True),
+        InventoryObject.external_id == func.substr(Site.external_id, len(prefix) + 1),
+    )
+
+
 async def _link_site_sources(
     db: AsyncSession, *, provider_id: str, bindings: Sequence[ProjectionBinding]
 ) -> None:
@@ -703,8 +716,7 @@ async def _link_site_sources(
                 InventoryObject.provider_id == Site.provider_id,
                 InventoryObject.org_id == Site.org_id,
                 InventoryObject.object_type == binding.object_type,
-                literal(binding.external_id_prefix) + InventoryObject.external_id
-                == Site.external_id,
+                *_object_is_site_source(binding.external_id_prefix),
                 InventoryObject.deleted_at.is_(None),
             )
             .correlate(Site)
