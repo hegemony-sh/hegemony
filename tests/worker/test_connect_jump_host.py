@@ -20,6 +20,7 @@ _RESOLVED = {
     "jump-user-ref": "jump",
     "jump-pass-ref": "bastion-pw",
     "jump-key-ref": "-----BEGIN KEY-----",
+    "short-ref": "q7Z",
 }
 
 
@@ -243,3 +244,54 @@ def test_connect_hands_each_hop_its_own_legacy_ssh_flag(device_flag, jump_flag) 
     # Only a real boolean counts: text never turns weak SSH on.
     assert spec.allow_legacy_ssh is (device_flag is True)
     assert spec.jump_host.allow_legacy_ssh is (jump_flag is True)
+
+
+@pytest.mark.parametrize(
+    ("ssh", "jump_host", "message"),
+    [
+        (
+            {"password_ref": "short-ref"},
+            None,
+            "device 172.20.30.11: access_config.ssh.password_ref",
+        ),
+        (
+            {},
+            None,
+            "device 172.20.30.11: access_config.enable.password_ref",
+        ),
+        (
+            {},
+            {"host": "dind", "username_ref": "jump-user-ref", "password_ref": "short-ref"},
+            "jump host dind: access_config.jump_host.password_ref",
+        ),
+    ],
+    ids=["device-password", "enable-secret", "jump-password"],
+)
+def test_connect_refuses_a_credential_below_the_redaction_floor(ssh, jump_host, message) -> None:
+    """A credential shorter than the redaction floor would stream in clear.
+
+    connect() refuses it before the transport, the secret registry or the
+    output sink sees it, and the error names the field, never the value.
+    """
+    from apps.worker.secret_registry import (
+        bind_step_secrets,
+        current_step_secrets,
+        reset_step_secrets,
+    )
+    from apps.worker.step_handlers.services import WorkerHandlerServices
+
+    device = _device(jump_host)
+    device["access_config"]["ssh"].update(ssh)
+    if not ssh:
+        device["access_config"]["enable"] = {"password_ref": "short-ref"}
+    token = bind_step_secrets()
+    try:
+        with pytest.raises(ValueError, match=message) as caught:
+            WorkerHandlerServices().connect(device)
+        registered = set(current_step_secrets() or ())
+    finally:
+        reset_step_secrets(token)
+
+    assert "q7Z" not in str(caught.value)
+    assert _FakeTransport.captured == []
+    assert "q7Z" not in registered

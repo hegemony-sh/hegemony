@@ -369,7 +369,7 @@ def connect_env(monkeypatch, host_key_api):
     )
     monkeypatch.setattr(
         "apps.worker.template_resolver.resolve_template_ref_sync",
-        lambda ref, **kwargs: {"user": "admin", "pass": "pw"}.get(ref, ""),
+        lambda ref, **kwargs: {"user": "admin", "pass": "pass-word"}.get(ref, ""),
     )
     _Plain.built = []
 

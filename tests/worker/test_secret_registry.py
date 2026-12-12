@@ -22,6 +22,7 @@ from typing import Any, cast
 import pytest
 
 from apps.worker.secret_registry import (
+    CREDENTIAL_MIN_CHARS,
     REDACT_MIN_CHARS,
     REDACTED,
     bind_step_secrets,
@@ -32,6 +33,7 @@ from apps.worker.secret_registry import (
     redact_json,
     redact_text,
     register_step_secrets,
+    require_credential_length,
     reset_step_secrets,
     secret_paths,
 )
@@ -83,6 +85,37 @@ class TestRegistryLifecycle:
             assert current_step_secrets() == {"thread-secret"}
         finally:
             reset_step_secrets(token)
+
+
+class TestCredentialLength:
+    """Connection credentials never fall below the redaction floor (issue #12)."""
+
+    def test_the_credential_minimum_is_the_redaction_floor(self):
+        assert CREDENTIAL_MIN_CHARS == REDACT_MIN_CHARS
+
+    def test_a_credential_at_the_minimum_and_unset_ones_pass(self):
+        require_credential_length(
+            "device r1",
+            {
+                "access_config.ssh.password_ref": "x" * CREDENTIAL_MIN_CHARS,
+                "access_config.enable.password_ref": "",
+                "access_config.ssh.private_key_ref": None,
+            },
+        )
+
+    def test_a_short_credential_is_refused_without_its_value(self):
+        with pytest.raises(ValueError) as caught:
+            require_credential_length(
+                "jump host bastion",
+                {
+                    "access_config.jump_host.password_ref": "q7Z",
+                    "access_config.jump_host.private_key_ref": "long-enough-key",
+                },
+            )
+        message = str(caught.value)
+        assert message.startswith("jump host bastion: access_config.jump_host.password_ref ")
+        assert "private_key_ref" not in message
+        assert "q7Z" not in message
 
 
 class TestRedactionHelpers:

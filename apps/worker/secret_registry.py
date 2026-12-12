@@ -38,12 +38,20 @@ logger = logging.getLogger(__name__)
 _P = ParamSpec("_P")
 _T = TypeVar("_T")
 
+#: Shortest device, enable or bastion credential the worker logs in with.
+#: Every connection path refuses a shorter resolved value before it reaches
+#: the secret registry or an output sink (see
+#: :func:`require_credential_length`), so no connection credential falls
+#: below the redaction floor.
+CREDENTIAL_MIN_CHARS = 4
+
 #: Redaction floor: values shorter than this are never redacted — substring-
 #: replacing 1-3 char values corrupts ordinary output (every "a", every port
-#: "22") beyond the secrecy such a value affords. Kept in sync with the
-#: output sink, which re-exports it; enforcement of a platform-wide minimum
-#: credential length is tracked separately (see TODO.md).
-REDACT_MIN_CHARS = 4
+#: "22") beyond the secrecy such a value affords. Equal to
+#: :data:`CREDENTIAL_MIN_CHARS`, so the floor only ever drops short
+#: ``secret()``/``file()`` values, never a connection credential. The output
+#: sink re-exports it.
+REDACT_MIN_CHARS = CREDENTIAL_MIN_CHARS
 
 #: Replacement marker for redacted values.
 REDACTED = "[redacted]"
@@ -108,6 +116,29 @@ def register_step_secrets(*values: str | None) -> None:
             continue
         registry.add(value)
         registry.update(secret_lines(value))
+
+
+def require_credential_length(subject: str, credentials: dict[str, str | None]) -> None:
+    """Refuse a resolved credential shorter than :data:`CREDENTIAL_MIN_CHARS`.
+
+    ``credentials`` maps the inventory field a value came from (such as
+    ``access_config.ssh.password_ref``) to its resolved value; an empty or
+    ``None`` value is an unset one and passes. ``subject`` names the device
+    or jump host. The error names the subject and the fields, never a value
+    or its length, so it is safe to log and show.
+
+    Raises:
+        ValueError: a set value is shorter than the minimum.
+    """
+    short = [
+        field for field, value in credentials.items() if value and len(value) < CREDENTIAL_MIN_CHARS
+    ]
+    if short:
+        raise ValueError(
+            f"{subject}: {', '.join(short)} resolves to a credential shorter than "
+            f"{CREDENTIAL_MIN_CHARS} characters; device, enable and jump-host "
+            f"credentials must be at least {CREDENTIAL_MIN_CHARS} characters long"
+        )
 
 
 def secret_lines(value: str) -> set[str]:

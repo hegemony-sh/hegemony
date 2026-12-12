@@ -301,6 +301,10 @@ Limits to keep in mind:
   into a command is ordinary text to the platform.
 - Values shorter than 4 characters are never redacted: replacing them would
   garble ordinary output. The worker logs a warning when it meets one.
+  Device, enable and jump-host passwords and keys must be at least 4
+  characters long: a step that would log in with a shorter one fails before
+  it connects, with an error that names the device or jump host and the
+  `access_config` field, never the value.
 - A value that spans lines (a private key, a JSON credentials file) is also
   replaced line by line, each line without its surrounding spaces, so it
   stays hidden when output holds only some of its lines (a step that cuts
