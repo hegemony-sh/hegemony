@@ -176,6 +176,14 @@ class Site(TimestampMixin, AuditMixin, SoftDeleteMixin, OrgScopedMixin, Base):
         String(16), nullable=False, default="active", server_default=text("'active'")
     )
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTimeTZ, nullable=True)
+    # The stored object this site was projected from, as for a device. It is what a
+    # site's "referenced by" list reads from: the objects whose edges point at it.
+    source_object_id: Mapped[UUIDType | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("inventory_objects.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
 
     # Relationships
     parent: Mapped["Site | None"] = relationship(
@@ -497,6 +505,13 @@ class InventoryObject(TimestampMixin, AuditMixin, SoftDeleteMixin, OrgScopedMixi
         Index("ix_inventory_objects_type_provider", "object_type", "provider_id"),
         Index("ix_inventory_objects_provider_external", "provider_id", "external_id"),
         Index("ix_inventory_objects_attributes_gin", "attributes", postgresql_using="gin"),
+        # Serves the "referenced by" read: which objects carry an edge to this one.
+        Index(
+            "ix_inventory_objects_relationships_gin",
+            "relationships",
+            postgresql_using="gin",
+            postgresql_ops={"relationships": "jsonb_path_ops"},
+        ),
     )
 
 

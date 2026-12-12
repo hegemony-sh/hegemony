@@ -17,6 +17,7 @@ import { EmptyState } from '../components/EmptyState';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { InventoryReferencedBy } from '@/components/inventory/InventoryReferencedBy';
 import { providerUrl } from '@/lib/inventory-source';
 import { useProviderNames } from '@/lib/useProviderNames';
 
@@ -223,6 +224,8 @@ export default function InventoryObjectDetail() {
           </CardContent>
         </Card>
       )}
+
+      <InventoryReferencedBy objectType={object.object_type} objectId={object.id} />
     </div>
   );
 }

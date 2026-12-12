@@ -43,6 +43,8 @@ import type {
   InventoryObjectRead,
   InventoryObjectListResponse,
   InventoryObjectListParams,
+  InventoryReferencedBy,
+  InventoryReferencingListResponse,
   InstalledPluginsResponse,
   ExtensionAdminListResponse,
   ExtensionAdminRead,
@@ -1693,6 +1695,42 @@ export async function getInventoryObject(
     { headers: createHeaders() },
   );
   return handleResponse<InventoryObjectRead>(response);
+}
+
+/** What points at one inventory object, counted by source type and relationship. */
+export async function getInventoryObjectReferencedBy(
+  objectType: string,
+  objectId: string,
+): Promise<InventoryReferencedBy> {
+  const response = await fetch(
+    `${API_BASE}/inventory/objects/${encodeURIComponent(objectType)}/${encodeURIComponent(
+      objectId,
+    )}/referenced-by`,
+    { headers: createHeaders() },
+  );
+  return handleResponse<InventoryReferencedBy>(response);
+}
+
+/** One page of the `sourceObjectType` objects pointing at one inventory object. */
+export async function listInventoryObjectReferencedBy(
+  objectType: string,
+  objectId: string,
+  sourceObjectType: string,
+  options: { rel?: string; page?: number; per_page?: number } = {},
+): Promise<InventoryReferencingListResponse> {
+  const params = new URLSearchParams();
+  if (options.rel) params.set('rel', options.rel);
+  if (options.page != null) params.set('page', String(options.page));
+  if (options.per_page != null) params.set('per_page', String(options.per_page));
+  const response = await fetch(
+    `${API_BASE}/inventory/objects/${encodeURIComponent(objectType)}/${encodeURIComponent(
+      objectId,
+    )}/referenced-by/${encodeURIComponent(sourceObjectType)}${
+      params.toString() ? `?${params}` : ''
+    }`,
+    { headers: createHeaders() },
+  );
+  return handleResponse<InventoryReferencingListResponse>(response);
 }
 
 /**

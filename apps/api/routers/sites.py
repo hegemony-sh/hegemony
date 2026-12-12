@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..audit import emit_audit_log, entity_to_dict, get_actor_info
 from ..auth import CurrentPrincipal
 from ..db import get_db
-from ..models import Device, Site as SiteModel
+from ..models import Device, InventoryObject, Site as SiteModel
 from ..schemas import (
     AUTH_ERROR_RESPONSES,
     BulkResourceActionRequest,
@@ -566,6 +566,21 @@ async def get_site(
         raise HTTPException(status_code=404, detail="Site not found")
     response = Site.model_validate(site)
     response.shared = is_shared_org_row(site)
+    if site.source_object_id is not None:
+        # The link is read only while its object is live and the site's own: a
+        # tombstone, or a row of another org or provider, is no source.
+        source = (
+            await db.execute(
+                select(InventoryObject).where(
+                    InventoryObject.id == site.source_object_id,
+                    InventoryObject.org_id == site.org_id,
+                    InventoryObject.provider_id == site.provider_id,
+                    InventoryObject.deleted_at.is_(None),
+                )
+            )
+        ).scalar_one_or_none()
+        response.source_object_id = source.id if source is not None else None
+        response.source_object_type = source.object_type if source is not None else None
     return response
 
 

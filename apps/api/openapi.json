@@ -15758,6 +15758,250 @@
                 ]
             }
         },
+        "/inventory/objects/{object_type}/{object_id}/referenced-by": {
+            "get": {
+                "tags": [
+                    "inventory"
+                ],
+                "summary": "Get Inventory Object Referenced By",
+                "description": "Count the objects that point at this one, by their type and relationship.\n\nThe reverse of ``relationships``: a tenant's devices, a site's prefixes. Only\nactive objects of the same provider count. Read one group with\n``GET /inventory/objects/{object_type}/{object_id}/referenced-by/{source_object_type}``.",
+                "operationId": "get_inventory_object_referenced_by_inventory_objects__object_type___object_id__referenced_by_get",
+                "parameters": [
+                    {
+                        "name": "object_type",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "title": "Object Type"
+                        }
+                    },
+                    {
+                        "name": "object_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid",
+                            "title": "Object Id"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InventoryReferencedBy"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized - Missing or invalid authentication token",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden - Insufficient permissions for this operation",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Provider config not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    },
+                    {
+                        "OAuth2": [
+                            "openid",
+                            "profile",
+                            "email"
+                        ]
+                    }
+                ]
+            }
+        },
+        "/inventory/objects/{object_type}/{object_id}/referenced-by/{source_object_type}": {
+            "get": {
+                "tags": [
+                    "inventory"
+                ],
+                "summary": "List Inventory Object Referenced By",
+                "description": "One page, by name, of the ``source_object_type`` objects pointing at this one.\n\nEach item names the device or site projected from it, so a list of a tenant's\ndevices links to the device pages.",
+                "operationId": "list_inventory_object_referenced_by_inventory_objects__object_type___object_id__referenced_by__source_object_type__get",
+                "parameters": [
+                    {
+                        "name": "object_type",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "title": "Object Type"
+                        }
+                    },
+                    {
+                        "name": "object_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid",
+                            "title": "Object Id"
+                        }
+                    },
+                    {
+                        "name": "source_object_type",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "title": "Source Object Type"
+                        }
+                    },
+                    {
+                        "name": "rel",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "description": "Only objects pointing here through this relationship",
+                            "title": "Rel"
+                        },
+                        "description": "Only objects pointing here through this relationship"
+                    },
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "description": "Page number (1-based)",
+                            "default": 1,
+                            "title": "Page"
+                        },
+                        "description": "Page number (1-based)"
+                    },
+                    {
+                        "name": "per_page",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "maximum": 500,
+                            "minimum": 1,
+                            "description": "Items per page",
+                            "default": 25,
+                            "title": "Per Page"
+                        },
+                        "description": "Items per page"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InventoryReferencingListResponse"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized - Missing or invalid authentication token",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden - Insufficient permissions for this operation",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Provider config not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    },
+                    {
+                        "OAuth2": [
+                            "openid",
+                            "profile",
+                            "email"
+                        ]
+                    }
+                ]
+            }
+        },
         "/internal/runtime/env-keys": {
             "post": {
                 "tags": [
@@ -45954,6 +46198,236 @@
                 "title": "InventoryProviderTypesResponse",
                 "description": "The inventory provider types this instance can create."
             },
+            "InventoryReferenceGroup": {
+                "properties": {
+                    "object_type": {
+                        "type": "string",
+                        "title": "Object Type",
+                        "description": "Type of the objects that carry the edge"
+                    },
+                    "rel": {
+                        "type": "string",
+                        "title": "Rel",
+                        "description": "The relationship name on those objects"
+                    },
+                    "count": {
+                        "type": "integer",
+                        "minimum": 0.0,
+                        "title": "Count",
+                        "description": "How many active objects carry it"
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "object_type",
+                    "rel",
+                    "count"
+                ],
+                "title": "InventoryReferenceGroup",
+                "description": "Objects of one type that point at a target through one relationship."
+            },
+            "InventoryReferencedBy": {
+                "properties": {
+                    "groups": {
+                        "items": {
+                            "$ref": "#/components/schemas/InventoryReferenceGroup"
+                        },
+                        "type": "array",
+                        "title": "Groups"
+                    },
+                    "total": {
+                        "type": "integer",
+                        "minimum": 0.0,
+                        "title": "Total",
+                        "description": "Distinct active objects pointing at the target"
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "groups",
+                    "total"
+                ],
+                "title": "InventoryReferencedBy",
+                "description": "What points at one inventory object, grouped by source type and relationship."
+            },
+            "InventoryReferencingListResponse": {
+                "properties": {
+                    "items": {
+                        "items": {
+                            "$ref": "#/components/schemas/InventoryReferencingObject"
+                        },
+                        "type": "array",
+                        "title": "Items"
+                    },
+                    "total": {
+                        "type": "integer",
+                        "minimum": 0.0,
+                        "title": "Total"
+                    },
+                    "page": {
+                        "type": "integer",
+                        "minimum": 1.0,
+                        "title": "Page"
+                    },
+                    "per_page": {
+                        "type": "integer",
+                        "maximum": 500.0,
+                        "minimum": 1.0,
+                        "title": "Per Page"
+                    },
+                    "total_pages": {
+                        "type": "integer",
+                        "minimum": 0.0,
+                        "title": "Total Pages"
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "items",
+                    "total",
+                    "page",
+                    "per_page",
+                    "total_pages"
+                ],
+                "title": "InventoryReferencingListResponse",
+                "description": "One page of the objects of one type that point at a target."
+            },
+            "InventoryReferencingObject": {
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "title": "Id"
+                    },
+                    "object_type": {
+                        "type": "string",
+                        "title": "Object Type"
+                    },
+                    "provider_id": {
+                        "type": "string",
+                        "title": "Provider Id"
+                    },
+                    "external_id": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "External Id"
+                    },
+                    "name": {
+                        "type": "string",
+                        "title": "Name"
+                    },
+                    "display_name": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Display Name"
+                    },
+                    "attributes": {
+                        "additionalProperties": true,
+                        "type": "object",
+                        "title": "Attributes"
+                    },
+                    "descriptive": {
+                        "additionalProperties": true,
+                        "type": "object",
+                        "title": "Descriptive"
+                    },
+                    "relationships": {
+                        "items": {
+                            "additionalProperties": true,
+                            "type": "object"
+                        },
+                        "type": "array",
+                        "title": "Relationships"
+                    },
+                    "sync_status": {
+                        "type": "string",
+                        "title": "Sync Status"
+                    },
+                    "maintenance_state": {
+                        "type": "string",
+                        "title": "Maintenance State"
+                    },
+                    "last_seen_at": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "format": "date-time"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Last Seen At"
+                    },
+                    "created_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "title": "Created At"
+                    },
+                    "updated_at": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "format": "date-time"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Updated At"
+                    },
+                    "device_id": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "format": "uuid"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Device Id",
+                        "description": "The device projected from this object, if any"
+                    },
+                    "site_id": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "format": "uuid"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Site Id",
+                        "description": "The site projected from this object, if any"
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "id",
+                    "object_type",
+                    "provider_id",
+                    "name",
+                    "sync_status",
+                    "maintenance_state",
+                    "created_at"
+                ],
+                "title": "InventoryReferencingObject",
+                "description": "An object pointing at the target, with the device or site projected from it."
+            },
             "InventorySyncHealth": {
                 "properties": {
                     "total": {
@@ -55520,6 +55994,31 @@
                             }
                         ],
                         "title": "Last Seen At"
+                    },
+                    "source_object_id": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "format": "uuid"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Source Object Id",
+                        "description": "The stored inventory object this site was projected from, if any."
+                    },
+                    "source_object_type": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Source Object Type",
+                        "description": "That object's type. Set on the single-site read only."
                     },
                     "shared": {
                         "type": "boolean",

@@ -6,6 +6,7 @@
 /**
  * DeviceDetail Page - Shows detailed view of a device
  */
+import { InventoryReferencedBy } from '@/components/inventory/InventoryReferencedBy';
 import { useEffect, useState } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { ArrowLeft, Copy, Trash2, Pencil } from 'lucide-react';
@@ -494,6 +495,10 @@ export default function DeviceDetail() {
           )}
         </CardContent>
       </Card>
+      <InventoryReferencedBy
+        objectType={device.source_object_type}
+        objectId={device.source_object_id}
+      />
       <Card>
         <CardHeader>
           <CardTitle>Local controls and tags</CardTitle>

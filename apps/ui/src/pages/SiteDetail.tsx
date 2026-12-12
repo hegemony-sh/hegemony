@@ -8,12 +8,16 @@
  */
 import { useState } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
-import { ArrowLeft, Copy, Trash2, MapPin, Building, Pencil } from 'lucide-react';
+import { ArrowLeft, Copy, Trash2, MapPin, Building, Pencil, Server, Network } from 'lucide-react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { getSite, deleteSite, listSites } from '../api/client';
+import type { Site } from '../api/contract';
 import { TagList } from '../components/TagBadge';
 import { PageHeader } from '../layout/PageHeader';
 import { PermissionButton } from '@/components/PermissionButton';
+import { InventoryReferencedBy } from '@/components/inventory/InventoryReferencedBy';
+import { Button } from '@/components/ui/button';
+import { useDeviceSearch } from '@/lib/queries';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
@@ -21,6 +25,131 @@ import { formatDateWithOffset } from '@/lib/formatters';
 import { isExternalSource, providerUrl } from '@/lib/inventory-source';
 import { siteNodeType, siteNodeTypeLabel } from '@/lib/siteNodes';
 import { useProviderNames } from '@/lib/useProviderNames';
+
+const DEVICE_PAGE_SIZE = 25;
+
+/** The devices at a site, a page at a time; optionally those of its child sites too. */
+function SiteDevices({ siteId }: { siteId: string }) {
+  const [page, setPage] = useState(1);
+  const [withChildren, setWithChildren] = useState(true);
+  const { data, isLoading, isError } = useDeviceSearch({
+    site_id: siteId,
+    include_site_descendants: withChildren,
+    page,
+    per_page: DEVICE_PAGE_SIZE,
+    sort_by: 'name',
+    sort_dir: 'asc',
+  });
+  const first = data ? (data.page - 1) * data.per_page + 1 : 0;
+  const last = data ? first + data.items.length - 1 : 0;
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <Server className="h-5 w-5" />
+          Devices
+          {data ? (
+            <span className="text-sm font-normal text-muted-foreground">{data.total}</span>
+          ) : null}
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <label className="flex items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            checked={withChildren}
+            onChange={(event) => {
+              setWithChildren(event.target.checked);
+              setPage(1);
+            }}
+          />
+          Include devices at child sites
+        </label>
+        {isError ? (
+          <p className="text-sm text-destructive">Failed to load the devices at this site.</p>
+        ) : !data ? (
+          <p className="text-sm text-muted-foreground">{isLoading ? 'Loading…' : ''}</p>
+        ) : data.items.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No devices at this site.</p>
+        ) : (
+          <>
+            <ul className="divide-y divide-border">
+              {data.items.map((device) => (
+                <li key={device.id} className="flex items-center gap-3 py-1.5 text-sm">
+                  <Link
+                    className="text-primary underline underline-offset-2"
+                    to={`/devices/${device.id}`}
+                  >
+                    {device.display_name || device.name}
+                  </Link>
+                  <span className="text-muted-foreground">{device.mgmt_host}</span>
+                </li>
+              ))}
+            </ul>
+            {data.total > data.per_page && (
+              <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                <span>
+                  {first}–{last} of {data.total}
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={data.page <= 1}
+                  onClick={() => setPage((current) => current - 1)}
+                >
+                  Previous
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={data.page >= data.total_pages}
+                  onClick={() => setPage((current) => current + 1)}
+                >
+                  Next
+                </Button>
+              </div>
+            )}
+          </>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+/** The sites directly below this one. */
+function ChildSites({ sites }: { sites: Site[] }) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <Network className="h-5 w-5" />
+          Child sites
+          <span className="text-sm font-normal text-muted-foreground">{sites.length}</span>
+        </CardTitle>
+      </CardHeader>
+      <CardContent>
+        {sites.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No child sites.</p>
+        ) : (
+          <ul className="divide-y divide-border">
+            {[...sites]
+              .sort((a, b) => a.name.localeCompare(b.name))
+              .map((child) => (
+                <li key={child.id} className="py-1.5 text-sm">
+                  <Link
+                    className="text-primary underline underline-offset-2"
+                    to={`/sites/${child.id}`}
+                  >
+                    {child.display_name || child.name}
+                  </Link>
+                </li>
+              ))}
+          </ul>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
 
 export default function SiteDetail() {
   const { siteId } = useParams<{ siteId: string }>();
@@ -270,6 +399,16 @@ export default function SiteDetail() {
           </CardContent>
         </Card>
       </div>
+
+      <div className="grid gap-6 md:grid-cols-2">
+        <SiteDevices siteId={site.id} />
+        <ChildSites sites={allSites.filter((other) => other.parent_id === site.id)} />
+      </div>
+
+      <InventoryReferencedBy
+        objectType={site.source_object_type}
+        objectId={site.source_object_id}
+      />
 
       <ConfirmDialog
         open={showDeleteDialog}

@@ -228,3 +228,87 @@ test.describe('Provider aggregation nodes', () => {
     await expect(page.getByRole('button', { name: 'Duplicate' })).toHaveCount(0);
   });
 });
+
+test.describe('Site relations and ordering', () => {
+  test('sorting reorders sites only among their siblings', async ({ page }) => {
+    const north = createSite({ id: 'site-north', name: 'North', location: 'Oslo' });
+    const south = createSite({ id: 'site-south', name: 'South', location: 'Athens' });
+    const north1 = createSite({ id: 'site-n1', name: 'N-Alpha', parent_id: north.id });
+    const north2 = createSite({ id: 'site-n2', name: 'N-Beta', parent_id: north.id });
+    await setupApiMocks(page, { sites: [south, north, north1, north2], devices: [] });
+
+    await openSitesPage(page);
+    const names = () =>
+      page.getByRole('row').locator('td:nth-child(2) span.font-medium').allTextContents();
+    await expect.poll(names).toEqual(['North', 'N-Alpha', 'N-Beta', 'South']);
+
+    await page.getByRole('button', { name: 'Sort by Name' }).click();
+    await expect.poll(names).toEqual(['South', 'North', 'N-Beta', 'N-Alpha']);
+
+    // By location: Athens before Oslo; the children stay under North.
+    await page.getByRole('button', { name: 'Sort by Location' }).click();
+    await expect.poll(names).toEqual(['South', 'North', 'N-Alpha', 'N-Beta']);
+  });
+
+  test('a site page lists its devices, child sites and what points at it @smoke', async ({
+    page,
+  }) => {
+    const siteObject = {
+      id: '00000000-0000-4000-8000-000000009001',
+      object_type: 'netbox.site',
+      provider_id: 'netbox:primary',
+      external_id: '1',
+      name: 'ams01',
+      display_name: 'Amsterdam 01',
+      attributes: {},
+      descriptive: {},
+      relationships: [],
+      sync_status: 'active',
+      maintenance_state: 'active',
+      created_at: '2026-05-01T00:00:00Z',
+    };
+    const rackObject = {
+      ...siteObject,
+      id: '00000000-0000-4000-8000-000000009002',
+      object_type: 'netbox.rack',
+      external_id: 'r1',
+      name: 'rack-a1',
+      display_name: 'Rack A1',
+      relationships: [{ rel: 'site', target_object_type: 'netbox.site', target_external_id: '1' }],
+    };
+    const site = createSite({
+      id: 'site-ams01',
+      name: 'Amsterdam 01',
+      provider_id: 'netbox:primary',
+      external_id: '1',
+      source_object_id: siteObject.id,
+      source_object_type: 'netbox.site',
+    });
+    const room = createSite({ id: 'site-room', name: 'Room 1', parent_id: site.id });
+    await setupApiMocks(page, {
+      sites: [site, room],
+      devices: [
+        createDevice({ id: 'device-ams-1', name: 'ams-edge-1', site_id: site.id }),
+        createDevice({ id: 'device-room-1', name: 'room-sw-1', site_id: room.id }),
+      ],
+      inventoryObjects: [siteObject, rackObject] as never,
+    });
+
+    await page.goto(`/sites/${site.id}`);
+    await expect(page.getByRole('link', { name: 'ams-edge-1' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'room-sw-1' })).toBeVisible();
+    await page.getByLabel('Include devices at child sites').uncheck();
+    await expect(page.getByRole('link', { name: 'room-sw-1' })).toHaveCount(0);
+
+    await expect(page.getByRole('link', { name: 'Room 1' })).toHaveAttribute(
+      'href',
+      `/sites/${room.id}`,
+    );
+
+    await page.getByRole('button', { name: /via Site\s*1/ }).click();
+    await expect(page.getByRole('link', { name: 'Rack A1' })).toHaveAttribute(
+      'href',
+      `/inventory/netbox.rack/${rackObject.id}`,
+    );
+  });
+});
