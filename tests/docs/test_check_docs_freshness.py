@@ -137,6 +137,59 @@ def test_a_quoted_pin_moved_to_another_sha_is_pin_only() -> None:
     assert not check_docs_freshness.is_pin_only_change(before, unbalanced)
 
 
+DIGEST_A = "a" * 64
+DIGEST_B = "b" * 64
+DOCKERFILE = """# syntax=docker/dockerfile:1.29@sha256:{a}
+ARG GO_IMAGE_DIGEST=sha256:{b}
+FROM golang:1.26-bookworm@${{GO_IMAGE_DIGEST}} AS builder
+FROM python:3.12-slim@sha256:{a} AS base
+COPY --from=ghcr.io/astral-sh/uv:0.13.15@sha256:{b} /uv /usr/local/bin/uv
+RUN uv sync --frozen
+"""
+
+
+def test_an_image_digest_moved_to_another_digest_is_digest_only() -> None:
+    before = DOCKERFILE.format(a=DIGEST_A, b=DIGEST_A)
+    after = DOCKERFILE.format(a=DIGEST_B, b=DIGEST_B)
+    assert check_docs_freshness.is_digest_only_change(before, after)
+    assert check_docs_freshness.is_cosmetic_change("deploy/compose/Dockerfile.api", before, after)
+    assert check_docs_freshness.is_cosmetic_change(".clusterfuzzlite/Dockerfile", before, after)
+    compose = "services:\n  temporal:\n    image: temporalio/server:1.29@sha256:{d}\n"
+    assert check_docs_freshness.is_cosmetic_change(
+        "deploy/compose/docker-compose.otel.yml",
+        compose.format(d=DIGEST_A),
+        compose.format(d=DIGEST_B),
+    )
+
+
+def test_a_new_tag_image_or_line_or_an_added_digest_is_not_digest_only() -> None:
+    before = DOCKERFILE.format(a=DIGEST_A, b=DIGEST_A)
+    moved = DOCKERFILE.format(a=DIGEST_B, b=DIGEST_B)
+    new_tag = moved.replace("uv:0.13.15@", "uv:0.14.0@")
+    new_image = moved.replace("python:3.12-slim@", "python:3.13-slim@")
+    other_line = moved.replace("uv sync --frozen", "uv sync --frozen --all-extras")
+    unpinned = before.replace(f"python:3.12-slim@sha256:{DIGEST_A}", "python:3.12-slim")
+    for after in (new_tag, new_image, other_line, before):
+        assert not check_docs_freshness.is_digest_only_change(before, after)
+    # Pinning an image that had no digest changes what is built from.
+    assert not check_docs_freshness.is_digest_only_change(unpinned, before)
+    # A longer hex run is not a digest, so it is not blanked.
+    assert not check_docs_freshness.is_digest_only_change(
+        before.replace(DIGEST_A, DIGEST_A + "a", 1), before.replace(DIGEST_A, DIGEST_B + "b", 1)
+    )
+
+
+def test_only_dockerfiles_and_compose_files_get_the_digest_rule() -> None:
+    before = DOCKERFILE.format(a=DIGEST_A, b=DIGEST_A)
+    after = DOCKERFILE.format(a=DIGEST_B, b=DIGEST_B)
+    assert not check_docs_freshness.is_cosmetic_change("docs/features/sbom.md", before, after)
+    assert not check_docs_freshness.is_cosmetic_change("deploy/compose/Taskfile.yml", before, after)
+    assert check_docs_freshness.is_image_file("deploy/compose/Dockerfile.ui.prod")
+    assert check_docs_freshness.is_image_file("deploy/worker.Dockerfile")
+    assert check_docs_freshness.is_image_file("compose.yaml")
+    assert not check_docs_freshness.is_image_file("deploy/compose/.env.prod.example")
+
+
 UV_LOCK = """version = 1
 requires-python = ">=3.12"
 
