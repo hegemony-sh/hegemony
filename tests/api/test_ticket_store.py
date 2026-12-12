@@ -520,3 +520,14 @@ class TestValkeyTicketStore:
         user_key = _user_index_key("user-1")
         assert _ticket_id_and_key("t1")[0] not in store._client.zsets[user_key]
         assert await store.count_active("user-1") == 1
+
+
+def test_the_ticket_script_runs_on_redis_as_well_as_valkey() -> None:
+    """The script calls the server through ``redis``, the name both servers have.
+
+    Valkey also calls it ``server``. Redis does not, and refuses the whole script,
+    so every ticket request failed with a 503.
+    """
+    script = ticket_store_module._VALKEY_PUT_IF_BELOW_LIMIT_SCRIPT  # noqa: SLF001
+    assert "redis.call(" in script
+    assert "server." not in script
