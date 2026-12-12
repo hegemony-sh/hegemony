@@ -874,6 +874,50 @@ def test_the_pinned_jira_provider_checks_a_decisions_option_map(option_statuses,
     assert validate_external_approval(external, kind="decision", options=OPTIONS) == expected
 
 
+_SERVICENOW_CONFIG = {
+    "url": "https://example.service-now.com",
+    "change": "CHG0030001",
+    "username": "hegemony.integration",
+    "password": "secret:servicenow/password",
+}
+
+
+@pytest.mark.parametrize(
+    ("option_states", "expected"),
+    [
+        ({"-2": "now", "4": "later"}, []),
+        ({"-2": "{{ inputs.pick }}"}, []),
+        (
+            {"-2": "gone"},
+            [
+                "external.config.option_states names options the decision does not have: "
+                "gone (it has later, now)"
+            ],
+        ),
+        (
+            {},
+            ["external.config.a decision node needs option_states: which state picks which option"],
+        ),
+    ],
+)
+def test_the_pinned_servicenow_provider_checks_a_decisions_option_map(option_states, expected):
+    """The installed ServiceNow plugin refuses, at commit, a map that could never pick an option."""
+    external = {
+        "provider": "servicenow",
+        "config": {**_SERVICENOW_CONFIG, "option_states": option_states},
+    }
+    assert validate_external_approval(external, kind="decision", options=OPTIONS) == expected
+
+
+def test_the_pinned_servicenow_provider_takes_a_change_from_a_run_input():
+    """A change created by hand can be named on the run form: the template is checked later."""
+    external = {
+        "provider": "servicenow",
+        "config": {**_SERVICENOW_CONFIG, "change": "{{ inputs.change_ref }}"},
+    }
+    assert validate_external_approval(external, kind="approval", options=[]) == []
+
+
 class _StrictConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
     project: str

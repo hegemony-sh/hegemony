@@ -269,6 +269,10 @@
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
+    "hegemony-steps-servicenow==0.62.0": {
+      "license": "AGPL-3.0-or-later",
+      "source": "expression"
+    },
     "hegemony-steps-shell==0.60.0": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"

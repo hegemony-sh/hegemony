@@ -5863,6 +5863,786 @@
       "run_timeout_margin_seconds": 60
     },
     {
+      "handler_id": "servicenow.change.comment",
+      "display_name": "Comment on ServiceNow Change",
+      "description": "Add a work note or an additional comment to a ServiceNow change request, such as a run's result or a link to it.",
+      "category": "ServiceNow",
+      "supported_kinds": [
+        "ACTION"
+      ],
+      "targeting": {
+        "roles": false,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``servicenow.change.comment``.",
+        "properties": {
+          "change": {
+            "description": "The change request's number, such as CHG0030001, or its sys_id. May use templates such as {{ steps.change.output.number }}.",
+            "minLength": 1,
+            "title": "Change",
+            "type": "string",
+            "x_placeholder": "{{ steps.change.output.number }}"
+          },
+          "url": {
+            "description": "Address of the ServiceNow instance, such as https://acme.service-now.com, without /api. Record links in the output are built from it. May use templates such as {{ vars.SERVICENOW.url }}.",
+            "minLength": 1,
+            "title": "Instance URL",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "https://acme.service-now.com"
+          },
+          "auth_type": {
+            "default": "basic",
+            "description": "How the step signs in. Basic, the default, sends a ServiceNow user's name and password. Bearer sends Password as Authorization: Bearer, for an OAuth access token.",
+            "enum": [
+              "basic",
+              "bearer"
+            ],
+            "title": "Authentication",
+            "type": "string",
+            "x_option_labels": {
+              "basic": "Basic (user name and password)",
+              "bearer": "Bearer (OAuth access token)"
+            }
+          },
+          "username": {
+            "default": "",
+            "description": "For Basic: the ServiceNow user's name (user_name). May use templates.",
+            "title": "Username",
+            "type": "string",
+            "x_placeholder": "hegemony.integration",
+            "x_show_when": {
+              "field": "auth_type",
+              "value": "basic"
+            }
+          },
+          "password": {
+            "description": "The user's password (Basic) or an OAuth access token (Bearer): a secret reference such as vault://orgs/acme/secrets/servicenow/password, a {{ secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user only the roles the flow needs, such as itil.",
+            "minLength": 1,
+            "title": "Password or Token",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "vault://orgs/acme/secrets/servicenow/password"
+          },
+          "allow_insecure_auth": {
+            "default": false,
+            "description": "Send the password or token to a plain http:// instance URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal instance that offers no HTTPS.",
+            "title": "Allow password over HTTP",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "verify_tls": {
+            "default": true,
+            "description": "Validate the instance's certificate on HTTPS. Turn off only for a test instance with a self-signed certificate, and prefer CA Bundle. On by default.",
+            "title": "Verify TLS certificate",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "ca_bundle": {
+            "default": "",
+            "description": "PEM certificates to trust for the instance instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a {{ secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off.",
+            "title": "CA Bundle",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_placeholder": "-----BEGIN CERTIFICATE-----",
+            "x_rows": 4,
+            "x_show_when": {
+              "field": "verify_tls",
+              "value": true
+            }
+          },
+          "request_timeout_seconds": {
+            "default": 30,
+            "description": "Time limit for each request to ServiceNow, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120.",
+            "maximum": 120,
+            "minimum": 1,
+            "title": "Request Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "comment": {
+            "default": "",
+            "description": "The text to add, as plain text. May use templates such as Run {{ run_id }} finished.",
+            "title": "Comment",
+            "type": "string",
+            "x_col_span": 2,
+            "x_rows": 4
+          },
+          "journal_field": {
+            "default": "work_notes",
+            "description": "Where the text goes: a work note (work_notes, the default), which only fulfillers see, or an additional comment (comments), which the caller sees too.",
+            "enum": [
+              "work_notes",
+              "comments"
+            ],
+            "title": "Add As",
+            "type": "string",
+            "x_option_labels": {
+              "comments": "Additional comment",
+              "work_notes": "Work note"
+            }
+          }
+        },
+        "required": [
+          "change",
+          "url",
+          "password"
+        ],
+        "title": "CommentConfig",
+        "type": "object"
+      },
+      "default_config": {
+        "journal_field": "work_notes"
+      },
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": null,
+      "run_timeout_margin_seconds": 60
+    },
+    {
+      "handler_id": "servicenow.change.create",
+      "display_name": "Create ServiceNow Change",
+      "description": "Open a ServiceNow change request with a short description, type, assignment group, configuration item, planned dates and other fields, and return its number and link for later steps.",
+      "category": "ServiceNow",
+      "supported_kinds": [
+        "ACTION"
+      ],
+      "targeting": {
+        "roles": false,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``servicenow.change.create``.",
+        "properties": {
+          "url": {
+            "description": "Address of the ServiceNow instance, such as https://acme.service-now.com, without /api. Record links in the output are built from it. May use templates such as {{ vars.SERVICENOW.url }}.",
+            "minLength": 1,
+            "title": "Instance URL",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "https://acme.service-now.com"
+          },
+          "auth_type": {
+            "default": "basic",
+            "description": "How the step signs in. Basic, the default, sends a ServiceNow user's name and password. Bearer sends Password as Authorization: Bearer, for an OAuth access token.",
+            "enum": [
+              "basic",
+              "bearer"
+            ],
+            "title": "Authentication",
+            "type": "string",
+            "x_option_labels": {
+              "basic": "Basic (user name and password)",
+              "bearer": "Bearer (OAuth access token)"
+            }
+          },
+          "username": {
+            "default": "",
+            "description": "For Basic: the ServiceNow user's name (user_name). May use templates.",
+            "title": "Username",
+            "type": "string",
+            "x_placeholder": "hegemony.integration",
+            "x_show_when": {
+              "field": "auth_type",
+              "value": "basic"
+            }
+          },
+          "password": {
+            "description": "The user's password (Basic) or an OAuth access token (Bearer): a secret reference such as vault://orgs/acme/secrets/servicenow/password, a {{ secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user only the roles the flow needs, such as itil.",
+            "minLength": 1,
+            "title": "Password or Token",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "vault://orgs/acme/secrets/servicenow/password"
+          },
+          "allow_insecure_auth": {
+            "default": false,
+            "description": "Send the password or token to a plain http:// instance URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal instance that offers no HTTPS.",
+            "title": "Allow password over HTTP",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "verify_tls": {
+            "default": true,
+            "description": "Validate the instance's certificate on HTTPS. Turn off only for a test instance with a self-signed certificate, and prefer CA Bundle. On by default.",
+            "title": "Verify TLS certificate",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "ca_bundle": {
+            "default": "",
+            "description": "PEM certificates to trust for the instance instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a {{ secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off.",
+            "title": "CA Bundle",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_placeholder": "-----BEGIN CERTIFICATE-----",
+            "x_rows": 4,
+            "x_show_when": {
+              "field": "verify_tls",
+              "value": true
+            }
+          },
+          "request_timeout_seconds": {
+            "default": 30,
+            "description": "Time limit for each request to ServiceNow, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120.",
+            "maximum": 120,
+            "minimum": 1,
+            "title": "Request Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "short_description": {
+            "description": "The change request's one-line title, at most 160 characters. May use templates such as Upgrade {{ inputs.site }}.",
+            "minLength": 1,
+            "title": "Short Description",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "Upgrade {{ inputs.site }}"
+          },
+          "description": {
+            "default": "",
+            "description": "The change request's description, as plain text. May use templates.",
+            "title": "Description",
+            "type": "string",
+            "x_col_span": 2,
+            "x_rows": 6
+          },
+          "type": {
+            "default": "normal",
+            "description": "The change's type: normal (the default), standard or emergency.",
+            "enum": [
+              "normal",
+              "standard",
+              "emergency"
+            ],
+            "title": "Type",
+            "type": "string",
+            "x_option_labels": {
+              "emergency": "Emergency",
+              "normal": "Normal",
+              "standard": "Standard"
+            }
+          },
+          "assignment_group": {
+            "default": "",
+            "description": "The group the change is assigned to: its name, such as Network, or its sys_id. Empty leaves it unset. A name ServiceNow cannot match is kept as written, without a group, so prefer the sys_id.",
+            "title": "Assignment Group",
+            "type": "string",
+            "x_placeholder": "Network"
+          },
+          "cmdb_ci": {
+            "default": "",
+            "description": "The configuration item the change is about: its name or sys_id. Empty leaves it unset. May use templates such as {{ device.name }}.",
+            "title": "Configuration Item",
+            "type": "string",
+            "x_placeholder": "core-1"
+          },
+          "start_date": {
+            "default": "",
+            "description": "When the change is planned to start: 2026-12-20 01:00:00 (UTC) or ISO 8601 with an offset, such as 2026-12-20T02:00:00+01:00. Empty leaves it unset.",
+            "title": "Planned Start",
+            "type": "string",
+            "x_placeholder": "2026-12-20 01:00:00"
+          },
+          "end_date": {
+            "default": "",
+            "description": "When the change is planned to end, in the form of Planned Start. Empty leaves it unset.",
+            "title": "Planned End",
+            "type": "string",
+            "x_placeholder": "2026-12-20 03:00:00"
+          },
+          "fields": {
+            "additionalProperties": true,
+            "description": "More change request fields as JSON, by field name, such as {\"risk\": \"3\", \"justification\": \"Firmware fix\"}. Values are text, numbers or true/false. The fields above have their own settings.",
+            "title": "Other Fields",
+            "type": "object",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_rows": 4
+          }
+        },
+        "required": [
+          "url",
+          "password",
+          "short_description"
+        ],
+        "title": "CreateChangeConfig",
+        "type": "object"
+      },
+      "default_config": {
+        "type": "normal"
+      },
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": null,
+      "run_timeout_margin_seconds": 60
+    },
+    {
+      "handler_id": "servicenow.change.get",
+      "display_name": "Get ServiceNow Change",
+      "description": "Read a ServiceNow change request's state, approval and chosen fields, and optionally require a state or an approval, such as an approved change.",
+      "category": "ServiceNow",
+      "supported_kinds": [
+        "CHECK"
+      ],
+      "targeting": {
+        "roles": false,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``servicenow.change.get``.",
+        "properties": {
+          "change": {
+            "description": "The change request's number, such as CHG0030001, or its sys_id. May use templates such as {{ steps.change.output.number }}.",
+            "minLength": 1,
+            "title": "Change",
+            "type": "string",
+            "x_placeholder": "{{ steps.change.output.number }}"
+          },
+          "url": {
+            "description": "Address of the ServiceNow instance, such as https://acme.service-now.com, without /api. Record links in the output are built from it. May use templates such as {{ vars.SERVICENOW.url }}.",
+            "minLength": 1,
+            "title": "Instance URL",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "https://acme.service-now.com"
+          },
+          "auth_type": {
+            "default": "basic",
+            "description": "How the step signs in. Basic, the default, sends a ServiceNow user's name and password. Bearer sends Password as Authorization: Bearer, for an OAuth access token.",
+            "enum": [
+              "basic",
+              "bearer"
+            ],
+            "title": "Authentication",
+            "type": "string",
+            "x_option_labels": {
+              "basic": "Basic (user name and password)",
+              "bearer": "Bearer (OAuth access token)"
+            }
+          },
+          "username": {
+            "default": "",
+            "description": "For Basic: the ServiceNow user's name (user_name). May use templates.",
+            "title": "Username",
+            "type": "string",
+            "x_placeholder": "hegemony.integration",
+            "x_show_when": {
+              "field": "auth_type",
+              "value": "basic"
+            }
+          },
+          "password": {
+            "description": "The user's password (Basic) or an OAuth access token (Bearer): a secret reference such as vault://orgs/acme/secrets/servicenow/password, a {{ secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user only the roles the flow needs, such as itil.",
+            "minLength": 1,
+            "title": "Password or Token",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "vault://orgs/acme/secrets/servicenow/password"
+          },
+          "allow_insecure_auth": {
+            "default": false,
+            "description": "Send the password or token to a plain http:// instance URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal instance that offers no HTTPS.",
+            "title": "Allow password over HTTP",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "verify_tls": {
+            "default": true,
+            "description": "Validate the instance's certificate on HTTPS. Turn off only for a test instance with a self-signed certificate, and prefer CA Bundle. On by default.",
+            "title": "Verify TLS certificate",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "ca_bundle": {
+            "default": "",
+            "description": "PEM certificates to trust for the instance instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a {{ secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off.",
+            "title": "CA Bundle",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_placeholder": "-----BEGIN CERTIFICATE-----",
+            "x_rows": 4,
+            "x_show_when": {
+              "field": "verify_tls",
+              "value": true
+            }
+          },
+          "request_timeout_seconds": {
+            "default": 30,
+            "description": "Time limit for each request to ServiceNow, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120.",
+            "maximum": 120,
+            "minimum": 1,
+            "title": "Request Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "fields": {
+            "description": "More fields to read, by field name, such as risk, start_date or cmdb_ci; later steps read steps.<id>.output.fields.<field>.value and .display_value. Number, state, approval, short description, type and assignment group are always read.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Fields",
+            "type": "array",
+            "x_placeholder": "risk"
+          },
+          "require_state": {
+            "description": "States the change must be in, by value or name, case ignored, such as -2 (Scheduled) or -1 (Implement); the step fails when it is in any other. Names follow the account's language; values do not. Empty requires none.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Required State",
+            "type": "array",
+            "x_placeholder": "-2"
+          },
+          "require_approval": {
+            "description": "Approval values the change must have, case ignored, such as approved; the step fails on any other. Empty requires none.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Required Approval",
+            "type": "array",
+            "x_placeholder": "approved"
+          }
+        },
+        "required": [
+          "change",
+          "url",
+          "password"
+        ],
+        "title": "GetChangeConfig",
+        "type": "object"
+      },
+      "default_config": {},
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": null,
+      "run_timeout_margin_seconds": 60
+    },
+    {
+      "handler_id": "servicenow.change.update",
+      "display_name": "Update ServiceNow Change",
+      "description": "Move a ServiceNow change request to a state, such as Implement or Closed, and set other fields, such as close notes.",
+      "category": "ServiceNow",
+      "supported_kinds": [
+        "ACTION"
+      ],
+      "targeting": {
+        "roles": false,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``servicenow.change.update``.",
+        "properties": {
+          "change": {
+            "description": "The change request's number, such as CHG0030001, or its sys_id. May use templates such as {{ steps.change.output.number }}.",
+            "minLength": 1,
+            "title": "Change",
+            "type": "string",
+            "x_placeholder": "{{ steps.change.output.number }}"
+          },
+          "url": {
+            "description": "Address of the ServiceNow instance, such as https://acme.service-now.com, without /api. Record links in the output are built from it. May use templates such as {{ vars.SERVICENOW.url }}.",
+            "minLength": 1,
+            "title": "Instance URL",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "https://acme.service-now.com"
+          },
+          "auth_type": {
+            "default": "basic",
+            "description": "How the step signs in. Basic, the default, sends a ServiceNow user's name and password. Bearer sends Password as Authorization: Bearer, for an OAuth access token.",
+            "enum": [
+              "basic",
+              "bearer"
+            ],
+            "title": "Authentication",
+            "type": "string",
+            "x_option_labels": {
+              "basic": "Basic (user name and password)",
+              "bearer": "Bearer (OAuth access token)"
+            }
+          },
+          "username": {
+            "default": "",
+            "description": "For Basic: the ServiceNow user's name (user_name). May use templates.",
+            "title": "Username",
+            "type": "string",
+            "x_placeholder": "hegemony.integration",
+            "x_show_when": {
+              "field": "auth_type",
+              "value": "basic"
+            }
+          },
+          "password": {
+            "description": "The user's password (Basic) or an OAuth access token (Bearer): a secret reference such as vault://orgs/acme/secrets/servicenow/password, a {{ secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user only the roles the flow needs, such as itil.",
+            "minLength": 1,
+            "title": "Password or Token",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "vault://orgs/acme/secrets/servicenow/password"
+          },
+          "allow_insecure_auth": {
+            "default": false,
+            "description": "Send the password or token to a plain http:// instance URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal instance that offers no HTTPS.",
+            "title": "Allow password over HTTP",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "verify_tls": {
+            "default": true,
+            "description": "Validate the instance's certificate on HTTPS. Turn off only for a test instance with a self-signed certificate, and prefer CA Bundle. On by default.",
+            "title": "Verify TLS certificate",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "ca_bundle": {
+            "default": "",
+            "description": "PEM certificates to trust for the instance instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a {{ secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off.",
+            "title": "CA Bundle",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_placeholder": "-----BEGIN CERTIFICATE-----",
+            "x_rows": 4,
+            "x_show_when": {
+              "field": "verify_tls",
+              "value": true
+            }
+          },
+          "request_timeout_seconds": {
+            "default": 30,
+            "description": "Time limit for each request to ServiceNow, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120.",
+            "maximum": 120,
+            "minimum": 1,
+            "title": "Request Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "state": {
+            "default": "",
+            "description": "The state to move the change to: its name as ServiceNow shows it, such as Implement or Closed (ServiceNow matches the case), or its value, such as -1. A change already in it is left alone, so a re-run passes. Empty sets only Other Fields.",
+            "title": "State",
+            "type": "string",
+            "x_placeholder": "Implement"
+          },
+          "fields": {
+            "additionalProperties": true,
+            "description": "Fields to set as JSON, by field name, such as {\"close_code\": \"successful\", \"close_notes\": \"Done\"}. Values are text, numbers or true/false. Written before the state.",
+            "title": "Other Fields",
+            "type": "object",
+            "x_col_span": 2,
+            "x_rows": 4
+          }
+        },
+        "required": [
+          "change",
+          "url",
+          "password"
+        ],
+        "title": "UpdateChangeConfig",
+        "type": "object"
+      },
+      "default_config": {},
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": null,
+      "run_timeout_margin_seconds": 60
+    },
+    {
+      "handler_id": "servicenow.change.wait",
+      "display_name": "Wait For ServiceNow Change",
+      "description": "Wait until a ServiceNow change request reaches a state or an approval, such as approved or Scheduled, and fail early on another, such as rejected or Canceled.",
+      "category": "ServiceNow",
+      "supported_kinds": [
+        "WAIT"
+      ],
+      "targeting": {
+        "roles": false,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``servicenow.change.wait``.",
+        "properties": {
+          "change": {
+            "description": "The change request's number, such as CHG0030001, or its sys_id. May use templates such as {{ steps.change.output.number }}.",
+            "minLength": 1,
+            "title": "Change",
+            "type": "string",
+            "x_placeholder": "{{ steps.change.output.number }}"
+          },
+          "url": {
+            "description": "Address of the ServiceNow instance, such as https://acme.service-now.com, without /api. Record links in the output are built from it. May use templates such as {{ vars.SERVICENOW.url }}.",
+            "minLength": 1,
+            "title": "Instance URL",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "https://acme.service-now.com"
+          },
+          "auth_type": {
+            "default": "basic",
+            "description": "How the step signs in. Basic, the default, sends a ServiceNow user's name and password. Bearer sends Password as Authorization: Bearer, for an OAuth access token.",
+            "enum": [
+              "basic",
+              "bearer"
+            ],
+            "title": "Authentication",
+            "type": "string",
+            "x_option_labels": {
+              "basic": "Basic (user name and password)",
+              "bearer": "Bearer (OAuth access token)"
+            }
+          },
+          "username": {
+            "default": "",
+            "description": "For Basic: the ServiceNow user's name (user_name). May use templates.",
+            "title": "Username",
+            "type": "string",
+            "x_placeholder": "hegemony.integration",
+            "x_show_when": {
+              "field": "auth_type",
+              "value": "basic"
+            }
+          },
+          "password": {
+            "description": "The user's password (Basic) or an OAuth access token (Bearer): a secret reference such as vault://orgs/acme/secrets/servicenow/password, a {{ secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user only the roles the flow needs, such as itil.",
+            "minLength": 1,
+            "title": "Password or Token",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "vault://orgs/acme/secrets/servicenow/password"
+          },
+          "allow_insecure_auth": {
+            "default": false,
+            "description": "Send the password or token to a plain http:// instance URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal instance that offers no HTTPS.",
+            "title": "Allow password over HTTP",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "verify_tls": {
+            "default": true,
+            "description": "Validate the instance's certificate on HTTPS. Turn off only for a test instance with a self-signed certificate, and prefer CA Bundle. On by default.",
+            "title": "Verify TLS certificate",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "ca_bundle": {
+            "default": "",
+            "description": "PEM certificates to trust for the instance instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a {{ secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off.",
+            "title": "CA Bundle",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_placeholder": "-----BEGIN CERTIFICATE-----",
+            "x_rows": 4,
+            "x_show_when": {
+              "field": "verify_tls",
+              "value": true
+            }
+          },
+          "request_timeout_seconds": {
+            "default": 30,
+            "description": "Time limit for each request to ServiceNow, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120.",
+            "maximum": 120,
+            "minimum": 1,
+            "title": "Request Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "until_states": {
+            "description": "States that end the wait with success, by value or name, case ignored, such as -2 (Scheduled) or -1 (Implement). Names follow the account's language; values do not.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Until States",
+            "type": "array",
+            "x_placeholder": "-2"
+          },
+          "until_approvals": {
+            "description": "Approval values that end the wait with success, case ignored, such as approved. Give these, Until States, or both.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Until Approvals",
+            "type": "array",
+            "x_placeholder": "approved"
+          },
+          "fail_states": {
+            "description": "States that end the wait with failure at once, such as 4 (Canceled). Empty waits until success or Max Wait.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Fail States",
+            "type": "array",
+            "x_placeholder": "4"
+          },
+          "fail_approvals": {
+            "description": "Approval values that end the wait with failure at once, such as rejected.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Fail Approvals",
+            "type": "array",
+            "x_placeholder": "rejected"
+          },
+          "poll_interval_seconds": {
+            "default": 60,
+            "description": "Seconds from the start of one read of the change to the start of the next. Defaults to 60; at least 15, to spare the instance.",
+            "maximum": 3600,
+            "minimum": 15,
+            "title": "Poll Interval (sec)",
+            "type": "integer"
+          },
+          "max_wait_seconds": {
+            "default": 3600,
+            "description": "Time limit for the whole step, in seconds; the step fails when the change has not reached Until States or Until Approvals by then. Defaults to 3600; at most 86400 (24 hours). The step's timeout is raised to cover it.",
+            "maximum": 86400,
+            "minimum": 1,
+            "title": "Max Wait (sec)",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "change",
+          "url",
+          "password"
+        ],
+        "title": "WaitChangeConfig",
+        "type": "object"
+      },
+      "default_config": {
+        "poll_interval_seconds": 60,
+        "max_wait_seconds": 3600
+      },
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": "max_wait_seconds",
+      "run_timeout_margin_seconds": 180
+    },
+    {
       "handler_id": "shell.execute",
       "display_name": "Execute Shell",
       "description": "Run shell commands on Linux/Unix hosts (exit codes, stdout/stderr).",
