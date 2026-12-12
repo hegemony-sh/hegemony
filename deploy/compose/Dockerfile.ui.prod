@@ -87,7 +87,7 @@ RUN npm run build
 # one is conveyed: its Alpine userland ships in the published ui image, so the
 # bill of materials names it as content and must be able to say which bytes.
 # Re-resolve with: docker buildx imagetools inspect nginx:alpine
-FROM nginx:alpine@sha256:72ba65eb42c10344912a84ff42408db7d34f2feb642204570ab8fc5ffd29f1d3
+FROM nginx:alpine@sha256:15306c4d74667b1bc983f3683fd35331b2eceb1325c860df6905b568b3a0ebbb
 
 # Apply security patches (CVE-2026-22184: zlib). The publish build reuses
 # cached layers, so an unchanged `apk upgrade` line can keep the packages of
