@@ -254,3 +254,40 @@ jobs:
       - name: Skip the dispatch (no DEMO_DISPATCH_TOKEN)
         if: env.DEMO_DISPATCH_TOKEN == ''
         run: echo "::notice::DEMO_DISPATCH_TOKEN is not set; not notifying ${DEMO_REPOSITORY} of ${VERSION}"
+
+  # Tell the website that a stable release exists, so it rebuilds its
+  # documentation, API reference and compatibility pages from the new tag
+  # instead of waiting for its daily run. The website decides what it
+  # publishes (the newest stable release, never a prerelease), so this is only
+  # a nudge: the dispatch carries nothing it trusts. Same shape as
+  # notify-demo, with its own token so each repository grants only its own
+  # dispatch. Releases from main only: a release from an N.x line or from
+  # next is never the newest stable release.
+  notify-website:
+    name: Notify the website of the release
+    needs: release
+    if: needs.release.outputs.new_release == 'true' && github.ref == 'refs/heads/main'
+    # GitHub-hosted, like the release job: on a non-ephemeral runner, a
+    # process left by an earlier job could read this job's token from its
+    # environment. It runs a few times a month, so no minutes are lost.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    env:
+      WEBSITE_DISPATCH_TOKEN: ${{ secrets.WEBSITE_DISPATCH_TOKEN }}
+      WEBSITE_REPOSITORY: hegemony-sh/hegemony-sh.github.io
+      VERSION: ${{ needs.release.outputs.version }}
+    steps:
+      - name: Dispatch platform-release to the website repository
+        if: env.WEBSITE_DISPATCH_TOKEN != ''
+        env:
+          GH_TOKEN: ${{ env.WEBSITE_DISPATCH_TOKEN }}
+        run: |
+          jq -cn --arg version "$VERSION" \
+            '{event_type: "platform-release", client_payload: {version: $version}}' \
+            | gh api --method POST "/repos/${WEBSITE_REPOSITORY}/dispatches" --input -
+          echo "Dispatched platform-release ${VERSION} to ${WEBSITE_REPOSITORY}"
+
+      - name: Skip the dispatch (no WEBSITE_DISPATCH_TOKEN)
+        if: env.WEBSITE_DISPATCH_TOKEN == ''
+        run: echo "::notice::WEBSITE_DISPATCH_TOKEN is not set; ${WEBSITE_REPOSITORY} picks up ${VERSION} on its daily run"
