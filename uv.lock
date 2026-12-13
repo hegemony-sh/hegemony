@@ -1100,18 +1100,18 @@ requires-dist = [
     { name = "hegemony-secret-vault", marker = "extra == 'api'", specifier = ">=0.7.1,<0.8.0" },
     { name = "hegemony-secret-vault", marker = "extra == 'worker'", specifier = ">=0.7.1,<0.8.0" },
     { name = "hegemony-step-sdk", specifier = ">=1.5.0,<1.6.0" },
-    { name = "hegemony-steps-ansible", marker = "extra == 'api'", specifier = ">=0.66.0,<0.67.0" },
-    { name = "hegemony-steps-ansible", marker = "extra == 'worker'", specifier = ">=0.66.0,<0.67.0" },
-    { name = "hegemony-steps-container", marker = "extra == 'api'", specifier = ">=0.66.0,<0.67.0" },
-    { name = "hegemony-steps-container", marker = "extra == 'worker'", specifier = ">=0.66.0,<0.67.0" },
+    { name = "hegemony-steps-ansible", marker = "extra == 'api'", specifier = ">=0.66.2,<0.67.0" },
+    { name = "hegemony-steps-ansible", marker = "extra == 'worker'", specifier = ">=0.66.2,<0.67.0" },
+    { name = "hegemony-steps-container", marker = "extra == 'api'", specifier = ">=0.66.2,<0.67.0" },
+    { name = "hegemony-steps-container", marker = "extra == 'worker'", specifier = ">=0.66.2,<0.67.0" },
     { name = "hegemony-steps-evidence", marker = "extra == 'api'", specifier = ">=0.66.0,<0.67.0" },
     { name = "hegemony-steps-evidence", marker = "extra == 'worker'", specifier = ">=0.66.0,<0.67.0" },
     { name = "hegemony-steps-flow", marker = "extra == 'api'", specifier = ">=0.66.0,<0.67.0" },
     { name = "hegemony-steps-flow", marker = "extra == 'worker'", specifier = ">=0.66.0,<0.67.0" },
     { name = "hegemony-steps-general", marker = "extra == 'api'", specifier = ">=0.66.0,<0.67.0" },
     { name = "hegemony-steps-general", marker = "extra == 'worker'", specifier = ">=0.66.0,<0.67.0" },
-    { name = "hegemony-steps-git", marker = "extra == 'api'", specifier = ">=0.66.0,<0.67.0" },
-    { name = "hegemony-steps-git", marker = "extra == 'worker'", specifier = ">=0.66.0,<0.67.0" },
+    { name = "hegemony-steps-git", marker = "extra == 'api'", specifier = ">=0.66.2,<0.67.0" },
+    { name = "hegemony-steps-git", marker = "extra == 'worker'", specifier = ">=0.66.2,<0.67.0" },
     { name = "hegemony-steps-http", marker = "extra == 'api'", specifier = ">=0.66.0,<0.67.0" },
     { name = "hegemony-steps-http", marker = "extra == 'worker'", specifier = ">=0.66.0,<0.67.0" },
     { name = "hegemony-steps-inventory", marker = "extra == 'api'", specifier = ">=0.66.0,<0.67.0" },
@@ -1136,8 +1136,8 @@ requires-dist = [
     { name = "hegemony-steps-servicenow", marker = "extra == 'worker'", specifier = ">=0.66.0,<0.67.0" },
     { name = "hegemony-steps-shell", marker = "extra == 'api'", specifier = ">=0.66.0,<0.67.0" },
     { name = "hegemony-steps-shell", marker = "extra == 'worker'", specifier = ">=0.66.0,<0.67.0" },
-    { name = "hegemony-steps-tf", marker = "extra == 'api'", specifier = ">=0.66.0,<0.67.0" },
-    { name = "hegemony-steps-tf", marker = "extra == 'worker'", specifier = ">=0.66.0,<0.67.0" },
+    { name = "hegemony-steps-tf", marker = "extra == 'api'", specifier = ">=0.66.2,<0.67.0" },
+    { name = "hegemony-steps-tf", marker = "extra == 'worker'", specifier = ">=0.66.2,<0.67.0" },
     { name = "hegemony-transport-asyncssh", marker = "extra == 'api'", specifier = ">=0.66.0,<0.67.0" },
     { name = "hegemony-transport-asyncssh", marker = "extra == 'worker'", specifier = ">=0.66.0,<0.67.0" },
     { name = "hegemony-transport-napalm", marker = "extra == 'api'", specifier = ">=0.66.1,<0.67.0" },
@@ -1414,28 +1414,28 @@ wheels = [
 
 [[package]]
 name = "hegemony-steps-ansible"
-version = "0.66.0"
+version = "0.66.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "hegemony-step-sdk" },
     { name = "hegemony-steps-container" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/0c/1d/f96536b02adde655dc2f524aa8173d3a43dcf44305c2ddc92b0cd997176e/hegemony_steps_ansible-0.66.0.tar.gz", hash = "sha256:b3930fddf96203c7b7a3e957d7e795b57bcaa4d01097c9807bbf2af1ecbcf835", size = 43140, upload-time = "2026-12-13T14:08:00.236Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/1f/2e/5f7855aa7fc6582467536a1ba17cc8e8007130ae260d02c7a4fe3d82d0cf/hegemony_steps_ansible-0.66.2.tar.gz", hash = "sha256:c0bcfd68d2a59786cfb16ccd6466cd34a2b6d2f5283a2eafde6c5968cf0df3b9", size = 43137, upload-time = "2026-12-13T17:34:27.876Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c6/12/dc1c4612a25cb987b020b462c75130fd160230fcaebb9a751d0ad58fea63/hegemony_steps_ansible-0.66.0-py3-none-any.whl", hash = "sha256:1af90601840dabf2a6cb7ce8faf30c920260f19da3e9fb224c3f56a5ec513a8a", size = 49007, upload-time = "2026-12-13T14:07:31.633Z" },
+    { url = "https://files.pythonhosted.org/packages/05/67/4b4f7c201b646048992f8137c6bfc27df339686443823d5c05a8c062ba1e/hegemony_steps_ansible-0.66.2-py3-none-any.whl", hash = "sha256:ad8fb42dd727736f2601239299f8dd2113f2f044be2bef531dd50fb656ee236d", size = 49005, upload-time = "2026-12-13T17:34:22.605Z" },
 ]
 
 [[package]]
 name = "hegemony-steps-container"
-version = "0.66.0"
+version = "0.66.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "hegemony-step-sdk" },
     { name = "httpx" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/df/5a/124d1f3ee54e5b6dd51ca02d3d826bc983a4e9ce6a58f95e238d4c6fec03/hegemony_steps_container-0.66.0.tar.gz", hash = "sha256:5be0a69b838709859ded791980f207e12086d4358f97998859eee2c35ad9e175", size = 121361, upload-time = "2026-12-13T14:08:01.083Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/b7/15/65b4987ebc507a954d56eff4ebbf448c7d7bddf08e180181f9a5e6db11c4/hegemony_steps_container-0.66.2.tar.gz", hash = "sha256:a9205fbba50e3a84c9609a7a2f42c10a5463d982b59b03068521a1d17072da62", size = 121416, upload-time = "2026-12-13T17:34:29.026Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e3/df/efca5ffa9c9bae3092b2529ca5be4dab5663d01acdc60fba1709361223a9/hegemony_steps_container-0.66.0-py3-none-any.whl", hash = "sha256:1e12be1a954f1ff9acab393946444695b69b5626f1e35d45a6625765f9d8307d", size = 130721, upload-time = "2026-12-13T14:07:32.731Z" },
+    { url = "https://files.pythonhosted.org/packages/99/c9/1fa535ef51fdf82f0b162fffcfca22856c0e6de6ca29a5c80815b5aa89e9/hegemony_steps_container-0.66.2-py3-none-any.whl", hash = "sha256:d084325769be13ef86c8d64a39273c76507997cc8be3a63f27643da60af28ece", size = 130763, upload-time = "2026-12-13T17:34:24.038Z" },
 ]
 
 [[package]]
@@ -1479,15 +1479,15 @@ wheels = [
 
 [[package]]
 name = "hegemony-steps-git"
-version = "0.66.0"
+version = "0.66.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "hegemony-step-sdk" },
     { name = "hegemony-steps-container" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/c0/21/24945d012f62c7d186e47f482a710af766d0f24fbf84059055421ffb5ed6/hegemony_steps_git-0.66.0.tar.gz", hash = "sha256:fe92bc21d2e1ea95ce6ed12664a23ffa89def361b7d2c3e887a0fcf2440e47ec", size = 28415, upload-time = "2026-12-13T14:08:04.228Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/1d/74/c2d4ad23982786ca01aab0993cf65d243fc7dd5ac091b4713855b7908a1d/hegemony_steps_git-0.66.2.tar.gz", hash = "sha256:935ff1749db40ce87923af3807bb539410fde92a680e364240f9d29082852ce6", size = 28412, upload-time = "2026-12-13T17:34:30.215Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/cc/51/990c89feff7d21d5f510a6c8d2dc68d7ebd1e4d3995c8204d73f1569953c/hegemony_steps_git-0.66.0-py3-none-any.whl", hash = "sha256:b24e3f452f5af865651ac92333f7c3a46b5e6d03d822ccc6a970517a936db709", size = 30410, upload-time = "2026-12-13T14:07:37.336Z" },
+    { url = "https://files.pythonhosted.org/packages/fe/78/96013fb0b6099dfea44b786102d116dfeb8e8e2978a3b32671829688a818/hegemony_steps_git-0.66.2-py3-none-any.whl", hash = "sha256:2b926b7b0626edca0bc47330afa69d16ae3510062416009d3f683e99b1f534e2", size = 30409, upload-time = "2026-12-13T17:34:25.506Z" },
 ]
 
 [[package]]
@@ -1649,15 +1649,15 @@ wheels = [
 
 [[package]]
 name = "hegemony-steps-tf"
-version = "0.66.0"
+version = "0.66.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "hegemony-step-sdk" },
     { name = "hegemony-steps-container" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/80/e0/b90b4adecada986f6dcb6e4c6c6d6654e1db4dd2b4357d7a4f758cb45c31/hegemony_steps_tf-0.66.0.tar.gz", hash = "sha256:12ddfe28b87377c2a69dc8c13eb6689e0b95efea236be3c4865fec6c795ddfcb", size = 47624, upload-time = "2026-12-13T14:08:14.861Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/45/ae/76bf9c8ec9139153e0f2f27812abb37e7b39c60d200b630b737f334b201c/hegemony_steps_tf-0.66.2.tar.gz", hash = "sha256:aa7b37ba3c1f9494e76e49458a3f2c0e23ce563fe6175883e3121964d20d4474", size = 47618, upload-time = "2026-12-13T17:34:31.095Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/cb/e3/f4ef7b31ef1af7b22196b665a669ffa4093086bbf1265e1a8b9516c1f6d5/hegemony_steps_tf-0.66.0-py3-none-any.whl", hash = "sha256:bffab56a75d6fe28b1589a9ff344e64574182169f1c335df2c72083067b2b300", size = 53731, upload-time = "2026-12-13T14:07:52.331Z" },
+    { url = "https://files.pythonhosted.org/packages/33/8e/9bfd59eb8421ef86fc587458f4360b54e9c8f1f77c165a8cecf90ab469d5/hegemony_steps_tf-0.66.2-py3-none-any.whl", hash = "sha256:d51e49ee5c1359043b880dbab10639fe2c0c7f3387b0613c450eb8a58d171396", size = 53731, upload-time = "2026-12-13T17:34:26.648Z" },
 ]
 
 [[package]]
