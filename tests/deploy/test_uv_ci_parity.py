@@ -32,6 +32,7 @@ _UV_COPY = re.compile(r"^COPY --from=ghcr\.io/astral-sh/uv:([^@\s]+)@sha256:", r
 
 
 def _image_uv_version() -> str:
+    """Return the uv tag the three Python images copy, asserting they agree."""
     versions = {}
     for dockerfile in DOCKERFILES:
         found = _UV_COPY.findall(dockerfile.read_text(encoding="utf-8"))
@@ -42,6 +43,7 @@ def _image_uv_version() -> str:
 
 
 def _setup_uv_steps() -> list[tuple[str, str, dict]]:
+    """Return (workflow file, job id, step) for every astral-sh/setup-uv step."""
     steps = []
     for workflow in sorted(WORKFLOWS.glob("*.yml")):
         data = yaml.safe_load(workflow.read_text(encoding="utf-8"))
@@ -53,6 +55,7 @@ def _setup_uv_steps() -> list[tuple[str, str, dict]]:
 
 
 def test_a_change_to_either_side_runs_this_test() -> None:
+    """ci.yml's `python` filter fires for every file the parity test reads."""
     # This file runs in ci.yml's lint-and-test job, which starts only when the
     # `python` paths filter fires. A Dockerfile-only uv bump that missed the
     # filter would skip the test and pass CI with the drift it exists to stop.
