@@ -721,11 +721,17 @@ the file's repository and path, and **Template** takes a reference such as
 form. See [Use repository files in flows](file-repositories.md#use-repository-files-in-flows).
 
 Container, Ansible, Terraform and Git commit steps can also read a folder from a
-registered Git repository. Add a row to the step's **Git sources** (under
+registered Git repository. Add a row to the step's **Sources** (under
 **Advanced Options**): pick the repository, and optionally a ref, a folder and
 where the step finds it (`/sources/<repository>` by default). Each run pins the
 ref to one commit, so every step reads the same files. See
 [Pinned run sources](../features/git-integration.md#pinned-run-sources).
+
+A row can instead be a **File Repository** source: pick the repository, a
+folder or one file, and whether the step gets a read-only **Copy** or
+**Download links** (for large files such as software images). Each run pins
+every file by its checksum. See
+[Files in step containers](../features/file-repositories.md#files-in-step-containers-run-sources).
 
 ## Git sync
 

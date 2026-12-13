@@ -311,6 +311,12 @@ Limits and errors, all checked before the run is created:
   its recorded SHA-256, fails with 502. Copying needs the platform's object
   store (503 without it); linking does not.
 
+In the flow editor, a step's **Sources** field takes a file source as a row
+of type **File Repository**: the repository, a folder or one file (blank for
+the whole repository), the mount, and **Copy** or **Download links**. Editing
+a row keeps its type; switching a row to the other type picks the first
+repository of that type and keeps its folder and mount.
+
 The run page lists a file source under **Sources** with its folder, its file
 count and whether steps take it by link. `GET /runs/{run_id}/sources` returns
 the same, without the file list. The worker's

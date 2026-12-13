@@ -226,7 +226,9 @@ run's event log records each source with its commit ID.
 ### Sources in the editor and on the run page
 
 `container.run`, `container.build`, `ansible.playbook`, `tf.plan`,
-`tf.apply` and `git.commit` take a **Git sources** field under the step's advanced options. Each
+`tf.apply` and `git.commit` take a **Sources** field under the step's advanced options. Each
+row is a **Git** or a **File Repository** source
+([file sources](file-repositories.md#files-in-step-containers-run-sources)). A Git
 row picks a registered repository and takes an optional ref, folder and mount;
 the step finds the folder read-only at the mount, or at
 `/sources/<repository>` when the mount is left blank. A repository the step
