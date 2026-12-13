@@ -61,6 +61,7 @@ def _setup(
     tested = {
         module._PATCH_WIRED_REJECTION_KEEPS_RUN_GOING,
         module._PATCH_WIRED_EXPIRY_KEEPS_RUN_GOING,
+        module._PATCH_REJECTION_NAMES_ITS_OUTCOME,
     }
 
     async def fake_execute_activity(activity, *pos, args=None, **kwargs):
@@ -110,7 +111,7 @@ async def test_wired_rejection_puts_the_run_back_to_running(monkeypatch):
 
     result = await wf._execute_approval_step(_step(), _flow_input(), rejected_wired=True)
 
-    assert result == {"success": False, "error": "Approval rejected: no"}
+    assert result == {"success": False, "error": "Approval rejected: no", "outcome": "rejected"}
     assert _run_statuses(calls) == [
         ["run-1", "WAITING_APPROVAL", None, None],
         ["run-1", "RUNNING", None, None],
@@ -133,6 +134,19 @@ async def test_wired_rejection_resumes_paused_monitors(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_a_wired_rejection_saying_timed_out_still_follows_rejected(monkeypatch):
+    """The engine reads "timed out" in an error as Expired; the named outcome wins."""
+    wf = FlowExecutionWorkflow()
+    comment = {**_REJECTION, "comment": "validation timed out"}
+    _setup(monkeypatch, wf, patched=True, decision=comment)
+
+    result = await wf._execute_approval_step(_step(), _flow_input(), rejected_wired=True)
+
+    assert result["outcome"] == "rejected"
+    assert "timed out" in result["error"]
+
+
+@pytest.mark.asyncio
 async def test_unwired_rejection_fails_the_run_at_the_step(monkeypatch):
     wf = FlowExecutionWorkflow()
     calls = _setup(monkeypatch, wf, patched=True)
@@ -143,8 +157,24 @@ async def test_unwired_rejection_fails_the_run_at_the_step(monkeypatch):
         "success": False,
         "failed_at_step_id": "gate",
         "error": "Approval rejected: no",
+        "outcome": "rejected",
     }
     assert _run_statuses(calls)[-1] == ["run-1", "FAILED", "Approval rejected: no", "gate"]
+
+
+@pytest.mark.asyncio
+async def test_an_unwired_rejection_saying_timed_out_is_still_a_rejection(monkeypatch):
+    """With Expired wired, the failed run must not go on down Expired."""
+    wf = FlowExecutionWorkflow()
+    comment = {**_REJECTION, "comment": "maintenance window timed out"}
+    _setup(monkeypatch, wf, patched=True, decision=comment)
+
+    result = await wf._execute_approval_step(
+        _step(), _flow_input(), rejected_wired=False, expired_wired=True
+    )
+
+    assert result["outcome"] == "rejected"
+    assert result["failed_at_step_id"] == "gate"
 
 
 @pytest.mark.asyncio
@@ -153,9 +183,10 @@ async def test_a_run_rejected_before_the_patch_replays_as_it_failed(monkeypatch)
     wf = FlowExecutionWorkflow()
     calls = _setup(monkeypatch, wf, patched=False)
 
-    await wf._execute_approval_step(_step(), _flow_input(), rejected_wired=True)
+    result = await wf._execute_approval_step(_step(), _flow_input(), rejected_wired=True)
 
     assert _run_statuses(calls)[-1] == ["run-1", "FAILED", "Approval rejected: no", "gate"]
+    assert "outcome" not in result  # routed from the error text, as it was
 
 
 def _engine(
@@ -215,7 +246,7 @@ async def test_wired_expiry_puts_the_run_back_to_running(monkeypatch):
         _step(timeout_seconds=5), _flow_input(), expired_wired=True
     )
 
-    assert result == {"success": False, "error": "Approval timed out"}
+    assert result == {"success": False, "error": "Approval timed out", "outcome": "expired"}
     assert _run_statuses(calls) == [
         ["run-1", "WAITING_APPROVAL", None, None],
         ["run-1", "RUNNING", None, None],

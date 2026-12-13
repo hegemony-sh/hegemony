@@ -55,6 +55,8 @@ with workflow.unsafe.imports_passed_through():
     )
     from .flow_graph_runtime import (
         OUTCOME_CANCELLED,
+        OUTCOME_EXPIRED,
+        OUTCOME_REJECTED,
         GraphRuntime,
         case_outcome,
     )
@@ -79,6 +81,12 @@ _PATCH_BLOCKING_APPROVAL_TAKES_EARLY_DECISION = "blocking-approval-takes-early-d
 # output; a run rejected that way replays, and carries on, as it recorded.
 # With nothing wired the rejection fails the run either way.
 _PATCH_WIRED_REJECTION_KEEPS_RUN_GOING = "wired-rejection-keeps-run-going"
+
+# Workflow patch: a rejection with nothing wired to Rejected names its outcome.
+# Before it the engine read the outcome from the error text, which holds the
+# approver's comment, so a comment saying "timed out" was routed as Expired and
+# a failed run went on down a wired Expired output; such a run replays as it ran.
+_PATCH_REJECTION_NAMES_ITS_OUTCOME = "rejection-names-its-outcome"
 
 # Workflow patch: the same for a blocking approval that times out while its
 # Expired output is wired: the run goes back to RUNNING and follows that
@@ -716,7 +724,12 @@ class FlowExecutionWorkflow:
                 if expired_wired and workflow.patched(_PATCH_WIRED_EXPIRY_KEEPS_RUN_GOING):
                     # The engine follows the Expired output: the run goes on.
                     await self._resume_run_after_approval(run_id, "timeout")
-                    return {"success": False, "error": "Approval timed out"}
+                    # The outcome is named, not read from the error text.
+                    return {
+                        "success": False,
+                        "error": "Approval timed out",
+                        "outcome": OUTCOME_EXPIRED,
+                    }
 
                 # Nothing wired to Expired: the run stops here, failed.
                 result: UpdateRunStatusOutput = await workflow.execute_activity(
@@ -832,30 +845,8 @@ class FlowExecutionWorkflow:
                 retry_policy=RetryPolicy(maximum_attempts=3),
             )
 
-            # Update run status back to RUNNING
-            result: UpdateRunStatusOutput = await workflow.execute_activity(
-                update_run_status,
-                args=[run_id, RunStatus.RUNNING.value, None, None],
-                start_to_close_timeout=timedelta(seconds=20),
-                retry_policy=RetryPolicy(maximum_attempts=3),
-            )
-            await self._dispatch_notifications_if_needed(run_id, result.notification)
-
-            # Resume monitors if we paused them
-            if self._monitors_paused:
-                await workflow.execute_activity(
-                    resume_run_monitors,
-                    args=[run_id],
-                    start_to_close_timeout=timedelta(seconds=30),
-                    retry_policy=RetryPolicy(maximum_attempts=MONITOR_PAUSE_MAX_ATTEMPTS),
-                )
-                self._monitors_paused = False
-                workflow.logger.info("Monitors resumed after approval")
-
-            # Clear approval state
-            self._pending_approval_id = None
-            self._approval_decision = None
-
+            # Back to RUNNING, monitors resumed, approval state cleared.
+            await self._resume_run_after_approval(run_id, "approval")
             return {"success": True}
 
         else:  # reject
@@ -894,7 +885,9 @@ class FlowExecutionWorkflow:
             if rejected_wired and workflow.patched(_PATCH_WIRED_REJECTION_KEEPS_RUN_GOING):
                 # The engine follows the Rejected output: the run goes on.
                 await self._resume_run_after_approval(run_id, "rejection")
-                return {"success": False, "error": rejected_error}
+                # Named, not read from the error text: a comment that says
+                # "timed out" must not send the run down the Expired output.
+                return {"success": False, "error": rejected_error, "outcome": OUTCOME_REJECTED}
 
             # Nothing wired to Rejected: the run stops here, failed.
             result: UpdateRunStatusOutput = await workflow.execute_activity(
@@ -910,11 +903,16 @@ class FlowExecutionWorkflow:
             self._approval_decision = None
             self._monitors_paused = False
 
-            return {
+            failed: dict[str, Any] = {
                 "success": False,
                 "failed_at_step_id": step_id,
                 "error": rejected_error,
             }
+            if workflow.patched(_PATCH_REJECTION_NAMES_ITS_OUTCOME):
+                # Named, so a comment that says "timed out" does not send the
+                # failed run down a wired Expired output.
+                failed["outcome"] = OUTCOME_REJECTED
+            return failed
 
     async def _resume_run_after_approval(self, run_id: str, reason: str) -> None:
         """Put the run back to RUNNING after a blocking approval it goes on from.

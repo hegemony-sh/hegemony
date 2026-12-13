@@ -4244,7 +4244,12 @@ class GraphExecutionEngine:
             # Finalize trigger cache (wait_window nodes are single-fire)
             if runtime.get_trigger_limit(node_id) > 0:
                 state.trigger_outcomes[self._state_key(node_id, token)] = outcome
-            for next_id, next_token in runtime.get_next_nodes_with_tokens(node_id, outcome, token):
+            next_nodes = runtime.get_next_nodes_with_tokens(node_id, outcome, token)
+            if not next_nodes:
+                # A missed or cancelled window with no failure edge: the run
+                # fails here if it reaches no terminal.
+                self._note_unrouted_failure(state, node_id, outcome)
+            for next_id, next_token in next_nodes:
                 state.enqueue(next_id, next_token)
 
     async def _reconcile_waiting_approval_status(self, only_pending_approvals: bool) -> None:
