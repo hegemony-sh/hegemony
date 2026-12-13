@@ -47,7 +47,7 @@ trace collectors.
 | [Audit log](#audit-log) | `audit_logs` | Forever: `HEGEMONY_AUDIT_RETENTION_DAYS` is unset |
 | [Who created or changed an object](#actor-columns) | Actor columns on most tables | As long as the row |
 | [Approvals, comments and run events](#approvals-comments-and-run-events) | `approval_requests`, `step_runs`, `run_events` | With the run; run event pruning is off |
-| [Run inputs, output and evidence](#run-inputs-output-and-evidence) | `runs`, `step_runs`, `run_events`, `run_artifacts`, object store | Until the run is permanently deleted |
+| [Run inputs, output and evidence](#run-inputs-output-and-evidence) | `runs`, `step_runs`, `run_events`, `run_artifacts`, `run_sources`, object store | Until the run is permanently deleted |
 | [Free text](#free-text) | `flow_definition_versions`, `ssh_host_keys`, `ssh_host_key_exemptions`, `variables`, `description` columns | As long as the row |
 | [Notification recipients](#notification-recipients) | `notification_destinations` | Until the destination is permanently deleted |
 | [Webhook source addresses](#webhook-deliveries) | `webhook_deliveries` | Until the endpoint is permanently deleted |
@@ -195,6 +195,9 @@ person's subject ID or username. Actors that are not people appear as `system`,
     database, files in the object store). They hold whatever devices and steps
     print: configurations with local user accounts, session listings, log
     lines, interface descriptions, container output.
+  - Sources: the Git folders a run's steps named, copied at run start
+    (`run_sources`, archives in the object store). They hold whatever those
+    repository folders held at that commit.
 - **Why:** the run's history and evidence of the change it made.
 - **How long:** until the run is permanently deleted, which also deletes its
   files from the object store. A binary artifact's file can be purged earlier
