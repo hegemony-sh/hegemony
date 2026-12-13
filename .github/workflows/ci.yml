@@ -1960,6 +1960,7 @@ jobs:
         openbao-tls-lifecycle,
         e2e-ui,
         e2e-ui-coverage,
+        flow-e2e,
       ]
     if: always()
     permissions: {}
