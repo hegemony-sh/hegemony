@@ -372,14 +372,21 @@ async def download_run_source(run_id: str, source_id: str, dest: Path) -> str:
                     await resp.aclose()
                 else:
                     resp.raise_for_status()
-                    expected = resp.headers.get("X-Hegemony-Sha256", "")
+                    expected = resp.headers.get("X-Hegemony-Sha256", "").strip().lower()
+                    if not expected:
+                        # Without the API's checksum nothing proves these are
+                        # the pinned files: refuse rather than trust the body.
+                        await resp.aclose()
+                        raise RunSourceDownloadError(
+                            f"Run source {source_id} archive came without a checksum"
+                        )
                     digest = hashlib.sha256()
                     with dest.open("wb") as fh:
                         async for chunk in resp.aiter_bytes(1024 * 1024):
                             digest.update(chunk)
                             fh.write(chunk)
                     actual = digest.hexdigest()
-                    if expected and actual != expected:
+                    if actual != expected:
                         dest.unlink(missing_ok=True)
                         raise RunSourceDownloadError(
                             f"Run source {source_id} archive checksum mismatch"

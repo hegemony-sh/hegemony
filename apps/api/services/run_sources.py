@@ -92,6 +92,11 @@ def _graph_nodes(definition: Any) -> list[dict[str, Any]]:
     return [n for n in nodes if isinstance(n, dict)] if isinstance(nodes, list) else []
 
 
+# The run_sources columns these values are stored in.
+_MAX_NAME_LENGTH = 255
+_MAX_PATH_LENGTH = 1024
+
+
 def _normalize_path(node_id: str, raw: Any) -> str:
     if raw is None:
         return ""
@@ -102,7 +107,12 @@ def _normalize_path(node_id: str, raw: Any) -> str:
     parts = [p for p in PurePosixPath(raw.strip("/")).parts if p not in ("", ".")]
     if any(p == ".." for p in parts):
         raise RunSourceError(400, f"Step '{node_id}': a source path may not contain '..'")
-    return "/".join(parts)
+    path = "/".join(parts)
+    if len(path) > _MAX_PATH_LENGTH:
+        raise RunSourceError(
+            400, f"Step '{node_id}': a source path may be at most {_MAX_PATH_LENGTH} characters"
+        )
+    return path
 
 
 def _parse_git_source(node_id: str, entry: dict[str, Any]) -> GitSourceSpec:
@@ -119,6 +129,10 @@ def _parse_git_source(node_id: str, entry: dict[str, Any]) -> GitSourceSpec:
                 f"Step '{node_id}': a source's repository, ref and path cannot use templates",
             )
     ref = ref.strip()
+    if len(repository.strip()) > _MAX_NAME_LENGTH or len(ref) > _MAX_NAME_LENGTH:
+        raise RunSourceError(
+            400, f"Step '{node_id}': a source's repository and ref may be at most 255 characters"
+        )
     if ref and not git_ops.is_fetchable_ref(ref):
         raise RunSourceError(400, f"Step '{node_id}': invalid ref {ref!r}")
     return GitSourceSpec(
@@ -284,7 +298,20 @@ async def resolve_run_sources(
             key = (spec.repository, resolved_ref)
             if key not in commits:
                 checkout = workroot / f"repo-{len(commits)}"
-                auth_env, cleanup = await git_ops.resolve_auth_env(repo, db=db)
+                try:
+                    auth_env, cleanup = await git_ops.resolve_auth_env(repo, db=db)
+                except git_ops.GitOperationError as exc:
+                    # The backend's message can name secret paths: keep it in the log.
+                    logger.warning(
+                        "run_source_credentials_unresolved",
+                        extra={"run_id": str(run_id), "repository": spec.repository},
+                        exc_info=True,
+                    )
+                    raise RunSourceError(
+                        502,
+                        f"Git source '{spec.repository}': the repository's credentials "
+                        "could not be resolved",
+                    ) from exc
                 try:
                     sha = await git_ops.fetch_ref(
                         repo.url,
@@ -305,6 +332,15 @@ async def resolve_run_sources(
             raw = workroot / f"{source_id}.raw.tar"
             out = workroot / f"{source_id}.tar"
             try:
+                # Refuse before writing anything: an archive is about as large
+                # as the files in it, and the API's temporary disk is shared.
+                tree_bytes = await git_ops.tree_size(checkout, sha, spec.path)
+                if tree_bytes > settings.run_source_max_bytes:
+                    raise RunSourceError(
+                        413,
+                        f"Git source '{spec.repository}' at {spec.path or '/'} holds "
+                        f"{tree_bytes} bytes; the limit is {settings.run_source_max_bytes}",
+                    )
                 await git_ops.archive_tree(checkout, sha, spec.path, raw)
             except git_ops.GitOperationError as exc:
                 raise _git_error(spec.repository, resolved_ref, exc) from exc
@@ -314,31 +350,26 @@ async def resolve_run_sources(
             raw.unlink(missing_ok=True)
 
             object_key = _object_key(run_id, source_id)
-            try:
-                with out.open("rb") as body:
-                    await asyncio.to_thread(
-                        put_object_stream, bucket, object_key, body, "application/x-tar"
-                    )
-            except (*STORE_UNREACHABLE_ERRORS, ValueError) as exc:
-                raise RunSourceError(503, "Object storage is not reachable") from exc
-            rows.append(
-                RunSource(
-                    id=source_id,
-                    run_id=run_id,
-                    kind=GIT_SOURCE_KIND,
-                    git_repository_id=repo.id,
-                    repository_name=spec.repository,
-                    ref=spec.ref,
-                    path=spec.path,
-                    resolved_ref=resolved_ref,
-                    commit_sha=sha,
-                    object_bucket=bucket,
-                    object_key=object_key,
-                    size_bytes=size,
-                    sha256=digest,
-                    file_count=files,
-                )
+            row = RunSource(
+                id=source_id,
+                run_id=run_id,
+                kind=GIT_SOURCE_KIND,
+                git_repository_id=repo.id,
+                repository_name=spec.repository,
+                ref=spec.ref,
+                path=spec.path,
+                resolved_ref=resolved_ref,
+                commit_sha=sha,
+                object_bucket=bucket,
+                object_key=object_key,
+                size_bytes=size,
+                sha256=digest,
+                file_count=files,
             )
+            # Listed before the upload starts, so a failure or cancellation
+            # during it still removes whatever reached the store.
+            rows.append(row)
+            await _upload(put_object_stream, STORE_UNREACHABLE_ERRORS, bucket, object_key, out)
             logger.info(
                 "run_source_pinned",
                 extra={
@@ -359,15 +390,50 @@ async def resolve_run_sources(
     return rows
 
 
+async def _upload(
+    put: Any, unreachable: tuple[type[Exception], ...], bucket: str, key: str, path: Path
+) -> None:
+    """Upload ``path``; on cancellation, wait for the upload thread to finish first.
+
+    A thread cannot be stopped, so a cancelled upload may still complete after
+    the caller gave up. Waiting for it means the cleanup that follows deletes
+    the object after it exists, not before.
+    """
+
+    def _put() -> None:
+        with path.open("rb") as body:
+            put(bucket, key, body, "application/x-tar")
+
+    task = asyncio.ensure_future(asyncio.to_thread(_put))
+    try:
+        await asyncio.shield(task)
+    except asyncio.CancelledError:
+        with suppress(BaseException):
+            await task
+        raise
+    except (*unreachable, ValueError) as exc:
+        raise RunSourceError(503, "Object storage is not reachable") from exc
+
+
 async def delete_source_objects(sources: list[RunSource]) -> None:
     """Remove the archives of ``sources`` from the object store, best effort."""
-    if not sources:
+    await delete_objects(source_objects(sources))
+
+
+def source_objects(sources: list[RunSource]) -> list[tuple[str, str]]:
+    """The (bucket, key) of each source's archive, read while the rows are loaded."""
+    return [(source.object_bucket, source.object_key) for source in sources]
+
+
+async def delete_objects(objects: list[tuple[str, str]]) -> None:
+    """Remove archives by (bucket, key), best effort."""
+    if not objects:
         return
     from .s3_client import delete_object
 
-    for source in sources:
+    for bucket, key in objects:
         with suppress(Exception):
-            await asyncio.to_thread(delete_object, source.object_bucket, source.object_key)
+            await asyncio.to_thread(delete_object, bucket, key)
 
 
 def describe_sources(sources: list[RunSource]) -> str:

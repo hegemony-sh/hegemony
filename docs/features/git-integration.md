@@ -200,17 +200,23 @@ run's event log records each source with its commit ID.
 - The repository is looked up by name in the run's organization, then in the
   flow's organization for a shared flow.
 - The run is not created if a source is wrong: an unknown repository, ref or
-  path, a path with `..`, or a template in any field fails the request with
-  400. A folder larger than `HEGEMONY_RUN_SOURCE_MAX_BYTES` (256 MiB by
-  default) fails with 413, and a run with sources fails with 503 when object
-  storage is not configured.
+  path, a path with `..`, a path over 1024 characters, or a template in any
+  field fails the request with 400. A folder larger than
+  `HEGEMONY_RUN_SOURCE_MAX_BYTES` (256 MiB by default) fails with 413, checked
+  from the commit's file sizes before anything is written. Credentials that
+  cannot be resolved or a Git remote that fails answer 502, and a run with
+  sources fails with 503 when object storage is not configured.
+- Sources are pinned before the flow's run limits are checked, so a slow Git
+  remote never holds the lock those limits take. A run that is then refused,
+  or fails before it is saved, has its stored archives removed.
 - Only regular files and folders go into the archive. Symlinks and special
   files are left out, and file owners are reset.
 - Workers never talk to the Git remote. They list a run's sources from
   `/internal/runs/{run_id}/sources` and download each archive from
   `/internal/runs/{run_id}/sources/{source_id}/archive`, which also sends the
   archive's SHA-256; the worker checks it and discards a download that does
-  not match.
+  not match or comes without it. While object storage is unreachable the
+  download answers 503, which the worker retries.
 - Deleting a run permanently also deletes its stored archives.
 
 ## Exploded Format

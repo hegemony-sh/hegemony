@@ -675,6 +675,29 @@ async def fetch_ref(
     return out.strip()
 
 
+async def tree_size(workdir: Path, commit_sha: str, path: str, *, timeout: int = 60) -> int:
+    """Bytes in the regular files under ``path`` ("" for the root) of ``commit_sha``.
+
+    Read from the tree objects, without writing any file. Symlinks and
+    submodules are not counted; a ``path`` that is not a folder counts as 0
+    (:func:`archive_tree` then reports it).
+    """
+    tree = f"{commit_sha}:{path}" if path else commit_sha
+    try:
+        out = await _run_git(
+            ["ls-tree", "-r", "-l", "-z", tree], cwd=workdir, env=None, timeout=timeout
+        )
+    except GitOperationError:
+        return 0
+    total = 0
+    for entry in out.split("\0"):
+        meta, _, _name = entry.partition("\t")
+        fields = meta.split()
+        if len(fields) == 4 and fields[0] in ("100644", "100755") and fields[3].isdigit():
+            total += int(fields[3])
+    return total
+
+
 async def archive_tree(
     workdir: Path,
     commit_sha: str,

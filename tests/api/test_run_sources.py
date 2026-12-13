@@ -10,9 +10,11 @@ Git is real (a local repository); the object store is a dict.
 
 from __future__ import annotations
 
+import asyncio
 import io
 import subprocess
 import tarfile
+import threading
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -402,6 +404,148 @@ async def test_an_unreachable_store_answers_503_so_the_worker_retries(
     with pytest.raises(HTTPException) as exc:
         await download_run_source_internal(run_id=run.run_id, source_id=listed.id, db=db_session)
     assert exc.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_an_oversized_folder_is_refused_before_anything_is_written(
+    db_session, default_org, remote, store, fake_temporal, monkeypatch
+):
+    monkeypatch.setattr(get_settings(), "run_source_max_bytes", 4, raising=False)
+
+    async def _no_archive(*args, **kwargs):
+        raise AssertionError("archive_tree ran for a folder over the limit")
+
+    monkeypatch.setattr(git_ops, "archive_tree", _no_archive)
+    await _repository(db_session, default_org.id, remote)
+    flow = await _flow(db_session, default_org.id, [{"kind": "git", "repository": "netops"}])
+
+    with pytest.raises(HTTPException) as exc:
+        await _start(db_session, default_org.id, flow)
+
+    assert exc.value.status_code == 413
+    assert store == {}
+
+
+@pytest.mark.asyncio
+async def test_unresolvable_credentials_refuse_the_run_without_their_details(
+    db_session, default_org, remote, store, fake_temporal, monkeypatch
+):
+    async def _auth(repo, db=None):
+        raise git_ops.GitAuthError("Failed to resolve auth_secret_ref: vault path orgs/x/token")
+
+    monkeypatch.setattr(git_ops, "resolve_auth_env", _auth)
+    await _repository(db_session, default_org.id, remote)
+    flow = await _flow(db_session, default_org.id, [{"kind": "git", "repository": "netops"}])
+
+    with pytest.raises(HTTPException) as exc:
+        await _start(db_session, default_org.id, flow)
+
+    assert exc.value.status_code == 502
+    assert "credentials could not be resolved" in exc.value.detail
+    assert "vault" not in exc.value.detail
+
+
+def test_a_path_longer_than_its_column_is_refused():
+    definition = {
+        "graph": {
+            "nodes": [
+                {
+                    "id": "s",
+                    "config": {
+                        "sources": [{"kind": "git", "repository": "netops", "path": "a" * 1025}]
+                    },
+                }
+            ]
+        }
+    }
+    with pytest.raises(run_sources.RunSourceError) as exc:
+        run_sources.iter_git_source_specs(definition)
+    assert exc.value.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_sources_are_pinned_before_the_admission_lock(
+    db_session, default_org, remote, store, fake_temporal, monkeypatch
+):
+    """The flow-row lock of the run limits must not be held across Git work."""
+    order: list[str] = []
+    real_resolve = run_sources.resolve_run_sources
+
+    async def _resolve(*args, **kwargs):
+        order.append("pin")
+        return await real_resolve(*args, **kwargs)
+
+    async def _limits(*args, **kwargs):
+        order.append("limits")
+        raise HTTPException(status_code=429, detail="Too many runs")
+
+    monkeypatch.setattr("apps.api.services.runs.resolve_run_sources", _resolve)
+    monkeypatch.setattr("apps.api.services.runs.enforce_run_limits", _limits)
+    await _repository(db_session, default_org.id, remote)
+    flow = await _flow(db_session, default_org.id, [{"kind": "git", "repository": "netops"}])
+
+    with pytest.raises(HTTPException) as exc:
+        await _start(db_session, default_org.id, flow)
+
+    assert exc.value.status_code == 429
+    assert order == ["pin", "limits"]
+    assert store == {}
+
+
+@pytest.mark.asyncio
+async def test_archives_stay_when_the_run_row_exists_after_a_failed_commit(
+    db_session, default_org, remote, store, fake_temporal, monkeypatch
+):
+    """A commit that fails after the server wrote the row must not strand the run."""
+    from apps.api.services import runs as runs_service
+
+    pinned = runs_service._PinnedSources(run_id=uuid4())
+    await _repository(db_session, default_org.id, remote)
+    flow = await _flow(db_session, default_org.id, [{"kind": "git", "repository": "netops"}])
+    created = await _start(db_session, default_org.id, flow)
+    pinned.objects = run_sources.source_objects(await _sources(db_session, created.run_id))
+    pinned.run_id = created.run_id
+    kept = dict(store)
+
+    await runs_service._discard_pinned_sources(db_session, pinned)
+    assert store == kept
+
+    pinned.run_id = uuid4()
+    await runs_service._discard_pinned_sources(db_session, pinned)
+    assert store == {}
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_upload_leaves_no_archive_behind(
+    db_session, default_org, remote, store, monkeypatch
+):
+    """The upload thread outlives the cancel: cleanup must wait for it."""
+    started, release, finished = threading.Event(), threading.Event(), threading.Event()
+
+    def _slow_put(bucket, key, body, content_type=None, *, conn=None):
+        started.set()
+        release.wait(5)
+        store[key] = body.read()
+        finished.set()
+
+    monkeypatch.setattr(s3_client, "put_object_stream", _slow_put)
+    await _repository(db_session, default_org.id, remote)
+    flow = await _flow(db_session, default_org.id, [{"kind": "git", "repository": "netops"}])
+
+    task = asyncio.create_task(
+        run_sources.resolve_run_sources(
+            db_session, run_id=uuid4(), org_id=default_org.id, definition=flow.definition_json
+        )
+    )
+    assert await asyncio.to_thread(started.wait, 5)
+    task.cancel()
+    await asyncio.sleep(0)
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert await asyncio.to_thread(finished.wait, 5)
+
+    assert store == {}
 
 
 def test_sources_are_read_from_config_and_params_once_each():

@@ -5,10 +5,13 @@
 
 """Run creation helpers shared across API endpoints."""
 
+import dataclasses
 import json
 import logging
 from collections.abc import Iterable, Mapping
+from contextlib import suppress
 from copy import deepcopy
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal, overload
 from uuid import UUID, uuid4
@@ -93,9 +96,10 @@ from .run_input_templates import (
 from .run_limits import enforce_run_limits
 from .run_sources import (
     RunSourceError,
-    delete_source_objects,
+    delete_objects,
     describe_sources,
     resolve_run_sources,
+    source_objects,
 )
 
 logger = logging.getLogger(__name__)
@@ -319,6 +323,39 @@ async def _capture_triggers_snapshot(
     }
 
 
+@dataclass
+class _PinnedSources:
+    """The run sources a run creation stored, and whether its run committed."""
+
+    run_id: UUID | None = None
+    # (bucket, key) per archive: plain values, readable after a rollback.
+    objects: list[tuple[str, str]] = dataclasses.field(default_factory=list)
+    committed: bool = False
+
+
+async def _discard_pinned_sources(db: AsyncSession, pinned: _PinnedSources) -> None:
+    """Remove a failed run creation's archives, unless its run did commit.
+
+    A failure at commit time leaves the outcome unknown: the run row may exist.
+    Only when the database says it does not are the archives removed; when it
+    cannot say, they stay (an orphan object is better than a run whose sources
+    are gone).
+    """
+    if not pinned.objects or pinned.committed:
+        return
+    with suppress(Exception):
+        await db.rollback()
+    try:
+        exists = await db.scalar(select(RunModel.id).where(RunModel.id == pinned.run_id))
+    except Exception:
+        logger.warning(
+            "run_sources_kept_after_unknown_outcome", extra={"run_id": str(pinned.run_id)}
+        )
+        return
+    if exists is None:
+        await delete_objects(pinned.objects)
+
+
 async def create_run_from_request(
     db: AsyncSession,
     request: RunCreate,
@@ -334,6 +371,53 @@ async def create_run_from_request(
     trigger_origin: RunTriggerOrigin | None = None,
     may_template_inputs: bool = False,
     step_mode: bool = False,
+) -> CreateRunResponse:
+    """Create and start a run; see ``_create_run_from_request``.
+
+    This wrapper owns one guarantee: run sources stored for a run that never
+    committed are removed again, whatever made the creation fail.
+    """
+    pinned = _PinnedSources()
+    try:
+        return await _create_run_from_request(
+            db,
+            request,
+            created_by=created_by,
+            user_subject=user_subject,
+            user_roles=user_roles,
+            parent_run_id=parent_run_id,
+            parent_step_run_id=parent_step_run_id,
+            org=org,
+            run_org_id=run_org_id,
+            trigger_source=trigger_source,
+            force_manual=force_manual,
+            trigger_origin=trigger_origin,
+            may_template_inputs=may_template_inputs,
+            step_mode=step_mode,
+            pinned=pinned,
+        )
+    except BaseException:
+        await _discard_pinned_sources(db, pinned)
+        raise
+
+
+async def _create_run_from_request(
+    db: AsyncSession,
+    request: RunCreate,
+    created_by: str | None = None,
+    user_subject: str | None = None,
+    user_roles: list[str] | None = None,
+    parent_run_id: UUID | None = None,
+    parent_step_run_id: UUID | None = None,
+    org: OrgContext | None = None,
+    run_org_id: UUID | None = None,
+    trigger_source: RunTriggerSource = RunTriggerSource.MANUAL,
+    force_manual: bool = False,
+    trigger_origin: RunTriggerOrigin | None = None,
+    may_template_inputs: bool = False,
+    step_mode: bool = False,
+    *,
+    pinned: _PinnedSources,
 ) -> CreateRunResponse:
     """Create and start a run from a request payload.
 
@@ -565,6 +649,26 @@ async def create_run_from_request(
         flow_definition_version=version_to_run,
     )
 
+    # Pin the Git sources the steps name before the run exists: a source that
+    # cannot be resolved refuses the run, and the run never starts on files
+    # other than the ones its event log names. Done before the admission
+    # limits below, whose flow-row lock lasts until the run commits: a slow
+    # Git remote must not hold up every other admission for the flow.
+    # create_run_from_request removes these archives if the run never commits.
+    run_id = uuid4()
+    pinned.run_id = run_id
+    try:
+        run_sources = await resolve_run_sources(
+            db,
+            run_id=run_id,
+            org_id=run_org_id,
+            definition=definition_to_execute,
+            flow_org_id=flow.org_id,
+        )
+    except RunSourceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    pinned.objects = source_objects(run_sources)
+
     # Admission limits (concurrency / rate / cooldown) authored on the flow.
     # Checked before any input work so an at-capacity flow fails fast, and
     # before the run row exists so a rejected attempt leaves no trace.
@@ -581,7 +685,6 @@ async def create_run_from_request(
     # resolves against its own snapshot). Compile errors reject the run.
     contract = _load_flow_contract(definition_to_execute, flow_id=flow.id)
 
-    run_id = uuid4()
     # The run belongs to its consumer org; resolve the slug for the Temporal
     # workflow-id prefix and input/memo so runs are traceable and isolable
     # per organization (shared namespace + task queue).
@@ -721,24 +824,6 @@ async def create_run_from_request(
         seen_keys.add(key)
         deduped_targets.append(target)
 
-    # Read before the sources are pinned, so that every database step after
-    # the upload sits inside the try below that removes the archives again.
-    triggers_snapshot = await _capture_triggers_snapshot(db, flow)
-
-    # Pin the Git sources the steps name before the run exists: a source that
-    # cannot be resolved refuses the run, and the run never starts on files
-    # other than the ones its event log names.
-    try:
-        run_sources = await resolve_run_sources(
-            db,
-            run_id=run_id,
-            org_id=run_org_id,
-            definition=definition_to_execute,
-            flow_org_id=flow.org_id,
-        )
-    except RunSourceError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-
     run = RunModel(
         id=run_id,
         name=run_name,
@@ -762,7 +847,7 @@ async def create_run_from_request(
         submitted_inputs_json=submitted_inputs_json,
         resolved_inputs_snapshot_json=resolved_inputs_snapshot_json,
         step_targets_resolved_json=step_targets_resolved,
-        triggers_snapshot_json=triggers_snapshot,
+        triggers_snapshot_json=await _capture_triggers_snapshot(db, flow),
         created_at=datetime.now(UTC),
         created_by=created_by,
         step_mode=step_mode,
@@ -807,9 +892,13 @@ async def create_run_from_request(
                 },
             )
         await db.commit()
+        pinned.committed = True
     except IntegrityError:
+        # A conflict means the run row was not written: its archives go now,
+        # also when an existing nested run is returned instead.
         await db.rollback()
-        await delete_source_objects(run_sources)
+        await delete_objects(pinned.objects)
+        pinned.objects = []
         if parent_step_run_id is not None:
             existing_nested_run = (
                 await db.execute(
@@ -830,12 +919,6 @@ async def create_run_from_request(
                     workflow_id=existing_nested_run.workflow_id,
                 )
         raise HTTPException(status_code=409, detail="Run creation conflict") from None
-    except Exception:
-        # Any other failure (a dropped connection, a failed event write) leaves
-        # no run row, so permanent deletion could never find these archives.
-        await db.rollback()
-        await delete_source_objects(run_sources)
-        raise
     await db.refresh(run)
 
     logger.info(

@@ -597,7 +597,8 @@ def _patch_archive_server(monkeypatch: pytest.MonkeyPatch, answers: list) -> lis
     def handler(request: httpx.Request) -> httpx.Response:
         status, body, sha = answers[len(seen)]
         seen.append(status)
-        return httpx.Response(status, content=body, headers={"X-Hegemony-Sha256": sha})
+        headers = {} if sha is None else {"X-Hegemony-Sha256": sha}
+        return httpx.Response(status, content=body, headers=headers)
 
     monkeypatch.setattr(
         api_utils, "get_settings", lambda: SimpleNamespace(api_base_url="http://api.example")
@@ -636,6 +637,19 @@ async def test_run_source_download_refuses_an_archive_with_another_sha(
     dest = tmp_path / "source.tar"
 
     with pytest.raises(api_utils.RunSourceDownloadError):
+        await api_utils.download_run_source("run", "src", dest)
+    assert not dest.exists()
+    assert seen == [200]
+
+
+@pytest.mark.asyncio
+async def test_run_source_download_refuses_an_archive_without_a_sha(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    seen = _patch_archive_server(monkeypatch, [(200, b"anything", None)])
+    dest = tmp_path / "source.tar"
+
+    with pytest.raises(api_utils.RunSourceDownloadError, match="without a checksum"):
         await api_utils.download_run_source("run", "src", dest)
     assert not dest.exists()
     assert seen == [200]
