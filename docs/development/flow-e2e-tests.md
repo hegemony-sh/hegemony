@@ -85,19 +85,12 @@ When the job fails, the stack's logs are uploaded as `flow-e2e-compose-logs`.
 
 ## Known platform bugs
 
-Two tests are marked `xfail(strict=True)`. Each asserts what the
-documentation promises and fails on a bug that is not fixed yet. Strict means
-the test fails as soon as the bug is fixed, so the fix removes the mark:
-
-- `test_failed_run_names_the_failed_step`: a run that fails because a step
-  failed with no failure edge has no `failed_at_step_id`, though the
-  [notification templates](../features/notifications.md) document it as the
-  step the run failed at.
-- `test_approval_rejected_follows_the_rejected_output`: rejecting an approval
-  outside a fork marks the run failed at once, and sends the failure
-  notification, while the run still follows the Rejected output; the run then
-  ends with the status of the terminal it reaches, keeping the rejection as its
-  error.
+A test that asserts what the documentation promises, but fails on a bug that
+is not fixed yet, is marked `xfail(raises=KnownPlatformBug, strict=True)` and
+raises `KnownPlatformBug` (from `tests/e2e/conftest.py`) only on that bug's
+exact symptom, so any other failure still fails it. Strict means the test
+fails as soon as the bug is fixed, so the fix removes the mark. No test is
+marked at the moment.
 
 ## Adding a test
 
