@@ -52,6 +52,18 @@ def _setup_uv_steps() -> list[tuple[str, str, dict]]:
     return steps
 
 
+def test_a_change_to_either_side_runs_this_test() -> None:
+    # This file runs in ci.yml's lint-and-test job, which starts only when the
+    # `python` paths filter fires. A Dockerfile-only uv bump that missed the
+    # filter would skip the test and pass CI with the drift it exists to stop.
+    changes = yaml.safe_load((WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))["jobs"]["changes"]
+    step = next(s for s in changes["steps"] if s.get("id") == "filter")
+    patterns = set(yaml.safe_load(step["with"]["filters"])["python"])
+    inputs = {path.relative_to(REPO_ROOT).as_posix() for path in DOCKERFILES}
+    inputs |= {f".github/workflows/{workflow}" for workflow, _, _ in _setup_uv_steps()}
+    assert inputs - patterns == set()
+
+
 def test_the_workflows_install_uv_at_all() -> None:
     # Guards the scan below: a renamed action or moved workflows would
     # otherwise leave the parity test passing on zero steps.

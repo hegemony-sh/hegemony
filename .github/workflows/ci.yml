@@ -154,6 +154,18 @@ jobs:
               # test_keycloak_init.py holds the realm's password policy to the
               # one keycloak-init.sh applies to an existing realm.
               - 'deploy/compose/keycloak/realm-export.json'
+              # test_uv_ci_parity.py holds every setup-uv `version:` to the uv
+              # the Python images copy. Renovate's uv group can open with only
+              # the Dockerfiles changed, so each side must fire this filter.
+              # docker-publish.yml is listed above.
+              - 'deploy/compose/Dockerfile.api'
+              - 'deploy/compose/Dockerfile.scheduler'
+              - 'deploy/compose/Dockerfile.worker'
+              - '.github/workflows/ci.yml'
+              - '.github/workflows/ci-heavy.yml'
+              - '.github/workflows/fuzz_nightly.yml'
+              - '.github/workflows/perf.yml'
+              - '.github/workflows/release.yml'
             ui:
               - 'apps/ui/**'
             # What npm audit reads: the manifest and lockfile it audits, the
