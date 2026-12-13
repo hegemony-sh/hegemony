@@ -118,6 +118,8 @@ internal:monitor_callbacks:
 internal:resolve:
   - GET /internal/flows/{flow_id}/attachments
   - GET /internal/runs/{run_id}/attachments
+  - GET /internal/runs/{run_id}/sources
+  - GET /internal/runs/{run_id}/sources/{source_id}/archive
   - GET /internal/runs/{run_id}/registry-credentials
   # The CAs a run's steps trust beyond the system store (the run org's own).
   - GET /internal/runs/{run_id}/trusted-cas

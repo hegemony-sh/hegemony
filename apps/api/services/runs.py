@@ -24,6 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from packages.core import RunStatus
 from packages.core.defaults import DEFAULT_DEVICE_PLATFORM
 from packages.core.enums import (
+    EventKind,
     FlowGraphNodeType,
     InterfaceProblemSeverity,
     RunTriggerSource,
@@ -77,7 +78,12 @@ from .flow_interface.targets import (
     validate_target_fields,
 )
 from .manual_run_policy import enforce_manual_run_allowed
-from .run_events import RunTriggerOrigin, append_run_finished_event, append_run_started_event
+from .run_events import (
+    RunTriggerOrigin,
+    append_run_event,
+    append_run_finished_event,
+    append_run_started_event,
+)
 from .run_input_templates import (
     LITERAL_INPUT_SOURCES,
     literal_input_keys,
@@ -85,6 +91,12 @@ from .run_input_templates import (
     resolved_file_input_keys,
 )
 from .run_limits import enforce_run_limits
+from .run_sources import (
+    RunSourceError,
+    delete_source_objects,
+    describe_sources,
+    resolve_run_sources,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -709,6 +721,20 @@ async def create_run_from_request(
         seen_keys.add(key)
         deduped_targets.append(target)
 
+    # Pin the Git sources the steps name before the run exists: a source that
+    # cannot be resolved refuses the run, and the run never starts on files
+    # other than the ones its event log names.
+    try:
+        run_sources = await resolve_run_sources(
+            db,
+            run_id=run_id,
+            org_id=run_org_id,
+            definition=definition_to_execute,
+            flow_org_id=flow.org_id,
+        )
+    except RunSourceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
     run = RunModel(
         id=run_id,
         name=run_name,
@@ -757,9 +783,29 @@ async def create_run_from_request(
                 and not flow.manual_runs_enabled
             ),
         )
+        if run_sources:
+            db.add_all(run_sources)
+            await append_run_event(
+                db,
+                run.id,
+                kind=EventKind.LOG,
+                message=describe_sources(run_sources),
+                attrs={
+                    "run_sources": [
+                        {
+                            "repository": s.repository_name,
+                            "ref": s.resolved_ref,
+                            "path": s.path,
+                            "commit_sha": s.commit_sha,
+                        }
+                        for s in run_sources
+                    ]
+                },
+            )
         await db.commit()
     except IntegrityError:
         await db.rollback()
+        await delete_source_objects(run_sources)
         if parent_step_run_id is not None:
             existing_nested_run = (
                 await db.execute(

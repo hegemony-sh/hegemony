@@ -177,6 +177,42 @@ from the remote again when that copy is more than five minutes old. A commit
 pushed in the meantime is not shown until then. **Refresh** fetches the branch
 now. The short commit ID next to the branch name is the commit being shown.
 
+## Pinned run sources
+
+A step can name folders from a registered Git repository in a `sources` list,
+in its config or its params:
+
+```yaml
+sources:
+  - kind: git
+    repository: network-playbooks   # the repository's name in Hegemony
+    ref: main                       # branch, tag or commit; default branch if left out
+    path: ansible/site              # folder in the repository; whole tree if left out
+```
+
+When a run starts, the API resolves every such source once, before the run is
+created. Each branch or tag resolves to one commit, and every step in the run
+gets that same commit, even if the branch moves while the run is going. The
+API fetches only that commit (Git protocol v2, depth 1), packs the folder as a
+tar archive and stores it in object storage under `run-sources/<run id>/`. The
+run's event log records each source with its commit ID.
+
+- The repository is looked up by name in the run's organization, then in the
+  flow's organization for a shared flow.
+- The run is not created if a source is wrong: an unknown repository, ref or
+  path, a path with `..`, or a template in any field fails the request with
+  400. A folder larger than `HEGEMONY_RUN_SOURCE_MAX_BYTES` (256 MiB by
+  default) fails with 413, and a run with sources fails with 503 when object
+  storage is not configured.
+- Only regular files and folders go into the archive. Symlinks and special
+  files are left out, and file owners are reset.
+- Workers never talk to the Git remote. They list a run's sources from
+  `/internal/runs/{run_id}/sources` and download each archive from
+  `/internal/runs/{run_id}/sources/{source_id}/archive`, which also sends the
+  archive's SHA-256; the worker checks it and discards a download that does
+  not match.
+- Deleting a run permanently also deletes its stored archives.
+
 ## Exploded Format
 
 Hegemony stores flows in Git as a directory tree ("exploded format"):

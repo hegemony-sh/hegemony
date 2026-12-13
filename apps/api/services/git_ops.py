@@ -633,6 +633,76 @@ async def fetch_and_reset(
     return out.strip()
 
 
+# A ref a run source may name: a branch, a tag or a commit SHA. No leading
+# dash (git would read it as an option), no spaces, and none of the characters
+# git refuses in a ref name or that select something other than one ref.
+_FETCH_REF_RE = re.compile(r"^(?!-)(?!.*\.\.)(?!.*@\{)[^\s~^:?*\[\\\x00-\x1f\x7f]{1,255}$")
+
+
+def is_fetchable_ref(ref: str) -> bool:
+    """Whether ``ref`` may be passed to :func:`fetch_ref` (a branch, tag or SHA)."""
+    return bool(_FETCH_REF_RE.match(ref)) and not ref.endswith((".", "/", ".lock"))
+
+
+async def fetch_ref(
+    url: str,
+    ref: str,
+    dest: Path,
+    *,
+    auth_env: dict[str, str] | None = None,
+    allow_insecure: bool = False,
+    timeout: int = 120,
+) -> str:
+    """Fetch the one commit ``ref`` names into a new repository at ``dest``.
+
+    ``ref`` is a branch, a tag or a full commit SHA. Only that commit is
+    fetched (depth 1, no tags). A SHA that no branch points at any more is
+    fetched over Git protocol version 2, which GitHub, GitLab and Git servers
+    from 2.18 on serve. Returns the commit's SHA.
+    """
+    if not is_fetchable_ref(ref):
+        raise GitOperationError(f"Invalid ref: {ref!r}")
+    await validate_git_url(url, allow_insecure=allow_insecure)
+    dest.mkdir(parents=True, exist_ok=True)
+    await _run_git(["init", "--quiet", str(dest)], cwd=None, env=None, timeout=10)
+    await _run_git(
+        ["-c", "protocol.version=2", "fetch", "--quiet", "--depth", "1", "--no-tags", url, ref],
+        cwd=dest,
+        env=auth_env,
+        timeout=timeout,
+    )
+    out = await _run_git(["rev-parse", "FETCH_HEAD^{commit}"], cwd=dest, env=None, timeout=10)
+    return out.strip()
+
+
+async def archive_tree(
+    workdir: Path,
+    commit_sha: str,
+    path: str,
+    output: Path,
+    *,
+    timeout: int = 120,
+) -> None:
+    """Write the tree of ``commit_sha`` at ``path`` ("" for the root) as a tar to ``output``.
+
+    Paths in the archive are relative to ``path``. Raises
+    :class:`GitPathNotFoundError` when ``path`` is not a folder of that commit.
+    """
+    tree = f"{commit_sha}:{path}" if path else commit_sha
+    try:
+        kind = await _run_git(["cat-file", "-t", tree], cwd=workdir, env=None, timeout=10)
+    except GitOperationError:
+        kind = ""
+    if path and kind.strip() != "tree":
+        raise GitPathNotFoundError(f"Folder not found at {commit_sha[:12]}: {path}")
+    await _run_git(
+        ["archive", "--format=tar", "-o", str(output), tree],
+        cwd=workdir,
+        env=None,
+        timeout=timeout,
+    )
+
+
 async def ls_remote_head(
     url: str,
     branch: str,

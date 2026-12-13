@@ -530,6 +530,7 @@ subsystems:
       - docs/features/git-integration.md
     watch:
       - apps/api/services/sync/flow_git/*
+      - apps/api/services/run_sources.py
   - id: ssh-host-keys
     docs:
       - docs/features/ssh-host-keys.md

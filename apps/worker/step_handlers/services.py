@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 from contextlib import AbstractAsyncContextManager
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
@@ -1092,6 +1093,18 @@ class WorkerHandlerServices:
         from ..api_utils import fetch_run_attachments
 
         return await fetch_run_attachments(run_id)
+
+    async def fetch_run_sources(self, run_id: str) -> list[dict]:
+        """The Git sources a run pinned when it started (see ``api_utils.fetch_run_sources``)."""
+        from ..api_utils import fetch_run_sources
+
+        return await fetch_run_sources(run_id)
+
+    async def download_run_source(self, run_id: str, source_id: str, dest: Path) -> str:
+        """Download a pinned run source's tar archive to ``dest``; return its SHA-256."""
+        from ..api_utils import download_run_source
+
+        return await download_run_source(run_id, source_id, dest)
 
     async def fetch_run_step_outputs(self, run_id: str) -> dict[str, dict[str, Any]]:
         """Fetch a run's completed step-output summaries, keyed by step id."""

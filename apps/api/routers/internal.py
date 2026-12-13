@@ -14,7 +14,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import case, func, select
 from sqlalchemy.exc import IntegrityError
@@ -52,6 +52,7 @@ from ..models import (
     Run,
     RunArtifact,
     RunEvent,
+    RunSource,
     RunTarget,
     Schedule as ScheduleModel,
     SecretBackend,
@@ -75,6 +76,7 @@ from ..schemas import (
     PlatformSettingsOverridesInternal,
     RegistryCredentialInternal,
     RunCreate,
+    RunSourceInfo,
     ScheduleTriggerResponse,
     UpdateApprovalPayload,
     WindowWaitSettleRequest,
@@ -1662,6 +1664,84 @@ async def get_flow_attachments_internal(
     result = await db.execute(select(FlowAttachment).where(FlowAttachment.flow_id == flow_id))
     attachments = result.scalars().all()
     return [AttachmentContent(filename=a.filename, content=a.content) for a in attachments]
+
+
+@router.get(
+    "/runs/{run_id}/sources",
+    response_model=list[RunSourceInfo],
+    responses={404: {"description": "Run not found", "model": ErrorDetail}},
+)
+async def list_run_sources_internal(
+    run_id: UUID,
+    db: AsyncSession = Depends(get_db),
+) -> list[RunSourceInfo]:
+    """The Git sources the run pinned when it started, for the worker to match a step's."""
+    if await db.scalar(select(Run.id).where(Run.id == run_id)) is None:
+        raise HTTPException(status_code=404, detail="Run not found")
+    rows = (
+        await db.execute(
+            select(RunSource).where(RunSource.run_id == run_id).order_by(RunSource.created_at)
+        )
+    ).scalars()
+    return [
+        RunSourceInfo(
+            id=r.id,
+            kind=r.kind,
+            repository=r.repository_name,
+            ref=r.ref,
+            path=r.path,
+            resolved_ref=r.resolved_ref,
+            commit_sha=r.commit_sha,
+            size_bytes=r.size_bytes,
+            sha256=r.sha256,
+            file_count=r.file_count,
+        )
+        for r in rows
+    ]
+
+
+@router.get(
+    "/runs/{run_id}/sources/{source_id}/archive",
+    response_class=StreamingResponse,
+    responses={
+        200: {"content": {"application/x-tar": {}}, "description": "The source's tar archive"},
+        404: {"description": "Run source not found", "model": ErrorDetail},
+        503: {"description": "Object storage is not reachable", "model": ErrorDetail},
+    },
+)
+async def download_run_source_internal(
+    run_id: UUID,
+    source_id: UUID,
+    db: AsyncSession = Depends(get_db),
+) -> StreamingResponse:
+    """Stream a run source's tar archive from object storage to the worker.
+
+    The ``X-Hegemony-Sha256`` header carries the archive's SHA-256, which the
+    worker checks before it gives the files to a step.
+    """
+    from ..services.s3_client import STORE_UNREACHABLE_ERRORS, get_object_info, stream_object
+
+    source = await db.get(RunSource, source_id)
+    if source is None or source.run_id != run_id:
+        raise HTTPException(status_code=404, detail="Run source not found")
+    try:
+        await asyncio.to_thread(get_object_info, source.object_bucket, source.object_key)
+    except STORE_UNREACHABLE_ERRORS as exc:
+        raise HTTPException(status_code=503, detail="Object storage is not reachable") from exc
+    except ValueError as exc:
+        logger.error(
+            "Run source archive missing",
+            extra={"run_id": str(run_id), "source_id": str(source_id), "error": str(exc)},
+        )
+        raise HTTPException(status_code=404, detail="Run source archive not found") from exc
+    return StreamingResponse(
+        stream_object(source.object_bucket, source.object_key),
+        media_type="application/x-tar",
+        headers={
+            "Content-Length": str(source.size_bytes),
+            "X-Hegemony-Sha256": source.sha256,
+        },
+    )
 
 
 @router.get(

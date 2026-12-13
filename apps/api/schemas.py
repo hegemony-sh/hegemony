@@ -4183,6 +4183,28 @@ class AttachmentContent(BaseModel):
     content: str
 
 
+class RunSourceInfo(BaseModel):
+    """A Git source a run pinned when it started (internal, for the worker).
+
+    ``repository``, ``ref`` and ``path`` are as the step names the source
+    (``ref`` "" for the repository's own branch, ``path`` "" for its root);
+    ``resolved_ref`` and ``commit_sha`` are what the run pinned. The archive
+    (``GET /internal/runs/{run_id}/sources/{id}/archive``) is a tar of the
+    folder's regular files, ``size_bytes`` long, with SHA-256 ``sha256``.
+    """
+
+    id: UUID
+    kind: str
+    repository: str
+    ref: str
+    path: str
+    resolved_ref: str
+    commit_sha: str
+    size_bytes: int
+    sha256: str
+    file_count: int
+
+
 class RunCreate(BaseModel):
     """Request schema for creating/starting a run."""
 

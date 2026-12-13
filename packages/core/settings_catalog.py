@@ -203,6 +203,7 @@ _GROUP_FIELDS: dict[str, tuple[str, ...]] = {
         "secrets_dir",
         "artifact_dir",
         "run_artifact_max_file_size_bytes",
+        "run_source_max_bytes",
         "s3_endpoint_url",
         "s3_external_url",
         "s3_region",

@@ -3157,6 +3157,49 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/internal/runs/{run_id}/sources': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Run Sources Internal
+     * @description The Git sources the run pinned when it started, for the worker to match a step's.
+     */
+    get: operations['list_run_sources_internal_internal_runs__run_id__sources_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/internal/runs/{run_id}/sources/{source_id}/archive': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Download Run Source Internal
+     * @description Stream a run source's tar archive from object storage to the worker.
+     *
+     *     The ``X-Hegemony-Sha256`` header carries the archive's SHA-256, which the
+     *     worker checks before it gives the files to a step.
+     */
+    get: operations['download_run_source_internal_internal_runs__run_id__sources__source_id__archive_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/internal/runs/{run_id}/attachments': {
     parameters: {
       query?: never;
@@ -18180,6 +18223,41 @@ export interface components {
       };
     };
     /**
+     * RunSourceInfo
+     * @description A Git source a run pinned when it started (internal, for the worker).
+     *
+     *     ``repository``, ``ref`` and ``path`` are as the step names the source
+     *     (``ref`` "" for the repository's own branch, ``path`` "" for its root);
+     *     ``resolved_ref`` and ``commit_sha`` are what the run pinned. The archive
+     *     (``GET /internal/runs/{run_id}/sources/{id}/archive``) is a tar of the
+     *     folder's regular files, ``size_bytes`` long, with SHA-256 ``sha256``.
+     */
+    RunSourceInfo: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Kind */
+      kind: string;
+      /** Repository */
+      repository: string;
+      /** Ref */
+      ref: string;
+      /** Path */
+      path: string;
+      /** Resolved Ref */
+      resolved_ref: string;
+      /** Commit Sha */
+      commit_sha: string;
+      /** Size Bytes */
+      size_bytes: number;
+      /** Sha256 */
+      sha256: string;
+      /** File Count */
+      file_count: number;
+    };
+    /**
      * RunStatus
      * @description Execution status of a flow run.
      * @enum {string}
@@ -29394,6 +29472,96 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  list_run_sources_internal_internal_runs__run_id__sources_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        run_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RunSourceInfo'][];
+        };
+      };
+      /** @description Run not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  download_run_source_internal_internal_runs__run_id__sources__source_id__archive_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        run_id: string;
+        source_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The source's tar archive */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/x-tar': unknown;
+        };
+      };
+      /** @description Run source not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+      /** @description Object storage is not reachable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
         };
       };
     };
