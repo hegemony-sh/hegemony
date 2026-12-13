@@ -1126,8 +1126,8 @@ requires-dist = [
     { name = "hegemony-steps-probe", marker = "extra == 'worker'", specifier = ">=0.60.0,<0.61.0" },
     { name = "hegemony-steps-secret", marker = "extra == 'api'", specifier = ">=0.60.0,<0.61.0" },
     { name = "hegemony-steps-secret", marker = "extra == 'worker'", specifier = ">=0.60.0,<0.61.0" },
-    { name = "hegemony-steps-servicenow", marker = "extra == 'api'", specifier = ">=0.62.0,<0.63.0" },
-    { name = "hegemony-steps-servicenow", marker = "extra == 'worker'", specifier = ">=0.62.0,<0.63.0" },
+    { name = "hegemony-steps-servicenow", marker = "extra == 'api'", specifier = ">=0.62.1,<0.63.0" },
+    { name = "hegemony-steps-servicenow", marker = "extra == 'worker'", specifier = ">=0.62.1,<0.63.0" },
     { name = "hegemony-steps-shell", marker = "extra == 'api'", specifier = ">=0.60.0,<0.61.0" },
     { name = "hegemony-steps-shell", marker = "extra == 'worker'", specifier = ">=0.60.0,<0.61.0" },
     { name = "hegemony-steps-tf", marker = "extra == 'api'", specifier = ">=0.61.0,<0.62.0" },
@@ -1602,16 +1602,16 @@ wheels = [
 
 [[package]]
 name = "hegemony-steps-servicenow"
-version = "0.62.0"
+version = "0.62.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "hegemony-step-sdk" },
     { name = "hegemony-steps-http" },
     { name = "httpx" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/98/16/f3833d7a846611a3440e2dcdc7c9dfc9b625e738dad02946b7e341c73f81/hegemony_steps_servicenow-0.62.0.tar.gz", hash = "sha256:d637be5aaa6449207ecc55586b393d09fcfa22ede27f9875c780da19d7928f52", size = 43943, upload-time = "2026-12-12T12:15:32.479Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/8d/99/328d3310a34aa21aa8242e68b8f540d4150f58c48f0befb68ff9c1a3be80/hegemony_steps_servicenow-0.62.1.tar.gz", hash = "sha256:3bf088684819a479bc57ec27375ad3e012e4c4b54ef5b41c999f7f36a08b9184", size = 44320, upload-time = "2026-12-13T00:26:12.778Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/7c/97/02dc258bd1ad0b2177f88986e99db3d6acdc832382690a0335ab88611209/hegemony_steps_servicenow-0.62.0-py3-none-any.whl", hash = "sha256:f9347ca4b1982587c66a40d68a29677d1685c214bd5c24cc18c9cc731c1eafcb", size = 56391, upload-time = "2026-12-12T12:15:31.34Z" },
+    { url = "https://files.pythonhosted.org/packages/13/0d/3cec7098eb6295eedfb9b36f090662686183b8cefe6a38382e0b024046bc/hegemony_steps_servicenow-0.62.1-py3-none-any.whl", hash = "sha256:ca181db6207265f035c7ad0603d1a3923ec3b26367ef026dfcbd313efe12e21e", size = 56839, upload-time = "2026-12-13T00:26:11.625Z" },
 ]
 
 [[package]]

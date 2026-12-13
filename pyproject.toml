@@ -106,7 +106,7 @@ api = [
     "hegemony-steps-jira>=0.61.1,<0.62.0",
     # ServiceNow change steps (servicenow.change.*) and the ServiceNow approval
     # provider, which lets a change request decide an approval.
-    "hegemony-steps-servicenow>=0.62.0,<0.63.0",
+    "hegemony-steps-servicenow>=0.62.1,<0.63.0",
     # Remote shell commands on Linux/Unix hosts over SSH (shell.execute).
     "hegemony-steps-shell>=0.60.0,<0.61.0",
     "hegemony-steps-netconf>=0.60.0,<0.61.0",
@@ -175,7 +175,7 @@ worker = [
     "hegemony-steps-jira>=0.61.1,<0.62.0",
     # ServiceNow change steps (servicenow.change.*) and the ServiceNow approval
     # provider, which lets a change request decide an approval.
-    "hegemony-steps-servicenow>=0.62.0,<0.63.0",
+    "hegemony-steps-servicenow>=0.62.1,<0.63.0",
     # Remote shell commands on Linux/Unix hosts over SSH (shell.execute).
     "hegemony-steps-shell>=0.60.0,<0.61.0",
     "hegemony-steps-netconf>=0.60.0,<0.61.0",
