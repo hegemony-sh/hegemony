@@ -20,9 +20,9 @@ another host at least once before you rely on it.
 | Object store data (`objectstore-data` volume, or `HEGEMONY_S3_DATA_HOST_DIR`) | Files in file repositories, run artifacts | Yes, with the application database |
 | `.env.prod` in `deploy/compose/`, and any secret files it names | Configuration and keys: `HEGEMONY_TF_STATE_ENCRYPTION_KEY`, `HEGEMONY_PAT_PEPPER`, the database passwords | Yes, kept as a secret |
 | `postgres-keycloak-data` volume (`auth` overlay) | Users, passwords, one-time code enrolments, client secrets | Yes |
-| `openbao-data` and `openbao-seal` volumes (`openbao-internal` overlay) | Secrets stored in the bundled OpenBao, and the keys that wrap Terraform state | Yes, together, with OpenBao stopped |
+| `openbao-data`, `openbao-seal`, `openbao-bootstrap-creds` and `openbao-recovery` volumes (`openbao-internal` overlay) | Secrets stored in the bundled OpenBao and the keys that wrap Terraform state; the seal key that decrypts them; the bootstrap login that `openbao-init` needs once the initial root token is revoked; the recovery keys | Yes, together, with OpenBao stopped |
 | `postgres-temporal-data` volume | Workflow state of runs in progress, and Temporal's own history | Optional: only runs in progress need it |
-| Everything else (`dind-data`, the workspace volumes, `objectstore-iam`, `registry-meta`, `caddy-data`) | Caches, scratch space and data the stack makes again at start | No |
+| Everything else (`dind-data`, the workspace volumes, `objectstore-iam`, `registry-meta`, `caddy-data`, the other `openbao-*` volumes) | Caches, scratch space and data the stack makes again at start | No |
 
 An external PostgreSQL, S3 service, Keycloak or Vault follows its own backup
 procedure instead. Keep those backups as long as the database backups that
@@ -59,9 +59,14 @@ started with (the production default is `auth,s3,otel`).
    ```
 
 3. **The bundled OpenBao** (`openbao-internal` overlay): copy the
-   `openbao-data` and `openbao-seal` volumes in the same window, with OpenBao
-   stopped. The command is in
+   `openbao-data`, `openbao-seal`, `openbao-bootstrap-creds` and
+   `openbao-recovery` volumes in the same window, with OpenBao stopped. A
+   restored store is already initialized and its root token is revoked, so
+   `openbao-init` can only log in with the bootstrap credentials: without
+   them the API and worker do not start. The command is in
    [Managed Terraform/OpenTofu state](../features/terraform-state.md).
+   Treat the copy as an administrator credential, as
+   [Bundled OpenBao](../features/openbao-internal.md) explains.
 
 4. **Optionally, Temporal's two databases**, `temporal` and
    `temporal_visibility`. Dump each with `--create`, so a restore can make
@@ -109,8 +114,10 @@ upgrade as usual if you need a newer one.
    done
    ```
 
-4. Start the stack with `task compose:prod:up` and the same `SERVICES`.
-5. Restore the application database and the object store from the bundle:
+4. Restore the application database and the object store from the bundle,
+   before the API, worker and scheduler start. The task starts the
+   application database itself and leaves those three stopped, so a worker
+   cannot pick up a restored Temporal workflow against an empty database:
 
    ```bash
    ACTION=restore ENV=prod BACKUP=/path/to/hegemony-storage-prod-<stamp>.tar.gz CONFIRM=restore task compose:objectstore
@@ -118,6 +125,7 @@ upgrade as usual if you need a newer one.
 
    The task reads from the bundle whether it holds the full database, takes
    a snapshot first, and rolls back if a step fails.
+5. Start the stack with `task compose:prod:up` and the same `SERVICES`.
 6. Sign in, and check a flow, a recent run and a file in a file repository.
 
 Without Temporal's databases, the restored stack starts with an empty
