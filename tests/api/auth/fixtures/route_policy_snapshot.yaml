@@ -111,6 +111,8 @@ service:
   - POST /api/v1/monitors/set-status-for-run/{run_id}
   - GET /internal/flows/{flow_id}/attachments
   - GET /internal/runs/{run_id}/attachments
+  - GET /internal/runs/{run_id}/sources
+  - GET /internal/runs/{run_id}/sources/{source_id}/archive
   - GET /internal/runs/{run_id}/registry-credentials
   - GET /internal/runs/{run_id}/trusted-cas
   - GET /internal/flows/{flow_id}/notification-subscriptions
