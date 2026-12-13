@@ -224,6 +224,15 @@ _TRIGGER_LIMITED_NODE_TYPES = (
     NODE_TYPE_BRANCH,
     NODE_TYPE_SET_VARS,
 )
+# Nodes that run as a step run: a failure outcome of one with no edge to
+# follow names the step the run failed at (GraphExecutionState.unrouted_failure_step_id).
+_STEP_LIKE_NODE_TYPES = (
+    NODE_TYPE_STEP,
+    NODE_TYPE_APPROVAL,
+    NODE_TYPE_DECISION,
+    NODE_TYPE_PAUSE,
+    NODE_TYPE_WAIT_WINDOW,
+)
 
 # Rough per-node Temporal history-event cost (activities x ~6 events each),
 # used only to fail a run cleanly before it hits Temporal's hard history limit.
@@ -711,6 +720,8 @@ class GraphExecutionEngine:
                     next_nodes = runtime.get_next_nodes_with_tokens(node_id, outcome, out_token)
                     for next_id, next_token in next_nodes:
                         state.enqueue(next_id, next_token)
+                    if not next_nodes and node_type in _STEP_LIKE_NODE_TYPES:
+                        self._note_unrouted_failure(state, node_id, outcome)
 
                 # Batch-start all collected parallel steps
                 if pending_parallel_steps:
@@ -863,11 +874,14 @@ class GraphExecutionEngine:
                 "Execution ended without reaching a terminal node "
                 "(no further work scheduled and no terminal hit)"
             )
-        workflow.logger.error(error_msg, extra={"run_id": run_id})
+        # The step whose unrouted failure left the run without a way on, when
+        # one did: the run failed there ({{ run.failed_at_step_id }}).
+        failed_at_step_id = state.unrouted_failure_step_id
+        workflow.logger.error(error_msg, extra={"run_id": run_id, "step_id": failed_at_step_id})
 
         result: UpdateRunStatusOutput = await workflow.execute_activity(
             update_run_status,
-            args=[run_id, RunStatus.FAILED.value, error_msg, None],
+            args=[run_id, RunStatus.FAILED.value, error_msg, failed_at_step_id],
             start_to_close_timeout=timedelta(seconds=10),
             retry_policy=RetryPolicy(maximum_attempts=3),
         )
@@ -2497,16 +2511,26 @@ class GraphExecutionEngine:
         Returns:
             Outcome string (approved/rejected/expired/cancelled).
         """
+        node_id = step.get("step_id") or ""
+        # A rejection or timeout with somewhere to go must not fail the run.
+        rejected_wired = bool(self.runtime.get_next_nodes(node_id, OUTCOME_REJECTED))
+        expired_wired = bool(self.runtime.get_next_nodes(node_id, OUTCOME_EXPIRED))
         if external_approval_setting(step) is None:
-            result = await self.wf._execute_approval_step(step, self.flow_input)
+            result = await self.wf._execute_approval_step(
+                step,
+                self.flow_input,
+                rejected_wired=rejected_wired,
+                expired_wired=expired_wired,
+            )
         else:
-            node_id = step.get("step_id") or ""
             result = await self.wf._execute_approval_step(
                 step,
                 self.flow_input,
                 start_watch=lambda approval_id, timeout: self._start_approval_watch(
                     step, node_id, None, approval_id, timeout
                 ),
+                rejected_wired=rejected_wired,
+                expired_wired=expired_wired,
             )
         if result.get("outcome"):
             # A decision: the option picked, or why there was none.
@@ -3509,6 +3533,18 @@ class GraphExecutionEngine:
             token.result = {"outcome": outcome, "node_id": node_id}
         return (outcome, token)
 
+    @staticmethod
+    def _note_unrouted_failure(state: GraphExecutionState, node_id: str, outcome: str) -> None:
+        """Remember a step whose failure outcome had no edge to follow.
+
+        Its token is dropped there. If the run then ends without reaching a
+        terminal, the first such step is the one the run failed at. A
+        successful outcome with no edge is not a failure and is not noted.
+        """
+        if _outcome_completes_token(outcome) or state.unrouted_failure_step_id is not None:
+            return
+        state.unrouted_failure_step_id = node_id
+
     # -------------------------------------------------------------------------
     # Monitor termination helpers
     # -------------------------------------------------------------------------
@@ -4109,6 +4145,8 @@ class GraphExecutionEngine:
             next_nodes = runtime.get_next_nodes_with_tokens(node_id, OUTCOME_EXPIRED, p_token)
             for next_id, next_token in next_nodes:
                 state.enqueue(next_id, next_token)
+            if not next_nodes:
+                self._note_unrouted_failure(state, node_id, OUTCOME_EXPIRED)
 
     # -------------------------------------------------------------------------
     # Maintenance-window waits
@@ -4206,7 +4244,12 @@ class GraphExecutionEngine:
             # Finalize trigger cache (wait_window nodes are single-fire)
             if runtime.get_trigger_limit(node_id) > 0:
                 state.trigger_outcomes[self._state_key(node_id, token)] = outcome
-            for next_id, next_token in runtime.get_next_nodes_with_tokens(node_id, outcome, token):
+            next_nodes = runtime.get_next_nodes_with_tokens(node_id, outcome, token)
+            if not next_nodes:
+                # A missed or cancelled window with no failure edge: the run
+                # fails here if it reaches no terminal.
+                self._note_unrouted_failure(state, node_id, outcome)
+            for next_id, next_token in next_nodes:
                 state.enqueue(next_id, next_token)
 
     async def _reconcile_waiting_approval_status(self, only_pending_approvals: bool) -> None:
@@ -4376,6 +4419,8 @@ class GraphExecutionEngine:
             next_nodes = runtime.get_next_nodes_with_tokens(node_id, OUTCOME_REJECTED, p_token)
             for next_id, next_token in next_nodes:
                 state.enqueue(next_id, next_token)
+            if not next_nodes:
+                self._note_unrouted_failure(state, node_id, OUTCOME_REJECTED)
 
     async def _apply_decision_choice(
         self,
@@ -4579,8 +4624,10 @@ class GraphExecutionEngine:
         next_nodes = runtime.get_next_nodes_with_tokens(node_id, OUTCOME_FAILURE, p_token)
         for next_id, next_token in next_nodes:
             state.enqueue(next_id, next_token)
-        if not next_nodes:
-            await self._note_parallel_iteration_failure(state, node_id, p_token, error_text)
+        if not next_nodes and not await self._note_parallel_iteration_failure(
+            state, node_id, p_token, error_text
+        ):
+            self._note_unrouted_failure(state, node_id, OUTCOME_FAILURE)
 
     async def _handle_parallel_success(
         self,
@@ -4709,5 +4756,7 @@ class GraphExecutionEngine:
         next_nodes = runtime.get_next_nodes_with_tokens(node_id, OUTCOME_FAILURE, p_token)
         for next_id, next_token in next_nodes:
             state.enqueue(next_id, next_token)
-        if not next_nodes:
-            await self._note_parallel_iteration_failure(state, node_id, p_token, result.error)
+        if not next_nodes and not await self._note_parallel_iteration_failure(
+            state, node_id, p_token, result.error
+        ):
+            self._note_unrouted_failure(state, node_id, OUTCOME_FAILURE)
