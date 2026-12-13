@@ -70,6 +70,13 @@ EXCEPTIONS: dict[tuple[str, str], str] = {
         "hegemony-secret-plugins gives the steps. Remove this entry once onepassword-sdk "
         "ships a wheel for the images' Python."
     ),
+    ("hegemony-step-plugins", "pyeapi"): (
+        "pyeapi, which NAPALM imports for its EOS driver, publishes only an sdist. It is "
+        "pure Python: the api and worker images build it while they install (they are "
+        "online then), and an offline install takes a wheel built beforehand on any machine "
+        "with `pip wheel --no-deps pyeapi==<locked version>` (py3-none-any); "
+        "docs/guides/plugins.md gives the steps. Remove this entry once pyeapi ships a wheel."
+    ),
 }
 
 _FROM_PYTHON = re.compile(r"^FROM\s+python:(\d+\.\d+)[-@:\s]", re.MULTILINE)
