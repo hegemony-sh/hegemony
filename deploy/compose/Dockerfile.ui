@@ -12,7 +12,7 @@
 # daemon, so a moving base is a supply-chain path to the host. No such
 # argument applies here, and a floating tag keeps picking up Node security
 # rebuilds by itself -- which is exactly what this image needs.
-FROM node:24-alpine
+FROM node:26-alpine
 
 # node:24-alpine already ships npm 11.x, so this is no longer the major
 # upgrade it was on node:20. It is kept because the pin fixes which npm --
