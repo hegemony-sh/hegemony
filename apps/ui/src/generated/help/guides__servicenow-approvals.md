@@ -49,9 +49,12 @@ and **Short Description**, for example `Upgrade {{ inputs.device }}`.
 name that ServiceNow cannot match is stored as text, without a link, so
 prefer its sys_id (ServiceNow's record ID).
 
-The step returns the change's number and link:
-`{{ steps.change.output.number }}` (such as `CHG0030001`) and
-`{{ steps.change.output.url }}`, where `change` is the step's id. If the step
+The step returns the change's sys_id, number and link:
+`{{ steps.change.output.sys_id }}`, `{{ steps.change.output.number }}` (such
+as `CHG0030001`) and `{{ steps.change.output.url }}`, where `change` is the
+step's id. Use the sys_id to name the change in later steps: ServiceNow does
+not keep numbers unique, and records imported or loaded as demo data can
+share a number with a new change. If the step
 runs again after a retry, it finds the change it created before, by a marker
 in the change's Correlation ID, instead of opening a second one.
 
@@ -63,7 +66,7 @@ Add an **Approval** step after the change step and set **Decided by** to
 | Setting | What to enter |
 |---|---|
 | **Instance URL**, **Username**, **Password or Token** | The same as on the change step. |
-| **Change** | `{{ steps.change.output.number }}`: the change request that decides. |
+| **Change** | `{{ steps.change.output.sys_id }}`: the change request that decides. A number such as `CHG0030001` works too, while no other change has it. |
 | **Use the Approval field** | On by default: the change's Approval field decides. `approved` approves, `rejected` rejects, any other value waits. |
 | **Approve States** | Optional. States that approve too, one per line, such as `-2` (Scheduled). |
 | **Reject States** | Optional. States that reject, one per line, such as `4` (Canceled). |
@@ -120,7 +123,7 @@ without an approval step.
 ## Using a change created by hand
 
 The change request does not have to come from the flow. Someone can raise it
-in ServiceNow first and give its number when they start the run:
+in ServiceNow first and give its number or sys_id when they start the run:
 
 1. In the flow's run form, add a text field, for example `change_ref`. See
    [Flow interface builder](../features/flow-interface-builder.md).
@@ -145,6 +148,9 @@ at once instead, use the **servicenow.change.get** step above.
   missing change or no access to it need a fix in the flow or in
   ServiceNow. A rate limit, a ServiceNow outage or a network failure clears
   by itself.
+- **More than one change request has the number.** Hegemony does not pick
+  one: the approval keeps waiting and its dialog asks for the sys_id. Name
+  the change by its sys_id, such as `{{ steps.change.output.sys_id }}`.
 - **The change is approved but the run still waits.** The run continues at
   the next check, up to **Check every** seconds later. With **Use the
   Approval field** off, check that the change's state is in **Approve
