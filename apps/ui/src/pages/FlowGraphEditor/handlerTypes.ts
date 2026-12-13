@@ -33,6 +33,7 @@ export type FieldType =
   | 'mounted-artifacts' // Step-level upstream artifact selection (params.mounted_artifacts)
   | 'mounted-step-outputs' // Step-level upstream step output selection (params.mounted_step_outputs)
   | 'repository-file-select' // Select file repository files (single or multi)
+  | 'git-sources' // Folders of registered Git repositories a run pins (sources)
   | 'repository-file-ref' // A {repository, path} file reference, or a template such as {{ inputs.firmware }}
   | 'step-select' // Select from other steps in flow
   | 'destination-select' // Select notification destination

@@ -99,6 +99,7 @@ import type {
   RunFilterOptions,
   RunListItem,
   RunDetail,
+  RunSourceInfo,
   RunTree,
   RunWindowResponse,
   RunWindowUpdateRequest,
@@ -2934,6 +2935,14 @@ export async function getRunTree(runId: string): Promise<RunTree> {
     headers: createHeaders(),
   });
   return handleResponse<RunTree>(response);
+}
+
+/** The Git sources a run pinned when it started, with the commit of each. */
+export async function getRunSources(runId: string): Promise<RunSourceInfo[]> {
+  const response = await fetch(`${API_BASE}/runs/${encodeURIComponent(runId)}/sources`, {
+    headers: createHeaders(),
+  });
+  return handleResponse<RunSourceInfo[]>(response);
 }
 
 /**

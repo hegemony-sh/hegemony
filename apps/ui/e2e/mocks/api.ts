@@ -2504,6 +2504,21 @@ export async function setupApiMocks(page: Page, options: MockApiOptions = {}): P
     await route.fulfill({ status: 200, json: mockRunTree(runs, runId as string, runSteps) });
   });
 
+  // The Git sources a run pinned: none for the mock runs. A spec that needs
+  // some routes this path itself (registered later, so it wins).
+  await page.route(/\/api\/runs\/[^/?]+\/sources(\?.*)?$/, async (route) => {
+    if (route.request().method() !== 'GET') {
+      await route.fallback();
+      return;
+    }
+    const runId = new URL(route.request().url()).pathname.split('/runs/')[1]?.split('/')[0];
+    if (!runs.some((run) => run.id === runId)) {
+      await route.fulfill({ status: 404, json: { detail: 'Run not found' } });
+      return;
+    }
+    await route.fulfill({ status: 200, json: [] });
+  });
+
   // Approvals endpoints
   await page.route(/\/api\/approvals\/pending(\?.*)?$/, async (route) => {
     const method = route.request().method();

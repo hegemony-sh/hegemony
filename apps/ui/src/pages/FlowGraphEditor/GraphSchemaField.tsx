@@ -34,6 +34,7 @@ import {
   listNotificationDestinations,
   previewResolveInterface,
 } from '@/api/client';
+import { GitSourcesField } from './GitSourcesField';
 import { FileRepositoryFileSelectDialog } from '@/components/FileRepositoryFileSelectDialog';
 import { RepositoryFileRefPicker } from '@/components/flow/RepositoryFileRefPicker';
 import { ToggleButtonGroup } from '@/components/ToggleButtonGroup';
@@ -457,6 +458,11 @@ export function GraphSchemaField({
           onChange={handleChange}
           disabled={disabled}
         />
+      );
+
+    case 'git-sources':
+      return (
+        <GitSourcesField field={field} value={value} onChange={handleChange} disabled={disabled} />
       );
 
     case 'repository-file-ref':
