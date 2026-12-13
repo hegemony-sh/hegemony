@@ -80,6 +80,24 @@ def test_release_workflow_feeds_the_gate_and_dispatches_the_demo() -> None:
     assert "if: secrets." not in text and "if: ${{ secrets." not in text
 
 
+def test_release_workflow_nudges_the_website() -> None:
+    """A stable release from main asks the website to rebuild its docs from the new tag."""
+    workflow = yaml.safe_load((WORKFLOWS / "release.yml").read_text(encoding="utf-8"))
+    notify = workflow["jobs"]["notify-website"]
+    assert notify["needs"] == "release"
+    assert notify["if"] == (
+        "needs.release.outputs.new_release == 'true' && github.ref == 'refs/heads/main'"
+    )
+    assert notify["permissions"] == {}
+    assert notify["env"]["WEBSITE_DISPATCH_TOKEN"] == "${{ secrets.WEBSITE_DISPATCH_TOKEN }}"
+    assert notify["env"]["WEBSITE_REPOSITORY"] == "hegemony-sh/hegemony-sh.github.io"
+    dispatch = next(s for s in notify["steps"] if "dispatches" in s.get("run", ""))
+    assert dispatch["if"] == "env.WEBSITE_DISPATCH_TOKEN != ''", "a missing secret must skip"
+    assert '"platform-release"' in dispatch["run"]
+    skip = next(s for s in notify["steps"] if s is not dispatch)
+    assert skip["if"] == "env.WEBSITE_DISPATCH_TOKEN == ''"
+
+
 def test_the_release_commit_is_made_by_the_github_actions_bot() -> None:
     """The release commit carries the github-actions[bot] identity.
 
@@ -205,6 +223,7 @@ def test_the_docs_describe_the_train() -> None:
         '"commit"',
         "platform-release",
         "DEMO_DISPATCH_TOKEN",
+        "WEBSITE_DISPATCH_TOKEN",
         "task release:manifest:check",
         "task release:floors:sync",
         "github-tags",

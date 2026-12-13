@@ -143,6 +143,10 @@ bumps) and the tag straight to the branch it released, so nothing has to be
 merged back afterwards. The release commit carries no `[skip ci]`: its push
 runs CI and the Semgrep scan like any other, and so does a pull request that
 ends on it, such as the promotion of `next` into `main`. GitHub skips the
+7. **The website is told** (releases from `main` only). A `notify-website`
+   job sends the same event to `hegemony-sh/hegemony-sh.github.io`, which
+   rebuilds its documentation from the new stable tag. See
+   [Dispatch to the website](#dispatch-to-the-website).
 `pull_request` workflows of a pull request whose newest commit says
 `[skip ci]`, which would leave the required `CI` check pending for good.
 It does not start another release, which only `workflow_dispatch` does.
@@ -326,6 +330,18 @@ custom regex manager in `.github/renovate.json` reads `.github/plugin-pins.json`
 with the `github-tags` datasource against `hegemony-sh/<repo>` and
 `semver-coerced` versioning, so a pull request moves `"ref"` to the newest
 release tag and `"commit"` to that tag's commit in the same edit — exactly the
+### Dispatch to the website
+
+The `notify-website` job does the same for the website,
+`hegemony-sh/hegemony-sh.github.io`, with its own secret,
+`WEBSITE_DISPATCH_TOKEN` (a token that may create dispatch events in that
+repository only). The website's deploy workflow listens for
+`platform-release` and rebuilds: its documentation, API reference and
+compatibility pages always follow the newest stable release, resolved from
+this repository's GitHub Releases and its `hegemony-release.json`, never the
+dispatch payload and never a prerelease. Without the secret the job skips with
+a notice and the website picks the release up on its daily run.
+
 pair the gate requires. That datasource lists tags and never branches, and the
 *plugin pins* package rule's `allowedVersions` admits only exact `vX.Y.Z` tags,
 so neither a branch whose name looks numeric (`dependabot/uv/anyio-4.14.2`) nor
