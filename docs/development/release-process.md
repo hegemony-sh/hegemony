@@ -1091,8 +1091,9 @@ repository, so leaving the variable unset costs nothing.
 
 | Workflow | Runner |
 | --- | --- |
-| `ci.yml` | `CI_RUNNER` |
-| `ci-heavy.yml` (all jobs, docs-screenshots included) | `CI_RUNNER` |
+| `ci.yml` (all jobs but `flow-e2e`) | `CI_RUNNER` |
+| `ci-heavy.yml` (all jobs but `flow-e2e`, docs-screenshots included) | `CI_RUNNER` |
+| `ci.yml` and `ci-heavy.yml`, `flow-e2e` job | GitHub-hosted, always |
 | `semgrep.yml` | `CI_RUNNER` |
 | `ruleset-drift.yml` | `CI_RUNNER` |
 | `stack-scan.yml` | `CI_RUNNER` |
@@ -1123,7 +1124,10 @@ it checks nothing out and keeps its dispatch token in its environment, so it
 runs on `CI_RUNNER`. `fuzz_nightly.yml` runs the fuzz harnesses on whatever
 input they find, which has no business on our own host, and its twelve-minute
 jobs cost nothing on GitHub-hosted runners
-([Fuzzing](fuzzing.md)).
+([Fuzzing](fuzzing.md)). The `flow-e2e` job starts a whole stack under a fixed
+compose project, subnet and volume name, which would clash with another run on
+the shared host daemon, and a fork's pull request can start it, so it never
+selects `CI_RUNNER` ([Flow end-to-end tests](flow-e2e-tests.md)).
 
 The host must provide what the jobs assume of `ubuntu-latest`: a Docker
 daemon the runner users may reach, passwordless `sudo` (the kernel egress
