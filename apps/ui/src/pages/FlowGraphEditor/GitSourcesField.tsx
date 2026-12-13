@@ -119,7 +119,8 @@ export function GitSourcesField({
           variant="ghost"
           size="sm"
           onClick={addSource}
-          disabled={disabled || noRepositories}
+          // A row needs a repository to pick: not while the list loads or failed.
+          disabled={disabled || !repositories.isSuccess || noRepositories}
         >
           <Plus className="mr-1 h-3 w-3" />
           Add source

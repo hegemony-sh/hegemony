@@ -362,10 +362,13 @@ test.describe('Git sources picker', () => {
     await expect(handler.getByText('Could not load Git repositories.')).toBeVisible({
       timeout: 15000,
     });
+    // No row can be added while there is nothing to pick.
+    await expect(handler.getByRole('button', { name: 'Add source' })).toBeDisabled();
     fail = false;
     await handler.getByRole('button', { name: 'Retry' }).click();
     await expect(handler.getByText('Could not load Git repositories.')).toBeHidden();
     await expect(handler.getByText(/No sources\. Click "Add source"/)).toBeVisible();
+    await expect(handler.getByRole('button', { name: 'Add source' })).toBeEnabled();
   });
 });
 
