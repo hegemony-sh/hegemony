@@ -51,12 +51,13 @@ started with (the production default is `auth,s3,otel`).
    A stack without the `s3` overlay dumps the application database with
    `pg_dump` instead.
 
-2. **Keycloak's database** (`auth` overlay):
+2. **Keycloak's database** (`auth` overlay). `dc.sh` runs from
+   `deploy/compose`, so each command enters it in a subshell and leaves the
+   dump in the repository root:
 
    ```bash
-   cd deploy/compose
-   ENV=prod ./dc.sh exec -T postgres-keycloak \
-     sh -c 'pg_dump --clean --if-exists -U "$POSTGRES_USER" "$POSTGRES_DB"' > keycloak.sql
+   (cd deploy/compose && ENV=prod ./dc.sh exec -T postgres-keycloak \
+     sh -c 'pg_dump --clean --if-exists -U "$POSTGRES_USER" "$POSTGRES_DB"') > keycloak.sql
    ```
 
 3. **The bundled OpenBao** (`openbao-internal` overlay): copy the
@@ -64,9 +65,18 @@ started with (the production default is `auth,s3,otel`).
    stopped. The command is in
    [Managed Terraform/OpenTofu state](../features/terraform-state.md).
 
-4. **Optionally, Temporal's databases** (`temporal` and
-   `temporal_visibility`), the same way as Keycloak's, from
-   `postgres-temporal`.
+4. **Optionally, Temporal's two databases**, `temporal` and
+   `temporal_visibility`. Dump each with `--create`, so a restore can make
+   the database on a new host:
+
+   ```bash
+   for db in temporal temporal_visibility; do
+     (cd deploy/compose && ENV=prod ./dc.sh exec -T postgres-temporal \
+       pg_dump --clean --if-exists --create -U temporal "$db") > "$db.sql"
+   done
+   ```
+
+   `temporal` is the default `TEMPORAL_DB_USER`; use yours if you changed it.
 
 5. **The configuration**: copy `.env.prod` from `deploy/compose/` and the secret
    files it names.
@@ -83,14 +93,22 @@ upgrade as usual if you need a newer one.
    in `deploy/compose/`.
 2. Put back the OpenBao volumes, if you use the bundled OpenBao, before
    anything starts.
-3. Start only the databases, and load the Keycloak dump (and the Temporal
-   dumps, if you took them):
+3. Start only the databases, and load the Keycloak dump:
 
    ```bash
-   cd deploy/compose
-   ENV=prod ./dc.sh up -d postgres-keycloak postgres-temporal
-   ENV=prod ./dc.sh exec -T postgres-keycloak \
-     sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" "$POSTGRES_DB"' < keycloak.sql
+   (cd deploy/compose && ENV=prod ./dc.sh up -d postgres-keycloak postgres-temporal)
+   (cd deploy/compose && ENV=prod ./dc.sh exec -T postgres-keycloak \
+     sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" "$POSTGRES_DB"') < keycloak.sql
+   ```
+
+   If you took the Temporal dumps, load each into the `postgres` database;
+   each dump drops and creates its own database:
+
+   ```bash
+   for db in temporal temporal_visibility; do
+     (cd deploy/compose && ENV=prod ./dc.sh exec -T postgres-temporal \
+       psql -v ON_ERROR_STOP=1 -U temporal -d postgres) < "$db.sql"
+   done
    ```
 
 4. Start the stack with `task compose:prod:up` and the same `SERVICES`.

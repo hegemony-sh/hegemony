@@ -61,10 +61,11 @@ are hard to take back.
 Keep `.env.prod` and the keys in it. A backup is no use without them; see
 [Backup and Restore](../operations/backup-and-restore.md).
 
-Start the stack from the repository root. The task runs the database
-migrations first:
+Go back to the repository root and start the stack. The task runs the
+database migrations first:
 
 ```bash
+cd ../..
 task compose:prod:up
 ```
 
