@@ -408,13 +408,17 @@ In order, it:
    `uv lock` would keep, or pick, whatever patch release fits the floor, and
    `release:manifest:check` accepts only the pinned one. The plugin release
    must already be on PyPI; its release workflow publishes it there.
+   Right after the lock it refreshes the licence map `THIRD-PARTY-LICENSES.json`
+   (`scripts/generate-python-licenses.py`, which asks PyPI). The map is keyed by
+   `name==version`, so every bump changes it.
 6. Regenerates the step-handler fixture and the generated docs
    (`scripts/dump-step-handler-types.py`, `scripts/generate-docs.py`).
 7. Runs the checks CI runs: `release:manifest:check`, `release:lock:check`,
-   `docs:verify-fixtures` and `docs:verify-sync`.
+   `docs:verify-fixtures`, `docs:verify-sync` and `licenses:python:verify`.
 
 It stops at the first step that fails, says which step and why, and shows what
-it had already changed. Fix the cause and run the same command again. The
+it had already changed. The licence map is the exception: a failed refresh or
+`licenses:python:verify` is listed under *Needs a human* and the bump goes on. Fix the cause and run the same command again. The
 command is safe to repeat: at the pinned tag it only re-runs the generators and
 the checks.
 
@@ -445,9 +449,17 @@ the handlers the release added or removed, and the changed files. Under
   summary names the ids the first one is missing or still lists, and points at
   the second when handlers change. `tests/api/test_step_handler_types.py` reads
   its expected handlers from the regenerated fixture, so it needs no edit.
+- **The licence map.** When PyPI could not be read for a package, the map
+  records no licence for it; run `task licenses:python` again later. When
+  `licenses:python:verify` fails, most often because a reviewed licence in
+  `scripts/generate-python-licenses.py` is keyed to the old version, re-read
+  the new version's licence files, update the entry and refresh the map.
 
 Then run the tests the summary suggests, review the diff, and commit it as one
-change, for example `build(deps): pin step plugins 0.56.0`. On a Renovate
+change, for example `build(deps): pin step plugins 0.56.0`. A changed
+`THIRD-PARTY-LICENSES.json` makes the docs freshness check ask for
+`docs/development/sbom.md`; when the bump only moves versions, add a
+`Docs-Not-Needed: <reason>` trailer instead, and the summary says so. On a Renovate
 *plugin pins* branch, run the command once for each repository whose pin moved.
 
 The tag lookup uses `SIBLING_REPOS_TOKEN` or `GITHUB_TOKEN` when one is set,

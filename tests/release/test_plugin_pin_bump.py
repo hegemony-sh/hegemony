@@ -29,6 +29,9 @@ from scripts.release.bump import (
     FIXTURE_COMMAND,
     FIXTURE_RELATIVE_PATH,
     INSTALL_COMMAND,
+    LICENSES_CHECK_COMMAND,
+    LICENSES_COMMAND,
+    LICENSES_RELATIVE_PATH,
     CommandResult,
     Tools,
     bump,
@@ -79,6 +82,10 @@ class FakeRunner:
 
     fail: tuple[str, ...] | None = None
     on_fixture: Callable[[Path], None] | None = None
+    #: What a command answers instead of success, by pipeline step.
+    results: dict[tuple[str, ...], CommandResult] = field(default_factory=dict)
+    #: What a command does to the working tree, by pipeline step.
+    effects: dict[tuple[str, ...], Callable[[Path], None]] = field(default_factory=dict)
     calls: list[tuple[str, ...]] = field(default_factory=list)
     #: Every command exactly as run; ``calls`` records the lock as ``LOCK_COMMAND``.
     raw_calls: list[tuple[str, ...]] = field(default_factory=list)
@@ -91,7 +98,9 @@ class FakeRunner:
             return CommandResult(1, "something went wrong\nlast line of output")
         if command == FIXTURE_COMMAND and self.on_fixture is not None:
             self.on_fixture(cwd)
-        return CommandResult(0, "")
+        if command in self.effects:
+            self.effects[command](cwd)
+        return self.results.get(command, CommandResult(0, ""))
 
 
 def _release_in(root: Path, old: str, version: str, **extra: str) -> str:
@@ -140,7 +149,14 @@ def _write_fixture(root: Path, ids: list[str]) -> None:
     path.write_text(json.dumps(payload) + "\n", encoding="utf-8")
 
 
-ALL_COMMANDS = [LOCK_COMMAND, INSTALL_COMMAND, FIXTURE_COMMAND, DOCS_COMMAND, *CHECK_COMMANDS]
+ALL_COMMANDS = [
+    LOCK_COMMAND,
+    LICENSES_COMMAND,
+    INSTALL_COMMAND,
+    FIXTURE_COMMAND,
+    DOCS_COMMAND,
+    *CHECK_COMMANDS,
+]
 
 
 # --- the tag list --------------------------------------------------------------------
@@ -363,6 +379,84 @@ def test_a_tag_whose_packages_carry_another_version_is_refused(
     assert "the highest package version is 0.4.0" in capsys.readouterr().err
 
 
+# --- the licence map ------------------------------------------------------------------
+
+
+def _licence_bump(
+    workspace: Workspace, runner: FakeRunner, capsys: pytest.CaptureFixture[str]
+) -> str:
+    """Bump STEP to 0.4.0 with ``runner``; expect success and return stdout."""
+    commit = _release(workspace, STEP, "0.4.0")
+    _back_to(workspace, STEP)
+    assert bump(workspace.root, STEP, "v0.4.0", _tools({"v0.4.0": commit}, runner)) == 0
+    return capsys.readouterr().out
+
+
+def test_the_licence_map_is_refreshed_after_the_lock_and_checked(
+    workspace: Workspace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The map is keyed by name==version, so a bump that skips it fails CI's verify."""
+    _commit_platform(workspace)
+
+    def regenerate(cwd: Path) -> None:
+        (cwd / LICENSES_RELATIVE_PATH).write_text('{"packages": {}}\n', encoding="utf-8")
+
+    runner = FakeRunner(effects={LICENSES_COMMAND: regenerate})
+    out = _licence_bump(workspace, runner, capsys)
+
+    assert runner.calls.index(LICENSES_COMMAND) == runner.calls.index(LOCK_COMMAND) + 1
+    assert LICENSES_CHECK_COMMAND in runner.calls
+    assert "Needs a human: nothing was detected." in out
+    # The changed map trips the docs freshness check; the hint says how to answer it.
+    assert "software-bill-of-materials" in out
+    assert "Docs-Not-Needed:" in out
+
+
+def test_no_docs_hint_when_the_licence_map_did_not_change(
+    workspace: Workspace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _commit_platform(workspace)
+    assert "Docs-Not-Needed:" not in _licence_bump(workspace, FakeRunner(), capsys)
+
+
+def test_a_failed_licence_refresh_is_left_for_a_human(
+    workspace: Workspace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    runner = FakeRunner(results={LICENSES_COMMAND: CommandResult(1, "Traceback\nboom")})
+    out = _licence_bump(workspace, runner, capsys)
+
+    # The steps after it still run: the map feeds none of them.
+    assert runner.calls == ALL_COMMANDS
+    assert "Needs a human:" in out
+    assert f"{LICENSES_RELATIVE_PATH} was not refreshed" in out
+    assert "`task licenses:python`" in out
+    assert "boom" in out
+
+
+def test_packages_pypi_did_not_answer_for_are_left_for_a_human(
+    workspace: Workspace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    output = "warning: hegemony-steps-general==0.4.0: URLError: <urlopen error timed out>\n"
+    runner = FakeRunner(results={LICENSES_COMMAND: CommandResult(0, output)})
+    out = _licence_bump(workspace, runner, capsys)
+
+    assert "PyPI could not be read for hegemony-steps-general==0.4.0" in out
+    assert "run `task licenses:python` again" in out
+
+
+def test_a_failed_licence_check_is_left_for_a_human(
+    workspace: Workspace, capsys: pytest.CaptureFixture[str]
+) -> None:
+    gate = "reviewed override no longer matches uv.lock: hegemony-steps-general==0.3.1"
+    runner = FakeRunner(results={LICENSES_CHECK_COMMAND: CommandResult(1, gate)})
+    out = _licence_bump(workspace, runner, capsys)
+
+    assert runner.calls == ALL_COMMANDS
+    assert "Needs a human:" in out
+    assert "licenses:python:verify" in out
+    assert gate in out
+
+
 # --- the sibling checkout ------------------------------------------------------------------
 
 
@@ -522,6 +616,12 @@ def test_the_task_runs_the_script_and_the_checks_match_ci() -> None:
     assert fixture_check.endswith(" ".join(CHECK_COMMANDS[3][-2:]))
     docs_check = taskfile["tasks"]["docs:verify-sync"]["cmds"][0]
     assert docs_check.endswith(" ".join(CHECK_COMMANDS[4][-2:]))
+    # The licence map: the refresh is `task licenses:python`, its gate CI's verify.
+    licenses = taskfile["tasks"]["licenses:python"]["cmds"]
+    assert [c.removeprefix("python3 ") for c in licenses] == [" ".join(LICENSES_COMMAND[1:])]
+    verify = taskfile["tasks"]["licenses:python:verify"]["cmds"]
+    assert [c.removeprefix("python3 ") for c in verify] == [" ".join(LICENSES_CHECK_COMMAND[1:])]
+    assert LICENSES_CHECK_COMMAND in CHECK_COMMANDS
 
 
 def test_the_bump_is_documented() -> None:

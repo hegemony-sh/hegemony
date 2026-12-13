@@ -24,8 +24,9 @@ In order, it:
 2. writes the pin;
 3. moves ``../<repo>`` to the commit (cloning it first when it is missing);
 4. moves the ``hegemony-*`` version floors in ``pyproject.toml``;
-5. refreshes ``uv.lock`` to exactly the released versions on PyPI and installs
-   the environment from it;
+5. refreshes ``uv.lock`` to exactly the released versions on PyPI, refreshes
+   the licence map ``THIRD-PARTY-LICENSES.json`` for them (it asks PyPI too),
+   and installs the environment from the lock;
 6. regenerates the step-handler fixture and the generated docs;
 7. runs the ``--check`` gates CI runs on every pull request.
 
@@ -33,8 +34,9 @@ It stops at the first step that fails and says which one. It never commits or
 pushes, and in a plugin repository it only clones, fetches and checks out.
 
 What it cannot do, it lists at the end: a wheel the release added or removed
-(its requirement lines are a decision) and the tests that name handler ids by
-hand.
+(its requirement lines are a decision), the tests that name handler ids by
+hand, and a licence map it could not bring in line with the lock (PyPI out of
+reach, or a reviewed licence pinned to the old version).
 
 Like the other release-train scripts this one is stdlib-only, so it starts from
 a bare clone; the steps that need the project environment run through ``uv``.
@@ -87,14 +89,24 @@ _UV_PYTHON = ("uv", "run", "--no-sync", "python")
 INSTALL_COMMAND = ("uv", "sync", "--frozen", "--all-extras")
 FIXTURE_COMMAND = (*_UV_PYTHON, "scripts/dump-step-handler-types.py")
 DOCS_COMMAND = (*_UV_PYTHON, "scripts/generate-docs.py")
+#: The licence map, keyed by ``name==version`` for every distribution
+#: ``uv.lock`` pins, so every bump changes it. Stdlib-only; it asks PyPI.
+LICENSES_COMMAND = (_PYTHON, "scripts/generate-python-licenses.py")
+LICENSES_RELATIVE_PATH = "THIRD-PARTY-LICENSES.json"
+#: Its offline gate (``licenses:python:verify``). A failure is listed under
+#: "Needs a human" rather than stopping the bump: what is left (a reviewed
+#: licence keyed to the old version, PyPI out of reach) is not the bump's to fix.
+LICENSES_CHECK_COMMAND = (*LICENSES_COMMAND, "--check")
 #: The gates, as the Taskfile and CI run them (``release:manifest:check``,
-#: ``release:lock:check``, ``docs:verify-fixtures``, ``docs:verify-sync``).
+#: ``release:lock:check``, ``docs:verify-fixtures``, ``docs:verify-sync``,
+#: ``licenses:python:verify``).
 CHECK_COMMANDS: tuple[tuple[str, ...], ...] = (
     (_PYTHON, "scripts/release/build-release-manifest.py", "--check"),
     (_PYTHON, "scripts/release/sync-plugin-floors.py", "--check"),
     ("uv", "lock", "--check"),
     (*FIXTURE_COMMAND, "--check"),
     (*DOCS_COMMAND, "--check"),
+    LICENSES_CHECK_COMMAND,
 )
 
 
@@ -487,8 +499,41 @@ def sync_floors(root: Path) -> list[str]:
 def _run(tools: Tools, root: Path, argv: Sequence[str]) -> None:
     result = tools.run(argv, root)
     if result.returncode != 0:
-        tail = "\n".join(result.output.rstrip().splitlines()[-40:])
-        raise BumpError(f"`{' '.join(argv)}` failed (exit status {result.returncode})", tail)
+        raise BumpError(
+            f"`{' '.join(argv)}` failed (exit status {result.returncode})", _tail(result.output)
+        )
+
+
+def _tail(output: str, lines: int = 40) -> str:
+    return "\n".join(output.rstrip().splitlines()[-lines:])
+
+
+def refresh_licenses(tools: Tools, root: Path) -> list[str]:
+    """Rewrite the licence map for the new lock; return the notes for a human.
+
+    Never raises: the map does not feed any later step, so a failure here is
+    reported at the end instead of hiding the steps after it.
+    """
+    result = tools.run(LICENSES_COMMAND, root)
+    if result.returncode != 0:
+        return [
+            f"`{' '.join(LICENSES_COMMAND)}` failed (exit status {result.returncode}), so "
+            f"{LICENSES_RELATIVE_PATH} was not refreshed; run `task licenses:python` and commit "
+            f"it. Its output ended:\n{_tail(result.output, 10)}"
+        ]
+    # The generator records a package PyPI did not answer for as "unknown"
+    # and goes on; the gate then passes on a map with a hole in it.
+    unread = [
+        line.removeprefix("warning: ").split(":", 1)[0]
+        for line in result.output.splitlines()
+        if line.startswith("warning: ")
+    ]
+    if unread:
+        return [
+            f"PyPI could not be read for {', '.join(unread)}, so {LICENSES_RELATIVE_PATH} "
+            "records no licence for them; run `task licenses:python` again when PyPI answers"
+        ]
+    return []
 
 
 def _ids_in(text: str) -> set[str]:
@@ -675,12 +720,16 @@ def execute(root: Path, plan: Plan, tools: Tools, summary: Summary) -> None:
     _say(f"[4/{steps}] sync the version floors in pyproject.toml")
     summary.floors = sync_floors(root)
 
-    _say(f"[5/{steps}] refresh uv.lock to the released versions and install from it")
+    _say(
+        f"[5/{steps}] refresh uv.lock to the released versions, refresh "
+        f"{LICENSES_RELATIVE_PATH}, and install from the lock"
+    )
     try:
         siblings, _ = load_siblings(root)  # sync_floors has just checked them
     except ReleaseTrainError as exc:
         raise BumpError(str(exc)) from exc
     _run(tools, root, lock_command(siblings))
+    summary.manual.extend(refresh_licenses(tools, root))
     _run(tools, root, INSTALL_COMMAND)
 
     _say(f"[6/{steps}] regenerate the step-handler fixture and the generated docs")
@@ -696,6 +745,15 @@ def execute(root: Path, plan: Plan, tools: Tools, summary: Summary) -> None:
 
     _say(f"[7/{steps}] run the checks CI runs")
     for command in CHECK_COMMANDS:
+        if command == LICENSES_CHECK_COMMAND:
+            result = tools.run(command, root)
+            if result.returncode != 0:
+                summary.manual.append(
+                    f"`{' '.join(command)}` (licenses:python:verify) failed; fix what it names, "
+                    f"run `task licenses:python` and commit {LICENSES_RELATIVE_PATH}. "
+                    f"Its output ended:\n{_tail(result.output, 10)}"
+                )
+            continue
         _run(tools, root, command)
 
 
@@ -725,7 +783,7 @@ def print_summary(root: Path, summary: Summary, *, failed: bool) -> None:
     if summary.manual:
         _say("Needs a human:")
         for index, note in enumerate(summary.manual, start=1):
-            _say(f"  {index}. {note}")
+            _say(f"  {index}. " + note.replace("\n", "\n       "))
     elif not failed:
         _say("Needs a human: nothing was detected.")
     if not failed:
@@ -736,6 +794,14 @@ def print_summary(root: Path, summary: Summary, *, failed: bool) -> None:
         _say("Next:")
         _say(f"  - run the tests: uv run pytest {tests} tests/docs tests/release -q")
         _say(f'  - review the diff and commit, e.g. "build(deps): pin {short} {version}"')
+        if files is not None and any(line.endswith(LICENSES_RELATIVE_PATH) for line in files):
+            _say(
+                f"  - {LICENSES_RELATIVE_PATH} changed, which the docs freshness check maps to "
+                "software-bill-of-materials (docs/development/sbom.md); when only versions "
+                "moved, add a trailer such as\n"
+                '    "Docs-Not-Needed: the bump only moves pinned versions in the lockfile '
+                'and licence map"'
+            )
         _say("Nothing was committed or pushed.")
 
 
