@@ -209,7 +209,16 @@ def test_a_checksum_outside_an_image_reference_is_not_digest_only() -> None:
         unused_arg.format(d=DIGEST_A) + before + mount_run.format(),
         unused_arg.format(d=DIGEST_B) + before + mount_run.format(),
     )
-    mounted = "RUN --mount=type=bind,from=alpine:3@sha256:{d},target=/mnt true\n"
+    # Mount syntax inside the command is text, not one of RUN's own options.
+    echoed = "RUN echo --mount=type=bind,from=alpine@${{TOOL_SHA256}}\n"
+    assert not check_docs_freshness.is_digest_only_change(
+        unused_arg.format(d=DIGEST_A) + before + echoed.format(),
+        unused_arg.format(d=DIGEST_B) + before + echoed.format(),
+    )
+    mounted = (
+        "RUN --network=none --mount=type=cache,target=/c "
+        "--mount=type=bind,from=alpine:3@sha256:{d},target=/mnt true\n"
+    )
     assert check_docs_freshness.is_digest_only_change(
         before + mounted.format(d=DIGEST_A), before + mounted.format(d=DIGEST_B)
     )

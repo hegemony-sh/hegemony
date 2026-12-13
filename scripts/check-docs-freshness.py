@@ -78,10 +78,12 @@ IMAGE_REF_RES = (
     re.compile(r"^(\s*#\s*syntax\s*=\s*)(?P<ref>\S+)", re.IGNORECASE),
     re.compile(r"^(\s*FROM\s+(?:--\S+\s+)*)(?P<ref>\S+)", re.IGNORECASE),
     re.compile(r"^(\s*(?:COPY|ADD)\s+(?:--\S+\s+)*?--from=)(?P<ref>[^\s,]+)", re.IGNORECASE),
-    re.compile(r"(--mount=\S*?\bfrom=)(?P<ref>[^\s,]+)"),
     re.compile(r"^(\s*-?\s*image\s*:\s*)(?P<ref>\S+)"),
 )
-RUN_LINE_RE = re.compile(r"^\s*RUN\s", re.IGNORECASE)
+# A RUN instruction's options, the `--flag` words before its command: only a
+# `--mount=...from=` among them names an image, never text in the command.
+RUN_OPTIONS_RE = re.compile(r"^(?P<options>\s*RUN\s+(?:--\S+\s+)*)", re.IGNORECASE)
+MOUNT_FROM_RE = re.compile(r"(--mount=\S*?\bfrom=)(?P<ref>[^\s,]+)")
 # An image digest right after the image's `@`. Only the digest is blanked: the
 # image name and tag around it stay in the compared text, so a new image or tag
 # is still a change.
@@ -165,10 +167,11 @@ def _blank_image_digests(text: str) -> str:
     lines = text.splitlines(keepends=True)
     for i, line in enumerate(lines):
         for pattern in IMAGE_REF_RES:
-            # A mount's `from=` names an image only in a RUN instruction.
-            if pattern is IMAGE_REF_RES[3] and not RUN_LINE_RE.match(line):
-                continue
             line = pattern.sub(blank_ref, line)
+        run = RUN_OPTIONS_RE.match(line)
+        if run:
+            options = MOUNT_FROM_RE.sub(blank_ref, run.group("options"))
+            line = options + line[run.end() :]
         lines[i] = line
 
     def blank_arg(match: re.Match[str]) -> str:
