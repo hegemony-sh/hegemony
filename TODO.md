@@ -111,7 +111,6 @@ here, not in the docs.
 
 ## File Repositories
 
-- [ ] **Repository files in step containers** - A step can hand a device or a server a download link to a repository file (`services.open_file_download`), and the target fetches the file itself (`netcli.file_download`, `shell.file_download`). `container.run`, `ansible.playbook` and the `tf.*` steps cannot use one yet. Preferred design: a files field on those steps; the host issues a link per file, built on the address containers reach the platform at, and passes it to the container as an environment variable, so the script, playbook or module fetches the file itself and the worker never handles it. No step pushes a file to a target over SCP/SFTP: targets pull, and push is only worth adding for targets that cannot reach the platform at all
 - [ ] **File-store migration path** - Configuration Exchange carries the repository connection and, with **Include file catalog**, the file and folder metadata, which an import uses to claim objects already in the bucket. The objects themselves still move at the storage level (same bucket, or a copy); a one-to-one move to a different store needs a tool that copies the objects too. Git platform sync profiles do not export the catalog yet
 - [ ] **Tag rule for repository file fields** - A run form's file field can require an attribute value (`metadata_eq`) but not a tag; add a rule such as `tag_eq` now that files carry tags
 
