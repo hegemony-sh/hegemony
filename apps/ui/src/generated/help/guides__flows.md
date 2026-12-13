@@ -718,7 +718,7 @@ the file's repository and path, and **Template** takes a reference such as
 `{{ inputs.firmware }}`, the value of a **Repository file** field on the run
 form. See [Use repository files in flows](file-repositories.md#use-repository-files-in-flows).
 
-Container, Ansible and Terraform steps can also read a folder straight from a
+Container, Ansible, Terraform and Git commit steps can also read a folder from a
 registered Git repository. Add a row to the step's **Git sources** (under
 **Advanced Options**): pick the repository, and optionally a ref, a folder and
 where the step finds it (`/sources/<repository>` by default). Each run pins the
