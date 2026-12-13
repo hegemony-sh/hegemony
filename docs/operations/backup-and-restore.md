@@ -31,7 +31,13 @@ need them.
 ## Take a backup
 
 Run the commands from the repository root, with the `SERVICES` the stack was
-started with (the production default is `auth,s3,otel`).
+started with (the production default is `auth,s3,otel`). The dumps hold
+secrets, so write them to a directory only you can read:
+
+```bash
+umask 077
+mkdir -p hegemony-backup && chmod 700 hegemony-backup
+```
 
 1. **Application database and object store**, in one consistent bundle. The
    bundled task stops the API, worker and scheduler while it runs and starts
@@ -46,16 +52,22 @@ started with (the production default is `auth,s3,otel`).
    written to `objectstore-backups/`. The rules for this task, and how to
    pass a non-default stack, are in
    [Object store data and backups](../deployment/production-hardening.md#object-store-data-and-backups).
-   A stack without the `s3` overlay dumps the application database with
-   `pg_dump` instead.
+   The task needs the `s3` overlay. A stack without it dumps the application
+   database itself, and backs up its external object store with that
+   service's own tools:
+
+   ```bash
+   (cd deploy/compose && ENV=prod ./dc.sh exec -T postgres-app \
+     sh -c 'pg_dump --format=custom --no-owner --no-acl -U "$POSTGRES_USER" "$POSTGRES_DB"') > hegemony-backup/app.dump
+   ```
 
 2. **Keycloak's database** (`auth` overlay). `dc.sh` runs from
-   `deploy/compose`, so each command enters it in a subshell and leaves the
-   dump in the repository root:
+   `deploy/compose`, so each command enters it in a subshell and writes the
+   dump under the repository root:
 
    ```bash
    (cd deploy/compose && ENV=prod ./dc.sh exec -T postgres-keycloak \
-     sh -c 'pg_dump --clean --if-exists -U "$POSTGRES_USER" "$POSTGRES_DB"') > keycloak.sql
+     sh -c 'pg_dump --clean --if-exists -U "$POSTGRES_USER" "$POSTGRES_DB"') > hegemony-backup/keycloak.sql
    ```
 
 3. **The bundled OpenBao** (`openbao-internal` overlay): copy the
@@ -75,7 +87,7 @@ started with (the production default is `auth,s3,otel`).
    ```bash
    for db in temporal temporal_visibility; do
      (cd deploy/compose && ENV=prod ./dc.sh exec -T postgres-temporal \
-       pg_dump --clean --if-exists --create -U temporal "$db") > "$db.sql"
+       pg_dump --clean --if-exists --create -U temporal "$db") > "hegemony-backup/$db.sql"
    done
    ```
 
@@ -96,21 +108,24 @@ upgrade as usual if you need a newer one.
    in `deploy/compose/`.
 2. Put back the OpenBao volumes, if you use the bundled OpenBao, before
    anything starts.
-3. Start only the databases, and load the Keycloak dump:
+3. Start only the databases. With the `auth` overlay, start Keycloak's
+   database and load its dump; an external Keycloak skips this:
 
    ```bash
-   (cd deploy/compose && ENV=prod ./dc.sh up -d postgres-keycloak postgres-temporal)
+   (cd deploy/compose && ENV=prod ./dc.sh up -d postgres-keycloak)
    (cd deploy/compose && ENV=prod ./dc.sh exec -T postgres-keycloak \
-     sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" "$POSTGRES_DB"') < keycloak.sql
+     sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" "$POSTGRES_DB"') < hegemony-backup/keycloak.sql
    ```
 
-   If you took the Temporal dumps, load each into the `postgres` database;
-   each dump drops and creates its own database:
+   If you took the Temporal dumps, start Temporal's database and load each
+   dump into the `postgres` database; each dump drops and creates its own
+   database:
 
    ```bash
+   (cd deploy/compose && ENV=prod ./dc.sh up -d postgres-temporal)
    for db in temporal temporal_visibility; do
      (cd deploy/compose && ENV=prod ./dc.sh exec -T postgres-temporal \
-       psql -v ON_ERROR_STOP=1 -U temporal -d postgres) < "$db.sql"
+       psql -v ON_ERROR_STOP=1 -U temporal -d postgres) < "hegemony-backup/$db.sql"
    done
    ```
 
@@ -125,6 +140,17 @@ upgrade as usual if you need a newer one.
 
    The task reads from the bundle whether it holds the full database, takes
    a snapshot first, and rolls back if a step fails.
+
+   A stack without the `s3` overlay restores its external object store with
+   that service's own tools, and loads the database dump into the new,
+   empty application database instead:
+
+   ```bash
+   (cd deploy/compose && ENV=prod ./dc.sh up -d postgres-app)
+   (cd deploy/compose && ENV=prod ./dc.sh exec -T postgres-app \
+     sh -c 'pg_restore --exit-on-error --single-transaction --no-owner --no-acl -U "$POSTGRES_USER" -d "$POSTGRES_DB"') < hegemony-backup/app.dump
+   ```
+
 5. Start the stack with `task compose:prod:up` and the same `SERVICES`.
 6. Sign in, and check a flow, a recent run and a file in a file repository.
 

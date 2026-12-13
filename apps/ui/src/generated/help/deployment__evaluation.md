@@ -57,9 +57,12 @@ says what it holds and how to generate it:
 address you open the UI at, with its port unless it is the default for the
 scheme: Keycloak accepts sign-ins only from that address, and without it the
 address is `http://localhost:5173`. Set `HEGEMONY_KEYCLOAK_PUBLIC_ISSUER` to an
-address your browser can reach. The `https` overlay
-(`HEGEMONY_HTTPS_HOST`) is the simplest way to serve the UI and Keycloak
-under one host name. Read the [credentials](production-hardening.md#credentials)
+address your browser can reach. Sign-in needs HTTPS, or a browser on the
+host itself at `localhost`: the UI refuses to start a sign-in from any other
+plain HTTP address. To use a browser on another machine, use the `https`
+overlay (`HEGEMONY_HTTPS_HOST`), which also serves the UI and Keycloak under
+one host name, or forward the ports to that machine's `localhost` with an SSH
+tunnel. Read the [credentials](production-hardening.md#credentials)
 section before the first start, even for a lab: values that leave the host
 are hard to take back.
 

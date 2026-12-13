@@ -19,7 +19,9 @@ anything in it may be needed again, for example the audit log.
 ## Stop the stack
 
 Run this from the repository root, with the `SERVICES` the stack was started
-with. It stops and removes the containers and keeps the data:
+with, and the same `PROJECT_NAME` and `ENV_FILE_OVERRIDE` if you set them:
+without them the task addresses the default `hegemony-prod` project. It stops
+and removes the containers and keeps the data:
 
 ```bash
 task compose:prod:down
@@ -37,7 +39,7 @@ task compose:prod:down -- -v
 
 Only the volumes of the overlays in `SERVICES` are removed, so pass every
 overlay the stack ever ran with, `openbao-internal` and `registry` included.
-List what is left afterwards:
+List what is left afterwards (filter by your `PROJECT_NAME` if you set one):
 
 ```bash
 docker volume ls --filter name=hegemony
@@ -46,9 +48,11 @@ docker volume ls --filter name=hegemony
 Then remove by hand what Compose does not own:
 
 - the object store directory, if `HEGEMONY_S3_DATA_HOST_DIR` pointed to one;
-- `objectstore-backups/` in the repository, and any backups you moved off
-  the host;
-- `.env.prod` in `deploy/compose/`, and the secret files it names;
+- backups you no longer need: `objectstore-backups/` and `hegemony-backup/`
+  in the repository, and copies you moved off the host. Keep a protected
+  copy of the last backup if the data may be needed again;
+- `.env.prod` in `deploy/compose/` (or the file `ENV_FILE_OVERRIDE` named),
+  and the secret files it names;
 - the users, clients and secrets in an external Keycloak, Vault or S3
   service, if the deployment used one.
 
