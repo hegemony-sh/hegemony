@@ -179,6 +179,26 @@ def test_a_new_tag_image_or_line_or_an_added_digest_is_not_digest_only() -> None
     )
 
 
+def test_a_checksum_outside_an_image_reference_is_not_digest_only() -> None:
+    before = DOCKERFILE.format(a=DIGEST_A, b=DIGEST_A)
+    # A download checked against its sha256 in a RUN line is a build input, not an image pin.
+    run_check = "RUN echo 'sha256:{d}  tool.tgz' | sha256sum -c -\n"
+    assert not check_docs_freshness.is_digest_only_change(
+        before + run_check.format(d=DIGEST_A), before + run_check.format(d=DIGEST_B)
+    )
+    # An ARG digest that no image reference uses is a checksum like any other.
+    unused_arg = "ARG TOOL_SHA256=sha256:{d}\n"
+    assert not check_docs_freshness.is_digest_only_change(
+        unused_arg.format(d=DIGEST_A) + before, unused_arg.format(d=DIGEST_B) + before
+    )
+    compose = "services:\n  api:\n    environment:\n      BUNDLE_DIGEST: sha256:{d}\n"
+    assert not check_docs_freshness.is_cosmetic_change(
+        "deploy/compose/docker-compose.otel.yml",
+        compose.format(d=DIGEST_A),
+        compose.format(d=DIGEST_B),
+    )
+
+
 def test_only_dockerfiles_and_compose_files_get_the_digest_rule() -> None:
     before = DOCKERFILE.format(a=DIGEST_A, b=DIGEST_A)
     after = DOCKERFILE.format(a=DIGEST_B, b=DIGEST_B)

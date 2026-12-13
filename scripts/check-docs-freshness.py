@@ -19,9 +19,9 @@ are left out before the check, each printed so the skip stays on the record:
 - a workflow or action whose only changed lines are ``uses:`` pins moved to
   another commit SHA of the same action (Renovate's digest updates);
 - a Dockerfile or compose file whose only changed text is image digests
-  (``sha256:...``, after an image's ``@`` or in an ``ARG``) moved to another
-  digest, the image names and tags unchanged (Renovate's digest updates of
-  base and service images);
+  (``sha256:...``, after an image's ``@``, or in an ``ARG`` an image reference
+  uses) moved to another digest, the image names and tags unchanged
+  (Renovate's digest updates of base and service images);
 - a lockfile (``uv.lock``, ``package-lock.json``) whose packages and dependency
   links are the same before and after, only versions, hashes and URLs moved
   (Dependabot's and Renovate's version bumps). The docs quote counts drawn
@@ -68,10 +68,14 @@ USES_PIN_RE = re.compile(
 # revision moves with a version bump; a local path does not.
 LOCAL_SOURCE_KEYS = frozenset({"editable", "virtual", "path", "directory"})
 WORKFLOW_GLOBS = (".github/workflows/*.yml", ".github/workflows/*.yaml", ".github/actions/**")
-# An image digest, after an image's `@` or held in an ARG (`ARG X_DIGEST=sha256:...`).
-# Only the digest is blanked: the image name and tag around it stay in the
-# compared text, so a new image or tag is still a change.
-IMAGE_DIGEST_RE = re.compile(r"\bsha256:[0-9a-f]{64}\b")
+# An image digest right after an image's `@`. Only the digest is blanked: the
+# image name and tag around it stay in the compared text, so a new image or tag
+# is still a change. Any other sha256 (a checksum in a RUN line or a compose
+# value) stays, so changing it is not digest-only.
+IMAGE_DIGEST_RE = re.compile(r"(?<=@)sha256:[0-9a-f]{64}\b")
+# A digest held in an ARG (`ARG X_DIGEST=sha256:...`). It counts as an image
+# digest only when an image reference in the same file uses it (`@${X_DIGEST}`).
+ARG_DIGEST_RE = re.compile(r"^(\s*ARG\s+([A-Za-z_][A-Za-z0-9_]*)=)sha256:[0-9a-f]{64}\b", re.M)
 
 
 @dataclass(frozen=True)
@@ -128,10 +132,22 @@ def is_digest_only_change(base_text: str, head_text: str) -> bool:
     blanked, so a changed image name, tag or any other line is not
     digest-only. Adding a digest to an image that had none is not either.
     """
-    blank = "sha256:<digest>"
-    return base_text != head_text and IMAGE_DIGEST_RE.sub(blank, base_text) == (
-        IMAGE_DIGEST_RE.sub(blank, head_text)
+    return base_text != head_text and _blank_image_digests(base_text) == (
+        _blank_image_digests(head_text)
     )
+
+
+def _blank_image_digests(text: str) -> str:
+    """Blank the digests of image references, and of the ARGs those references use."""
+    blank = "sha256:<digest>"
+
+    def blank_arg(match: re.Match[str]) -> str:
+        name = re.escape(match.group(2))
+        if re.search(rf"@\$(\{{{name}\}}|{name}\b)", text):
+            return match.group(1) + blank
+        return match.group(0)
+
+    return IMAGE_DIGEST_RE.sub(blank, ARG_DIGEST_RE.sub(blank_arg, text))
 
 
 def _uv_source(package: dict[str, Any]) -> tuple[Any, ...]:

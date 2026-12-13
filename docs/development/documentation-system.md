@@ -229,10 +229,12 @@ skip is on the record:
   moved to another commit SHA of the same action, as Renovate's digest updates
   do;
 - a Dockerfile or compose file whose only changed text is image digests
-  (`sha256:...`, after an image's `@` or held in an `ARG`) moved to another
-  digest, with every image name and tag unchanged, as Renovate's base-image
-  digest updates do. A new tag, a new image, a digest added to an image that
-  had none, or any other changed line is checked as before;
+  (`sha256:...`, after an image's `@`, or held in an `ARG` that an image
+  reference uses as `@${NAME}`) moved to another digest, with every image name
+  and tag unchanged, as Renovate's base-image digest updates do. A new tag, a
+  new image, a digest added to an image that had none, a checksum anywhere
+  else (a `RUN` line, an unused `ARG`, a compose value), or any other changed
+  line is checked as before;
 - a lockfile (`uv.lock`, `package-lock.json`) whose packages, dependency links,
   markers and package flags are the same before and after, so only versions,
   hashes and URLs moved, as Dependabot's and Renovate's version bumps do. The
