@@ -84,6 +84,7 @@ jobs:
       ui_audit: ${{ (steps.filter.outcome == 'failure' || (github.base_ref != '' && github.base_ref != 'main')) && 'true' || steps.filter.outputs.ui_audit }}
       objectstore: ${{ steps.filter.outcome == 'failure' && 'true' || steps.filter.outputs.objectstore }}
       registry: ${{ steps.filter.outcome == 'failure' && 'true' || steps.filter.outputs.registry }}
+      flow_e2e: ${{ steps.filter.outcome == 'failure' && 'true' || steps.filter.outputs.flow_e2e }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -235,6 +236,23 @@ jobs:
               - '.github/workflows/ci-heavy.yml'
               - 'pyproject.toml'
               - 'uv.lock'
+            # The flow engine, the worker and what it installs (the plugin
+            # pins and the lockfile that holds the plugin wheels), the image
+            # and stack they run in, and the flow end-to-end tests themselves.
+            flow_e2e:
+              - 'apps/worker/**'
+              - 'apps/api/routers/internal.py'
+              - 'apps/api/routers/runs.py'
+              - 'apps/api/routers/approvals.py'
+              - 'apps/api/services/flow_outputs.py'
+              - '.github/plugin-pins.json'
+              - 'pyproject.toml'
+              - 'uv.lock'
+              - 'deploy/compose/Dockerfile.worker'
+              - 'deploy/compose/docker-compose.perf.yml'
+              - 'scripts/perf/stack.sh'
+              - 'scripts/e2e/**'
+              - 'tests/e2e/**'
             api_contract:
               - 'apps/api/**'
               - 'extensions/**'
@@ -1298,6 +1316,72 @@ jobs:
                 versity/versitygw:v1.11.0 -c 'rm -rf /data/* /data/.[!.]*' || true
             fi
           done
+
+  flow-e2e:
+    name: Flow End-to-End (API, Temporal, worker with the pinned step plugins)
+    # Docker in Docker and images built from the checkout: always a hosted
+    # runner, never CI_RUNNER, so pull request code never reaches a machine
+    # that outlives the job.
+    runs-on: ubuntu-latest
+    # Building the images is most of it.
+    timeout-minutes: 60
+    needs: [changes]
+    # Pull requests that change the engine, the worker or the plugins it
+    # installs (the pins, the lockfile); ci-heavy.yml runs it on every push
+    # to main, weekly and on demand.
+    if: ${{ !cancelled() && needs.changes.outputs.flow_e2e == 'true' }}
+    # Real flows through the whole stack for the step plugins that need no
+    # outside system (general, flow, evidence, monitor): fork and join, a
+    # child flow, evidence assert and compare, failure edges and join
+    # policies, an approval decided through the API and a count monitor.
+    # scripts/e2e/run_flows.py starts the load-test stack (scripts/perf/
+    # stack.sh) under its own project, runs tests/e2e and removes it;
+    # `task test:e2e:flows` runs the same. See
+    # docs/development/flow-e2e-tests.md.
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      # Hosted runners start with about 14 GB free; the images need more.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          version: "0.13.15"
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      # The tests skip themselves without a stack, so a skip here means the
+      # runner did not hand them one: count it as a failure.
+      - name: Flow end-to-end tests
+        run: |
+          set -euo pipefail
+          log="${RUNNER_TEMP:-/tmp}/flow-e2e.log"
+          uv run --frozen python -m scripts.e2e.run_flows -- -rs | tee "$log"
+          if grep -qiE "[0-9]+ skipped" "$log"; then
+            echo "::error::flow end-to-end tests were skipped; the stack was not picked up"
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: failure()
+        with:
+          name: flow-e2e-compose-logs
+          path: .e2e-flows/compose-logs.txt
+          if-no-files-found: ignore
+          retention-days: 7
 
   postgres-tests:
     name: PostgreSQL-only Tests (advisory locks, bulk upserts)
