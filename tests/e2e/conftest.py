@@ -16,7 +16,7 @@ from __future__ import annotations
 import os
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import httpx
@@ -28,6 +28,15 @@ API_URL = os.environ.get("HEGEMONY_E2E_API_URL", "")
 API_TOKEN = os.environ.get("HEGEMONY_E2E_API_TOKEN", "")
 
 TERMINAL_RUN_STATUSES = frozenset({"SUCCESS", "FAILED", "CANCELLED"})
+
+
+class KnownPlatformBug(AssertionError):
+    """The exact symptom of a known platform bug.
+
+    A test marks itself ``xfail(raises=KnownPlatformBug, strict=True)`` and raises
+    this only on that symptom, so any other failure still fails the test, and a
+    fix makes it pass, which strict mode reports.
+    """
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
@@ -131,6 +140,26 @@ class FlowApi:
 
     def wait_finished(self, run_id: str, timeout: float = 180) -> dict[str, Any]:
         return self.wait_status(run_id, TERMINAL_RUN_STATUSES, timeout)
+
+    def wait_until(
+        self,
+        run_id: str,
+        done: Callable[[dict[str, Any]], bool],
+        what: str,
+        timeout: float = 180,
+    ) -> dict[str, Any]:
+        """Poll the run until ``done(detail)``, whatever its status; return its detail."""
+        deadline = time.monotonic() + timeout
+        while True:
+            detail = self.detail(run_id)
+            if done(detail):
+                return detail
+            if time.monotonic() > deadline:
+                pytest.fail(
+                    f"run {run_id} never got to {what}: status={detail['run']['status']}, "
+                    f"steps={[(s['step_id'], s['status']) for s in detail['step_runs']]}"
+                )
+            time.sleep(1)
 
     def events(self, run_id: str) -> list[dict[str, Any]]:
         """Every event of a run, all pages."""

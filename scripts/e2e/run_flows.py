@@ -89,6 +89,24 @@ def run_tests(test_env: dict[str, str], pytest_args: list[str]) -> int:
     return subprocess.run(command, cwd=ROOT, env=test_env).returncode
 
 
+def save_logs(env: dict[str, str], work_dir: Path) -> None:
+    """Best effort: the API and worker logs of a failed run, beside the stack."""
+    logs = work_dir / "compose-logs.txt"
+    try:
+        work_dir.mkdir(parents=True, exist_ok=True)
+        with logs.open("w") as out:
+            subprocess.run(
+                [str(STACK), "logs", "--tail=500", "api", "worker"],
+                env=env,
+                stdout=out,
+                stderr=subprocess.STDOUT,
+            )
+    except OSError as exc:
+        print(f"could not save the stack logs: {exc}", file=sys.stderr)
+        return
+    print(f"stack logs: {logs}", file=sys.stderr)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Start the stack (unless --api-url), run the tests, remove the stack."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -126,20 +144,15 @@ def main(argv: list[str] | None = None) -> int:
         )
         status = run_tests(test_env, args.pytest_args)
     finally:
-        if status != 0:
-            logs = work_dir / "compose-logs.txt"
-            with logs.open("w") as out:
-                subprocess.run(
-                    [str(STACK), "logs", "--tail=500", "api", "worker"],
-                    env=env,
-                    stdout=out,
-                    stderr=subprocess.STDOUT,
-                )
-            print(f"stack logs: {logs}", file=sys.stderr)
-        if args.keep:
-            print(f"stack left running: API at http://127.0.0.1:{port}", file=sys.stderr)
-        else:
-            subprocess.run([str(STACK), "down"], env=env)
+        try:
+            if status != 0:
+                save_logs(env, work_dir)
+        finally:
+            if args.keep:
+                print(f"stack left running: API at http://127.0.0.1:{port}", file=sys.stderr)
+            elif subprocess.run([str(STACK), "down"], env=env).returncode != 0:
+                print("::error::could not remove the e2e stack", file=sys.stderr)
+                status = status or 1
     return status
 
 

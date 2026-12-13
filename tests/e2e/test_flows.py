@@ -30,6 +30,7 @@ import pytest
 from tests.e2e.conftest import (
     START,
     FlowApi,
+    KnownPlatformBug,
     edge,
     only_step,
     output,
@@ -315,6 +316,7 @@ def test_failed_step_without_failure_edge_fails_the_run(api: FlowApi) -> None:
 
 
 @pytest.mark.xfail(
+    raises=KnownPlatformBug,
     strict=True,
     reason=(
         "platform bug: the graph engine fails a run whose step failed with no failure "
@@ -328,6 +330,8 @@ def test_failed_run_names_the_failed_step(api: FlowApi) -> None:
     detail = _run_failing_flow(api, "fail-run-names-step")
 
     assert detail["run"]["status"] == "FAILED"
+    if detail["run"]["failed_at_step_id"] is None:
+        raise KnownPlatformBug("failed_at_step_id is not set")
     assert detail["run"]["failed_at_step_id"] == "check"
 
 
@@ -502,7 +506,7 @@ def test_approval_rejected_with_nothing_wired_fails_the_run(api: FlowApi) -> Non
     assert any(m.startswith("Approval 'Approve CHG-1' rejected by ") for m in messages)
 
 
-@pytest.mark.xfail(strict=True, reason=_REJECTED_RUN_BUG)
+@pytest.mark.xfail(raises=KnownPlatformBug, strict=True, reason=_REJECTED_RUN_BUG)
 def test_approval_rejected_follows_the_rejected_output(api: FlowApi) -> None:
     """A rejection with the Rejected output wired runs that branch, and the run ends there.
 
@@ -512,14 +516,27 @@ def test_approval_rejected_follows_the_rejected_output(api: FlowApi) -> None:
     run_id = api.start_run(_approval_flow(api, "approval-reject-wired", wire_rejected=True))
     _decide(api, run_id, "reject")
 
-    # The first finished status the run shows is the one it ends with.
-    detail = api.wait_finished(run_id)
-    steps = steps_by_id(detail)
-    assert [s["status"] for s in steps["rejected_step"]] == ["SUCCESS"]
-    assert detail["run"]["status"] == "SUCCESS"
-    assert detail["run"]["error_message"] is None
+    # The first finished status the run shows; with the bug it is FAILED.
+    first = api.wait_finished(run_id)["run"]
+    # Whatever that was, the Rejected branch must run and the run end SUCCESS.
+    detail = api.wait_until(
+        run_id,
+        lambda d: d["run"]["status"] == "SUCCESS"
+        and [s["status"] for s in steps_by_id(d).get("rejected_step", [])] == ["SUCCESS"],
+        "the Rejected branch and SUCCESS",
+    )
+    assert "approved_step" not in steps_by_id(detail)
+
+    # Only now the bug's symptoms: a premature FAILED, its "Run failed" event,
+    # and the rejection kept as the run's error.
     messages = [e["message"] for e in api.events(run_id)]
-    assert not [m for m in messages if m.startswith("Run failed")]
+    symptoms = [
+        f"first finished status was {first['status']}" if first["status"] != "SUCCESS" else "",
+        "a 'Run failed' event" if any(m.startswith("Run failed") for m in messages) else "",
+        "error_message is set" if detail["run"]["error_message"] is not None else "",
+    ]
+    if any(symptoms):
+        raise KnownPlatformBug(", ".join(s for s in symptoms if s))
 
 
 def test_connectivity_monitor_count_mode(api: FlowApi) -> None:
