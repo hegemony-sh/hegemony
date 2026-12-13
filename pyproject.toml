@@ -87,10 +87,10 @@ api = [
     "hegemony-steps-probe>=0.63.0,<0.64.0",
     "hegemony-steps-netcli>=0.63.0,<0.64.0",
     "hegemony-steps-evidence>=0.63.0,<0.64.0",
-    "hegemony-steps-container>=0.63.0,<0.64.0",
+    "hegemony-steps-container>=0.64.0,<0.65.0",
     # Tool handlers built on container.run's runner (they depend on it).
-    "hegemony-steps-ansible>=0.63.0,<0.64.0",
-    "hegemony-steps-tf>=0.63.0,<0.64.0",
+    "hegemony-steps-ansible>=0.64.0,<0.65.0",
+    "hegemony-steps-tf>=0.64.0,<0.65.0",
     "hegemony-steps-flow>=0.63.0,<0.64.0",
     # Background connectivity-monitor handlers (MonitorManager stays host-side).
     "hegemony-steps-monitor>=0.63.0,<0.64.0",
@@ -112,7 +112,7 @@ api = [
     "hegemony-steps-netconf>=0.63.0,<0.64.0",
     # Commits an earlier step's text evidence to a Git repository (git.commit),
     # built on container.run's runner.
-    "hegemony-steps-git>=0.63.0,<0.64.0",
+    "hegemony-steps-git>=0.64.0,<0.65.0",
     # Probe wheels (hegemony.probes): shared reachability probes used by the
     # background monitor and the one-shot probe.* handlers.
     "hegemony-probe-net>=0.63.0,<0.64.0",
@@ -156,10 +156,10 @@ worker = [
     "hegemony-steps-probe>=0.63.0,<0.64.0",
     "hegemony-steps-netcli>=0.63.0,<0.64.0",
     "hegemony-steps-evidence>=0.63.0,<0.64.0",
-    "hegemony-steps-container>=0.63.0,<0.64.0",
+    "hegemony-steps-container>=0.64.0,<0.65.0",
     # Tool handlers built on container.run's runner (they depend on it).
-    "hegemony-steps-ansible>=0.63.0,<0.64.0",
-    "hegemony-steps-tf>=0.63.0,<0.64.0",
+    "hegemony-steps-ansible>=0.64.0,<0.65.0",
+    "hegemony-steps-tf>=0.64.0,<0.65.0",
     "hegemony-steps-flow>=0.63.0,<0.64.0",
     # Background connectivity-monitor handlers (MonitorManager stays host-side).
     "hegemony-steps-monitor>=0.63.0,<0.64.0",
@@ -181,7 +181,7 @@ worker = [
     "hegemony-steps-netconf>=0.63.0,<0.64.0",
     # Commits an earlier step's text evidence to a Git repository (git.commit),
     # built on container.run's runner.
-    "hegemony-steps-git>=0.63.0,<0.64.0",
+    "hegemony-steps-git>=0.64.0,<0.65.0",
     # Probe wheels (hegemony.probes): shared reachability probes used by the
     # background monitor and the one-shot probe.* handlers.
     "hegemony-probe-net>=0.63.0,<0.64.0",
