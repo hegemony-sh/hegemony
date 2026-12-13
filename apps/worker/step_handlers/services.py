@@ -118,7 +118,9 @@ class WorkerHandlerServices:
         Raises:
             ValueError: the device has no ``mgmt_host``, or its jump host has
                 no resolvable username or password/key (falling back on the
-                worker's ambient credentials is refused).
+                worker's ambient credentials is refused), or a resolved
+                password or enable secret is shorter than
+                ``CREDENTIAL_MIN_CHARS``.
             RuntimeError: the transport cannot check SSH host keys, or no
                 step is running, so there is no organization to check them
                 against.
@@ -129,6 +131,7 @@ class WorkerHandlerServices:
         from packages.core.templates import secret_observer_suppressed
 
         from ..egress_gate import enforce_worker_dial
+        from ..secret_registry import require_credential_length
         from ..ssh_transport import connection_registry
         from ..step_run_context import current_step_run
         from ..template_resolver import get_run_org_context, resolve_template_ref_sync
@@ -252,6 +255,13 @@ class WorkerHandlerServices:
                     "a private key (access_config.jump_host.password_ref / "
                     "private_key_ref); refusing to connect with ambient credentials"
                 )
+            require_credential_length(
+                f"jump host {jump_refs.host}",
+                {
+                    "access_config.jump_host.password_ref": jump_password,
+                    "access_config.jump_host.private_key_ref": jump_key,
+                },
+            )
             jump_spec = JumpHostSpec(
                 host=jump_refs.host,
                 port=jump_refs.port,
@@ -274,6 +284,16 @@ class WorkerHandlerServices:
             # The inventory's opt-in for this device only; the jump host's own
             # is on its spec, and the step setting reaches the transport later.
             allow_legacy_ssh=_inventory_allows_legacy_ssh(device, "ssh"),
+        )
+
+        # Refused before the registry and the output sink see them: below
+        # the redaction floor a credential would stream in clear.
+        require_credential_length(
+            f"device {host}",
+            {
+                "access_config.ssh.password_ref": spec.password,
+                "access_config.enable.password_ref": spec.enable_secret,
+            },
         )
 
         # Every credential this connection carries joins the step's secret
@@ -372,12 +392,13 @@ class WorkerHandlerServices:
 
         Raises:
             ValueError: the device's references are missing or malformed, or a
-                declared jump host has no resolvable username or password/key.
+                declared jump host has no resolvable username or password/key,
+                or a resolved secret is shorter than ``CREDENTIAL_MIN_CHARS``.
         """
         from hegemony_step_sdk import DeviceCredentials, JumpHostSpec
         from packages.core.templates import secret_observer_suppressed
 
-        from ..secret_registry import register_step_secrets
+        from ..secret_registry import register_step_secrets, require_credential_length
         from ..template_resolver import resolve_template_ref
         from .credentials import _resolve_jump_host_refs, _resolve_shell_credentials
 
@@ -412,6 +433,13 @@ class WorkerHandlerServices:
                     f"jump host {jump_refs.host} has neither a resolvable password nor a "
                     "private key (access_config.jump_host.password_ref / private_key_ref)"
                 )
+            require_credential_length(
+                f"jump host {jump_refs.host}",
+                {
+                    "access_config.jump_host.password_ref": jump_password,
+                    "access_config.jump_host.private_key_ref": jump_key,
+                },
+            )
             jump_host = JumpHostSpec(
                 host=jump_refs.host,
                 port=jump_refs.port,
@@ -439,6 +467,14 @@ class WorkerHandlerServices:
                 f"device {device.get('name') or device.get('mgmt_host')} has neither a "
                 "resolvable password nor a private key (access_config.ssh)"
             )
+        require_credential_length(
+            f"device {device.get('name') or device.get('mgmt_host')}",
+            {
+                "access_config.ssh.password_ref": credentials.password,
+                "access_config.ssh.private_key_ref": credentials.private_key,
+                "access_config.enable.password_ref": credentials.enable_password,
+            },
+        )
         register_step_secrets(
             credentials.password,
             credentials.private_key,

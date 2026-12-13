@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1.29@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
 # SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
 #
@@ -20,7 +20,7 @@ ARG SECURITY_PATCH_REFRESH=2026-11-05
 RUN apt-get update && apt-get install -y --no-install-recommends procps && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
 
 # Install uv for fast, reproducible dependency management
-COPY --from=ghcr.io/astral-sh/uv:0.9.28@sha256:59240a65d6b57e6c507429b45f01b8f2c7c0bbeee0fb697c41a39c6a8e3a4cfb /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.13.15@sha256:9e1afff0fa28872489c48436636abdb8b81f1a7cb4ad2052e73cb28b834f0027 /uv /usr/local/bin/uv
 
 # The base image's own pip is never run: uv installs every package into
 # /opt/venv. It goes because pip bundles private copies of msgpack, urllib3

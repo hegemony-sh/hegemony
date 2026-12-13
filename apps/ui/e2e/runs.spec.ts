@@ -2721,4 +2721,41 @@ test.describe('Run step mode @smoke', () => {
 
     await expect(page.getByText('Next step: Back up config')).toBeVisible();
   });
+
+  test('an approval decided in another branch keeps the next step named', async ({ page }) => {
+    // A decision carries an actor too, but it is not a pause or a resume:
+    // the run is still in step mode's pause.
+    const decision = {
+      ...stepModePauseEvent,
+      id: 'decision-event',
+      step_id: 'approve',
+      seq: 2,
+      message: 'Approval approved by alice',
+      attrs: { decision: 'approved', actor: 'alice', comment: null },
+    };
+    await openSteppedRun(page, {
+      detailEvents: [stepModePauseEvent, decision],
+      historyEvents: [],
+    });
+
+    await expect(page.getByText('Next step: Back up config')).toBeVisible();
+  });
+
+  test("a person's pause after step mode's hides the next step", async ({ page }) => {
+    const personPause = {
+      ...stepModePauseEvent,
+      id: 'person-pause-event',
+      step_id: null,
+      seq: 2,
+      message: 'Run paused by alice',
+      attrs: { actor: 'alice', pause_monitors: false },
+    };
+    await openSteppedRun(page, {
+      detailEvents: [stepModePauseEvent, personPause],
+      historyEvents: [],
+    });
+
+    await expect(page.getByText('Run paused (step mode)')).toBeVisible();
+    await expect(page.getByText(/^Next step:/)).toHaveCount(0);
+  });
 });

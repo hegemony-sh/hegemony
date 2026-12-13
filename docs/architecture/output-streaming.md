@@ -115,7 +115,15 @@ The registry removes those values from:
   values.
 
 Values shorter than 4 characters (`REDACT_MIN_CHARS`) are not redacted, and
-a warning says so. A value that spans lines, such as a private key, is also
+a warning says so: redacting a one-to-three-character substring would corrupt
+ordinary output. Device, enable and jump-host credentials never fall below
+that floor. Every connection path (shell and NETCONF sessions, network-CLI
+transports, and credentials handed to a step-container tool) refuses a
+resolved password, enable secret or private key shorter than 4 characters
+(`CREDENTIAL_MIN_CHARS`) before the value reaches the secret registry or the
+output sink. The step fails with an error that names the device or jump
+host and the inventory field, never the value. So only a short `secret()` or
+`file()` value can go unredacted. A value that spans lines, such as a private key, is also
 redacted line by line for lines of 8 characters or more
 (`REDACT_LINE_MIN_CHARS`), because devices echo it with their own line
 endings and indentation. Only resolved values are covered: a literal secret

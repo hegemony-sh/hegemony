@@ -54,6 +54,8 @@ _TICKET_CONTEXT = b"hegemony-bff-ticket:v1"
 _USER_INDEX_CONTEXT = b"hegemony-bff-user-index:v1"
 _SEALED_PREFIX = "v1:"
 _NONCE_BYTES = 12
+# redis.call, not server.call: Valkey has both names, Redis only ``redis``, and
+# a Redis server is still accepted (HEGEMONY_BFF_TICKET_STORE=redis).
 _VALKEY_PUT_IF_BELOW_LIMIT_SCRIPT = """
 local ticket_key = KEYS[1]
 local user_key = KEYS[2]
@@ -63,23 +65,23 @@ local ticket = ARGV[3]
 local max_active = tonumber(ARGV[4])
 local ticket_key_prefix = ARGV[5]
 
-local now = server.call('TIME')
+local now = redis.call('TIME')
 local now_ts = tonumber(now[1]) + (tonumber(now[2]) / 1000000)
 
-server.call('ZREMRANGEBYSCORE', user_key, '-inf', now_ts)
-local existing_tickets = server.call('ZRANGE', user_key, 0, -1)
+redis.call('ZREMRANGEBYSCORE', user_key, '-inf', now_ts)
+local existing_tickets = redis.call('ZRANGE', user_key, 0, -1)
 for _, existing_ticket in ipairs(existing_tickets) do
-    if server.call('EXISTS', ticket_key_prefix .. existing_ticket) == 0 then
-        server.call('ZREM', user_key, existing_ticket)
+    if redis.call('EXISTS', ticket_key_prefix .. existing_ticket) == 0 then
+        redis.call('ZREM', user_key, existing_ticket)
     end
 end
-if server.call('ZCARD', user_key) >= max_active then
+if redis.call('ZCARD', user_key) >= max_active then
     return 0
 end
 
-server.call('SET', ticket_key, payload, 'EX', ttl_seconds)
-server.call('ZADD', user_key, now_ts + ttl_seconds, ticket)
-server.call('EXPIRE', user_key, ttl_seconds)
+redis.call('SET', ticket_key, payload, 'EX', ttl_seconds)
+redis.call('ZADD', user_key, now_ts + ttl_seconds, ticket)
+redis.call('EXPIRE', user_key, ttl_seconds)
 return 1
 """
 

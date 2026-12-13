@@ -74,7 +74,6 @@ here, not in the docs.
 
 ## Secrets
 
-- [ ] **Platform-wide minimum credential length** - Enforce a minimum length for device, enable and bastion credentials, so none falls below the `REDACT_MIN_CHARS` (4) redaction floor in `apps/worker/secret_registry.py`: a shorter value is not redacted from step output today, only warned about
 - [ ] **Dynamic secrets** - Issued credentials from Vault/OpenBao and richer 1Password reads. A backend `read(path)` takes no parameters and returns one string today, so each kind needs a change: SSH CA certificates for bastions and Linux hosts (an ephemeral key signed by `ssh/sign/:role` in the shell transport, then a certificate field on the step SDK's jump-host spec), leased database users (an issue-style call, a per-step ledger revoked when the step ends), X.509 client certificates, and 1Password SSH-key items and one-time-password codes (never the seed). Cisco IOS-XE gains nothing from these: no item removes its standing credential
 - [ ] **Never register short all-digit values for redaction** - A 6-digit TOTP code clears the 4-character floor and substring redaction would corrupt every counter in evidence; land the rule in `register_step_secrets` together with the first change that exposes such codes (1Password OTP fields)
 - [ ] **KV v2 versions, check-and-set and rollback** - The Vault/OpenBao plugin reads only the latest version, writes without `cas` and deletes every version; an optional versioned-backend protocol beside the listable one, with an `undelete` policy stanza

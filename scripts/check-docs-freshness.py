@@ -18,6 +18,10 @@ are left out before the check, each printed so the skip stays on the record:
 
 - a workflow or action whose only changed lines are ``uses:`` pins moved to
   another commit SHA of the same action (Renovate's digest updates);
+- a Dockerfile or compose file whose only changed text is image digests
+  (``sha256:...``, after an image's ``@`` or in an ``ARG``) moved to another
+  digest, the image names and tags unchanged (Renovate's digest updates of
+  base and service images);
 - a lockfile (``uv.lock``, ``package-lock.json``) whose packages and dependency
   links are the same before and after, only versions, hashes and URLs moved
   (Dependabot's and Renovate's version bumps). The docs quote counts drawn
@@ -64,6 +68,10 @@ USES_PIN_RE = re.compile(
 # revision moves with a version bump; a local path does not.
 LOCAL_SOURCE_KEYS = frozenset({"editable", "virtual", "path", "directory"})
 WORKFLOW_GLOBS = (".github/workflows/*.yml", ".github/workflows/*.yaml", ".github/actions/**")
+# An image digest, after an image's `@` or held in an ARG (`ARG X_DIGEST=sha256:...`).
+# Only the digest is blanked: the image name and tag around it stay in the
+# compared text, so a new image or tag is still a change.
+IMAGE_DIGEST_RE = re.compile(r"\bsha256:[0-9a-f]{64}\b")
 
 
 @dataclass(frozen=True)
@@ -103,6 +111,27 @@ def is_pin_only_change(base_text: str, head_text: str) -> bool:
     swapping one action for another is not a pin-only change.
     """
     return base_text != head_text and _blank_pins(base_text) == _blank_pins(head_text)
+
+
+def is_image_file(path: str) -> bool:
+    """True for a Dockerfile or a compose file, the files that pin images."""
+    name = Path(path).name
+    if name == "Dockerfile" or name.startswith("Dockerfile.") or name.endswith(".Dockerfile"):
+        return True
+    return name.startswith(("docker-compose", "compose")) and name.endswith((".yml", ".yaml"))
+
+
+def is_digest_only_change(base_text: str, head_text: str) -> bool:
+    """True when two versions of a Dockerfile or compose file differ only in image digests.
+
+    As with ``uses:`` pins, the whole files are compared with every digest
+    blanked, so a changed image name, tag or any other line is not
+    digest-only. Adding a digest to an image that had none is not either.
+    """
+    blank = "sha256:<digest>"
+    return base_text != head_text and IMAGE_DIGEST_RE.sub(blank, base_text) == (
+        IMAGE_DIGEST_RE.sub(blank, head_text)
+    )
 
 
 def _uv_source(package: dict[str, Any]) -> tuple[Any, ...]:
@@ -298,6 +327,8 @@ def is_cosmetic_change(path: str, base_text: str | None, head_text: str | None) 
         return False  # added or deleted
     if matches_any(path, WORKFLOW_GLOBS):
         return is_pin_only_change(base_text, head_text)
+    if is_image_file(path):
+        return is_digest_only_change(base_text, head_text)
     structure = LOCKFILE_STRUCTURE.get(Path(path).name)
     if structure is None:
         return False
@@ -321,7 +352,11 @@ def find_cosmetic_changes(base: str, changed_paths: list[str]) -> list[str]:
     merge_base = _git_lines("merge-base", base, "HEAD")[0]
     cosmetic: list[str] = []
     for path in changed_paths:
-        if not (matches_any(path, WORKFLOW_GLOBS) or Path(path).name in LOCKFILE_STRUCTURE):
+        if not (
+            matches_any(path, WORKFLOW_GLOBS)
+            or is_image_file(path)
+            or Path(path).name in LOCKFILE_STRUCTURE
+        ):
             continue
         if is_cosmetic_change(path, _git_show(merge_base, path), _git_show("HEAD", path)):
             cosmetic.append(path)

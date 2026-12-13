@@ -155,6 +155,18 @@ jobs:
               # test_keycloak_init.py holds the realm's password policy to the
               # one keycloak-init.sh applies to an existing realm.
               - 'deploy/compose/keycloak/realm-export.json'
+              # test_uv_ci_parity.py holds every setup-uv `version:` to the uv
+              # the Python images copy. Renovate's uv group can open with only
+              # the Dockerfiles changed, so each side must fire this filter.
+              # docker-publish.yml is listed above.
+              - 'deploy/compose/Dockerfile.api'
+              - 'deploy/compose/Dockerfile.scheduler'
+              - 'deploy/compose/Dockerfile.worker'
+              - '.github/workflows/ci.yml'
+              - '.github/workflows/ci-heavy.yml'
+              - '.github/workflows/fuzz_nightly.yml'
+              - '.github/workflows/perf.yml'
+              - '.github/workflows/release.yml'
             ui:
               - 'apps/ui/**'
             # What npm audit reads: the manifest and lockfile it audits, the
@@ -480,7 +492,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
         with:
-          version: "0.9.28"
+          version: "0.13.15"
 
       - name: Install dependencies
         run: uv sync --frozen --all-extras
@@ -576,7 +588,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
         with:
-          version: "0.9.28"
+          version: "0.13.15"
 
       # The extras are the point. A bare `uv sync` installs base + dev only,
       # and pyproject deliberately keeps the secret backend and the
@@ -673,7 +685,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
         with:
-          version: "0.9.28"
+          version: "0.13.15"
 
       # The extras the images ship, as for the licence gate: a bare `uv sync`
       # leaves out the secret backend, the notification transports and the
@@ -759,7 +771,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
         with:
-          version: "0.9.28"
+          version: "0.13.15"
 
       - name: Install dependencies
         run: uv sync --frozen --all-extras
@@ -939,7 +951,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
         with:
-          version: "0.9.28"
+          version: "0.13.15"
 
       - name: Install dependencies
         run: uv sync --frozen --all-extras
@@ -1053,7 +1065,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
         with:
-          version: "0.9.28"
+          version: "0.13.15"
 
       - name: Install dependencies
         run: uv sync --frozen --all-extras
@@ -1364,7 +1376,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
         with:
-          version: "0.9.28"
+          version: "0.13.15"
 
       - name: Install dependencies
         run: uv sync --frozen --all-extras
@@ -1489,7 +1501,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
         with:
-          version: "0.9.28"
+          version: "0.13.15"
 
       - name: Install dependencies
         run: uv sync --frozen --all-extras
