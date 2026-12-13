@@ -34,16 +34,25 @@ need them.
 
 Run the commands from the repository root, with the `SERVICES` the stack was
 started with (the production default is `auth,s3,otel`). The dumps hold
-secrets, so write them to a directory only you can read:
+secrets, so write them to a new directory only you can read:
 
 ```bash
 umask 077
-mkdir -p hegemony-backup && chmod 700 hegemony-backup
+mkdir -m 700 hegemony-backup
 ```
 
-1. **Application database and object store**, in one consistent bundle. The
-   bundled task stops the API, worker and scheduler while it runs and starts
-   them again after:
+`mkdir` stops if the directory already exists: move an older backup off the
+host first, so that every dump is a new file only you can read.
+
+1. **Stop the API, worker and scheduler**, so that runs do not move on
+   between the parts of the backup. The bundled task in step 2 leaves them
+   stopped when they were stopped before it ran:
+
+   ```bash
+   (cd deploy/compose && ENV=prod ./dc.sh stop api worker scheduler)
+   ```
+
+2. **Application database and object store**, in one consistent bundle:
 
    ```bash
    ACTION=backup ENV=prod DB_SCOPE=full task compose:objectstore
@@ -56,14 +65,14 @@ mkdir -p hegemony-backup && chmod 700 hegemony-backup
    [Object store data and backups](../deployment/production-hardening.md#object-store-data-and-backups).
    The task needs the `s3` overlay. A stack without it dumps the application
    database itself, and backs up its external object store with that
-   service's own tools:
+   service's own tools while the three services are still stopped:
 
    ```bash
    (cd deploy/compose && ENV=prod ./dc.sh exec -T postgres-app \
      sh -c 'pg_dump --format=custom --no-owner --no-acl -U "$POSTGRES_USER" "$POSTGRES_DB"') > hegemony-backup/app.dump
    ```
 
-2. **Keycloak's database** (`auth` overlay). `dc.sh` runs from
+3. **Keycloak's database** (`auth` overlay). `dc.sh` runs from
    `deploy/compose`, so each command enters it in a subshell and writes the
    dump under the repository root:
 
@@ -72,7 +81,7 @@ mkdir -p hegemony-backup && chmod 700 hegemony-backup
      sh -c 'pg_dump --clean --if-exists -U "$POSTGRES_USER" "$POSTGRES_DB"') > hegemony-backup/keycloak.sql
    ```
 
-3. **The bundled OpenBao** (`openbao-internal` overlay): copy the
+4. **The bundled OpenBao** (`openbao-internal` overlay): copy the
    `openbao-data`, `openbao-seal`, `openbao-bootstrap-creds` and
    `openbao-recovery` volumes in the same window, with OpenBao stopped. A
    restored store is already initialized and its root token is revoked, so
@@ -82,21 +91,25 @@ mkdir -p hegemony-backup && chmod 700 hegemony-backup
    Treat the copy as an administrator credential, as
    [Bundled OpenBao](../features/openbao-internal.md) explains.
 
-4. **Optionally, Temporal's two databases**, `temporal` and
+5. **Optionally, Temporal's two databases**, `temporal` and
    `temporal_visibility`. Dump each with `--create`, so a restore can make
    the database on a new host:
 
    ```bash
    for db in temporal temporal_visibility; do
      (cd deploy/compose && ENV=prod ./dc.sh exec -T postgres-temporal \
-       pg_dump --clean --if-exists --create -U temporal "$db") > "hegemony-backup/$db.sql"
+       sh -c 'pg_dump --clean --if-exists --create -U "$POSTGRES_USER" "$1"' sh "$db") > "hegemony-backup/$db.sql"
    done
    ```
 
-   `temporal` is the default `TEMPORAL_DB_USER`; use yours if you changed it.
-
-5. **The configuration**: copy `.env.prod` from `deploy/compose/` and the secret
+6. **The configuration**: copy `.env.prod` from `deploy/compose/` and the secret
    files it names.
+
+7. **Start the three services again**:
+
+   ```bash
+   (cd deploy/compose && ENV=prod ./dc.sh up -d api worker scheduler)
+   ```
 
 Move the results off the host, and treat them as secrets: the database dump
 holds secret references and audit data, and `.env.prod` holds keys.
@@ -110,11 +123,22 @@ upgrade as usual if you need a newer one.
    in `deploy/compose/`.
 2. Put back the OpenBao volumes, if you use the bundled OpenBao, before
    anything starts.
-3. Start only the databases. With the `auth` overlay, start Keycloak's
-   database and load its dump; an external Keycloak skips this:
+3. Start only the databases, one at a time, and wait until each accepts
+   connections before loading it. On a new volume a database first runs a
+   short setup, so a started container is not yet a ready one. This helper
+   waits for one:
 
    ```bash
-   (cd deploy/compose && ENV=prod ./dc.sh up -d postgres-keycloak)
+   wait_db() {
+     until (cd deploy/compose && ENV=prod ./dc.sh exec -T "$1" pg_isready -q -h 127.0.0.1); do sleep 2; done
+   }
+   ```
+
+   With the `auth` overlay, start Keycloak's database and load its dump; an
+   external Keycloak skips this:
+
+   ```bash
+   (cd deploy/compose && ENV=prod ./dc.sh up -d postgres-keycloak) && wait_db postgres-keycloak
    (cd deploy/compose && ENV=prod ./dc.sh exec -T postgres-keycloak \
      sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" "$POSTGRES_DB"') < hegemony-backup/keycloak.sql
    ```
@@ -124,10 +148,10 @@ upgrade as usual if you need a newer one.
    database:
 
    ```bash
-   (cd deploy/compose && ENV=prod ./dc.sh up -d postgres-temporal)
+   (cd deploy/compose && ENV=prod ./dc.sh up -d postgres-temporal) && wait_db postgres-temporal
    for db in temporal temporal_visibility; do
      (cd deploy/compose && ENV=prod ./dc.sh exec -T postgres-temporal \
-       psql -v ON_ERROR_STOP=1 -U temporal -d postgres) < "hegemony-backup/$db.sql"
+       sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres') < "hegemony-backup/$db.sql"
    done
    ```
 
@@ -148,7 +172,7 @@ upgrade as usual if you need a newer one.
    empty application database instead:
 
    ```bash
-   (cd deploy/compose && ENV=prod ./dc.sh up -d postgres-app)
+   (cd deploy/compose && ENV=prod ./dc.sh up -d postgres-app) && wait_db postgres-app
    (cd deploy/compose && ENV=prod ./dc.sh exec -T postgres-app \
      sh -c 'pg_restore --exit-on-error --single-transaction --no-owner --no-acl -U "$POSTGRES_USER" -d "$POSTGRES_DB"') < hegemony-backup/app.dump
    ```

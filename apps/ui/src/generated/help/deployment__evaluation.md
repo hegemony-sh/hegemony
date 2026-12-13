@@ -53,7 +53,11 @@ says what it holds and how to generate it:
 | `HEGEMONY_TF_STATE_ENCRYPTION_KEY` | A random value too, if flows will keep Terraform or OpenTofu state ([Managed state](../features/terraform-state.md)) |
 | `HEGEMONY_API_EXTERNAL_URL` | The address devices use to download staged files |
 
-`KEYCLOAK_IMPORTED_USERS` stays empty. Set `HEGEMONY_UI_PUBLIC_URL` to the
+`KEYCLOAK_IMPORTED_USERS` stays empty. Set `KC_HOSTNAME_STRICT=false`: the
+example sets it to `true`, but the stack does not pass Keycloak a fixed
+hostname, and Keycloak in production mode will not start with strict
+hostname checks and no hostname. Behind the `https` overlay the proxy only
+answers for its own host name. Set `HEGEMONY_UI_PUBLIC_URL` to the
 address you open the UI at, with its port unless it is the default for the
 scheme: Keycloak accepts sign-ins only from that address, and without it the
 address is `http://localhost:5173`. Set `HEGEMONY_KEYCLOAK_PUBLIC_ISSUER` to an

@@ -39,6 +39,10 @@ task compose:prod:down -- -v
 
 Only the volumes of the overlays in `SERVICES` are removed, so pass every
 overlay the stack ever ran with, `openbao-internal` and `registry` included.
+The shared workspace volume has a fixed name,
+`hegemony-prod-shared-workspaces`. If another stack on the host uses it,
+check that your Docker Compose keeps a volume another project created before
+you run `-v`, or remove this stack's volumes by hand instead.
 List what is left afterwards (filter by your `PROJECT_NAME` if you set one):
 
 ```bash
@@ -50,7 +54,8 @@ Then remove by hand what Compose does not own:
 - the object store directory, if `HEGEMONY_S3_DATA_HOST_DIR` pointed to one;
 - backups you no longer need: `objectstore-backups/` and `hegemony-backup/`
   in the repository, and copies you moved off the host. Keep a protected
-  copy of the last backup if the data may be needed again;
+  copy of the last backup if the data may be needed again, outside the
+  checkout: deleting the checkout deletes those two directories;
 - `.env.prod` in `deploy/compose/` (or the file `ENV_FILE_OVERRIDE` named),
   and the secret files it names;
 - the users, clients and secrets in an external Keycloak, Vault or S3
