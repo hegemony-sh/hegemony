@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.7
+# syntax=docker/dockerfile:1.29@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
 # SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
 #
@@ -15,7 +15,7 @@ ARG GO_VERSION=1.26.11
 # a binary that drives the sandbox daemon, which runs privileged, so a moved
 # tag would be a path to the host. Re-resolve when bumping
 # GO_VERSION: docker buildx imagetools inspect golang:<version>-bookworm
-ARG GO_IMAGE_DIGEST=sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0
+ARG GO_IMAGE_DIGEST=sha256:ea47ee45f1284d60f9cc09cb2c3bb4f508c256b640bd8bb30342ff13d1adcb52
 
 FROM golang:${GO_VERSION}-bookworm@${GO_IMAGE_DIGEST} AS shoutrrr-builder
 
@@ -224,7 +224,7 @@ COPY --from=shoutrrr-builder /out/licenses/ /usr/share/doc/hegemony/third-party/
 # the privileged sandbox daemon, so every build input is a path to the host
 # and none of them may be mutable. Re-resolve on a version bump with:
 #   docker buildx imagetools inspect ghcr.io/astral-sh/uv:<version>
-COPY --from=ghcr.io/astral-sh/uv:0.9.28@sha256:59240a65d6b57e6c507429b45f01b8f2c7c0bbeee0fb697c41a39c6a8e3a4cfb /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.13.15@sha256:9e1afff0fa28872489c48436636abdb8b81f1a7cb4ad2052e73cb28b834f0027 /uv /usr/local/bin/uv
 
 # The base image's own pip is never run: uv installs every package into
 # /opt/venv. It goes because pip bundles private copies of msgpack, urllib3

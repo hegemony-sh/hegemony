@@ -221,13 +221,18 @@ Three consumers enforce and use the map:
 
 ### Changes the gate does not count
 
-Two kinds of change to a watched file never call for a docs change, so the gate
-leaves them out before it checks, and prints each one as a notice so the skip
-is on the record:
+Three kinds of change to a watched file never call for a docs change, so the
+gate leaves them out before it checks, and prints each one as a notice so the
+skip is on the record:
 
 - a workflow or composite action whose only changed lines are `uses:` pins
   moved to another commit SHA of the same action, as Renovate's digest updates
   do;
+- a Dockerfile or compose file whose only changed text is image digests
+  (`sha256:...`, after an image's `@` or held in an `ARG`) moved to another
+  digest, with every image name and tag unchanged, as Renovate's base-image
+  digest updates do. A new tag, a new image, a digest added to an image that
+  had none, or any other changed line is checked as before;
 - a lockfile (`uv.lock`, `package-lock.json`) whose packages, dependency links,
   markers and package flags are the same before and after, so only versions,
   hashes and URLs moved, as Dependabot's and Renovate's version bumps do. The

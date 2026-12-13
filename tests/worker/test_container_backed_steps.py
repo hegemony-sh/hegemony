@@ -432,6 +432,7 @@ _REFS = {
     "{{ secret('vault://orgs/default/secrets/lab/enable') }}": "en4ble-value",
     "{{ secret('vault://orgs/default/secrets/lab/key') }}": "-----BEGIN KEY-----",
     "{{ secret('vault://orgs/default/secrets/lab/empty') }}": "",
+    "{{ secret('vault://orgs/default/secrets/lab/short') }}": "q7Z",
 }
 
 
@@ -606,3 +607,67 @@ async def test_resolve_device_credentials_refuses_broken_references(access, mess
 
     with pytest.raises(ValueError, match=message):
         await WorkerHandlerServices().resolve_device_credentials(_device(**access))
+
+
+_SHORT = "{{ secret('vault://orgs/default/secrets/lab/short') }}"
+_PASS = "{{ secret('vault://orgs/default/secrets/lab/pass') }}"
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_fake_refs")
+@pytest.mark.parametrize(
+    ("access", "message"),
+    [
+        (
+            {"ssh": {"username_ref": "admin", "password_ref": _SHORT}},
+            "device r1: access_config.ssh.password_ref",
+        ),
+        (
+            {"ssh": {"username_ref": "admin", "private_key_ref": _SHORT}},
+            "device r1: access_config.ssh.private_key_ref",
+        ),
+        (
+            {
+                "ssh": {"username_ref": "admin", "password_ref": _PASS},
+                "enable": {"password_ref": _SHORT},
+            },
+            "device r1: access_config.enable.password_ref",
+        ),
+        (
+            {
+                "ssh": {"username_ref": "admin", "password_ref": _PASS},
+                "jump_host": {"host": "bastion", "username": "jump", "password_ref": _SHORT},
+            },
+            "jump host bastion: access_config.jump_host.password_ref",
+        ),
+        (
+            {
+                "ssh": {"username_ref": "admin", "password_ref": _PASS},
+                "jump_host": {"host": "bastion", "username": "jump", "private_key_ref": _SHORT},
+            },
+            "jump host bastion: access_config.jump_host.private_key_ref",
+        ),
+    ],
+    ids=["device-password", "device-key", "enable-secret", "jump-password", "jump-key"],
+)
+async def test_resolve_device_credentials_refuses_a_credential_below_the_redaction_floor(
+    access, message
+):
+    """No credential shorter than the redaction floor is handed out or registered."""
+    from apps.worker.secret_registry import (
+        bind_step_secrets,
+        current_step_secrets,
+        reset_step_secrets,
+    )
+    from apps.worker.step_handlers.services import WorkerHandlerServices
+
+    token = bind_step_secrets()
+    try:
+        with pytest.raises(ValueError, match=message) as caught:
+            await WorkerHandlerServices().resolve_device_credentials(_device(**access))
+        registered = set(current_step_secrets() or ())
+    finally:
+        reset_step_secrets(token)
+
+    assert "q7Z" not in str(caught.value)
+    assert "q7Z" not in registered

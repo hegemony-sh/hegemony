@@ -370,7 +370,8 @@ async def connect_device_ssh(
     algorithms recorded for the step's evidence.
 
     Raises:
-        ValueError: missing host or credentials.
+        ValueError: missing host or credentials, or a resolved credential
+            shorter than ``CREDENTIAL_MIN_CHARS``.
         OSError / asyncssh.Error: connection failures.
         HandshakeStalled: the device hop's handshake stalled (see above).
     """
@@ -378,6 +379,7 @@ async def connect_device_ssh(
 
     from .egress_gate import enforce_worker_dial_async
     from .host_key_trust import check_refusal, fetch_trust, learn_before_login
+    from .secret_registry import require_credential_length
     from .ssh_algorithms import StepSshAlgorithmRecorder
     from .step_handlers.credentials import (
         _inventory_allows_legacy_ssh,
@@ -455,6 +457,14 @@ async def connect_device_ssh(
             "(access_config.ssh.password_ref / private_key_ref); refusing to "
             "connect with ambient credentials"
         )
+    require_credential_length(
+        f"device {host}",
+        {
+            "access_config.ssh.password_ref": password,
+            "access_config.ssh.private_key_ref": private_key,
+            "access_config.enable.password_ref": enable_secret,
+        },
+    )
     # Import the device key before any hop is dialled: a bad key fails here,
     # not after a bastion session was opened for nothing.
     device_key_options = _client_key_options(
@@ -516,6 +526,13 @@ async def connect_device_ssh(
                 "a private key (access_config.jump_host.password_ref / "
                 "private_key_ref); refusing to connect with ambient credentials"
             )
+        require_credential_length(
+            f"jump host {jump_refs.host}",
+            {
+                "access_config.jump_host.password_ref": jump_password,
+                "access_config.jump_host.private_key_ref": jump_key,
+            },
+        )
         key_options = _client_key_options(
             jump_key, field="access_config.jump_host.private_key_ref", host=jump_refs.host
         )

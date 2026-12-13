@@ -178,8 +178,9 @@ class TransportOutputSink:
         # snapshotted once here.
         self._registry = registry
         # The REDACT_MIN_CHARS floor is a documented trade-off (see the
-        # constant), surfaced with a warning whenever it actually drops a
-        # connection credential. Registry values are pre-filtered (and warned
+        # constant). Every connection path refuses a credential below it
+        # (require_credential_length), so this warning firing means a caller
+        # skipped that check. Registry values are pre-filtered (and warned
         # about) by register_step_secrets.
         dropped = len({s for s in redact_values if s and len(s) < REDACT_MIN_CHARS})
         if dropped:

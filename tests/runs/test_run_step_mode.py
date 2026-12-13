@@ -362,6 +362,18 @@ async def _paused_by_a_person(db: AsyncSession, run: Run) -> None:
     await db.commit()
 
 
+async def _paused_by_a_pause_step(db: AsyncSession, run: Run) -> None:
+    """Record the event the worker writes when a Pause step starts to wait."""
+    await append_run_event(
+        db,
+        run.id,
+        kind=EventKind.LOG,
+        message="Run paused: check the change window",
+        attrs={"message": "check the change window", "milestone": "pause_wait"},
+    )
+    await db.commit()
+
+
 @pytest.mark.asyncio
 async def test_resume_of_a_step_mode_pause_sends_no_notification(db_session, default_org, signals):
     run = await _make_run(db_session, default_org, RunStatus.PAUSED, step_mode=True, is_paused=True)
@@ -398,6 +410,23 @@ async def test_resume_of_a_persons_pause_in_step_mode_notifies(db_session, defau
     run = await _make_run(db_session, default_org, RunStatus.PAUSED, step_mode=True, is_paused=True)
     await _paused_by_step_mode(db_session, run)
     await _paused_by_a_person(db_session, run)
+
+    await runs_router.resume_run(
+        run_id=run.id, principal=ALICE, org=org_ctx(default_org), db=db_session
+    )
+
+    assert ("notification", "run.resumed") in signals
+
+
+@pytest.mark.asyncio
+async def test_resume_of_a_pause_step_after_a_step_mode_pause_notifies(
+    db_session, default_org, signals
+):
+    # The Pause step sent run.paused, so its resume sends run.resumed, even
+    # though step mode paused the run earlier.
+    run = await _make_run(db_session, default_org, RunStatus.PAUSED, step_mode=True, is_paused=True)
+    await _paused_by_step_mode(db_session, run)
+    await _paused_by_a_pause_step(db_session, run)
 
     await runs_router.resume_run(
         run_id=run.id, principal=ALICE, org=org_ctx(default_org), db=db_session
