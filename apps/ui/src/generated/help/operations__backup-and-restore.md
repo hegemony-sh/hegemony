@@ -1,0 +1,116 @@
+<!--
+SPDX-FileCopyrightText: 2025-2026 Rexonix s.r.o.
+SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+SPDX-License-Identifier: AGPL-3.0-or-later
+
+GENERATED FILE - DO NOT EDIT. Regenerate with: task docs:generate.
+Source: docs/operations/backup-and-restore.md (transformed for the in-app Help drawer).
+-->
+
+# Backup and Restore
+
+This page lists what a Compose deployment keeps, what to back up, and the
+order to restore it in. It is an outline, not a full runbook: adapt it to
+your stack's overlays and your own backup tooling, and restore a backup on
+another host at least once before you rely on it.
+
+## What holds state
+
+| Where | What it holds | Back it up? |
+| --- | --- | --- |
+| `postgres-app-data` volume | The application database: flows, runs and their events, inventory, settings, the audit log | Yes |
+| Object store data (`objectstore-data` volume, or `HEGEMONY_S3_DATA_HOST_DIR`) | Files in file repositories, run artifacts | Yes, with the application database |
+| `.env.prod` in `deploy/compose/`, and any secret files it names | Configuration and keys: `HEGEMONY_TF_STATE_ENCRYPTION_KEY`, `HEGEMONY_PAT_PEPPER`, the database passwords | Yes, kept as a secret |
+| `postgres-keycloak-data` volume (`auth` overlay) | Users, passwords, one-time code enrolments, client secrets | Yes |
+| `openbao-data` and `openbao-seal` volumes (`openbao-internal` overlay) | Secrets stored in the bundled OpenBao, and the keys that wrap Terraform state | Yes, together, with OpenBao stopped |
+| `postgres-temporal-data` volume | Workflow state of runs in progress, and Temporal's own history | Optional: only runs in progress need it |
+| Everything else (`dind-data`, the workspace volumes, `objectstore-iam`, `registry-meta`, `caddy-data`) | Caches, scratch space and data the stack makes again at start | No |
+
+An external PostgreSQL, S3 service, Keycloak or Vault follows its own backup
+procedure instead. Keep those backups as long as the database backups that
+need them.
+
+## Take a backup
+
+Run the commands from the repository root, with the `SERVICES` the stack was
+started with (the production default is `auth,s3,otel`).
+
+1. **Application database and object store**, in one consistent bundle. The
+   bundled task stops the API, worker and scheduler while it runs and starts
+   them again after:
+
+   ```bash
+   ACTION=backup ENV=prod DB_SCOPE=full task compose:objectstore
+   ```
+
+   `DB_SCOPE=full` dumps the whole application database; without it the
+   bundle holds only the tables that describe stored files. The bundle is
+   written to `objectstore-backups/`. The rules for this task, and how to
+   pass a non-default stack, are in
+   [Object store data and backups](../deployment/production-hardening.md#object-store-data-and-backups).
+   A stack without the `s3` overlay dumps the application database with
+   `pg_dump` instead.
+
+2. **Keycloak's database** (`auth` overlay):
+
+   ```bash
+   cd deploy/compose
+   ENV=prod ./dc.sh exec -T postgres-keycloak \
+     sh -c 'pg_dump --clean --if-exists -U "$POSTGRES_USER" "$POSTGRES_DB"' > keycloak.sql
+   ```
+
+3. **The bundled OpenBao** (`openbao-internal` overlay): copy the
+   `openbao-data` and `openbao-seal` volumes in the same window, with OpenBao
+   stopped. The command is in
+   [Managed Terraform/OpenTofu state](../features/terraform-state.md).
+
+4. **Optionally, Temporal's databases** (`temporal` and
+   `temporal_visibility`), the same way as Keycloak's, from
+   `postgres-temporal`.
+
+5. **The configuration**: copy `.env.prod` from `deploy/compose/` and the secret
+   files it names.
+
+Move the results off the host, and treat them as secrets: the database dump
+holds secret references and audit data, and `.env.prod` holds keys.
+
+## Restore
+
+Restore onto the **same platform release** the backup was taken with; then
+upgrade as usual if you need a newer one.
+
+1. Check out the same release, and put `.env.prod` and its secret files back
+   in `deploy/compose/`.
+2. Put back the OpenBao volumes, if you use the bundled OpenBao, before
+   anything starts.
+3. Start only the databases, and load the Keycloak dump (and the Temporal
+   dumps, if you took them):
+
+   ```bash
+   cd deploy/compose
+   ENV=prod ./dc.sh up -d postgres-keycloak postgres-temporal
+   ENV=prod ./dc.sh exec -T postgres-keycloak \
+     sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" "$POSTGRES_DB"' < keycloak.sql
+   ```
+
+4. Start the stack with `task compose:prod:up` and the same `SERVICES`.
+5. Restore the application database and the object store from the bundle:
+
+   ```bash
+   ACTION=restore ENV=prod BACKUP=/path/to/hegemony-storage-prod-<stamp>.tar.gz CONFIRM=restore task compose:objectstore
+   ```
+
+   The task reads from the bundle whether it holds the full database, takes
+   a snapshot first, and rolls back if a step fails.
+6. Sign in, and check a flow, a recent run and a file in a file repository.
+
+Without Temporal's databases, the restored stack starts with an empty
+Temporal: finished runs keep their history in the application database, and
+runs that were in progress when the backup was taken do not continue.
+
+## Configuration as code
+
+[Configuration Exchange](../guides/configuration-exchange.md) can export the
+platform configuration to Git on a schedule. That is a useful second copy of
+flows and settings, but not a backup: it holds no runs, audit log, stored
+files or users.

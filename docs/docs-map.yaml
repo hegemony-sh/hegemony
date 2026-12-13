@@ -654,9 +654,19 @@ subsystems:
   - id: production-deploy
     docs:
       - docs/deployment/production-hardening.md
+      - docs/deployment/evaluation.md
+      - docs/operations/removal.md
     watch:
       - deploy/compose/docker-compose.prod.yml
       - deploy/compose/.env.prod.example
+  - id: backup-restore
+    docs:
+      - docs/operations/backup-and-restore.md
+    watch:
+      - scripts/objectstore-backup.sh
+      - deploy/compose/docker-compose.prod.yml
+      - deploy/compose/docker-compose.auth.yml
+      - deploy/compose/docker-compose.openbao-internal.yml
   - id: personal-data
     docs:
       - docs/deployment/personal-data.md

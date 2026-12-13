@@ -786,6 +786,9 @@ under it, where every other organization's namespace lives.
 
 ## Object store data and backups
 
+This section covers the bundled object store. What else a deployment keeps,
+and the order to restore it in, is in [Backup and Restore](../operations/backup-and-restore.md).
+
 The bundled object store (Versity S3 Gateway, started by the `s3` overlay)
 keeps one file per object under `<data dir>/<bucket>/<key>` and stores each
 object's metadata (ETag, Content-Type) in `user.*` extended attributes next to
