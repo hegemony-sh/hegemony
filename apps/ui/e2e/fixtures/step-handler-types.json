@@ -5880,11 +5880,11 @@
         "description": "Config for ``servicenow.change.comment``.",
         "properties": {
           "change": {
-            "description": "The change request's number, such as CHG0030001, or its sys_id. May use templates such as {{ steps.change.output.number }}.",
+            "description": "The change request's sys_id, or its number such as CHG0030001. Prefer the sys_id, such as {{ steps.change.output.sys_id }}: a number can be shared by more than one change, and then the step fails.",
             "minLength": 1,
             "title": "Change",
             "type": "string",
-            "x_placeholder": "{{ steps.change.output.number }}"
+            "x_placeholder": "{{ steps.change.output.sys_id }}"
           },
           "url": {
             "description": "Address of the ServiceNow instance, such as https://acme.service-now.com, without /api. Record links in the output are built from it. May use templates such as {{ vars.SERVICENOW.url }}.",
@@ -6206,11 +6206,11 @@
         "description": "Config for ``servicenow.change.get``.",
         "properties": {
           "change": {
-            "description": "The change request's number, such as CHG0030001, or its sys_id. May use templates such as {{ steps.change.output.number }}.",
+            "description": "The change request's sys_id, or its number such as CHG0030001. Prefer the sys_id, such as {{ steps.change.output.sys_id }}: a number can be shared by more than one change, and then the step fails.",
             "minLength": 1,
             "title": "Change",
             "type": "string",
-            "x_placeholder": "{{ steps.change.output.number }}"
+            "x_placeholder": "{{ steps.change.output.sys_id }}"
           },
           "url": {
             "description": "Address of the ServiceNow instance, such as https://acme.service-now.com, without /api. Record links in the output are built from it. May use templates such as {{ vars.SERVICENOW.url }}.",
@@ -6352,11 +6352,11 @@
         "description": "Config for ``servicenow.change.update``.",
         "properties": {
           "change": {
-            "description": "The change request's number, such as CHG0030001, or its sys_id. May use templates such as {{ steps.change.output.number }}.",
+            "description": "The change request's sys_id, or its number such as CHG0030001. Prefer the sys_id, such as {{ steps.change.output.sys_id }}: a number can be shared by more than one change, and then the step fails.",
             "minLength": 1,
             "title": "Change",
             "type": "string",
-            "x_placeholder": "{{ steps.change.output.number }}"
+            "x_placeholder": "{{ steps.change.output.sys_id }}"
           },
           "url": {
             "description": "Address of the ServiceNow instance, such as https://acme.service-now.com, without /api. Record links in the output are built from it. May use templates such as {{ vars.SERVICENOW.url }}.",
@@ -6486,11 +6486,11 @@
         "description": "Config for ``servicenow.change.wait``.",
         "properties": {
           "change": {
-            "description": "The change request's number, such as CHG0030001, or its sys_id. May use templates such as {{ steps.change.output.number }}.",
+            "description": "The change request's sys_id, or its number such as CHG0030001. Prefer the sys_id, such as {{ steps.change.output.sys_id }}: a number can be shared by more than one change, and then the step fails.",
             "minLength": 1,
             "title": "Change",
             "type": "string",
-            "x_placeholder": "{{ steps.change.output.number }}"
+            "x_placeholder": "{{ steps.change.output.sys_id }}"
           },
           "url": {
             "description": "Address of the ServiceNow instance, such as https://acme.service-now.com, without /api. Record links in the output are built from it. May use templates such as {{ vars.SERVICENOW.url }}.",

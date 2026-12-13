@@ -803,7 +803,7 @@ Add a work note or an additional comment to a ServiceNow change request, such as
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `change` | string |  | Change — The change request's number, such as CHG0030001, or its sys_id. May use templates such as &#123;&#123; steps.change.output.number }}. (required) |
+| `change` | string |  | Change — The change request's sys_id, or its number such as CHG0030001. Prefer the sys_id, such as &#123;&#123; steps.change.output.sys_id }}: a number can be shared by more than one change, and then the step fails. (required) |
 | `url` | string |  | Instance URL — Address of the ServiceNow instance, such as https://acme.service-now.com, without /api. Record links in the output are built from it. May use templates such as &#123;&#123; vars.SERVICENOW.url }}. (required) |
 | `auth_type` | enum: basic, bearer | `"basic"` | Authentication — How the step signs in. Basic, the default, sends a ServiceNow user's name and password. Bearer sends Password as Authorization: Bearer, for an OAuth access token. |
 | `username` | string | `""` | Username — For Basic: the ServiceNow user's name (user_name). May use templates. |
@@ -848,7 +848,7 @@ Read a ServiceNow change request's state, approval and chosen fields, and option
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `change` | string |  | Change — The change request's number, such as CHG0030001, or its sys_id. May use templates such as &#123;&#123; steps.change.output.number }}. (required) |
+| `change` | string |  | Change — The change request's sys_id, or its number such as CHG0030001. Prefer the sys_id, such as &#123;&#123; steps.change.output.sys_id }}: a number can be shared by more than one change, and then the step fails. (required) |
 | `url` | string |  | Instance URL — Address of the ServiceNow instance, such as https://acme.service-now.com, without /api. Record links in the output are built from it. May use templates such as &#123;&#123; vars.SERVICENOW.url }}. (required) |
 | `auth_type` | enum: basic, bearer | `"basic"` | Authentication — How the step signs in. Basic, the default, sends a ServiceNow user's name and password. Bearer sends Password as Authorization: Bearer, for an OAuth access token. |
 | `username` | string | `""` | Username — For Basic: the ServiceNow user's name (user_name). May use templates. |
@@ -869,7 +869,7 @@ Move a ServiceNow change request to a state, such as Implement or Closed, and se
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `change` | string |  | Change — The change request's number, such as CHG0030001, or its sys_id. May use templates such as &#123;&#123; steps.change.output.number }}. (required) |
+| `change` | string |  | Change — The change request's sys_id, or its number such as CHG0030001. Prefer the sys_id, such as &#123;&#123; steps.change.output.sys_id }}: a number can be shared by more than one change, and then the step fails. (required) |
 | `url` | string |  | Instance URL — Address of the ServiceNow instance, such as https://acme.service-now.com, without /api. Record links in the output are built from it. May use templates such as &#123;&#123; vars.SERVICENOW.url }}. (required) |
 | `auth_type` | enum: basic, bearer | `"basic"` | Authentication — How the step signs in. Basic, the default, sends a ServiceNow user's name and password. Bearer sends Password as Authorization: Bearer, for an OAuth access token. |
 | `username` | string | `""` | Username — For Basic: the ServiceNow user's name (user_name). May use templates. |
@@ -889,7 +889,7 @@ Wait until a ServiceNow change request reaches a state or an approval, such as a
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `change` | string |  | Change — The change request's number, such as CHG0030001, or its sys_id. May use templates such as &#123;&#123; steps.change.output.number }}. (required) |
+| `change` | string |  | Change — The change request's sys_id, or its number such as CHG0030001. Prefer the sys_id, such as &#123;&#123; steps.change.output.sys_id }}: a number can be shared by more than one change, and then the step fails. (required) |
 | `url` | string |  | Instance URL — Address of the ServiceNow instance, such as https://acme.service-now.com, without /api. Record links in the output are built from it. May use templates such as &#123;&#123; vars.SERVICENOW.url }}. (required) |
 | `auth_type` | enum: basic, bearer | `"basic"` | Authentication — How the step signs in. Basic, the default, sends a ServiceNow user's name and password. Bearer sends Password as Authorization: Bearer, for an OAuth access token. |
 | `username` | string | `""` | Username — For Basic: the ServiceNow user's name (user_name). May use templates. |
