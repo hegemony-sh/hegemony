@@ -23,7 +23,7 @@ from uuid import uuid4
 import pytest
 from botocore.exceptions import ClientError, EndpointConnectionError
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 
 from apps.api.models import (
     FileRepository,
@@ -861,6 +861,40 @@ async def test_a_file_source_over_a_limit_refuses_the_run(
 
     assert exc.value.status_code == 413
     assert setting.upper() in exc.value.detail
+
+
+@pytest.mark.asyncio
+async def test_a_folder_over_the_file_limit_is_not_loaded_whole(
+    db_session, default_org, file_store, fake_temporal, monkeypatch
+):
+    monkeypatch.setattr(get_settings(), "run_source_max_files", 1, raising=False)
+    repo, _ = await _images(db_session, file_store, default_org.id)
+    for n in range(3):
+        await _stored(db_session, file_store, repo, "ios", f"extra-{n}.bin", b"x")
+    await db_session.flush()
+    flow = await _flow(
+        db_session, default_org.id, [{"kind": "file", "repository": "images", "path": "ios"}]
+    )
+    loaded: list[int] = []
+    sync_session = db_session.sync_session
+
+    def _count(state):
+        if state.is_select and StoredFile in [
+            d.get("entity") for d in state.statement.column_descriptions
+        ]:
+            loaded.append(state.statement._limit or 0)
+
+    event.listen(sync_session, "do_orm_execute", _count)
+    try:
+        with pytest.raises(HTTPException) as exc:
+            await _start(db_session, default_org.id, flow)
+    finally:
+        event.remove(sync_session, "do_orm_execute", _count)
+
+    assert exc.value.status_code == 413
+    assert "more than 1 files" in exc.value.detail
+    # The folder query asks for one row past the limit, not all five.
+    assert 2 in loaded
 
 
 @pytest.mark.asyncio

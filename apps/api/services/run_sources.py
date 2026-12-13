@@ -428,11 +428,11 @@ async def _pin_file_source(
                     StoredFile.folder_path.like(f"{_escape_like(folder)}/%", escape="\\"),
                 )
             )
-        stored_files = list(
-            (
-                await db.execute(query.order_by(StoredFile.folder_path, StoredFile.filename))
-            ).scalars()
+        # One past the limit is enough to refuse it: a huge folder is not loaded whole.
+        query = query.order_by(StoredFile.folder_path, StoredFile.filename).limit(
+            settings.run_source_max_files + 1
         )
+        stored_files = list((await db.execute(query)).scalars())
         if not stored_files and folder:
             known_folder = await db.scalar(
                 select(FileRepositoryFolder.id).where(
@@ -446,8 +446,8 @@ async def _pin_file_source(
     if len(stored_files) > settings.run_source_max_files:
         raise RunSourceError(
             413,
-            f"{where} holds {len(stored_files)} files; the limit is "
-            f"{settings.run_source_max_files} (HEGEMONY_RUN_SOURCE_MAX_FILES)",
+            f"{where} holds more than {settings.run_source_max_files} files, the limit "
+            "(HEGEMONY_RUN_SOURCE_MAX_FILES)",
         )
     if spec.link and len(stored_files) > settings.run_source_max_links:
         raise RunSourceError(
