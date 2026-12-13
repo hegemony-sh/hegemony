@@ -472,6 +472,16 @@ async def _pin_file_source(
             raise RunSourceError(400, f"{where}: more than one file would be placed at {path!r}")
         seen.add(path)
         pinned.append(_PinnedFile(stored=stored, path=path))
+    for path in seen:
+        parts = PurePosixPath(path).parts
+        for depth in range(1, len(parts)):
+            parent = "/".join(parts[:depth])
+            if parent in seen:
+                raise RunSourceError(
+                    400,
+                    f"{where}: {parent!r} is both a file and the folder of {path!r}; "
+                    "a copy or a container cannot hold both",
+                )
     return repository, pinned
 
 
@@ -503,8 +513,16 @@ def _write_file_archive(
             try:
                 with body.open("wb") as fh:
                     for chunk in stream_object(bucket, pinned.stored.object_key, conn=conn):
-                        digest.update(chunk)
                         size += len(chunk)
+                        if size > pinned.stored.size_bytes:
+                            # Stop at the recorded size: a replaced, larger object must not
+                            # fill the API's disk before the checksum catches it.
+                            raise RunSourceError(
+                                502,
+                                f"File {pinned.path!r} in the store is larger than its "
+                                "recorded size",
+                            )
+                        digest.update(chunk)
                         fh.write(chunk)
             except ValueError as exc:
                 raise RunSourceError(

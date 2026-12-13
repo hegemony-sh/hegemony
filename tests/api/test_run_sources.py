@@ -887,7 +887,7 @@ async def test_a_file_whose_bytes_do_not_match_its_record_refuses_the_run(
 ):
     await _repository(db_session, default_org.id, remote)
     _, files = await _images(db_session, file_store, default_org.id)
-    file_store[files["b"].object_key] = b"tampered"
+    file_store[files["b"].object_key] = b"bbbX"  # the recorded size, other bytes
     flow = await _flow(
         db_session,
         default_org.id,
@@ -902,6 +902,55 @@ async def test_a_file_whose_bytes_do_not_match_its_record_refuses_the_run(
     assert exc.value.status_code == 502
     assert "SHA-256" in exc.value.detail
     assert _run_source_keys(file_store) == set()
+
+
+@pytest.mark.asyncio
+async def test_a_file_larger_than_its_record_is_not_read_past_its_size(
+    db_session, default_org, file_store, fake_temporal, monkeypatch
+):
+    from apps.api.services import s3_client
+
+    _, files = await _images(db_session, file_store, default_org.id)
+    file_store[files["b"].object_key] = b"bbbb" + b"x" * 1000
+    served: list[int] = []
+
+    def _stream(bucket, key, conn=None):
+        for i in range(0, len(file_store[key]), 2):
+            served.append(2)
+            yield file_store[key][i : i + 2]
+
+    monkeypatch.setattr(s3_client, "stream_object", _stream)
+    flow = await _flow(
+        db_session, default_org.id, [{"kind": "file", "repository": "images", "path": "ios"}]
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        await _start(db_session, default_org.id, flow)
+
+    assert exc.value.status_code == 502
+    assert "larger than its recorded size" in exc.value.detail
+    # a.bin (3 bytes) and b.bin up to one chunk past its 4 bytes, not the whole object.
+    assert sum(served) <= 3 + 1 + 4 + 2
+    assert _run_source_keys(file_store) == set()
+
+
+@pytest.mark.asyncio
+async def test_a_file_named_like_another_files_folder_refuses_the_run(
+    db_session, default_org, file_store, fake_temporal
+):
+    repo, _ = await _images(db_session, file_store, default_org.id)
+    # A file ios/17.9 beside the folder ios/17.9 that holds b.bin.
+    await _stored(db_session, file_store, repo, "ios", "17.9", b"clash")
+    flow = await _flow(
+        db_session, default_org.id, [{"kind": "file", "repository": "images", "path": "ios"}]
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        await _start(db_session, default_org.id, flow)
+
+    assert exc.value.status_code == 400
+    assert "both a file and the folder" in exc.value.detail
+    assert await db_session.scalar(select(func.count()).select_from(Run)) == 0
 
 
 @pytest.mark.asyncio
