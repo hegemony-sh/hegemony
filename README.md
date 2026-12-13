@@ -128,7 +128,9 @@ ways in:
 | Run flows and read results | [Using Hegemony](docs/index.md#using-hegemony) |
 | Understand how it is built | [Architecture Overview](docs/architecture/overview.md) |
 | Look up a setting, permission, or step handler | [Reference](docs/index.md#reference) |
+| Evaluate it against your own lab devices | [Self-Hosted Evaluation](docs/deployment/evaluation.md) |
 | Deploy it for real | [Production Hardening](docs/deployment/production-hardening.md) |
+| Back it up, restore it or remove it | [Backup and Restore](docs/operations/backup-and-restore.md), [Removing Hegemony](docs/operations/removal.md) |
 | Contribute code | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | Look up a term | [Glossary](docs/glossary.md) |
 

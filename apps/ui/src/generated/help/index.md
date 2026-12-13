@@ -104,15 +104,18 @@ Getting a real instance up, and what to change before it serves anyone.
 - [Instance Bootstrap](instance-bootstrap.md)
 - [Personal Data Inventory](deployment/personal-data.md)
 - [Production Hardening](deployment/production-hardening.md)
+- [Self-Hosted Evaluation](deployment/evaluation.md)
 
 ## Operations
 
 Runbooks and operational guidance for a running deployment.
 
+- [Backup and Restore](operations/backup-and-restore.md)
 - [Compatibility and Deprecation Policy](operations/compatibility-policy.md)
 - [IdP → Organization Mapping](operations/idp-org-mapping.md)
 - [Intended Use and Limitations](operations/intended-use.md)
 - [Product Information Template](operations/product-information-template.md)
+- [Removing Hegemony](operations/removal.md)
 - [Temporal Admin Access](operations/temporal-admin-access.md)
 - [Temporal Retention & History Limits](operations/temporal-history-limits.md)
 - [Upgrading Temporal](operations/temporal-upgrade.md)
