@@ -38,8 +38,13 @@ if [ -z "${KC_HOSTNAME:-}" ]; then
   unset KC_HOSTNAME
 fi
 
-strict="${KC_HOSTNAME_STRICT:-false}"
-if [ -z "${KC_HOSTNAME:-}" ] && [ "${strict,,}" = "true" ]; then
+# Any letter case counts as true. A case pattern rather than ${var,,}: the
+# tests run this script with the host's bash, which is 3.2 on macOS.
+strict=false
+case "${KC_HOSTNAME_STRICT:-}" in
+  [Tt][Rr][Uu][Ee]) strict=true ;;
+esac
+if [ -z "${KC_HOSTNAME:-}" ] && [ "$strict" = "true" ]; then
   issuer="${HEGEMONY_KEYCLOAK_PUBLIC_ISSUER:-}"
   case "$issuer" in
     http://?*/realms/?* | https://?*/realms/?*)

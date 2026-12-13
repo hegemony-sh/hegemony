@@ -55,10 +55,27 @@ for extra in ${HEGEMONY_AUTH_CHECK_EXTRA_FILES:-}; do
   FILES+=(-f "$extra")
 done
 
+# The example only mentions KC_HOSTNAME in a comment, so with-env-file.sh
+# would let a value exported in the caller's shell through, and the check
+# would no longer test the example. A value the example sets still wins.
+unset KC_HOSTNAME
+
 compose() {
   bash "$COMPOSE_DIR/with-env-file.sh" "$ENV_FILE" \
     docker compose -p "$PROJECT" "${FILES[@]}" --env-file "$ENV_FILE" "$@"
 }
+
+# One check at a time per host: the project name and subnet are fixed, and
+# self-hosted runners share a Docker daemon, so a second run would take down
+# the first one's containers. flock is part of util-linux; where it is missing
+# (macOS) the check runs without the lock.
+if command -v flock >/dev/null 2>&1; then
+  exec 9>"${TMPDIR:-/tmp}/hegemony-authcheck.lock"
+  if ! flock -n 9; then
+    echo "Another auth check is running on this host; waiting for it." >&2
+    flock 9
+  fi
+fi
 
 cleanup() {
   status=$?
