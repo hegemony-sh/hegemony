@@ -112,8 +112,8 @@
               }
             ],
             "default": null,
-            "description": "Folders of registered Git repositories, copied read-only into the container. One entry per folder: kind (git), repository (its name on the platform), ref (branch, tag or commit; blank for the repository's branch), path (folder; blank for the whole tree) and mount (absolute path in the container; defaults to /sources/<repository>). The run pins each branch to one commit when it starts, so every step sees the same files.",
-            "title": "Git sources",
+            "description": "Folders of registered Git repositories and file repositories, copied read-only into the container. One entry per folder: kind (git or file), repository (its name on the platform), ref (Git only: branch, tag or commit; blank for the repository's branch), path (folder, or one file of a file repository; blank for the whole tree) and mount (absolute path in the container; defaults to /sources/<repository>). A file source with delivery link is not copied: the container gets a links.json at the mount with one short-lived download link per file, for large files such as software images. The run pins each branch to one commit and each file to its checksum when it starts, so every step sees the same files.",
+            "title": "Sources",
             "x_advanced": true,
             "x_col_span": 2,
             "x_widget": "git-sources"
@@ -346,7 +346,7 @@
             "x_advanced": true
           },
           "image": {
-            "default": "ghcr.io/hegemony-sh/ansible-runner:0.65",
+            "default": "ghcr.io/hegemony-sh/ansible-runner:0.66",
             "description": "Container image with ansible-playbook and the collections the playbook needs. The default has ansible-core 2.19, or the series ansible-core version names; an image of your own replaces that setting, so set only one. The step output names the version that ran (ansible_version). Any Ansible execution environment image works.",
             "minLength": 1,
             "title": "Execution image",
@@ -436,8 +436,8 @@
               }
             ],
             "default": null,
-            "description": "Build from a folder of a registered Git repository instead of the flow attachments: one entry with kind (git), repository, ref (blank for the repository's branch) and path. The run pins it to one commit when it starts. The build context folder is then a folder inside it.",
-            "title": "Git source",
+            "description": "Build from a folder of a registered Git repository or a file repository instead of the flow attachments: one entry with kind (git or file), repository, ref (Git only; blank for the repository's branch) and path. The run pins it to one commit, or each file to its checksum, when it starts. The build context folder is then a folder inside it.",
+            "title": "Source",
             "x_advanced": true,
             "x_col_span": 2,
             "x_widget": "git-sources"
@@ -846,8 +846,8 @@
               }
             ],
             "default": null,
-            "description": "Folders of registered Git repositories, copied read-only into the container. One entry per folder: kind (git), repository (its name on the platform), ref (branch, tag or commit; blank for the repository's branch), path (folder; blank for the whole tree) and mount (absolute path in the container; defaults to /sources/<repository>). The run pins each branch to one commit when it starts, so every step sees the same files.",
-            "title": "Git sources",
+            "description": "Folders of registered Git repositories and file repositories, copied read-only into the container. One entry per folder: kind (git or file), repository (its name on the platform), ref (Git only: branch, tag or commit; blank for the repository's branch), path (folder, or one file of a file repository; blank for the whole tree) and mount (absolute path in the container; defaults to /sources/<repository>). A file source with delivery link is not copied: the container gets a links.json at the mount with one short-lived download link per file, for large files such as software images. The run pins each branch to one commit and each file to its checksum when it starts, so every step sees the same files.",
+            "title": "Sources",
             "x_advanced": true,
             "x_col_span": 2,
             "x_widget": "git-sources"
@@ -1597,8 +1597,8 @@
               }
             ],
             "default": null,
-            "description": "Folders of registered Git repositories, copied read-only into the container. One entry per folder: kind (git), repository (its name on the platform), ref (branch, tag or commit; blank for the repository's branch), path (folder; blank for the whole tree) and mount (absolute path in the container; defaults to /sources/<repository>). The run pins each branch to one commit when it starts, so every step sees the same files.",
-            "title": "Git sources",
+            "description": "Folders of registered Git repositories and file repositories, copied read-only into the container. One entry per folder: kind (git or file), repository (its name on the platform), ref (Git only: branch, tag or commit; blank for the repository's branch), path (folder, or one file of a file repository; blank for the whole tree) and mount (absolute path in the container; defaults to /sources/<repository>). A file source with delivery link is not copied: the container gets a links.json at the mount with one short-lived download link per file, for large files such as software images. The run pins each branch to one commit and each file to its checksum when it starts, so every step sees the same files.",
+            "title": "Sources",
             "x_advanced": true,
             "x_col_span": 2,
             "x_widget": "git-sources"
@@ -1705,7 +1705,7 @@
             "x_advanced": true
           },
           "image": {
-            "default": "ghcr.io/hegemony-sh/git-runner:0.65",
+            "default": "ghcr.io/hegemony-sh/git-runner:0.66",
             "description": "Container image with git and /bin/sh. Change it only to pull the default image from a mirror.",
             "minLength": 1,
             "title": "Execution image",
@@ -3017,7 +3017,7 @@
           },
           "mode": {
             "default": "merge",
-            "description": "Merge adds the lines to the running configuration. Replace makes the text the whole configuration: anything it leaves out is removed. Defaults to merge.",
+            "description": "Merge adds the lines to the running configuration. Replace makes the text the whole configuration: anything it leaves out is removed. Cisco NX-OS supports merge only. Defaults to merge.",
             "enum": [
               "merge",
               "replace"
@@ -7457,8 +7457,8 @@
               }
             ],
             "default": null,
-            "description": "Folders of registered Git repositories, copied read-only into the container. One entry per folder: kind (git), repository (its name on the platform), ref (branch, tag or commit; blank for the repository's branch), path (folder; blank for the whole tree) and mount (absolute path in the container; defaults to /sources/<repository>). The run pins each branch to one commit when it starts, so every step sees the same files.",
-            "title": "Git sources",
+            "description": "Folders of registered Git repositories and file repositories, copied read-only into the container. One entry per folder: kind (git or file), repository (its name on the platform), ref (Git only: branch, tag or commit; blank for the repository's branch), path (folder, or one file of a file repository; blank for the whole tree) and mount (absolute path in the container; defaults to /sources/<repository>). A file source with delivery link is not copied: the container gets a links.json at the mount with one short-lived download link per file, for large files such as software images. The run pins each branch to one commit and each file to its checksum when it starts, so every step sees the same files.",
+            "title": "Sources",
             "x_advanced": true,
             "x_col_span": 2,
             "x_widget": "git-sources"
@@ -7655,8 +7655,8 @@
               }
             ],
             "default": null,
-            "description": "Folders of registered Git repositories, copied read-only into the container. One entry per folder: kind (git), repository (its name on the platform), ref (branch, tag or commit; blank for the repository's branch), path (folder; blank for the whole tree) and mount (absolute path in the container; defaults to /sources/<repository>). The run pins each branch to one commit when it starts, so every step sees the same files.",
-            "title": "Git sources",
+            "description": "Folders of registered Git repositories and file repositories, copied read-only into the container. One entry per folder: kind (git or file), repository (its name on the platform), ref (Git only: branch, tag or commit; blank for the repository's branch), path (folder, or one file of a file repository; blank for the whole tree) and mount (absolute path in the container; defaults to /sources/<repository>). A file source with delivery link is not copied: the container gets a links.json at the mount with one short-lived download link per file, for large files such as software images. The run pins each branch to one commit and each file to its checksum when it starts, so every step sees the same files.",
+            "title": "Sources",
             "x_advanced": true,
             "x_col_span": 2,
             "x_widget": "git-sources"
@@ -7867,11 +7867,11 @@
           },
           "image": {
             "default": "",
-            "description": "Container image with the tool, run as root with a POSIX sh. Leave empty for the engine's default: ghcr.io/hegemony-sh/opentofu-runner:0.65 (OpenTofu 1.12, or the series OpenTofu version names) for OpenTofu, hashicorp/terraform (Terraform 1.16) for Terraform. An image replaces OpenTofu version, so set only one. The step output names the version that ran (tool_version).",
+            "description": "Container image with the tool, run as root with a POSIX sh. Leave empty for the engine's default: ghcr.io/hegemony-sh/opentofu-runner:0.66 (OpenTofu 1.12, or the series OpenTofu version names) for OpenTofu, hashicorp/terraform (Terraform 1.16) for Terraform. An image replaces OpenTofu version, so set only one. The step output names the version that ran (tool_version).",
             "title": "Image",
             "type": "string",
             "x_advanced": true,
-            "x_placeholder": "ghcr.io/hegemony-sh/opentofu-runner:0.65"
+            "x_placeholder": "ghcr.io/hegemony-sh/opentofu-runner:0.66"
           },
           "cache_image": {
             "default": true,
