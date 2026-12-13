@@ -315,23 +315,11 @@ def test_failed_step_without_failure_edge_fails_the_run(api: FlowApi) -> None:
     assert "never" not in steps_by_id(detail)
 
 
-@pytest.mark.xfail(
-    raises=KnownPlatformBug,
-    strict=True,
-    reason=(
-        "platform bug: the graph engine fails a run whose step failed with no failure "
-        "edge without setting failed_at_step_id (documented as the step where the run "
-        "failed, e.g. {{ run.failed_at_step_id }} in notifications); the error only "
-        "says the run ended without reaching a terminal node"
-    ),
-)
 def test_failed_run_names_the_failed_step(api: FlowApi) -> None:
-    """The failed run says which step failed it."""
+    """The failed run says which step failed it ({{ run.failed_at_step_id }})."""
     detail = _run_failing_flow(api, "fail-run-names-step")
 
     assert detail["run"]["status"] == "FAILED"
-    if detail["run"]["failed_at_step_id"] is None:
-        raise KnownPlatformBug("failed_at_step_id is not set")
     assert detail["run"]["failed_at_step_id"] == "check"
 
 

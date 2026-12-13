@@ -85,14 +85,10 @@ When the job fails, the stack's logs are uploaded as `flow-e2e-compose-logs`.
 
 ## Known platform bugs
 
-Two tests are marked `xfail(strict=True)`. Each asserts what the
+One test is marked `xfail(strict=True)`. It asserts what the
 documentation promises and fails on a bug that is not fixed yet. Strict means
 the test fails as soon as the bug is fixed, so the fix removes the mark:
 
-- `test_failed_run_names_the_failed_step`: a run that fails because a step
-  failed with no failure edge has no `failed_at_step_id`, though the
-  [notification templates](../features/notifications.md) document it as the
-  step the run failed at.
 - `test_approval_rejected_follows_the_rejected_output`: rejecting an approval
   outside a fork marks the run failed at once, and sends the failure
   notification, while the run still follows the Rejected output; the run then
