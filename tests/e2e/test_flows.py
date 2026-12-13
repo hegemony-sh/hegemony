@@ -400,8 +400,15 @@ def test_join_failure_policy(api: FlowApi, failure_policy: str, run_status: str)
     assert ran_done is (run_status == "SUCCESS")
 
 
-def _approval_flow(api: FlowApi, name: str, *, wire_rejected: bool) -> str:
-    """Variables, then an approval; Approved and (when wired) Rejected each run a step."""
+def _approval_flow(
+    api: FlowApi,
+    name: str,
+    *,
+    wire_rejected: bool,
+    wire_expired: bool = False,
+    timeout_seconds: int = 600,
+) -> str:
+    """Variables, then an approval; Approved and (when wired) Rejected/Expired each run a step."""
     nodes = [
         START,
         _set_vars("vars", change="'CHG-1'"),
@@ -412,7 +419,7 @@ def _approval_flow(api: FlowApi, name: str, *, wire_rejected: bool) -> str:
             "config": {
                 "title": "Approve {{ run.vars.change }}",
                 "message": "Proceed with {{ run.vars.change }}?",
-                "timeout_seconds": 600,
+                "timeout_seconds": timeout_seconds,
             },
         },
         _sleep("approved_step", "approved"),
@@ -429,6 +436,12 @@ def _approval_flow(api: FlowApi, name: str, *, wire_rejected: bool) -> str:
         edges += [
             edge("gate", "rejected", "rejected_step"),
             edge("rejected_step", "success", "end"),
+        ]
+    if wire_expired:
+        nodes.append(_sleep("expired_step", "handled the timeout"))
+        edges += [
+            edge("gate", "expired", "expired_step"),
+            edge("expired_step", "success", "end"),
         ]
     flow_id, _ = api.create_flow(name, nodes, edges)
     return flow_id
@@ -514,6 +527,50 @@ def test_approval_rejected_follows_the_rejected_output(api: FlowApi) -> None:
     assert not any(m.startswith("Run failed") for m in messages), messages
     assert detail["run"]["error_message"] is None
     assert detail["run"]["failed_at_step_id"] is None
+
+
+def test_approval_timed_out_follows_the_expired_output(api: FlowApi) -> None:
+    """A timeout with the Expired output wired runs that branch, and the run ends there.
+
+    docs/guides/approvals.md: "the request expires and the run follows the
+    Expired output, failing the same way when it is not wired".
+    """
+    flow_id = _approval_flow(
+        api, "approval-expire-wired", wire_rejected=True, wire_expired=True, timeout_seconds=3
+    )
+    run_id = api.start_run(flow_id)
+
+    # Nobody decides. The first finished status must already be SUCCESS: the
+    # timeout must not fail the run on the way to the Expired branch.
+    detail = api.wait_finished(run_id)
+    assert detail["run"]["status"] == "SUCCESS", detail["run"]["error_message"]
+    steps = steps_by_id(detail)
+    assert [s["status"] for s in steps["gate"]] == ["FAILED"]
+    assert [s["status"] for s in steps["expired_step"]] == ["SUCCESS"]
+    assert "approved_step" not in steps
+    assert "rejected_step" not in steps
+    assert [a["status"] for a in detail["approvals"]] == ["EXPIRED"]
+
+    messages = [e["message"] for e in api.events(run_id)]
+    assert any(m.startswith("Approval 'Approve CHG-1' timed out") for m in messages), messages
+    assert not any(m.startswith("Run failed") for m in messages), messages
+    assert detail["run"]["error_message"] is None
+    assert detail["run"]["failed_at_step_id"] is None
+
+
+def test_approval_timed_out_with_nothing_wired_fails_the_run(api: FlowApi) -> None:
+    """A timeout with no Expired output wired stops the run as failed at the approval."""
+    flow_id = _approval_flow(api, "approval-expire-unwired", wire_rejected=True, timeout_seconds=3)
+    run_id = api.start_run(flow_id)
+
+    detail = api.wait_finished(run_id)
+    assert detail["run"]["status"] == "FAILED"
+    assert detail["run"]["failed_at_step_id"] == "gate"
+    steps = steps_by_id(detail)
+    assert [s["status"] for s in steps["gate"]] == ["FAILED"]
+    assert "approved_step" not in steps
+    assert "rejected_step" not in steps
+    assert [a["status"] for a in detail["approvals"]] == ["EXPIRED"]
 
 
 def test_connectivity_monitor_count_mode(api: FlowApi) -> None:

@@ -80,6 +80,13 @@ _PATCH_BLOCKING_APPROVAL_TAKES_EARLY_DECISION = "blocking-approval-takes-early-d
 # With nothing wired the rejection fails the run either way.
 _PATCH_WIRED_REJECTION_KEEPS_RUN_GOING = "wired-rejection-keeps-run-going"
 
+# Workflow patch: the same for a blocking approval that times out while its
+# Expired output is wired: the run goes back to RUNNING and follows that
+# output instead of being marked FAILED on the way. A run that timed out that
+# way before the patch replays, and carries on, as it recorded. With nothing
+# wired the timeout fails the run either way.
+_PATCH_WIRED_EXPIRY_KEEPS_RUN_GOING = "wired-expiry-keeps-run-going"
+
 
 @dataclass
 class FlowInput:
@@ -503,6 +510,7 @@ class FlowExecutionWorkflow:
         flow_input: FlowInput,
         start_watch: Callable[[str, int | None], Any] | None = None,
         rejected_wired: bool = False,
+        expired_wired: bool = False,
     ) -> dict[str, Any]:
         """Execute an approval step (control.approval handler).
 
@@ -518,9 +526,9 @@ class FlowExecutionWorkflow:
         approval (the engine passes it); the watch is cancelled as soon as the
         wait ends, however it ends.
 
-        ``rejected_wired`` says the step's Rejected output leads somewhere: a
-        rejection then puts the run back to RUNNING for the engine to follow
-        it, instead of failing the run.
+        ``rejected_wired`` / ``expired_wired`` say the step's Rejected /
+        Expired output leads somewhere: a rejection / timeout then puts the run
+        back to RUNNING for the engine to follow it, instead of failing the run.
 
         Returns:
             dict with success, error, and optional failed_at_step_id
@@ -705,7 +713,12 @@ class FlowExecutionWorkflow:
                     retry_policy=RetryPolicy(maximum_attempts=3),
                 )
 
-                # Update run status to FAILED
+                if expired_wired and workflow.patched(_PATCH_WIRED_EXPIRY_KEEPS_RUN_GOING):
+                    # The engine follows the Expired output: the run goes on.
+                    await self._resume_run_after_approval(run_id, "timeout")
+                    return {"success": False, "error": "Approval timed out"}
+
+                # Nothing wired to Expired: the run stops here, failed.
                 result: UpdateRunStatusOutput = await workflow.execute_activity(
                     update_run_status,
                     args=[run_id, RunStatus.FAILED.value, "Approval timed out", step_id],
@@ -879,26 +892,8 @@ class FlowExecutionWorkflow:
 
             rejected_error = f"Approval rejected: {comment or 'No reason given'}"
             if rejected_wired and workflow.patched(_PATCH_WIRED_REJECTION_KEEPS_RUN_GOING):
-                # The engine follows the Rejected output: the run goes on, so
-                # it is not failed and its monitors resume, as on approval.
-                result = await workflow.execute_activity(
-                    update_run_status,
-                    args=[run_id, RunStatus.RUNNING.value, None, None],
-                    start_to_close_timeout=timedelta(seconds=20),
-                    retry_policy=RetryPolicy(maximum_attempts=3),
-                )
-                await self._dispatch_notifications_if_needed(run_id, result.notification)
-                if self._monitors_paused:
-                    await workflow.execute_activity(
-                        resume_run_monitors,
-                        args=[run_id],
-                        start_to_close_timeout=timedelta(seconds=30),
-                        retry_policy=RetryPolicy(maximum_attempts=MONITOR_PAUSE_MAX_ATTEMPTS),
-                    )
-                    self._monitors_paused = False
-                    workflow.logger.info("Monitors resumed after rejection")
-                self._pending_approval_id = None
-                self._approval_decision = None
+                # The engine follows the Rejected output: the run goes on.
+                await self._resume_run_after_approval(run_id, "rejection")
                 return {"success": False, "error": rejected_error}
 
             # Nothing wired to Rejected: the run stops here, failed.
@@ -920,6 +915,32 @@ class FlowExecutionWorkflow:
                 "failed_at_step_id": step_id,
                 "error": rejected_error,
             }
+
+    async def _resume_run_after_approval(self, run_id: str, reason: str) -> None:
+        """Put the run back to RUNNING after a blocking approval it goes on from.
+
+        For a rejection or timeout whose output is wired: the step failed, but
+        the run follows that output, so it is not failed. Monitors the step
+        paused resume and the approval state clears, as on approval.
+        """
+        result: UpdateRunStatusOutput = await workflow.execute_activity(
+            update_run_status,
+            args=[run_id, RunStatus.RUNNING.value, None, None],
+            start_to_close_timeout=timedelta(seconds=20),
+            retry_policy=RetryPolicy(maximum_attempts=3),
+        )
+        await self._dispatch_notifications_if_needed(run_id, result.notification)
+        if self._monitors_paused:
+            await workflow.execute_activity(
+                resume_run_monitors,
+                args=[run_id],
+                start_to_close_timeout=timedelta(seconds=30),
+                retry_policy=RetryPolicy(maximum_attempts=MONITOR_PAUSE_MAX_ATTEMPTS),
+            )
+            self._monitors_paused = False
+            workflow.logger.info(f"Monitors resumed after {reason}")
+        self._pending_approval_id = None
+        self._approval_decision = None
 
     async def _finish_decision_choice(
         self,

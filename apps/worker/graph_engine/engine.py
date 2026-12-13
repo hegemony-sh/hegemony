@@ -2512,11 +2512,15 @@ class GraphExecutionEngine:
             Outcome string (approved/rejected/expired/cancelled).
         """
         node_id = step.get("step_id") or ""
-        # A rejection with somewhere to go must not fail the run.
+        # A rejection or timeout with somewhere to go must not fail the run.
         rejected_wired = bool(self.runtime.get_next_nodes(node_id, OUTCOME_REJECTED))
+        expired_wired = bool(self.runtime.get_next_nodes(node_id, OUTCOME_EXPIRED))
         if external_approval_setting(step) is None:
             result = await self.wf._execute_approval_step(
-                step, self.flow_input, rejected_wired=rejected_wired
+                step,
+                self.flow_input,
+                rejected_wired=rejected_wired,
+                expired_wired=expired_wired,
             )
         else:
             result = await self.wf._execute_approval_step(
@@ -2526,6 +2530,7 @@ class GraphExecutionEngine:
                     step, node_id, None, approval_id, timeout
                 ),
                 rejected_wired=rejected_wired,
+                expired_wired=expired_wired,
             )
         if result.get("outcome"):
             # A decision: the option picked, or why there was none.
