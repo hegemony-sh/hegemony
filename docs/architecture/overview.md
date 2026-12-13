@@ -1414,7 +1414,7 @@ flowchart BT
 | temporal-schema | temporalio/admin-tools:1.32.2 | - | one-shot: creates and updates the schema |
 | temporal | temporalio/server:1.32.2 | 7233 | default namespace answers on the HTTP API |
 | temporal-namespace | temporalio/admin-tools:1.32.2 | - | one-shot: creates the namespace |
-| temporal-ui | temporalio/ui:2.26.2 | none (opt-in, 127.0.0.1 when opened) | - |
+| temporal-ui | temporalio/ui:2.59.0 | none (opt-in, 127.0.0.1 when opened) | - |
 | api | Dockerfile.api | 8000 | /ready |
 | worker | Dockerfile.worker | - | - |
 | scheduler | Dockerfile.scheduler | - | pgrep apps.scheduler.run |
