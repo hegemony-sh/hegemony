@@ -231,7 +231,7 @@ skip is on the record:
 - a Dockerfile or compose file whose only changed text is image digests
   (`sha256:...` after the `@` of an image reference: the `# syntax=`
   directive, the image of `FROM`, `COPY`/`ADD --from=` or a `RUN` instruction's
-  `--mount=...from=`, or a compose `image:` value; or held in an `ARG` that such
+  `--mount=...from=`, or a compose service's own `image:`; or held in an `ARG` that such
   a reference uses as `@${NAME}`) moved to another digest, with every image name
   and tag unchanged, as Renovate's base-image digest updates do. A new tag, a
   new image, a digest added to an image that had none, a checksum anywhere

@@ -222,6 +222,14 @@ def test_a_checksum_outside_an_image_reference_is_not_digest_only() -> None:
     assert check_docs_freshness.is_digest_only_change(
         before + mounted.format(d=DIGEST_A), before + mounted.format(d=DIGEST_B)
     )
+    # Only a service's own `image:` key is an image; one under `environment:`
+    # (or anywhere else) is a value like any other.
+    env_image = "services:\n  api:\n    environment:\n      image: bundle@sha256:{d}\n"
+    assert not check_docs_freshness.is_cosmetic_change(
+        "deploy/compose/docker-compose.otel.yml",
+        env_image.format(d=DIGEST_A),
+        env_image.format(d=DIGEST_B),
+    )
     for value in ("sha256:{d}", "bundle@sha256:{d}"):
         compose = "services:\n  api:\n    environment:\n      BUNDLE: " + value + "\n"
         assert not check_docs_freshness.is_cosmetic_change(

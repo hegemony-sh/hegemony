@@ -78,8 +78,12 @@ IMAGE_REF_RES = (
     re.compile(r"^(\s*#\s*syntax\s*=\s*)(?P<ref>\S+)", re.IGNORECASE),
     re.compile(r"^(\s*FROM\s+(?:--\S+\s+)*)(?P<ref>\S+)", re.IGNORECASE),
     re.compile(r"^(\s*(?:COPY|ADD)\s+(?:--\S+\s+)*?--from=)(?P<ref>[^\s,]+)", re.IGNORECASE),
-    re.compile(r"^(\s*-?\s*image\s*:\s*)(?P<ref>\S+)"),
 )
+# A YAML mapping key and its indent. A compose file's image is the `image:`
+# key of a service, at the key path services -> <service> -> image; an `image`
+# key anywhere else (an environment variable, a label) is not one.
+YAML_KEY_RE = re.compile(r"^(?P<indent>\s*)(?P<key>[A-Za-z0-9_.-]+)\s*:")
+COMPOSE_IMAGE_RE = re.compile(r"^(\s*image\s*:\s*)(?P<ref>\S+)")
 # A RUN instruction's options, the `--flag` words before its command: only a
 # `--mount=...from=` among them names an image, never text in the command.
 RUN_OPTIONS_RE = re.compile(r"^(?P<options>\s*RUN\s+(?:--\S+\s+)*)", re.IGNORECASE)
@@ -165,9 +169,19 @@ def _blank_image_digests(text: str) -> str:
         return match.group(1) + IMAGE_DIGEST_RE.sub(blank, ref)
 
     lines = text.splitlines(keepends=True)
+    key_path: list[tuple[int, str]] = []
     for i, line in enumerate(lines):
         for pattern in IMAGE_REF_RES:
             line = pattern.sub(blank_ref, line)
+        key = YAML_KEY_RE.match(line)
+        if key:
+            indent = len(key.group("indent"))
+            while key_path and key_path[-1][0] >= indent:
+                key_path.pop()
+            key_path.append((indent, key.group("key")))
+            names = [name for _, name in key_path]
+            if len(names) == 3 and names[0] == "services" and names[2] == "image":
+                line = COMPOSE_IMAGE_RE.sub(blank_ref, line)
         run = RUN_OPTIONS_RE.match(line)
         if run:
             options = MOUNT_FROM_RE.sub(blank_ref, run.group("options"))
