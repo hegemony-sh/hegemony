@@ -294,6 +294,60 @@ process.stdout.write(JSON.stringify(commit));
     }
 
 
+def test_the_release_page_tells_a_prerelease_from_a_stable_release() -> None:
+    """The GitHub Release body: the notes, then one footer for the reader.
+
+    Only the release page gets it (CHANGELOG.md keeps the plain notes). A
+    prerelease says it is for testing and that the installer skips it; a
+    stable release points at the compatibility policy, the manifest and the
+    support policy.
+    """
+    template = _semantic_release_plugin("@semantic-release/github")["releaseBodyTemplate"]
+    assert template.startswith("<%= nextRelease.notes %>\n")
+    prerelease, _, stable = template.partition("<% } else { %>")
+    assert "nextRelease.version.includes('-')" in prerelease
+    assert "prerelease, for testing only" in prerelease
+    assert "https://hegemony.sh/docs/releases" in prerelease
+    assert "docs/operations/compatibility-policy.md" in stable
+    assert (REPO_ROOT / "docs" / "operations" / "compatibility-policy.md").is_file()
+    assert "https://hegemony.sh/docs/compatibility" in stable
+    assert "SECURITY.md#supported-versions" in stable
+    assert "## Supported versions" in (REPO_ROOT / "SECURITY.md").read_text(encoding="utf-8")
+
+
+LODASH = REPO_ROOT / ".github" / "release-tools" / "node_modules" / "lodash-es" / "lodash.js"
+
+
+@pytest.mark.skipif(
+    shutil.which("node") is None or not LODASH.is_file(),
+    reason="needs node and the release tooling (npm ci --prefix .github/release-tools)",
+)
+def test_the_release_body_renders_with_the_plugins_template_engine() -> None:
+    template = _semantic_release_plugin("@semantic-release/github")["releaseBodyTemplate"]
+    script = f"""
+import {{ template }} from {json.dumps(LODASH.as_uri())};
+const render = template({json.dumps(template)});
+const out = {{}};
+for (const version of ["1.2.0", "1.2.0-rc.1"]) {{
+  out[version] = render({{ nextRelease: {{ version, notes: "## Notes" }} }});
+}}
+process.stdout.write(JSON.stringify(out));
+"""
+    result = subprocess.run(
+        ["node", "--input-type=module", "-e", script],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )
+    rendered = json.loads(result.stdout)
+    assert rendered["1.2.0"].startswith("## Notes\n\n---\n\n**Before you upgrade**")
+    assert "/blob/v1.2.0/docs/operations/compatibility-policy.md" in rendered["1.2.0"]
+    assert "prerelease" not in rendered["1.2.0"]
+    assert rendered["1.2.0-rc.1"].startswith("## Notes\n\n---\n\n**This is a prerelease")
+    assert "Before you upgrade" not in rendered["1.2.0-rc.1"]
+
+
 def test_merged_pull_requests_are_not_labelled_released() -> None:
     """The `released` label is a `labeled` event, and ci.yml listens for those."""
     github = _semantic_release_plugin("@semantic-release/github")

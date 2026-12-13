@@ -90,6 +90,13 @@ On dispatch:
    (`releasedLabels` is off): the label is a `labeled` event, and `ci.yml`
    listens for those, so the label would re-run CI on every merged pull
    request.
+
+   On the GitHub Release page only (not in `CHANGELOG.md`), the notes end
+   with a short footer from `releaseBodyTemplate` in `.releaserc.json`. A
+   prerelease (`-rc.N`) says it is for testing only and that the demo
+   installer does not install it; a stable release points to the
+   compatibility policy, `hegemony-release.json`, the compatibility page on
+   hegemony.sh and the supported versions in `SECURITY.md`.
 5. **docker-publish** workflow publishes each of the 5 Docker images (api, ui,
    worker, scheduler, egress-nflog) in three steps, so that what Trivy clears
    is by construction what gets a release tag. The release tag's push starts
@@ -136,6 +143,10 @@ On dispatch:
    `hegemony-sh/hegemony-demo`, whose Adopt platform release workflow pins
    the new release and opens its adoption pull request. See
    [Dispatch to the demo](#dispatch-to-the-demo).
+7. **The website is told** (releases from `main` only). A `notify-website`
+   job sends the same event to `hegemony-sh/hegemony-sh.github.io`, which
+   rebuilds its documentation from the new stable tag. See
+   [Dispatch to the website](#dispatch-to-the-website).
 
 semantic-release pushes the release commit
 (`chore(release): X.Y.Z`, carrying `CHANGELOG.md` and the version
@@ -143,10 +154,6 @@ bumps) and the tag straight to the branch it released, so nothing has to be
 merged back afterwards. The release commit carries no `[skip ci]`: its push
 runs CI and the Semgrep scan like any other, and so does a pull request that
 ends on it, such as the promotion of `next` into `main`. GitHub skips the
-7. **The website is told** (releases from `main` only). A `notify-website`
-   job sends the same event to `hegemony-sh/hegemony-sh.github.io`, which
-   rebuilds its documentation from the new stable tag. See
-   [Dispatch to the website](#dispatch-to-the-website).
 `pull_request` workflows of a pull request whose newest commit says
 `[skip ci]`, which would leave the required `CI` check pending for good.
 It does not start another release, which only `workflow_dispatch` does.
@@ -323,13 +330,6 @@ with a notice rather than failing the release. The job has its own scope
 (`permissions: {}`, one step) so the cross-repository token is never present
 in the environment of `npm` or semantic-release.
 
-### Renovate: pin bumps and version floors
-
-Renovate proposes plugin pin bumps from the plugin repositories' tags. A
-custom regex manager in `.github/renovate.json` reads `.github/plugin-pins.json`
-with the `github-tags` datasource against `hegemony-sh/<repo>` and
-`semver-coerced` versioning, so a pull request moves `"ref"` to the newest
-release tag and `"commit"` to that tag's commit in the same edit — exactly the
 ### Dispatch to the website
 
 The `notify-website` job does the same for the website,
@@ -342,6 +342,13 @@ this repository's GitHub Releases and its `hegemony-release.json`, never the
 dispatch payload and never a prerelease. Without the secret the job skips with
 a notice and the website picks the release up on its daily run.
 
+### Renovate: pin bumps and version floors
+
+Renovate proposes plugin pin bumps from the plugin repositories' tags. A
+custom regex manager in `.github/renovate.json` reads `.github/plugin-pins.json`
+with the `github-tags` datasource against `hegemony-sh/<repo>` and
+`semver-coerced` versioning, so a pull request moves `"ref"` to the newest
+release tag and `"commit"` to that tag's commit in the same edit — exactly the
 pair the gate requires. That datasource lists tags and never branches, and the
 *plugin pins* package rule's `allowedVersions` admits only exact `vX.Y.Z` tags,
 so neither a branch whose name looks numeric (`dependabot/uv/anyio-4.14.2`) nor
