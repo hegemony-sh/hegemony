@@ -229,10 +229,10 @@ skip is on the record:
   moved to another commit SHA of the same action, as Renovate's digest updates
   do;
 - a Dockerfile or compose file whose only changed text is image digests
-  (`sha256:...` after an image's `@` on a line that names an image: the
-  `# syntax=` directive, `FROM`, `COPY`/`ADD --from=`, `RUN --mount=...from=`
-  or a compose `image:` key; or held in an `ARG` that such a line uses as
-  `@${NAME}`) moved to another digest, with every image name
+  (`sha256:...` after the `@` of an image reference: the `# syntax=`
+  directive, the image of `FROM`, `COPY`/`ADD --from=` or a `RUN` instruction's
+  `--mount=...from=`, or a compose `image:` value; or held in an `ARG` that such
+  a reference uses as `@${NAME}`) moved to another digest, with every image name
   and tag unchanged, as Renovate's base-image digest updates do. A new tag, a
   new image, a digest added to an image that had none, a checksum anywhere
   else (a `RUN` line, an unused `ARG`, a compose value), or any other changed

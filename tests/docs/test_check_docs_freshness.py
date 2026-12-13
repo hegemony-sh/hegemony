@@ -180,6 +180,7 @@ def test_a_new_tag_image_or_line_or_an_added_digest_is_not_digest_only() -> None
 
 
 def test_a_checksum_outside_an_image_reference_is_not_digest_only() -> None:
+    """A sha256 in a RUN line, an unused ARG or a compose value is a checksum, not an image pin."""
     before = DOCKERFILE.format(a=DIGEST_A, b=DIGEST_A)
     # A download checked against its sha256 in a RUN line is a build input, not an image pin.
     run_check = "RUN echo 'sha256:{d}  tool.tgz' | sha256sum -c -\n"
@@ -200,6 +201,17 @@ def test_a_checksum_outside_an_image_reference_is_not_digest_only() -> None:
     )
     assert not check_docs_freshness.is_digest_only_change(
         before + run_ref.format(d=DIGEST_A), before + run_ref.format(d=DIGEST_B)
+    )
+    # A RUN line with an image mount: only the mount's image is a reference,
+    # not the command that follows it.
+    mount_run = "RUN --mount=type=bind,from=alpine,target=/mnt echo @${{TOOL_SHA256}}\n"
+    assert not check_docs_freshness.is_digest_only_change(
+        unused_arg.format(d=DIGEST_A) + before + mount_run.format(),
+        unused_arg.format(d=DIGEST_B) + before + mount_run.format(),
+    )
+    mounted = "RUN --mount=type=bind,from=alpine:3@sha256:{d},target=/mnt true\n"
+    assert check_docs_freshness.is_digest_only_change(
+        before + mounted.format(d=DIGEST_A), before + mounted.format(d=DIGEST_B)
     )
     for value in ("sha256:{d}", "bundle@sha256:{d}"):
         compose = "services:\n  api:\n    environment:\n      BUNDLE: " + value + "\n"
