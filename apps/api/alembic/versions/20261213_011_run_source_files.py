@@ -70,7 +70,9 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.drop_index("ix_run_sources_file_repository_id", table_name="run_sources")
     # File-repository sources cannot be kept: the old constraint and columns
-    # describe Git sources only.
+    # describe Git sources only. Their copied archives stay in the object store
+    # under <HEGEMONY_S3_PREFIX>/run-sources/<run id>/, since deleting a run
+    # finds an archive through its row: remove them there by hand.
     op.execute("DELETE FROM run_sources WHERE kind <> 'git'")
     op.drop_constraint("uq_run_sources_spec", "run_sources", type_="unique")
     op.create_unique_constraint(
