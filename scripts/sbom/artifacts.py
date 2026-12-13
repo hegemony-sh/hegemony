@@ -137,7 +137,7 @@ CATALOGUE: tuple[Artifact, ...] = (
         dockerfile=f"{COMPOSE}/Dockerfile.ui.prod",
         description=(
             "React single-page application served by nginx. The runtime image "
-            "contains no npm package: a node:24-alpine stage runs 'npm ci' and "
+            "contains no npm package: a node:26-alpine stage runs 'npm ci' and "
             "'npm run build', and only the built dist/ is copied into nginx:alpine. "
             "The npm components below are therefore what the bundle was built from "
             "(scope 'required') and what the build environment held (scope 'excluded')."

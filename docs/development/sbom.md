@@ -214,7 +214,7 @@ contradictory claims with nothing to tell them apart.
 **Which bytes an unpinned tag named.** Every base image the five published
 Dockerfiles convey is now pinned by digest, so where a digest exists it is the
 component's version and the tag is kept as a package-URL qualifier. Every base the five Dockerfiles use is pinned, conveyed or not — including the
-`node:24-alpine` builder stage in `Dockerfile.ui.prod`, which ships nothing but
+`node:26-alpine` builder stage in `Dockerfile.ui.prod`, which ships nothing but
 compiles the bundle that does, so a moving toolchain is a supply-chain path to a
 conveyed artefact. The same base stays floating in the dev `Dockerfile.ui`,
 where Node is the runtime rather than the compiler and wants security rebuilds.
@@ -294,7 +294,7 @@ image and belongs in that assessment.
 ### Two cases worth knowing about
 
 **The ui image contains no npm package.** `Dockerfile.ui.prod` runs `npm ci` and
-`npm run build` in a `node:24-alpine` stage, then starts again from `nginx:alpine`
+`npm run build` in a `node:26-alpine` stage, then starts again from `nginx:alpine`
 and copies in only the built `dist/`. So "drop the devDependencies" would be wrong
 in both directions: it would drop packages whose code a bundler inlines into the
 bundle, and it would imply that everything remaining is present in the runtime
