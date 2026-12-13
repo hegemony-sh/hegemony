@@ -98,6 +98,25 @@
             "x_rows": 3,
             "x_widget": "commands"
           },
+          "sources": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Folders of registered Git repositories, copied read-only into the container. One entry per folder: kind (git), repository (its name on the platform), ref (branch, tag or commit; blank for the repository's branch), path (folder; blank for the whole tree) and mount (absolute path in the container; defaults to /sources/<repository>). The run pins each branch to one commit when it starts, so every step sees the same files.",
+            "title": "Git sources",
+            "x_advanced": true,
+            "x_col_span": 2
+          },
           "mounted_files": {
             "anyOf": [
               {
@@ -118,7 +137,7 @@
             "x_widget": "mounted-files"
           },
           "playbook": {
-            "description": "Path of the playbook among the flow attachments, e.g. site.yml or ansible/site.yml. It runs from its own folder, so roles/, group_vars/ and ansible.cfg next to it are picked up.",
+            "description": "Path of the playbook among the flow attachments, e.g. site.yml or ansible/site.yml, or an absolute path inside a Git source, e.g. /sources/playbooks/site.yml. It runs from its own folder, so roles/, group_vars/ and ansible.cfg next to it are picked up.",
             "minLength": 1,
             "title": "Playbook",
             "type": "string",
@@ -326,7 +345,7 @@
             "x_advanced": true
           },
           "image": {
-            "default": "ghcr.io/hegemony-sh/ansible-runner:0.61",
+            "default": "ghcr.io/hegemony-sh/ansible-runner:0.63",
             "description": "Container image with ansible-playbook and the collections the playbook needs. The default has ansible-core 2.19, or the series ansible-core version names; an image of your own replaces that setting, so set only one. The step output names the version that ran (ansible_version). Any Ansible execution environment image works.",
             "minLength": 1,
             "title": "Execution image",
@@ -401,6 +420,25 @@
             "title": "Build context folder",
             "type": "string",
             "x_placeholder": "images/netbox-sync"
+          },
+          "sources": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Build from a folder of a registered Git repository instead of the flow attachments: one entry with kind (git), repository, ref (blank for the repository's branch) and path. The run pins it to one commit when it starts. The build context folder is then a folder inside it.",
+            "title": "Git source",
+            "x_advanced": true,
+            "x_col_span": 2
           },
           "dockerfile": {
             "default": "Dockerfile",
@@ -791,6 +829,25 @@
             "title": "Step Outputs",
             "x_col_span": 2,
             "x_widget": "mounted-step-outputs"
+          },
+          "sources": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Folders of registered Git repositories, copied read-only into the container. One entry per folder: kind (git), repository (its name on the platform), ref (branch, tag or commit; blank for the repository's branch), path (folder; blank for the whole tree) and mount (absolute path in the container; defaults to /sources/<repository>). The run pins each branch to one commit when it starts, so every step sees the same files.",
+            "title": "Git sources",
+            "x_advanced": true,
+            "x_col_span": 2
           },
           "mounted_files": {
             "anyOf": [
@@ -1523,6 +1580,25 @@
             "x_rows": 3,
             "x_widget": "commands"
           },
+          "sources": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Folders of registered Git repositories, copied read-only into the container. One entry per folder: kind (git), repository (its name on the platform), ref (branch, tag or commit; blank for the repository's branch), path (folder; blank for the whole tree) and mount (absolute path in the container; defaults to /sources/<repository>). The run pins each branch to one commit when it starts, so every step sees the same files.",
+            "title": "Git sources",
+            "x_advanced": true,
+            "x_col_span": 2
+          },
           "mounted_files": {
             "anyOf": [
               {
@@ -1625,7 +1701,7 @@
             "x_advanced": true
           },
           "image": {
-            "default": "ghcr.io/hegemony-sh/git-runner:0.61",
+            "default": "ghcr.io/hegemony-sh/git-runner:0.63",
             "description": "Container image with git and /bin/sh. Change it only to pull the default image from a mirror.",
             "minLength": 1,
             "title": "Execution image",
@@ -7112,6 +7188,25 @@
             "x_rows": 3,
             "x_widget": "commands"
           },
+          "sources": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Folders of registered Git repositories, copied read-only into the container. One entry per folder: kind (git), repository (its name on the platform), ref (branch, tag or commit; blank for the repository's branch), path (folder; blank for the whole tree) and mount (absolute path in the container; defaults to /sources/<repository>). The run pins each branch to one commit when it starts, so every step sees the same files.",
+            "title": "Git sources",
+            "x_advanced": true,
+            "x_col_span": 2
+          },
           "mounted_files": {
             "anyOf": [
               {
@@ -7290,6 +7385,25 @@
             "x_rows": 3,
             "x_widget": "commands"
           },
+          "sources": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Folders of registered Git repositories, copied read-only into the container. One entry per folder: kind (git), repository (its name on the platform), ref (branch, tag or commit; blank for the repository's branch), path (folder; blank for the whole tree) and mount (absolute path in the container; defaults to /sources/<repository>). The run pins each branch to one commit when it starts, so every step sees the same files.",
+            "title": "Git sources",
+            "x_advanced": true,
+            "x_col_span": 2
+          },
           "mounted_files": {
             "anyOf": [
               {
@@ -7342,7 +7456,7 @@
           },
           "source_dir": {
             "default": "",
-            "description": "Folder among the flow attachments holding the .tf files, e.g. terraform/network. Leave empty for the attachments root. Commit its .terraform.lock.hcl.",
+            "description": "Folder among the flow attachments holding the .tf files, e.g. terraform/network, or an absolute folder inside a Git source, e.g. /sources/infra/network. Leave empty for the attachments root. Commit its .terraform.lock.hcl.",
             "title": "Configuration folder",
             "type": "string",
             "x_placeholder": "terraform/network"
@@ -7418,7 +7532,7 @@
             "x_widget": "env-vars"
           },
           "var_files": {
-            "description": "Attachment paths of .tfvars or .tfvars.json files, one per line.",
+            "description": "Attachment paths of .tfvars or .tfvars.json files, one per line, or absolute paths inside a Git source.",
             "items": {
               "type": "string"
             },
@@ -7496,11 +7610,11 @@
           },
           "image": {
             "default": "",
-            "description": "Container image with the tool, run as root with a POSIX sh. Leave empty for the engine's default: ghcr.io/hegemony-sh/opentofu-runner:0.61 (OpenTofu 1.12, or the series OpenTofu version names) for OpenTofu, hashicorp/terraform (Terraform 1.16) for Terraform. An image replaces OpenTofu version, so set only one. The step output names the version that ran (tool_version).",
+            "description": "Container image with the tool, run as root with a POSIX sh. Leave empty for the engine's default: ghcr.io/hegemony-sh/opentofu-runner:0.63 (OpenTofu 1.12, or the series OpenTofu version names) for OpenTofu, hashicorp/terraform (Terraform 1.16) for Terraform. An image replaces OpenTofu version, so set only one. The step output names the version that ran (tool_version).",
             "title": "Image",
             "type": "string",
             "x_advanced": true,
-            "x_placeholder": "ghcr.io/hegemony-sh/opentofu-runner:0.61"
+            "x_placeholder": "ghcr.io/hegemony-sh/opentofu-runner:0.63"
           },
           "cache_image": {
             "default": true,
