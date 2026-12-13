@@ -462,6 +462,14 @@ target_selectors:
   string matches a device id first, then a name; a name that two devices of
   the role share fails too, so select those by id. A `general.sleep` step
   narrows its devices the same way. Nothing outside what the run was allowed can be reached.
+- When a value reads `steps` or `vars` and the API cannot serve them, the
+  step is tried again while attempts remain (its `retries` setting; a
+  `general.sleep` step tries three times). After the last one it fails
+  without connecting to any device. A value is never matched against empty
+  step outputs or variables in their place.
+- Several `role_member` selectors for one role (YAML or the API only)
+  target the devices all of them name. The flow editor edits the first
+  value and lists the others beside it.
 - `{{ device }}`, `{{ devices }}` and the handler see only the chosen
   devices; `{{ targets.<role> }}` still lists the whole role. The step's
   events say which devices each run of the step targeted.

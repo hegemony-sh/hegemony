@@ -33,6 +33,33 @@ Expand any registered type to see its description, capabilities, and
 configuration fields - useful when filling in provider or destination
 forms elsewhere in Settings.
 
+## Plugins shipped with Hegemony
+
+The API and worker images already carry the first-party plugins, at the
+versions the platform release pins:
+
+| Group | Shipped |
+|---|---|
+| Step handlers | Every `hegemony-steps-*` package from `hegemony-step-plugins` |
+| Inventory providers | NetBox and Git (API image only, where providers run) |
+| Notification transports | Email, Shoutrrr and outgoing webhook, with the Shoutrrr and webhook presets |
+| Secret backends | Vault/OpenBao, CyberArk Conjur, Infisical and Doppler |
+| Probes | The `hegemony-probe-net` checks |
+| Device transports | netmiko, scrapli and asyncssh |
+
+Three secret backends are not shipped. Install them as described below,
+with the steps in each plugin's README:
+
+- `hegemony-secret-bitwarden` needs Bitwarden's `bw` command-line tool in
+  the image, under that tool's licence
+  ([README](https://github.com/hegemony-sh/hegemony-secret-plugins/blob/main/plugins/secret_bitwarden/README.md)).
+- `hegemony-secret-bitwarden-sm` needs Bitwarden's `bws` command-line tool,
+  likewise
+  ([README](https://github.com/hegemony-sh/hegemony-secret-plugins/blob/main/plugins/secret_bitwarden_sm/README.md)).
+- `hegemony-secret-1password` needs `onepassword-sdk`, which publishes no
+  wheel for the images' Python 3.14 yet (see
+  [Secrets](../features/secrets.md#option-3-1password-an-optional-plugin)).
+
 ## This page is read-only
 
 Plugins are not installed or removed here. They are installed as Python

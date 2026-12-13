@@ -31,6 +31,7 @@ from .parser import (
     find_secret_ref_schemes,
     is_jinja_expression,
     iter_jinja_blocks,
+    jinja_expression_source,
     parse_secret_uri,
     uses_env_or_file,
 )
@@ -59,6 +60,7 @@ __all__ = [
     # Jinja detection & secret URI parsing
     "RESERVED_SCHEMES",
     "is_jinja_expression",
+    "jinja_expression_source",
     "iter_jinja_blocks",
     "contains_jinja",
     "find_secret_ref_schemes",

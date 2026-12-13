@@ -14,7 +14,7 @@ from typing import Any
 from jinja2 import StrictUndefined
 
 from packages.core.templates.filters import CUSTOM_FILTERS
-from packages.core.templates.parser import contains_jinja, is_jinja_expression
+from packages.core.templates.parser import contains_jinja, jinja_expression_source
 from packages.core.templates.sandbox import BoundedSandboxedEnvironment
 
 from ..models import Run
@@ -59,8 +59,8 @@ def _build_output_env(context: dict[str, Any]) -> BoundedSandboxedEnvironment:
 
 
 def _evaluate_expression(env: BoundedSandboxedEnvironment, expression: str) -> Any:
-    if is_jinja_expression(expression):
-        inner = expression.strip()[2:-2].strip()
+    inner = jinja_expression_source(expression)
+    if inner is not None:
         compiled = env.compile_expression(inner, undefined_to_none=False)
         return compiled()
 

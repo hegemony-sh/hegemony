@@ -65,6 +65,10 @@ from ..schemas import (
     InventoryProviderTestResponse,
     InventoryProviderTypeInfo,
     InventoryProviderTypesResponse,
+    InventoryReferencedBy,
+    InventoryReferenceGroup,
+    InventoryReferencingListResponse,
+    InventoryReferencingObject,
     InventorySyncHistoryItem,
 )
 from ..services.inventory.cache import get_preview_cache
@@ -85,6 +89,7 @@ from ..services.inventory.discovery import (
 from ..services.inventory.errors import InventoryProviderError
 from ..services.inventory.object_type_selection import normalize_object_type_selection
 from ..services.inventory.provider import ProviderCallContext, SiteRef
+from ..services.inventory.references import referenced_by_groups, referencing_page
 from ..services.inventory.registry import (
     derive_provider_id,
     get_provider,
@@ -1660,4 +1665,100 @@ async def list_provider_sync_history(
     )
     return InventoryProviderSyncHistoryResponse(
         items=[InventorySyncHistoryItem.model_validate(row) for row in rows]
+    )
+
+
+async def _reference_target(
+    db: AsyncSession, *, object_type: str, object_id: UUID, org: OrgContext
+) -> InventoryObject:
+    target = (
+        await db.execute(
+            select(InventoryObject).where(
+                InventoryObject.id == object_id,
+                InventoryObject.object_type == object_type,
+                InventoryObject.deleted_at.is_(None),
+                org_read_filter(InventoryObject, org),
+            )
+        )
+    ).scalar_one_or_none()
+    if target is None:
+        raise HTTPException(status_code=404, detail="Inventory object not found")
+    return target
+
+
+@router.get(
+    "/objects/{object_type}/{object_id}/referenced-by",
+    response_model=InventoryReferencedBy,
+    responses=PROVIDER_ACTION_RESPONSES,
+)
+async def get_inventory_object_referenced_by(
+    object_type: str,
+    object_id: UUID,
+    org: CurrentOrg,
+    db: AsyncSession = Depends(get_db),
+) -> InventoryReferencedBy:
+    """Count the objects that point at this one, by their type and relationship.
+
+    The reverse of ``relationships``: a tenant's devices, a site's prefixes. Only
+    active objects of the same provider count. Read one group with
+    ``GET /inventory/objects/{object_type}/{object_id}/referenced-by/{source_object_type}``.
+    """
+    target = await _reference_target(db, object_type=object_type, object_id=object_id, org=org)
+    groups, total = await referenced_by_groups(db, target)
+    return InventoryReferencedBy(
+        groups=[
+            InventoryReferenceGroup(object_type=group.object_type, rel=group.rel, count=group.count)
+            for group in groups
+        ],
+        total=total,
+    )
+
+
+@router.get(
+    "/objects/{object_type}/{object_id}/referenced-by/{source_object_type}",
+    response_model=InventoryReferencingListResponse,
+    responses=PROVIDER_ACTION_RESPONSES,
+)
+async def list_inventory_object_referenced_by(
+    object_type: str,
+    object_id: UUID,
+    source_object_type: str,
+    org: CurrentOrg,
+    db: AsyncSession = Depends(get_db),
+    rel: Annotated[
+        str | None, Query(description="Only objects pointing here through this relationship")
+    ] = None,
+    page: Annotated[int, Query(ge=1, description="Page number (1-based)")] = 1,
+    per_page: Annotated[int, Query(ge=1, le=500, description="Items per page")] = 25,
+) -> InventoryReferencingListResponse:
+    """One page, by name, of the ``source_object_type`` objects pointing at this one.
+
+    Each item names the device or site projected from it, so a list of a tenant's
+    devices links to the device pages.
+    """
+    target = await _reference_target(db, object_type=object_type, object_id=object_id, org=org)
+    rel_name = rel.strip() if rel and rel.strip() else None
+    rows, total = await referencing_page(
+        db,
+        target,
+        object_type=source_object_type,
+        rel=rel_name,
+        page=page,
+        per_page=per_page,
+    )
+    return InventoryReferencingListResponse(
+        items=[
+            InventoryReferencingObject.model_validate(
+                {
+                    **InventoryObjectRead.model_validate(item.row).model_dump(),
+                    "device_id": item.device_id,
+                    "site_id": item.site_id,
+                }
+            )
+            for item in rows
+        ],
+        total=total,
+        page=page,
+        per_page=per_page,
+        total_pages=max(1, (total + per_page - 1) // per_page),
     )

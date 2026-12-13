@@ -77,6 +77,8 @@ export function createSite(overrides: Partial<Site> = {}): Site {
     deleted_at: deletedAt,
     deleted_by: deletedBy,
     sync_status: syncStatus,
+    source_object_id: sourceObjectId,
+    source_object_type: sourceObjectType,
     shared,
   } = overrides;
   return {
@@ -97,6 +99,8 @@ export function createSite(overrides: Partial<Site> = {}): Site {
     deleted_at: deletedAt,
     deleted_by: deletedBy,
     sync_status: syncStatus ?? 'active',
+    source_object_id: sourceObjectId ?? null,
+    source_object_type: sourceObjectType ?? null,
     shared: shared ?? false,
   };
 }

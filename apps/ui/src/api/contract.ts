@@ -134,6 +134,11 @@ export type InventoryObjectTypeCountsResponse =
   components['schemas']['InventoryObjectTypeCountsResponse'];
 export type InventoryObjectRead = components['schemas']['InventoryObjectRead'];
 export type InventoryObjectListResponse = components['schemas']['InventoryObjectListResponse'];
+export type InventoryReferencedBy = components['schemas']['InventoryReferencedBy'];
+export type InventoryReferenceGroup = components['schemas']['InventoryReferenceGroup'];
+export type InventoryReferencingObject = components['schemas']['InventoryReferencingObject'];
+export type InventoryReferencingListResponse =
+  components['schemas']['InventoryReferencingListResponse'];
 export type InventoryObjectListParams = NonNullable<
   operations['list_inventory_objects_inventory_objects__object_type__get']['parameters']['query']
 > & {

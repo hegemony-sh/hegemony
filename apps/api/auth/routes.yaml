@@ -205,6 +205,8 @@ inventory_object:view:
   - GET /inventory/objects/{object_type}
   - GET /inventory/objects/{object_type}/resolve
   - GET /inventory/objects/{object_type}/{object_id}
+  - GET /inventory/objects/{object_type}/{object_id}/referenced-by
+  - GET /inventory/objects/{object_type}/{object_id}/referenced-by/{source_object_type}
 inventory_provider:view:
   - GET /inventory/provider-inventory
   - GET /inventory/providers

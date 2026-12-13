@@ -1,3 +1,49 @@
+# [1.1.0-rc.1](https://github.com/hegemony-sh/hegemony/compare/v1.0.4-rc.2...v1.1.0-rc.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **ci:** cover more compose forms in the stack scan and correct its docs ([b01e849](https://github.com/hegemony-sh/hegemony/commit/b01e84905140465e137a36c509a532a1e74bc67d))
+* **ci:** strip YAML quotes and comments from stack scan targets ([72ebba9](https://github.com/hegemony-sh/hegemony/commit/72ebba984967feb954fc52bb8a131549ebb2b12f))
+* **flows:** address review findings on role_member narrowing ([770d5a6](https://github.com/hegemony-sh/hegemony/commit/770d5a6373448313f196e052389f4196d6e8b40a))
+* **flows:** gate role_member at commit and render it without helpers ([d8aa621](https://github.com/hegemony-sh/hegemony/commit/d8aa6219cd5b717cbb1166b840c1811d3d9d2a35))
+* **flows:** harden role_member target narrowing after review ([2db6769](https://github.com/hegemony-sh/hegemony/commit/2db67697cf5ccab7f369ad0dcb0804e8244e3fc9))
+* **perf:** avoid keep-alive races and a missing trace collector ([8edd2a3](https://github.com/hegemony-sh/hegemony/commit/8edd2a3641db833df233c97e550c3214be74a9ab))
+* **perf:** count refused starts per phase and catch late-finishing runs ([55f2734](https://github.com/hegemony-sh/hegemony/commit/55f27346985329b96c8e38256a4d824f93de7e99))
+* **perf:** keep chart numbers out of exponent form ([8c07575](https://github.com/hegemony-sh/hegemony/commit/8c07575f0725411d7e6ca6a147b97f5542430a81))
+* **perf:** portable stack script, zero bursts when skipped, clearer docs ([f07b09a](https://github.com/hegemony-sh/hegemony/commit/f07b09a57430e5aa991b7ec05fea3a3d634cd4d9))
+* **perf:** report cleared runs and use the configured API port ([99395d0](https://github.com/hegemony-sh/hegemony/commit/99395d04f0769a50e2e902504b178f9e68d6da1a))
+* **perf:** retry reading runs back when the API drops a connection ([8c829d6](https://github.com/hegemony-sh/hegemony/commit/8c829d616b416727ea616e1e214d107cba73468a))
+* **release:** check every conditional pin, and keep exceptions only on a missing wheel ([02335f9](https://github.com/hegemony-sh/hegemony/commit/02335f95fadbcf565052a7aaf4aa0f76cada90c1))
+* **ui:** list every role_member value of a role in the flow editor ([89e4a4e](https://github.com/hegemony-sh/hegemony/commit/89e4a4e7436351639e0e456ae1e80832ff0a05b9))
+* **worker:** retry role_member narrowing when run data is missing ([282fb06](https://github.com/hegemony-sh/hegemony/commit/282fb0641e4670f4a0503cb8c63007c9ba9bfa62))
+* **worker:** reword the ambiguous device name message ([a14cb65](https://github.com/hegemony-sh/hegemony/commit/a14cb65fddd11b3346434aec83f80e3b3eab8956))
+
+
+### Features
+
+* **ci:** scan each stack image at its resolved linux/amd64 digest ([522b60c](https://github.com/hegemony-sh/hegemony/commit/522b60cb961ae9667df78ca090f65aa2c7fb2e46))
+* **flows:** target devices of a role chosen at run time ([78cdd7a](https://github.com/hegemony-sh/hegemony/commit/78cdd7a95010e6ec5890ddf05d866a3f223b61db))
+* **flows:** warn when a role_member device reads loop outside a loop ([41345c3](https://github.com/hegemony-sh/hegemony/commit/41345c3dc364c8cec79206f35fb7f4b9796ceba4))
+* **perf:** run 30 s flows, wait out a ramp backlog, catch lost runs ([6637300](https://github.com/hegemony-sh/hegemony/commit/6637300d367ae4c8591986f8389aebdaf6d26657))
+
+## [1.0.4-rc.2](https://github.com/hegemony-sh/hegemony/compare/v1.0.4-rc.1...v1.0.4-rc.2) (2026-12-07)
+
+
+### Bug Fixes
+
+* **deploy:** remove the base image's pip from the python images ([2411702](https://github.com/hegemony-sh/hegemony/commit/241170275a351ddf2ea4ab135154c1c24808b900))
+
+## [1.0.4-rc.1](https://github.com/hegemony-sh/hegemony/compare/v1.0.3...v1.0.4-rc.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* **auth:** darken password field groups on every keycloak page ([1a66067](https://github.com/hegemony-sh/hegemony/commit/1a6606777067a91c40424f803dde94c7f53d49e4))
+* **auth:** style keycloak pages beyond sign-in in the dark theme ([02ec95c](https://github.com/hegemony-sh/hegemony/commit/02ec95cecb4fb79a9f46491af809361accdc6ea2))
+* **registry:** name each repository in the search token and bump zot to 2.1.23 ([fec60a7](https://github.com/hegemony-sh/hegemony/commit/fec60a7eb94f5c3e9d4ad2309cb01f51f474cd94))
+* **registry:** read the catalog in one request and page searches without a signer ([aed7ebf](https://github.com/hegemony-sh/hegemony/commit/aed7ebfbe3560fec7ecc7e828dcf0ef8fbe2876e))
+
 ## [1.0.3](https://github.com/hegemony-sh/hegemony/compare/v1.0.2...v1.0.3) (2026-12-05)
 
 

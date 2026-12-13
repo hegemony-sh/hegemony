@@ -388,7 +388,9 @@ def signer_for(secret: str) -> TokenSigner:
 #: What the API's own pages sign themselves: the catalog and search paths
 #: (an empty name), and a repository's manifests for deleting. zot derives
 #: the action from the method on those paths too, and its search extension
-#: is a POST, so the empty name carries push next to pull.
+#: is a POST, so the empty name carries push next to pull. The search answers
+#: only for repositories the token also grants pull on by exact name, so a
+#: search token adds those (``ZotClient._search_auth``).
 API_SUBJECT = "hegemony-api"
 CATALOG_ACCESS = Access(name="", actions=("pull", "push"))
 

@@ -153,6 +153,10 @@
       "license": "MIT",
       "source": "declared"
     },
+    "hegemony-inventory-git==0.6.3": {
+      "license": "AGPL-3.0-or-later",
+      "source": "expression"
+    },
     "hegemony-inventory-netbox==0.7.0": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
@@ -169,19 +173,39 @@
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
+    "hegemony-notification-shoutrrr-presets==0.3.5": {
+      "license": "AGPL-3.0-or-later",
+      "source": "expression"
+    },
+    "hegemony-notification-webhook-presets==0.3.5": {
+      "license": "AGPL-3.0-or-later",
+      "source": "expression"
+    },
     "hegemony-probe-net==0.60.0": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-secret-sdk==0.3.8": {
+    "hegemony-secret-conjur==0.7.1": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-secret-vault==0.3.8": {
+    "hegemony-secret-doppler==0.9.0": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-step-sdk==1.2.0": {
+    "hegemony-secret-infisical==0.7.1": {
+      "license": "AGPL-3.0-or-later",
+      "source": "expression"
+    },
+    "hegemony-secret-sdk==0.7.1": {
+      "license": "AGPL-3.0-or-later",
+      "source": "expression"
+    },
+    "hegemony-secret-vault==0.7.1": {
+      "license": "AGPL-3.0-or-later",
+      "source": "expression"
+    },
+    "hegemony-step-sdk==1.2.1": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
@@ -217,7 +241,7 @@
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-steps-jira==0.60.0": {
+    "hegemony-steps-jira==0.61.1": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
@@ -245,6 +269,10 @@
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
+    "hegemony-steps-servicenow==0.62.1": {
+      "license": "AGPL-3.0-or-later",
+      "source": "expression"
+    },
     "hegemony-steps-shell==0.60.0": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
@@ -253,19 +281,19 @@
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-transport-asyncssh==0.60.0": {
+    "hegemony-transport-asyncssh==0.61.1": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-transport-netmiko==0.60.0": {
+    "hegemony-transport-netmiko==0.61.1": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-transport-scrapli==0.60.0": {
+    "hegemony-transport-scrapli==0.61.1": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-transport-support==0.60.0": {
+    "hegemony-transport-support==0.61.1": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },

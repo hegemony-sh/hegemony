@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: 2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Log export: OTLP over HTTP, to another OpenTelemetry Collector or a backend
+# that takes OTLP logs (Elastic, Grafana Loki, Datadog and others).
+#
+#   HEGEMONY_LOG_EXPORT_ENDPOINT  the base URL, for example
+#                                 https://otel.example.com:4318; the exporter
+#                                 adds /v1/logs (required)
+#
+# A backend that wants an API key in a header: copy this file, add it under
+# `headers` as ${env:...} and pass that variable to the collector
+# (docs/deployment/log-shipping.md).
+
+exporters:
+  otlp_http/logs:
+    endpoint: ${env:HEGEMONY_LOG_EXPORT_ENDPOINT}
+    sending_queue:
+      enabled: true
+    retry_on_failure:
+      enabled: true
+
+service:
+  pipelines:
+    logs:
+      exporters: [otlp_http/logs]

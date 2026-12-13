@@ -36,6 +36,7 @@ from temporalio import activity
 
 from hegemony_step_sdk import InvalidConfigError
 from packages.core import add_context_to_span, bind_log_context, get_settings, get_tracer
+from packages.core.approval_providers import approval_options
 from packages.core.enums import ArtifactKind, MonitorStatus, StepStatus
 
 # Metrics imports
@@ -1596,8 +1597,25 @@ async def _render_step_templates(
     return resolved_config, resolved_params, step_outputs
 
 
-#: A ``role_member`` device value that is one whole ``{{ ... }}`` expression.
-_WHOLE_EXPRESSION_RE = re.compile(r"\s*\{\{[-+]?((?:(?!\}\}).)*?)[-+]?\}\}\s*", re.DOTALL)
+#: Context parts the expression env can fail to load, by the global a
+#: template names them with.
+_CONTEXT_GLOBALS = {"step outputs": "steps", "variables": "vars"}
+
+
+class StepContextUnavailableError(RuntimeError):
+    """A step's target device values need run data the API could not serve; retry."""
+
+
+def _activity_attempts_remain() -> bool:
+    """Whether Temporal will run this activity again if this attempt raises."""
+    try:
+        info = activity.info()
+    except RuntimeError:  # not in an activity: nothing will retry
+        return False
+    maximum = getattr(info.retry_policy, "maximum_attempts", None)
+    if not isinstance(maximum, int) or isinstance(maximum, bool):
+        return False
+    return maximum == 0 or info.attempt < maximum
 
 
 @dataclass
@@ -1646,6 +1664,7 @@ async def _narrow_role_member_targets(step_input: StepInput) -> _StepTargets | S
         match_role_members,
         role_member_selectors,
     )
+    from packages.core.templates import jinja_expression_source
 
     from .secret_registry import current_step_secrets, redact_text
 
@@ -1667,6 +1686,7 @@ async def _narrow_role_member_targets(step_input: StepInput) -> _StepTargets | S
     if not members:
         return _StepTargets(by_role=full, roles=roles, narrowed=[])
 
+    context_failures: list[str] = []
     env = await _build_expression_env(
         run_id=step_input.run_id,
         resolved_inputs=step_input.resolved_inputs,
@@ -1680,12 +1700,30 @@ async def _narrow_role_member_targets(step_input: StepInput) -> _StepTargets | S
         targets=cast(JsonDict, copy.deepcopy(full)),
         org_id=step_input.org_id,
         org_slug=step_input.org_slug,
+        context_failures=context_failures,
     )
+    # A device value that reads step outputs or variables the API could not
+    # serve must not be matched against an empty stand-in: it could fail the
+    # step for good, or pick other devices through a default. Retry while
+    # the activity has attempts left; on the last one, fail the step.
+    read = _template_globals([str(selector.get("device", "")) for selector in members])
+    missing = " and ".join(p for p in context_failures if _CONTEXT_GLOBALS[p] in read)
+    if missing:
+        if _activity_attempts_remain():
+            raise StepContextUnavailableError(
+                f"The run's {missing} could not be loaded to choose the target devices "
+                f"(run_id={step_input.run_id}, step_id={step_input.step_id}); retrying"
+            )
+        return failed(
+            f"Target devices: the run's {missing} could not be loaded",
+            f"The target device values read the run's {missing}, which the API "
+            "could not serve. The step was not run on any device.",
+        )
 
     def render(device: str) -> Any:
-        whole = _WHOLE_EXPRESSION_RE.fullmatch(device)
+        whole = jinja_expression_source(device.strip())
         if whole is not None:
-            return env.compile_expression(whole.group(1), undefined_to_none=False)()
+            return env.compile_expression(whole, undefined_to_none=False)()
         if "{{" in device or "{%" in device:
             return env.from_string(device).render()
         return device.strip()
@@ -3160,11 +3198,7 @@ def approval_watch_params(
         "provider_config": dict(external.get("config") or {}),
         "approval": {
             "kind": kind,
-            "options": [
-                {"id": str(o["id"]), "label": str(o.get("label") or o["id"])}
-                for o in (options or [])
-                if isinstance(o, dict) and o.get("id")
-            ],
+            "options": approval_options(options),
         },
     }
 
@@ -3245,10 +3279,6 @@ def _bound_text(text: str, limit: int) -> str:
 #: last attempt, a template that needs step outputs or variables the API
 #: could not serve fails the attempt so the next one renders it again.
 APPROVAL_CREATE_MAX_ATTEMPTS = 3
-
-#: Context parts the expression env can fail to load, by the global a
-#: template names them with.
-_APPROVAL_CONTEXT_GLOBALS = {"step outputs": "steps", "variables": "vars"}
 
 
 class ApprovalContextUnavailableError(RuntimeError):
@@ -3331,7 +3361,7 @@ async def _render_approval_text(approval_input: ApprovalInput) -> RenderedApprov
         context_failures=context_failures,
     )
     read = _template_globals(templates)
-    missing = " and ".join(p for p in context_failures if _APPROVAL_CONTEXT_GLOBALS[p] in read)
+    missing = " and ".join(p for p in context_failures if _CONTEXT_GLOBALS[p] in read)
     if missing and not _is_last_approval_attempt():
         raise ApprovalContextUnavailableError(
             f"The run's {missing} could not be loaded to render the approval text "

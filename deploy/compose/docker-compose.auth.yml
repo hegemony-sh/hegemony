@@ -8,9 +8,16 @@
 # Works with both dev and prod base files.
 # Env file is inherited from the base compose invocation.
 
+# Each service takes its logging from ./logging/ through `extends`: a rotated
+# local json-file by default, or the log-shipping overlay's fluentd when dc.sh
+# or the compose Taskfile set HEGEMONY_LOG_DRIVER (see logging/json-file.yml).
+
 services:
   # Keycloak PostgreSQL database
   postgres-keycloak:
+    extends:
+      file: ./logging/${HEGEMONY_LOG_DRIVER:-json-file}.yml
+      service: hegemony-logging
     image: postgres:15-alpine
     restart: unless-stopped
     environment:
@@ -31,6 +38,9 @@ services:
 
   # Keycloak Identity Provider (OIDC)
   keycloak:
+    extends:
+      file: ./logging/${HEGEMONY_LOG_DRIVER:-json-file}.yml
+      service: hegemony-logging
     image: keycloak/keycloak:26.8.2
     restart: unless-stopped
     depends_on:
@@ -78,6 +88,9 @@ services:
 
   # Keycloak OIDC client configuration (post-import)
   keycloak-init:
+    extends:
+      file: ./logging/${HEGEMONY_LOG_DRIVER:-json-file}.yml
+      service: hegemony-logging
     image: curlimages/curl:8.23.0
     depends_on:
       keycloak:

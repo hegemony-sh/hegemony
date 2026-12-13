@@ -14,7 +14,9 @@ import { useQuery } from '@tanstack/react-query';
 
 import {
   getInventoryObject,
+  getInventoryObjectReferencedBy,
   getInventoryObjectTypeCounts,
+  listInventoryObjectReferencedBy,
   listInventoryObjects,
   listInventoryObjectTypes,
   resolveInventoryObject,
@@ -80,5 +82,38 @@ export function useResolvedInventoryObject(
     queryFn: () =>
       resolveInventoryObject(objectType as string, providerId as string, externalId as string),
     enabled: Boolean(objectType) && Boolean(providerId) && Boolean(externalId),
+  });
+}
+
+/** What points at an object: counts by source type and relationship. */
+export function useInventoryObjectReferencedBy(
+  objectType: string | undefined,
+  objectId: string | undefined,
+) {
+  return useQuery({
+    queryKey: ['inventory', 'referenced-by', objectType, objectId],
+    queryFn: () => getInventoryObjectReferencedBy(objectType as string, objectId as string),
+    enabled: Boolean(objectType) && Boolean(objectId),
+  });
+}
+
+/** One page of the objects of one type pointing at an object through one relationship. */
+export function useInventoryObjectReferencedByPage(
+  objectType: string | undefined,
+  objectId: string | undefined,
+  sourceObjectType: string | undefined,
+  options: { rel?: string; page?: number; per_page?: number } = {},
+  enabled = true,
+) {
+  return useQuery({
+    queryKey: ['inventory', 'referenced-by', objectType, objectId, sourceObjectType, options],
+    queryFn: () =>
+      listInventoryObjectReferencedBy(
+        objectType as string,
+        objectId as string,
+        sourceObjectType as string,
+        options,
+      ),
+    enabled: enabled && Boolean(objectType) && Boolean(objectId) && Boolean(sourceObjectType),
   });
 }

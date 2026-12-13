@@ -452,8 +452,9 @@ def test_a_blob_mount_never_copies_from_a_repository_the_step_may_not_read(
 @pytest.mark.skipif(not TOKEN_KEY, reason="HEGEMONY_TEST_REGISTRY_TOKEN_KEY is not set")
 async def test_the_api_reads_and_deletes_with_its_own_tokens(acme: DaemonLikeClient) -> None:
     """The Container Images pages' client against the pinned zot: the search
-    extension (a POST, so the empty-name scope must carry push) and a delete,
-    the two things no step token ever gets."""
+    extension (a POST, so the empty-name scope must carry push, and it answers
+    only for the repositories the token names, which the client takes from the
+    catalog) and a delete, the two things no step token ever gets."""
     client = ZotClient(ENDPOINT, signer=signer_for(TOKEN_KEY))
     names = {repo.name for repo in await client.list_repositories()}
     assert REPO in names, names

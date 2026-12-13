@@ -316,6 +316,8 @@ operator:
   - GET /inventory/objects/{object_type}
   - GET /inventory/objects/{object_type}/resolve
   - GET /inventory/objects/{object_type}/{object_id}
+  - GET /inventory/objects/{object_type}/{object_id}/referenced-by
+  - GET /inventory/objects/{object_type}/{object_id}/referenced-by/{source_object_type}
   - GET /inventory/plugins
   # Installed plugins overview (all entry-point groups; deployment metadata, no secrets)
   - GET /settings/plugins

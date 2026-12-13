@@ -20,7 +20,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  PYTHON_VERSION: "3.12"
+  PYTHON_VERSION: "3.14"
   # @semantic-release/github 12 requires Node ^22.14.0 or >= 24.10.0; 24 is
   # what ci.yml uses.
   NODE_VERSION: "24"
@@ -162,6 +162,13 @@ jobs:
       # disagree. No install script runs: none of these packages needs one.
       - name: Install semantic-release
         run: npm ci --prefix .github/release-tools --ignore-scripts --no-audit --no-fund
+
+      # Part of the release gate, before anything is committed or tagged:
+      # every pinned plugin dependency must have a wheel for the images'
+      # Python, since operators install plugins as wheels and build nothing
+      # (scripts/release/wheels.py says why).
+      - name: Check the pinned plugins have wheels for the images' Python
+        run: python3 scripts/release/check-plugin-wheels.py
 
       # The prepare step (scripts/bump-version.sh) runs the release gate,
       # scripts/release/build-release-manifest.py, which lists each plugin

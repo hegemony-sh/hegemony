@@ -30,6 +30,7 @@ wheels/
 
 # Virtual environments
 .venv/
+.venv-fuzz/
 venv/
 ENV/
 env/
