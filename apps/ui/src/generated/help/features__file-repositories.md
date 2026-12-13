@@ -260,6 +260,64 @@ ordinary file (`<data directory>/<bucket>/<object key>`), so a read-only web
 server can serve that directory without making the bucket public. Keep the
 web server read-only and disable directory listing.
 
+## Files in step containers (run sources)
+
+A step that runs a container can take repository files as a **run source**,
+the same `sources` list that takes [Git folders](git-integration.md#pinned-run-sources):
+
+```yaml
+sources:
+  - kind: file
+    repository: firmware        # the file repository's name
+    path: ios-xe/17.9           # a folder (with its subfolders) or one file; root if left out
+    delivery: copy              # copy (default) or link
+```
+
+When a run starts, the API pins every file the source holds: each by its id
+and SHA-256, recorded on the run. A file uploaded, replaced or deleted later
+does not change what the run reads.
+
+- **`copy`** (default): the API reads the files from the repository's own
+  store, checks each against its recorded SHA-256, and stores them as one tar
+  archive in the platform's object store under `run-sources/<run id>/`. The
+  worker downloads the archive and the step's container sees the files
+  read-only, as it sees a Git folder. A file that is a source's whole `path`
+  lands under its own name. The total is limited by
+  `HEGEMONY_RUN_SOURCE_MAX_BYTES` (256 MiB by default), as for Git.
+- **`link`**: no archive. While the step runs, the worker issues one
+  [download link](#download-links-for-targets) per pinned file, on the
+  address step containers reach the API at (`HEGEMONY_SANDBOX_API_BASE_URL`,
+  default `HEGEMONY_API_BASE_URL`), and the container fetches what it needs
+  itself. Use it for large files, such as software images, that should not
+  pass through the worker. The worker opens that one API endpoint in the
+  step's [egress policy](../architecture/container-sandbox.md#policy-model),
+  as it does for managed Terraform state; a deny rule for it still wins.
+  Each link opens one file for an hour at most, is audited and redacted like
+  any download link, and is revoked when the step ends. If a file's SHA-256
+  no longer matches the pinned one (it was deleted or replaced), the step
+  fails rather than read another file. Size does not count against
+  `HEGEMONY_RUN_SOURCE_MAX_BYTES`.
+
+Limits and errors, all checked before the run is created:
+
+- The repository is looked up by name in the run's organization, then in the
+  shared organization. An unknown repository, a path that is neither a file
+  nor a folder of it, `..` in the path, a template in any field, or an
+  unknown `delivery` fails the request with 400; so do two files with the
+  same name in one folder.
+- A source of more than `HEGEMONY_RUN_SOURCE_MAX_FILES` files (10,000 by
+  default), or one taken by link with more than `HEGEMONY_RUN_SOURCE_MAX_LINKS`
+  files (100 by default), fails with 413. Copy a large folder instead of
+  linking it, or name a smaller one.
+- A file the repository's store cannot serve, or whose bytes do not match
+  its recorded SHA-256, fails with 502. Copying needs the platform's object
+  store (503 without it); linking does not.
+
+The run page lists a file source under **Sources** with its folder, its file
+count and whether steps take it by link. `GET /runs/{run_id}/sources` returns
+the same, without the file list. The worker's
+`GET /internal/runs/{run_id}/sources` includes each source's pinned files.
+
 ## Connection testing
 
 `POST /file-repositories/{id}/test-connection` probes the bucket

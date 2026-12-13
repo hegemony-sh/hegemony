@@ -3,12 +3,16 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""Run sources: files a run's steps take from a Git repository, pinned when the run starts.
+"""Run sources: files a run's steps take from a repository, pinned when the run starts.
 
 A step names its sources in its configuration, under ``sources``::
 
     {"sources": [{"kind": "git", "repository": "network-automation",
-                  "ref": "main", "path": "ansible"}]}
+                  "ref": "main", "path": "ansible"},
+                 {"kind": "file", "repository": "images",
+                  "path": "ios-xe/c9300.bin", "delivery": "link"}]}
+
+A Git source (``kind`` "git"):
 
 - ``repository`` is the name of a Git repository registered in the run's
   organization;
@@ -16,17 +20,32 @@ A step names its sources in its configuration, under ``sources``::
   repository's own branch;
 - ``path`` is a folder of the repository, and defaults to its root.
 
-When a run starts, :func:`resolve_run_sources` fetches the one commit each
-ref names, writes that commit's folder as a tar archive to the platform
-object store, and returns one :class:`~apps.api.models.RunSource` row per
-distinct repository, ref and folder. Every step names the same commit for
-the same repository and ref, even steps that ask for different folders.
-The worker lists them through ``GET /internal/runs/{run_id}/sources`` and
-downloads one through ``GET /internal/runs/{run_id}/sources/{source_id}/archive``,
-so a step and its retries read the same files even after the branch moves,
-and neither the worker nor the step sees the repository's credentials.
+A file-repository source (``kind`` "file"):
 
-The archive holds regular files and folders only: symbolic links and Git
+- ``repository`` is the name of a file repository the run's organization may
+  read (its own, else the shared organization's);
+- ``path`` is one file (``folder/name``) or a folder, with its subfolders,
+  and defaults to the repository's root;
+- ``delivery`` is ``copy`` (the default: the step's container gets the files)
+  or ``link`` (it gets one short-lived download link per file, and fetches
+  what it needs itself).
+
+When a run starts, :func:`resolve_run_sources` pins every source: a Git ref to
+one commit, whose folder it writes as a tar archive to the platform object
+store; a file-repository source to its files, each by id and SHA-256, and,
+when a step copies them, a tar archive of them read from the repository's own
+store. It returns one :class:`~apps.api.models.RunSource` row per distinct
+kind, repository, ref and folder. Every step names the same commit for the
+same repository and ref, even steps that ask for different folders. The
+worker lists them through ``GET /internal/runs/{run_id}/sources`` and
+downloads an archive through
+``GET /internal/runs/{run_id}/sources/{source_id}/archive``, so a step and its
+retries read the same files even after the branch moves or a file is uploaded
+again, and neither the worker nor the step sees a repository's credentials. A
+step that takes files by link asks for each link by the pinned file's id, and
+the worker checks the link's SHA-256 against the pinned one.
+
+A Git archive holds regular files and folders only: symbolic links and Git
 submodules are left out, as flow Git sync leaves them out.
 """
 
@@ -45,19 +64,26 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core.settings import get_settings
 
-from ..models import GitRepository, RunSource
-from ..schemas import RunSourceInfo
+from ..models import FileRepository, FileRepositoryFolder, GitRepository, RunSource, StoredFile
+from ..schemas import RunSourceFile, RunSourceInfo
 from . import git_ops
 
 logger = logging.getLogger(__name__)
 
 SOURCES_KEY = "sources"
 GIT_SOURCE_KIND = "git"
+FILE_SOURCE_KIND = "file"
+
+#: How a step takes a file-repository source: its container gets the files
+#: (``copy``), or one download link per file (``link``).
+DELIVERY_COPY = "copy"
+DELIVERY_LINK = "link"
+_DELIVERIES = (DELIVERY_COPY, DELIVERY_LINK)
 
 _FETCH_TIMEOUT_SECONDS = 120
 _TEMPLATE_MARKERS = ("{{", "{%", "{#")
@@ -66,10 +92,12 @@ _TEMPLATE_MARKERS = ("{{", "{%", "{#")
 class RunSourceError(Exception):
     """A run source could not be resolved; ``status_code`` says why.
 
-    400: the flow names a source wrongly (unknown repository, bad ref or
-    folder); 413: the source is larger than ``HEGEMONY_RUN_SOURCE_MAX_BYTES``;
-    502: the Git server could not be reached or refused us; 503: the object
-    store is not configured or not reachable.
+    400: the flow names a source wrongly (unknown repository, bad ref, folder
+    or file); 413: the source is larger than ``HEGEMONY_RUN_SOURCE_MAX_BYTES``
+    or holds more files than ``HEGEMONY_RUN_SOURCE_MAX_FILES`` (or
+    ``HEGEMONY_RUN_SOURCE_MAX_LINKS`` by link); 502: the Git server or a file
+    repository's store could not be read; 503: the object store is not
+    configured or not reachable.
     """
 
     def __init__(self, status_code: int, detail: str) -> None:
@@ -85,6 +113,20 @@ class GitSourceSpec:
     repository: str
     ref: str
     path: str
+
+
+@dataclass(frozen=True)
+class FileSourceSpec:
+    """One file-repository source: repository name, file or folder, and how steps take it.
+
+    ``copy`` when a step copies its files (the run stores an archive), ``link``
+    when a step takes them by download link; both when steps differ.
+    """
+
+    repository: str
+    path: str
+    copy: bool
+    link: bool
 
 
 def _graph_nodes(definition: Any) -> list[dict[str, Any]]:
@@ -143,14 +185,13 @@ def _parse_git_source(node_id: str, entry: dict[str, Any]) -> GitSourceSpec:
     )
 
 
-def iter_git_source_specs(definition: Any) -> list[GitSourceSpec]:
-    """The distinct Git sources the steps of ``definition`` name, in the order they appear.
+def _source_entries(definition: Any) -> Iterator[tuple[str, dict[str, Any]]]:
+    """Every ``sources`` entry of ``definition``'s steps, with its step's id.
 
     Reads ``sources`` from each node's ``config`` and ``params`` (the worker
-    gives a step both). Entries of other kinds are left to their own code.
-    Raises :class:`RunSourceError` (400) for an entry it cannot read.
+    gives a step both). Raises :class:`RunSourceError` (400) for a setting
+    that is not a list of objects.
     """
-    specs: list[GitSourceSpec] = []
     for node in _graph_nodes(definition):
         node_id = str(node.get("id") or "?")
         for container in (node.get("config"), node.get("params")):
@@ -162,12 +203,70 @@ def iter_git_source_specs(definition: Any) -> list[GitSourceSpec]:
             for entry in entries:
                 if not isinstance(entry, dict):
                     raise RunSourceError(400, f"Step '{node_id}': each source must be an object")
-                if entry.get("kind") != GIT_SOURCE_KIND:
-                    continue
-                spec = _parse_git_source(node_id, entry)
-                if spec not in specs:
-                    specs.append(spec)
+                yield node_id, entry
+
+
+def iter_git_source_specs(definition: Any) -> list[GitSourceSpec]:
+    """The distinct Git sources the steps of ``definition`` name, in the order they appear.
+
+    Entries of other kinds are left to their own code. Raises
+    :class:`RunSourceError` (400) for an entry it cannot read.
+    """
+    specs: list[GitSourceSpec] = []
+    for node_id, entry in _source_entries(definition):
+        if entry.get("kind") != GIT_SOURCE_KIND:
+            continue
+        spec = _parse_git_source(node_id, entry)
+        if spec not in specs:
+            specs.append(spec)
     return specs
+
+
+def _parse_file_source(node_id: str, entry: dict[str, Any]) -> tuple[str, str, str]:
+    """``(repository, path, delivery)`` of a file-repository entry."""
+    repository = entry.get("repository")
+    if not isinstance(repository, str) or not repository.strip():
+        raise RunSourceError(400, f"Step '{node_id}': a file source needs a repository name")
+    delivery = entry.get("delivery") or DELIVERY_COPY
+    if delivery not in _DELIVERIES:
+        raise RunSourceError(
+            400,
+            f"Step '{node_id}': a file source's delivery must be one of "
+            + ", ".join(repr(d) for d in _DELIVERIES),
+        )
+    for value in (repository, entry.get("path") or ""):
+        if isinstance(value, str) and any(m in value for m in _TEMPLATE_MARKERS):
+            raise RunSourceError(
+                400, f"Step '{node_id}': a source's repository and path cannot use templates"
+            )
+    if len(repository.strip()) > _MAX_NAME_LENGTH:
+        raise RunSourceError(
+            400, f"Step '{node_id}': a source's repository may be at most 255 characters"
+        )
+    return repository.strip(), _normalize_path(node_id, entry.get("path")), delivery
+
+
+def iter_file_source_specs(definition: Any) -> list[FileSourceSpec]:
+    """The distinct file-repository sources the steps of ``definition`` name, in order.
+
+    Steps that name the same repository and path share one source; it is
+    copied when any of them copies it and linked when any of them links it.
+    Raises :class:`RunSourceError` (400) for an entry it cannot read.
+    """
+    found: dict[tuple[str, str], tuple[bool, bool]] = {}
+    for node_id, entry in _source_entries(definition):
+        if entry.get("kind") != FILE_SOURCE_KIND:
+            continue
+        repository, path, delivery = _parse_file_source(node_id, entry)
+        copy, link = found.get((repository, path), (False, False))
+        found[(repository, path)] = (
+            copy or delivery == DELIVERY_COPY,
+            link or delivery == DELIVERY_LINK,
+        )
+    return [
+        FileSourceSpec(repository=repository, path=path, copy=copy, link=link)
+        for (repository, path), (copy, link) in found.items()
+    ]
 
 
 def _object_key(run_id: UUID, source_id: UUID) -> str:
@@ -250,9 +349,240 @@ def _require_object_store() -> tuple[str, Any]:
     settings = get_settings()
     if not settings.s3_access_key_id or not settings.s3_secret_access_key:
         raise RunSourceError(
-            503, "Object storage is not configured; a flow whose steps take Git sources needs it"
+            503,
+            "Object storage is not configured; a flow whose steps take Git sources, "
+            "or copy file-repository sources, needs it",
         )
     return settings.s3_bucket, settings
+
+
+@dataclass(frozen=True)
+class _PinnedFile:
+    """A file of a file-repository source: the stored row and its path in the source."""
+
+    stored: StoredFile
+    path: str
+
+
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _relative_path(folder: str, stored: StoredFile) -> str:
+    """``stored``'s path below the source's ``folder`` (its name for a file in it)."""
+    file_folder = stored.folder_path or ""
+    below = file_folder[len(folder) :].strip("/") if folder else file_folder
+    return f"{below}/{stored.filename}" if below else stored.filename
+
+
+async def _pin_file_source(
+    db: AsyncSession, org_id: UUID, spec: FileSourceSpec, settings: Any
+) -> tuple[FileRepository, list[_PinnedFile]]:
+    """The repository ``spec`` names and the live files it holds, in path order.
+
+    ``spec.path`` names one file when a file has that folder and name, else a
+    folder with its subfolders ("" for the whole repository). Raises
+    :class:`RunSourceError`: 400 for an unknown repository, a path that is
+    neither a file nor a folder, or two files that would land on one path;
+    413 past the file-count or size limits.
+    """
+    from .file_refs import readable_repository
+
+    where = f"File source '{spec.repository}'" + (f" at {spec.path}" if spec.path else "")
+    repository = await readable_repository(db, org_id, spec.repository)
+    if repository is None:
+        raise RunSourceError(
+            400,
+            f"File source names a file repository this organization cannot read: "
+            f"{spec.repository!r}",
+        )
+    live = (
+        StoredFile.file_repository_id == repository.id,
+        StoredFile.org_id == repository.org_id,
+        StoredFile.deleted_at.is_(None),
+    )
+    folder = spec.path
+    single: list[StoredFile] = []
+    if spec.path:
+        parent, _, name = spec.path.rpartition("/")
+        single = list(
+            (
+                await db.execute(
+                    select(StoredFile).where(
+                        *live, StoredFile.folder_path == parent, StoredFile.filename == name
+                    )
+                )
+            ).scalars()
+        )
+        if len(single) > 1:
+            raise RunSourceError(400, f"{where}: more than one file has that name")
+    if single:
+        folder = single[0].folder_path or ""
+        stored_files = single
+    else:
+        query = select(StoredFile).where(*live)
+        if folder:
+            query = query.where(
+                or_(
+                    StoredFile.folder_path == folder,
+                    StoredFile.folder_path.like(f"{_escape_like(folder)}/%", escape="\\"),
+                )
+            )
+        stored_files = list(
+            (
+                await db.execute(query.order_by(StoredFile.folder_path, StoredFile.filename))
+            ).scalars()
+        )
+        if not stored_files and folder:
+            known_folder = await db.scalar(
+                select(FileRepositoryFolder.id).where(
+                    FileRepositoryFolder.file_repository_id == repository.id,
+                    FileRepositoryFolder.path == folder,
+                )
+            )
+            if known_folder is None:
+                raise RunSourceError(400, f"{where}: no such file or folder")
+
+    if len(stored_files) > settings.run_source_max_files:
+        raise RunSourceError(
+            413,
+            f"{where} holds {len(stored_files)} files; the limit is "
+            f"{settings.run_source_max_files} (HEGEMONY_RUN_SOURCE_MAX_FILES)",
+        )
+    if spec.link and len(stored_files) > settings.run_source_max_links:
+        raise RunSourceError(
+            413,
+            f"{where} holds {len(stored_files)} files, too many to take by link; the limit "
+            f"is {settings.run_source_max_links} (HEGEMONY_RUN_SOURCE_MAX_LINKS). Copy it "
+            "instead, or name a smaller folder",
+        )
+    total = sum(f.size_bytes for f in stored_files)
+    if spec.copy and total > settings.run_source_max_bytes:
+        raise RunSourceError(
+            413,
+            f"{where} holds {total} bytes; the limit is {settings.run_source_max_bytes} "
+            "(HEGEMONY_RUN_SOURCE_MAX_BYTES). Take large files by link instead",
+        )
+
+    pinned: list[_PinnedFile] = []
+    seen: set[str] = set()
+    for stored in stored_files:
+        path = _relative_path(folder, stored)
+        if ".." in PurePosixPath(path).parts or path in seen:
+            raise RunSourceError(400, f"{where}: more than one file would be placed at {path!r}")
+        seen.add(path)
+        pinned.append(_PinnedFile(stored=stored, path=path))
+    return repository, pinned
+
+
+def _write_file_archive(
+    conn: Any, bucket: str, files: list[_PinnedFile], out: Path
+) -> tuple[int, str]:
+    """Write ``files`` as a tar to ``out``, each checked against its SHA-256; size and sha256.
+
+    Raises :class:`RunSourceError` (502) for a file the store cannot serve or
+    whose bytes do not match the SHA-256 the repository recorded.
+    """
+    from .s3_client import stream_object
+
+    folders: set[str] = set()
+    with tarfile.open(out, "w", format=tarfile.PAX_FORMAT) as archive:
+        for pinned in files:
+            parts = PurePosixPath(pinned.path).parts
+            for depth in range(1, len(parts)):
+                folder = "/".join(parts[:depth])
+                if folder not in folders:
+                    folders.add(folder)
+                    info = tarfile.TarInfo(folder)
+                    info.type = tarfile.DIRTYPE
+                    info.mode = 0o755
+                    archive.addfile(info)
+            body = out.with_suffix(".part")
+            digest = hashlib.sha256()
+            size = 0
+            try:
+                with body.open("wb") as fh:
+                    for chunk in stream_object(bucket, pinned.stored.object_key, conn=conn):
+                        digest.update(chunk)
+                        size += len(chunk)
+                        fh.write(chunk)
+            except ValueError as exc:
+                raise RunSourceError(
+                    502, f"File {pinned.path!r} could not be read from its repository's store"
+                ) from exc
+            if digest.hexdigest() != pinned.stored.sha256:
+                body.unlink(missing_ok=True)
+                raise RunSourceError(
+                    502, f"File {pinned.path!r} in the store does not match its recorded SHA-256"
+                )
+            info = tarfile.TarInfo(pinned.path)
+            info.size = size
+            info.mode = 0o644
+            with body.open("rb") as fh:
+                archive.addfile(info, fh)
+            body.unlink(missing_ok=True)
+    digest = hashlib.sha256()
+    with out.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return out.stat().st_size, digest.hexdigest()
+
+
+async def _prepare_file_source(
+    db: AsyncSession,
+    *,
+    run_id: UUID,
+    spec: FileSourceSpec,
+    repository: FileRepository,
+    files: list[_PinnedFile],
+    bucket: str,
+    workroot: Path,
+) -> tuple[RunSource, Path | None]:
+    """The row for a pinned file-repository source, and its archive when a step copies it."""
+    source_id = uuid4()
+    manifest = [
+        {
+            "id": str(f.stored.id),
+            "path": f.path,
+            "size_bytes": f.stored.size_bytes,
+            "sha256": f.stored.sha256,
+        }
+        for f in files
+    ]
+    archive: Path | None = None
+    object_key = ""
+    size = sum(f.stored.size_bytes for f in files)
+    digest = ""
+    if spec.copy:
+        from .storage.connections import StorageConnectionError, resolve_repository_connection
+
+        try:
+            conn = await resolve_repository_connection(db, repository)
+        except StorageConnectionError as exc:
+            raise RunSourceError(502, f"File source '{spec.repository}': {exc}") from exc
+        archive = workroot / f"{source_id}.tar"
+        size, digest = await asyncio.to_thread(
+            _write_file_archive, conn, repository.bucket, files, archive
+        )
+        object_key = _object_key(run_id, source_id)
+    row = RunSource(
+        id=source_id,
+        run_id=run_id,
+        kind=FILE_SOURCE_KIND,
+        file_repository_id=repository.id,
+        repository_name=spec.repository,
+        ref="",
+        path=spec.path,
+        resolved_ref="",
+        commit_sha="",
+        files=manifest,
+        object_bucket=bucket if archive is not None else "",
+        object_key=object_key,
+        size_bytes=size,
+        sha256=digest,
+        file_count=len(files),
+    )
+    return row, archive
 
 
 async def resolve_run_sources(
@@ -263,20 +593,26 @@ async def resolve_run_sources(
     definition: Any,
     flow_org_id: UUID | None = None,
 ) -> list[RunSource]:
-    """Pin the Git sources ``definition``'s steps name and store their archives.
+    """Pin the sources ``definition``'s steps name and store their archives.
 
     A repository is looked up by name in the run's organization ``org_id``
     and then, for a flow another organization owns (a shared organization's
-    flow), in the flow's organization ``flow_org_id``.
+    flow), in the flow's organization ``flow_org_id``. A file repository is
+    looked up in the run's organization and then the shared organization, as
+    file references are.
 
     Returns unsaved rows for the caller to add with the run. When this raises,
     nothing it stored is left behind; when the caller fails after it returns,
     the caller removes the objects with :func:`delete_source_objects`.
     """
     specs = iter_git_source_specs(definition)
-    if not specs:
+    file_specs = iter_file_source_specs(definition)
+    if not specs and not file_specs:
         return []
-    bucket, settings = _require_object_store()
+    settings = get_settings()
+    bucket = ""
+    if specs or any(f.copy for f in file_specs):
+        bucket, settings = _require_object_store()
     org_ids = [org_id] + ([flow_org_id] if flow_org_id and flow_org_id != org_id else [])
     repositories = await _load_repositories(db, org_ids, {s.repository for s in specs})
     missing = sorted({s.repository for s in specs} - repositories.keys())
@@ -286,12 +622,44 @@ async def resolve_run_sources(
             "Git source names a repository this organization does not have: "
             + ", ".join(repr(m) for m in missing),
         )
+    # Every file source is looked up before anything is fetched or stored, so
+    # a misnamed one fails the run start cheaply.
+    pinned_files = [await _pin_file_source(db, org_id, spec, settings) for spec in file_specs]
 
     from .s3_client import STORE_UNREACHABLE_ERRORS, put_object_stream
 
     rows: list[RunSource] = []
     workroot = Path(tempfile.mkdtemp(prefix="hegemony-run-sources-"))
     try:
+        for spec, (repository, files) in zip(file_specs, pinned_files, strict=True):
+            row, archive = await _prepare_file_source(
+                db,
+                run_id=run_id,
+                spec=spec,
+                repository=repository,
+                files=files,
+                bucket=bucket,
+                workroot=workroot,
+            )
+            # Listed before the upload starts, as for a Git source below.
+            rows.append(row)
+            if archive is not None:
+                await _upload(
+                    put_object_stream, STORE_UNREACHABLE_ERRORS, bucket, row.object_key, archive
+                )
+            logger.info(
+                "run_source_pinned",
+                extra={
+                    "run_id": str(run_id),
+                    "source_id": str(row.id),
+                    "kind": FILE_SOURCE_KIND,
+                    "repository": spec.repository,
+                    "path": spec.path,
+                    "file_count": row.file_count,
+                    "size_bytes": row.size_bytes,
+                    "archived": archive is not None,
+                },
+            )
         commits: dict[tuple[str, str], tuple[str, Path]] = {}
         for spec in specs:
             repo = repositories[spec.repository]
@@ -423,7 +791,7 @@ async def delete_source_objects(sources: list[RunSource]) -> None:
 
 def source_objects(sources: list[RunSource]) -> list[tuple[str, str]]:
     """The (bucket, key) of each source's archive, read while the rows are loaded."""
-    return [(source.object_bucket, source.object_key) for source in sources]
+    return [(s.object_bucket, s.object_key) for s in sources if s.object_key]
 
 
 async def delete_objects(objects: list[tuple[str, str]]) -> None:
@@ -438,9 +806,17 @@ async def delete_objects(objects: list[tuple[str, str]]) -> None:
 
 
 def describe_sources(sources: list[RunSource]) -> str:
-    """One line for the run's event log, e.g. ``network-automation@main (3f2a9c1e4b7d)``."""
+    """One line for the run's event log.
+
+    For example ``network-automation@main (3f2a9c1e4b7d), file images:ios-xe (3 files)``.
+    """
     parts = []
     for s in sources:
+        if s.kind == FILE_SOURCE_KIND:
+            where = f"file {s.repository_name}" + (f":{s.path}" if s.path else "")
+            noun = "file" if s.file_count == 1 else "files"
+            parts.append(f"{where} ({s.file_count} {noun})")
+            continue
         where = f"{s.repository_name}@{s.resolved_ref}"
         if s.path:
             where += f":{s.path}"
@@ -448,8 +824,14 @@ def describe_sources(sources: list[RunSource]) -> str:
     return "Pinned run sources: " + ", ".join(parts)
 
 
-async def list_run_source_infos(db: AsyncSession, run_id: UUID) -> list[RunSourceInfo]:
-    """The Git sources a run pinned when it started, oldest first."""
+async def list_run_source_infos(
+    db: AsyncSession, run_id: UUID, *, include_files: bool = True
+) -> list[RunSourceInfo]:
+    """The sources a run pinned when it started, oldest first.
+
+    ``include_files`` lists a file-repository source's pinned files (for the
+    worker); the run page leaves them out.
+    """
     rows = (
         await db.execute(
             select(RunSource).where(RunSource.run_id == run_id).order_by(RunSource.created_at)
@@ -467,6 +849,8 @@ async def list_run_source_infos(db: AsyncSession, run_id: UUID) -> list[RunSourc
             size_bytes=r.size_bytes,
             sha256=r.sha256,
             file_count=r.file_count,
+            archived=bool(r.object_key),
+            files=[RunSourceFile.model_validate(f) for f in r.files or []] if include_files else [],
         )
         for r in rows
     ]

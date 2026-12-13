@@ -195,9 +195,11 @@ person's subject ID or username. Actors that are not people appear as `system`,
     database, files in the object store). They hold whatever devices and steps
     print: configurations with local user accounts, session listings, log
     lines, interface descriptions, container output.
-  - Sources: the Git folders a run's steps named, copied at run start
-    (`run_sources`, archives in the object store). They hold whatever those
-    repository folders held at that commit.
+  - Sources: the Git and file-repository folders a run's steps named,
+    pinned at run start (`run_sources`, archives in the object store). They
+    hold whatever those folders held at that commit, or the files as they
+    were when the run started. A source steps take by download link keeps
+    only each file's id, path, size and checksum, not the file.
 - **Why:** the run's history and evidence of the change it made.
 - **How long:** until the run is permanently deleted, which also deletes its
   files from the object store. A binary artifact's file can be purged earlier

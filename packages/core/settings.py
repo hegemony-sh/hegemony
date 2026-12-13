@@ -1235,7 +1235,8 @@ class Settings(BaseSettings):
     sandbox_api_base_url: str = Field(
         default="",
         description=(
-            "Base URL step containers use to reach the API (managed state). Empty uses "
+            "Base URL step containers use to reach the API (managed state, download links "
+            "for run source files). Empty uses "
             "HEGEMONY_API_BASE_URL; the worker resolves its host name and hands the "
             "address to the container. Env: HEGEMONY_SANDBOX_API_BASE_URL"
         ),
@@ -1337,10 +1338,26 @@ class Settings(BaseSettings):
     run_source_max_bytes: int = Field(
         default=268_435_456,  # 256 MiB
         gt=0,
-        description="Maximum size in bytes of one run source: the files a step takes from a "
-        "Git repository at the commit a run pins, after symbolic links are left out. A run "
-        "whose source is larger is refused before it starts. "
+        description="Maximum size in bytes of one run source a step copies into its "
+        "container: the files of a Git repository folder at the commit a run pins (symbolic "
+        "links left out), or of a file-repository folder. A run whose source is larger is "
+        "refused before it starts. Files a step takes by download link do not count. "
         "Env: HEGEMONY_RUN_SOURCE_MAX_BYTES",
+    )
+    run_source_max_files: int = Field(
+        default=10_000,
+        gt=0,
+        description="Maximum number of files in one file-repository run source. A run whose "
+        "source holds more is refused before it starts. "
+        "Env: HEGEMONY_RUN_SOURCE_MAX_FILES",
+    )
+    run_source_max_links: int = Field(
+        default=100,
+        gt=0,
+        description="Maximum number of files in one file-repository run source that a step "
+        "takes by download link (one link per file). A run whose source holds more is "
+        "refused before it starts; copy larger folders instead. "
+        "Env: HEGEMONY_RUN_SOURCE_MAX_LINKS",
     )
 
     # ================================

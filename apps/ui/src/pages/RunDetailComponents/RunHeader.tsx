@@ -243,15 +243,23 @@ function RunDataTabs({ run, getDeviceName }: Pick<RunHeaderProps, 'run' | 'getDe
                   {source.path && (
                     <span className="font-mono text-muted-foreground">{source.path}</span>
                   )}
-                  <span className="text-muted-foreground">
-                    {source.ref || 'repository branch'} →
-                  </span>
-                  <code
-                    className="rounded bg-muted px-1.5 py-0.5 font-mono text-foreground"
-                    title={`${source.resolved_ref} ${source.commit_sha}`}
-                  >
-                    {source.commit_sha.slice(0, 12)}
-                  </code>
+                  {source.kind === 'file' ? (
+                    <span className="text-muted-foreground">
+                      file repository{source.archived ? '' : ', by link'}
+                    </span>
+                  ) : (
+                    <>
+                      <span className="text-muted-foreground">
+                        {source.ref || 'repository branch'} →
+                      </span>
+                      <code
+                        className="rounded bg-muted px-1.5 py-0.5 font-mono text-foreground"
+                        title={`${source.resolved_ref} ${source.commit_sha}`}
+                      >
+                        {source.commit_sha.slice(0, 12)}
+                      </code>
+                    </>
+                  )}
                   <span className="text-muted-foreground">
                     {source.file_count} file{source.file_count === 1 ? '' : 's'}
                   </span>

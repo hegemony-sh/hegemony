@@ -1675,7 +1675,11 @@ async def list_run_sources_internal(
     run_id: UUID,
     db: AsyncSession = Depends(get_db),
 ) -> list[RunSourceInfo]:
-    """The Git sources the run pinned when it started, for the worker to match a step's."""
+    """The sources the run pinned when it started, for the worker to match a step's.
+
+    A file-repository source lists its pinned files, which a step takes by
+    download link by their ids.
+    """
     from ..services.run_sources import list_run_source_infos
 
     if await db.scalar(select(Run.id).where(Run.id == run_id)) is None:
@@ -1712,6 +1716,9 @@ async def download_run_source_internal(
     source = await db.get(RunSource, source_id)
     if source is None or source.run_id != run_id:
         raise HTTPException(status_code=404, detail="Run source not found")
+    if not source.object_key:
+        # A file-repository source its steps take by download link only.
+        raise HTTPException(status_code=404, detail="Run source has no archive")
     try:
         await asyncio.to_thread(get_object_info, source.object_bucket, source.object_key)
     except STORE_UNREACHABLE_ERRORS as exc:

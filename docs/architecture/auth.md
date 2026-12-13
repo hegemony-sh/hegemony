@@ -471,6 +471,15 @@ file, so a target never talks to the object store.
   repository that cannot be reached) answers the same `404`; the reason is in
   the API's log.
 
+A step that takes a file-repository [run source](../features/file-repositories.md#files-in-step-containers-run-sources)
+by link gets the same links, one per file the run pinned, with two
+differences. Their address is the API as step containers reach it
+(`HEGEMONY_SANDBOX_API_BASE_URL`), never a direct download URL, and the
+worker opens that endpoint in the step's egress policy, as it does for
+managed state. The worker also compares each link's SHA-256 with the pinned
+one and fails the step on a mismatch, so a file replaced after the run
+started is never read.
+
 A repository that names a direct download URL (`direct_download_url`)
 changes where the target goes, not who gets a link. For such a repository the
 `url` the API answers with is `<direct_download_url>/<object key>` (and

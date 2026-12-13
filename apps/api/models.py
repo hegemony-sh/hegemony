@@ -1568,41 +1568,58 @@ class RunArtifact(Base):
 
 
 class RunSource(Base):
-    """One run source: files a run's steps take from a Git repository, pinned for the run.
+    """One run source: files a run's steps take from a repository, pinned for the run.
 
-    The API resolves every source a flow's steps name when the run starts:
-    the ref to one commit, that commit's folder to a tar archive in the
-    platform object store. Every step and every retry of the run then reads
-    the same files, even after the branch moves. One row per distinct
-    repository, ref and folder; steps that name the same one share it.
+    The API resolves every source a flow's steps name when the run starts. A
+    Git source (``kind`` "git"): the ref to one commit, that commit's folder to
+    a tar archive in the platform object store. A file-repository source
+    (``kind`` "file"): a folder or one file, each file pinned by id and SHA-256
+    in ``files``, and a tar archive of them when a step copies them into its
+    container (``object_key`` "" when steps only take them by download link).
+    Every step and every retry of the run then reads the same files, even
+    after the branch moves or a file is uploaded again. One row per distinct
+    kind, repository, ref and folder; steps that name the same one share it.
     """
 
     __tablename__ = "run_sources"
     __table_args__ = (
         # Leads with run_id, so it also serves the foreign key and the
         # per-run listing the worker reads.
-        UniqueConstraint("run_id", "repository_name", "ref", "path", name="uq_run_sources_spec"),
+        UniqueConstraint(
+            "run_id", "kind", "repository_name", "ref", "path", name="uq_run_sources_spec"
+        ),
         Index("ix_run_sources_git_repository_id", "git_repository_id"),
+        Index("ix_run_sources_file_repository_id", "file_repository_id"),
     )
 
     id: Mapped[UUIDType] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
     run_id: Mapped[UUIDType] = mapped_column(
         UUID(as_uuid=True), ForeignKey("runs.id", ondelete="CASCADE"), nullable=False
     )
-    # "git" for now; the column leaves room for other kinds of source.
+    # "git" or "file" (a file repository).
     kind: Mapped[str] = mapped_column(String(32), nullable=False)
     git_repository_id: Mapped[UUIDType | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("git_repositories.id", ondelete="SET NULL"), nullable=True
     )
+    file_repository_id: Mapped[UUIDType | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("file_repositories.id", ondelete="SET NULL"), nullable=True
+    )
     # As the step names it: the repository's name, the ref ("" for the
-    # repository's own branch) and the folder ("" for the root).
+    # repository's own branch; always "" for a file repository) and the
+    # folder ("" for the root) or, for a file repository, one file.
     repository_name: Mapped[str] = mapped_column(String(255), nullable=False)
     ref: Mapped[str] = mapped_column(String(255), nullable=False)
     path: Mapped[str] = mapped_column(String(1024), nullable=False)
-    # What the run pinned: the ref fetched and the commit it named.
+    # What the run pinned: the ref fetched and the commit it named ("" for
+    # a file repository).
     resolved_ref: Mapped[str] = mapped_column(String(255), nullable=False)
     commit_sha: Mapped[str] = mapped_column(String(64), nullable=False)
-    # The archive in the object store.
+    # A file repository's files as the run pinned them, one
+    # {"id", "path", "size_bytes", "sha256"} each, path relative to the
+    # source's folder; [] for a Git source.
+    files: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, nullable=False)
+    # The archive in the object store ("" for a file-repository source that
+    # no step copies; size_bytes is then the files' total and sha256 "").
     object_bucket: Mapped[str] = mapped_column(String(255), nullable=False)
     object_key: Mapped[str] = mapped_column(String(500), nullable=False)
     size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)

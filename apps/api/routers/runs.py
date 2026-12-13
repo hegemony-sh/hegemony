@@ -1015,10 +1015,12 @@ async def list_run_sources(
     org: CurrentOrg,
     db: AsyncSession = Depends(get_db),
 ) -> list[RunSourceInfo]:
-    """The Git sources the run pinned when it started, oldest first.
+    """The sources the run pinned when it started, oldest first.
 
-    One entry per repository, ref and folder its steps name, with the commit
-    the run pinned it to, so every step read the same files. Empty for a run
+    One entry per Git repository, ref and folder its steps name, with the
+    commit the run pinned it to, and per file-repository folder or file, with
+    how many files the run pinned, so every step read the same files. The
+    pinned files themselves are not listed. Empty for a run
     whose steps name no source. Readable exactly where ``GET /runs/{run_id}``
     is: a run of another organization reads as 404.
     """
@@ -1027,7 +1029,7 @@ async def list_run_sources(
     run = await _get_run_in_org(db, run_id, org, readable=True)
     if not run:
         raise HTTPException(status_code=404, detail="Run not found")
-    return await list_run_source_infos(db, run_id)
+    return await list_run_source_infos(db, run_id, include_files=False)
 
 
 @router.get(

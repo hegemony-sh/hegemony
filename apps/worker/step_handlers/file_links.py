@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""A step's download links to file-repository files: ``open_file_download``.
+"""A step's download links to file-repository files: ``open_file_download``, ``open_source_links``.
 
 The worker issues no link itself. The call goes to the internal API, which
 checks that the step is running and that its run's organization may read the
@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
@@ -144,6 +144,22 @@ async def open_file_download(
     The file is named by its id (``file_id``) or by its repository's name and
     its path there (``repository`` and ``path``), as a file reference names it.
     """
+    async with _issue_link(file_id, repository=repository, path=path, ttl_seconds=ttl_seconds) as (
+        download,
+        _link_path,
+    ):
+        yield download
+
+
+@asynccontextmanager
+async def _issue_link(
+    file_id: str | None = None,
+    *,
+    repository: str | None = None,
+    path: str | None = None,
+    ttl_seconds: int = 600,
+) -> AsyncIterator[tuple[FileDownload, str]]:
+    """Issue a link (see :func:`open_file_download`); yield it with its download path."""
     from ..api_utils import (
         _delete_with_transient_retries,
         _post_json_with_transient_retries,
@@ -263,6 +279,97 @@ async def open_file_download(
             download.filename,
         )
         try:
-            yield download
+            yield download, link_path
         finally:
             await _revoke()
+
+
+@dataclass(frozen=True, slots=True)
+class SourceLink:
+    """A download link a step's container fetches one pinned source file by."""
+
+    file_id: str
+    #: The file's path in its source (relative to the source's folder).
+    path: str
+    url: str = field(repr=False)
+    size_bytes: int
+    sha256: str
+    expires_at: str
+
+
+@dataclass(frozen=True, slots=True)
+class SourceLinks:
+    """The links for a file-repository source's files, as its container reaches them.
+
+    ``extra_hosts`` maps the API's host name to its address, for a container
+    that cannot resolve the platform's service names (``--add-host``).
+    """
+
+    links: list[SourceLink]
+    extra_hosts: dict[str, str] = field(default_factory=dict)
+
+
+def _pinned_file(entry: Any) -> tuple[str, str, str]:
+    """``(file id, path, sha256)`` of one pinned file, as the run's sources list it."""
+    if not isinstance(entry, dict):
+        raise ValueError("each pinned file must be an object with id, path and sha256")
+    try:
+        file_id = str(UUID(str(entry.get("id"))))
+    except ValueError as exc:
+        raise ValueError("a pinned file's id must be a file-repository file id") from exc
+    path = entry.get("path")
+    sha256 = entry.get("sha256")
+    if not isinstance(path, str) or not path or not isinstance(sha256, str) or not sha256:
+        raise ValueError("a pinned file needs its path and sha256")
+    return file_id, path, sha256
+
+
+@asynccontextmanager
+async def open_source_links(
+    files: list[dict[str, Any]], *, ttl_seconds: int = 3600
+) -> AsyncIterator[SourceLinks]:
+    """Download links for a file-repository source's pinned files, for the step's container.
+
+    ``files`` are the pinned files of one source as ``fetch_run_sources``
+    lists them (``id``, ``path``, ``sha256``). Each link is issued, audited
+    and registered for redaction as :func:`open_file_download`'s is, and
+    revoked when the context exits. Its address is on the API as step
+    containers reach it (``HEGEMONY_SANDBOX_API_BASE_URL``), the endpoint the
+    worker opens in the container's egress policy for a step that takes a
+    source by link, never the repository's direct download address. A file
+    whose SHA-256 differs from the pinned one (deleted, or replaced since the
+    run started) fails the call: the run must not read files other than the
+    ones it pinned.
+    """
+    from .state_backend import _extra_hosts, _host_and_port, sandbox_api_base_url
+
+    pinned = [_pinned_file(entry) for entry in files]
+    base = sandbox_api_base_url()
+    host, _port = _host_and_port(base)
+    async with AsyncExitStack() as stack:
+        links: list[SourceLink] = []
+        for file_id, path, sha256 in pinned:
+            try:
+                download, link_path = await stack.enter_async_context(
+                    _issue_link(file_id, ttl_seconds=ttl_seconds)
+                )
+            except LookupError as exc:
+                raise RuntimeError(
+                    f"pinned file {path!r} is no longer in its repository: {exc}"
+                ) from exc
+            if download.sha256 != sha256:
+                raise RuntimeError(
+                    f"pinned file {path!r} changed since the run started "
+                    f"(SHA-256 {download.sha256[:12]}, pinned {sha256[:12]})"
+                )
+            links.append(
+                SourceLink(
+                    file_id=file_id,
+                    path=path,
+                    url=f"{base}{link_path}",
+                    size_bytes=download.size_bytes,
+                    sha256=download.sha256,
+                    expires_at=download.expires_at,
+                )
+            )
+        yield SourceLinks(links=links, extra_hosts=await _extra_hosts(host))

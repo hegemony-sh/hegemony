@@ -2078,10 +2078,12 @@ export interface paths {
     };
     /**
      * List Run Sources
-     * @description The Git sources the run pinned when it started, oldest first.
+     * @description The sources the run pinned when it started, oldest first.
      *
-     *     One entry per repository, ref and folder its steps name, with the commit
-     *     the run pinned it to, so every step read the same files. Empty for a run
+     *     One entry per Git repository, ref and folder its steps name, with the
+     *     commit the run pinned it to, and per file-repository folder or file, with
+     *     how many files the run pinned, so every step read the same files. The
+     *     pinned files themselves are not listed. Empty for a run
      *     whose steps name no source. Readable exactly where ``GET /runs/{run_id}``
      *     is: a run of another organization reads as 404.
      */
@@ -3191,7 +3193,10 @@ export interface paths {
     };
     /**
      * List Run Sources Internal
-     * @description The Git sources the run pinned when it started, for the worker to match a step's.
+     * @description The sources the run pinned when it started, for the worker to match a step's.
+     *
+     *     A file-repository source lists its pinned files, which a step takes by
+     *     download link by their ids.
      */
     get: operations['list_run_sources_internal_internal_runs__run_id__sources_get'];
     put?: never;
@@ -18248,17 +18253,44 @@ export interface components {
       };
     };
     /**
+     * RunSourceFile
+     * @description A file-repository file a run pinned as part of a source.
+     *
+     *     ``path`` is relative to the source's folder (the file's name for a
+     *     one-file source). A step's download link for it names ``id``; the worker
+     *     checks the link's SHA-256 against ``sha256``.
+     */
+    RunSourceFile: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Path */
+      path: string;
+      /** Size Bytes */
+      size_bytes: number;
+      /** Sha256 */
+      sha256: string;
+    };
+    /**
      * RunSourceInfo
-     * @description A Git source a run pinned when it started.
+     * @description A source a run pinned when it started: a Git folder or a file-repository folder or file.
      *
      *     Served to the worker (``GET /internal/runs/{run_id}/sources``) and to the
      *     run page (``GET /runs/{run_id}/sources``).
      *
-     *     ``repository``, ``ref`` and ``path`` are as the step names the source
-     *     (``ref`` "" for the repository's own branch, ``path`` "" for its root);
-     *     ``resolved_ref`` and ``commit_sha`` are what the run pinned. The archive
+     *     ``kind`` is ``git`` or ``file``. ``repository``, ``ref`` and ``path`` are
+     *     as the step names the source (``ref`` "" for the repository's own branch,
+     *     and always "" for a file repository; ``path`` "" for the root).
+     *     ``resolved_ref`` and ``commit_sha`` are what the run pinned for a Git
+     *     source ("" for a file repository). The archive
      *     (``GET /internal/runs/{run_id}/sources/{id}/archive``) is a tar of the
-     *     folder's regular files, ``size_bytes`` long, with SHA-256 ``sha256``.
+     *     folder's regular files, ``size_bytes`` long, with SHA-256 ``sha256``;
+     *     ``archived`` is false for a file-repository source that steps take by
+     *     download link only, which has no archive (``size_bytes`` is then the
+     *     files' total and ``sha256`` ""). ``files`` lists a file-repository
+     *     source's pinned files for the worker; the run page gets it empty.
      */
     RunSourceInfo: {
       /**
@@ -18284,6 +18316,13 @@ export interface components {
       sha256: string;
       /** File Count */
       file_count: number;
+      /**
+       * Archived
+       * @default true
+       */
+      archived: boolean;
+      /** Files */
+      files?: components['schemas']['RunSourceFile'][];
     };
     /**
      * RunStatus

@@ -136,8 +136,14 @@
   },
   "GET /internal/runs/{run_id}/sources": {
     "answer": {
+      "[].archived": false,
       "[].commit_sha": true,
       "[].file_count": true,
+      "[].files": false,
+      "[].files[].id": true,
+      "[].files[].path": true,
+      "[].files[].sha256": true,
+      "[].files[].size_bytes": true,
       "[].id": true,
       "[].kind": true,
       "[].path": true,
