@@ -69,7 +69,8 @@ The interface is:
   `supports_output_sink`).
 
 It is for the transports shipped in the `hegemony-step-plugins` repository
-only: netmiko, scrapli and asyncssh. A device transport from anyone else is
+only: netmiko, scrapli, asyncssh and napalm (which builds on the netmiko
+transport and adds NAPALM sessions). A device transport from anyone else is
 not supported.
 
 The reason: a transport receives resolved passwords and keys, and it enforces

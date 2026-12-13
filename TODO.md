@@ -121,7 +121,8 @@ here, not in the docs.
 - [ ] **SSH host-key trust** - The shell transport and the netmiko, asyncssh and scrapli transports check both hops against the organization's trusted keys (`ssh_host_keys`, `accept_new` by default, `strict` and an audited `off`; [SSH Host Keys](docs/features/ssh-host-keys.md)). Remaining: CA-signed host certificates; keys supplied by an inventory provider
 - [ ] **SSH CA certificates for bastions and Linux hosts** - An ephemeral key signed by the Vault/OpenBao SSH CA per step; the shell transport takes (key, certificate) pairs in-tree, the bastion hop needs a `JumpHostSpec.certificate` field in the step SDK and three wheel call sites
 - [ ] **Per-call SSH re-authentication in the device transports** - The netmiko, asyncssh and scrapli wheels open a fresh session inside every transport method, so a one-time password dies on the second call; one-time passwords for network devices need a session-lifecycle redesign first
-- [ ] **Additional device platforms** - Support device platforms beyond Cisco IOS XE
+- [ ] **Additional device platforms** - Support device platforms beyond Cisco IOS XE. The `napalm.*` steps cover Arista EOS and Cisco NX-OS for structured reads and configuration changes; `netcli.*` steps still have IOS XE prompt handling only
+- [ ] **NAPALM on Junos and IOS-XR** - The NAPALM Junos driver connects through PyEZ, which skips SSH host-key checks unless `hostkey_verify` is passed, and NAPALM does not pass it; IOS-XR's driver has its own SSH stack. Both need the driver handed a hardened connection, as the SSH drivers are, before the napalm transport can offer them
 
 ## DinD Sandbox
 

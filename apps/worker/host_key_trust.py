@@ -39,7 +39,7 @@ per-device result the run's events never show, so without these events
 the reason could be found only in the step's artifacts.
 
 The network-CLI transports (netmiko, asyncssh, scrapli, behind
-``services.connect``) live in the step-plugin wheels. They run the same
+``services.connect``, and napalm, behind ``services.open_napalm``) live in the step-plugin wheels. They run the same
 checks through :class:`StepHostKeyVerifier`, the step SDK's
 ``HostKeyVerifier``: they ask it for each hop's keys, have it record a key on
 first contact, and report a mismatch to it.
@@ -715,7 +715,7 @@ class StepHostKeyVerifier:
 
     ``services.connect`` builds one per connection and hands it to transports
     that advertise ``supports_host_key_verifier`` (netmiko, asyncssh,
-    scrapli). The transport asks it before it dials each hop, the jump host
+    scrapli, napalm). The transport asks it before it dials each hop, the jump host
     first, and it answers from the same mode and trusted keys as the shell
     transport's check. It keeps the step run it was built for: netmiko calls
     it on behalf of an executor thread, where no step is bound.

@@ -45,7 +45,7 @@ versions the platform release pins:
 | Notification transports | Email, Shoutrrr and outgoing webhook, with the Shoutrrr and webhook presets |
 | Secret backends | Vault/OpenBao, CyberArk Conjur, Infisical and Doppler |
 | Probes | The `hegemony-probe-net` checks |
-| Device transports | netmiko, scrapli and asyncssh |
+| Device transports | netmiko, scrapli, asyncssh and napalm |
 
 Three secret backends are not shipped. Install them as described below,
 with the steps in each plugin's README:
@@ -59,6 +59,22 @@ with the steps in each plugin's README:
 - `hegemony-secret-1password` needs `onepassword-sdk`, which publishes no
   wheel for the images' Python 3.14 yet (see
   [Secrets](../features/secrets.md#option-3-1password-an-optional-plugin)).
+
+### An offline install of the NAPALM wheels
+
+The images ship `hegemony-steps-napalm` and `hegemony-transport-napalm`. If you
+install them yourself into an image of your own without network access, one
+dependency needs a step first: NAPALM imports `pyeapi`, which is published only
+as source, and an offline install builds nothing. `pyeapi` is pure Python, so
+build its wheel once on any machine with network access and add it to the
+wheels you install:
+
+```bash
+pip wheel --no-deps -w wheels/ pyeapi==1.0.4
+```
+
+Use the `pyeapi` version in the platform's `uv.lock`. The result,
+`pyeapi-1.0.4-py3-none-any.whl`, installs on any Python 3 and platform.
 
 ## This page is read-only
 
@@ -90,8 +106,8 @@ readable; install the wheel on the API before editing it.
 
 Device transports are different from the other groups: they are not an
 extension point for other parties. A transport is handed device passwords and
-keys and enforces the SSH host-key rules, so only the netmiko, scrapli and
-asyncssh transports from the `hegemony-step-plugins` repository are supported,
+keys and enforces the SSH host-key rules, so only the netmiko, scrapli,
+asyncssh and napalm transports from the `hegemony-step-plugins` repository are supported,
 and the interface they use may change in any release - see
 [Compatibility Rules](../development/compatibility.md#device-transports).
 

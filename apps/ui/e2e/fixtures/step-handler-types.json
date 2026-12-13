@@ -112,8 +112,8 @@
               }
             ],
             "default": null,
-            "description": "Folders of registered Git repositories, copied read-only into the container. One entry per folder: kind (git), repository (its name on the platform), ref (branch, tag or commit; blank for the repository's branch), path (folder; blank for the whole tree) and mount (absolute path in the container; defaults to /sources/<repository>). The run pins each branch to one commit when it starts, so every step sees the same files.",
-            "title": "Git sources",
+            "description": "Folders of registered Git repositories and file repositories, copied read-only into the container. One entry per folder: kind (git or file), repository (its name on the platform), ref (Git only: branch, tag or commit; blank for the repository's branch), path (folder, or one file of a file repository; blank for the whole tree) and mount (absolute path in the container; defaults to /sources/<repository>). A file source with delivery link is not copied: the container gets a links.json at the mount with one short-lived download link per file, for large files such as software images. The run pins each branch to one commit and each file to its checksum when it starts, so every step sees the same files.",
+            "title": "Sources",
             "x_advanced": true,
             "x_col_span": 2,
             "x_widget": "git-sources"
@@ -346,7 +346,7 @@
             "x_advanced": true
           },
           "image": {
-            "default": "ghcr.io/hegemony-sh/ansible-runner:0.64",
+            "default": "ghcr.io/hegemony-sh/ansible-runner:0.66",
             "description": "Container image with ansible-playbook and the collections the playbook needs. The default has ansible-core 2.19, or the series ansible-core version names; an image of your own replaces that setting, so set only one. The step output names the version that ran (ansible_version). Any Ansible execution environment image works.",
             "minLength": 1,
             "title": "Execution image",
@@ -436,8 +436,8 @@
               }
             ],
             "default": null,
-            "description": "Build from a folder of a registered Git repository instead of the flow attachments: one entry with kind (git), repository, ref (blank for the repository's branch) and path. The run pins it to one commit when it starts. The build context folder is then a folder inside it.",
-            "title": "Git source",
+            "description": "Build from a folder of a registered Git repository or a file repository instead of the flow attachments: one entry with kind (git or file), repository, ref (Git only; blank for the repository's branch) and path. The run pins it to one commit, or each file to its checksum, when it starts. The build context folder is then a folder inside it.",
+            "title": "Source",
             "x_advanced": true,
             "x_col_span": 2,
             "x_widget": "git-sources"
@@ -846,8 +846,8 @@
               }
             ],
             "default": null,
-            "description": "Folders of registered Git repositories, copied read-only into the container. One entry per folder: kind (git), repository (its name on the platform), ref (branch, tag or commit; blank for the repository's branch), path (folder; blank for the whole tree) and mount (absolute path in the container; defaults to /sources/<repository>). The run pins each branch to one commit when it starts, so every step sees the same files.",
-            "title": "Git sources",
+            "description": "Folders of registered Git repositories and file repositories, copied read-only into the container. One entry per folder: kind (git or file), repository (its name on the platform), ref (Git only: branch, tag or commit; blank for the repository's branch), path (folder, or one file of a file repository; blank for the whole tree) and mount (absolute path in the container; defaults to /sources/<repository>). A file source with delivery link is not copied: the container gets a links.json at the mount with one short-lived download link per file, for large files such as software images. The run pins each branch to one commit and each file to its checksum when it starts, so every step sees the same files.",
+            "title": "Sources",
             "x_advanced": true,
             "x_col_span": 2,
             "x_widget": "git-sources"
@@ -1597,8 +1597,8 @@
               }
             ],
             "default": null,
-            "description": "Folders of registered Git repositories, copied read-only into the container. One entry per folder: kind (git), repository (its name on the platform), ref (branch, tag or commit; blank for the repository's branch), path (folder; blank for the whole tree) and mount (absolute path in the container; defaults to /sources/<repository>). The run pins each branch to one commit when it starts, so every step sees the same files.",
-            "title": "Git sources",
+            "description": "Folders of registered Git repositories and file repositories, copied read-only into the container. One entry per folder: kind (git or file), repository (its name on the platform), ref (Git only: branch, tag or commit; blank for the repository's branch), path (folder, or one file of a file repository; blank for the whole tree) and mount (absolute path in the container; defaults to /sources/<repository>). A file source with delivery link is not copied: the container gets a links.json at the mount with one short-lived download link per file, for large files such as software images. The run pins each branch to one commit and each file to its checksum when it starts, so every step sees the same files.",
+            "title": "Sources",
             "x_advanced": true,
             "x_col_span": 2,
             "x_widget": "git-sources"
@@ -1705,7 +1705,7 @@
             "x_advanced": true
           },
           "image": {
-            "default": "ghcr.io/hegemony-sh/git-runner:0.64",
+            "default": "ghcr.io/hegemony-sh/git-runner:0.66",
             "description": "Container image with git and /bin/sh. Change it only to pull the default image from a mirror.",
             "minLength": 1,
             "title": "Execution image",
@@ -2955,6 +2955,257 @@
         "schedule_mode": "count",
         "count": 10
       },
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": null,
+      "run_timeout_margin_seconds": 60
+    },
+    {
+      "handler_id": "napalm.config",
+      "display_name": "NAPALM Config",
+      "description": "Change device configuration with NAPALM: merge or replace, diff, dry run and confirmed commit.",
+      "category": "Actions",
+      "supported_kinds": [
+        "ACTION",
+        "EXECUTE"
+      ],
+      "targeting": {
+        "roles": true,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``napalm.config``.",
+        "properties": {
+          "connect_timeout_seconds": {
+            "default": 15,
+            "description": "How long logging in to the device may take. Defaults to 15.",
+            "maximum": 300,
+            "minimum": 1,
+            "title": "Connect Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "command_timeout_seconds": {
+            "default": 120,
+            "description": "How long the device may take to answer one NAPALM operation (a large configuration, a commit). Defaults to 120.",
+            "maximum": 3600,
+            "minimum": 1,
+            "title": "Command Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "allow_legacy_ssh": {
+            "default": false,
+            "description": "Accept weak SSH algorithms and small keys for this step, for old devices. Off: the platform's SSH policy applies.",
+            "title": "Allow legacy SSH",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "config": {
+            "description": "The configuration in the device's own syntax. Templates such as {{ inputs.service_address }} are filled in before it is sent.",
+            "minLength": 1,
+            "title": "Configuration",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "interface Loopback100\n ip address 192.0.2.1 255.255.255.255",
+            "x_rows": 10,
+            "x_widget": "textarea"
+          },
+          "mode": {
+            "default": "merge",
+            "description": "Merge adds the lines to the running configuration. Replace makes the text the whole configuration: anything it leaves out is removed. Cisco NX-OS supports merge only. Defaults to merge.",
+            "enum": [
+              "merge",
+              "replace"
+            ],
+            "title": "Mode",
+            "type": "string",
+            "x_option_labels": {
+              "merge": "Merge into running",
+              "replace": "Replace running"
+            }
+          },
+          "dry_run": {
+            "default": false,
+            "description": "Only show the difference, then discard it: nothing on the device changes. Use it before an approval, and commit in a later step.",
+            "title": "Dry run",
+            "type": "boolean"
+          },
+          "revert_in_seconds": {
+            "default": 0,
+            "description": "0 commits at once. Otherwise a confirmed commit: the device rolls the change back by itself after this long unless the step confirms it, which it does once a new session shows the device can still be managed. A multiple of 60, from 60 to 86340 (23 h 59 min) on Arista EOS, and to 7200 (2 h) on Cisco IOS, which also needs the archive feature. Cisco NX-OS does not support it.",
+            "maximum": 86340,
+            "minimum": 0,
+            "title": "Confirm Within (sec)",
+            "type": "integer"
+          },
+          "max_parallel_devices": {
+            "default": 1,
+            "description": "Devices worked on at the same time (1 = one after another). Defaults to 1.",
+            "maximum": 32,
+            "minimum": 1,
+            "title": "Max Parallel Devices",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "config"
+        ],
+        "title": "NapalmConfigConfig",
+        "type": "object"
+      },
+      "default_config": {
+        "mode": "merge",
+        "dry_run": false,
+        "revert_in_seconds": 0
+      },
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": null,
+      "run_timeout_margin_seconds": 60
+    },
+    {
+      "handler_id": "napalm.get",
+      "display_name": "NAPALM Get",
+      "description": "Read vendor-neutral structured data (facts, interfaces, BGP, ...) with NAPALM.",
+      "category": "Checks",
+      "supported_kinds": [
+        "CHECK",
+        "EXECUTE"
+      ],
+      "targeting": {
+        "roles": true,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``napalm.get``.",
+        "properties": {
+          "connect_timeout_seconds": {
+            "default": 15,
+            "description": "How long logging in to the device may take. Defaults to 15.",
+            "maximum": 300,
+            "minimum": 1,
+            "title": "Connect Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "command_timeout_seconds": {
+            "default": 120,
+            "description": "How long the device may take to answer one NAPALM operation (a large configuration, a commit). Defaults to 120.",
+            "maximum": 3600,
+            "minimum": 1,
+            "title": "Command Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "allow_legacy_ssh": {
+            "default": false,
+            "description": "Accept weak SSH algorithms and small keys for this step, for old devices. Off: the platform's SSH policy applies.",
+            "title": "Allow legacy SSH",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "getters": {
+            "description": "What to read, one getter per line, such as facts, interfaces or bgp_neighbors. Each gives the same data shape on every platform. Defaults to facts.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Getters",
+            "type": "array",
+            "x_placeholder": "facts",
+            "x_rows": 3,
+            "x_widget": "commands"
+          },
+          "max_parallel_devices": {
+            "default": 10,
+            "description": "Devices worked on at the same time (1 = one after another). Defaults to 10.",
+            "maximum": 32,
+            "minimum": 1,
+            "title": "Max Parallel Devices",
+            "type": "integer"
+          }
+        },
+        "title": "NapalmGetConfig",
+        "type": "object"
+      },
+      "default_config": {
+        "getters": [
+          "facts"
+        ]
+      },
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": null,
+      "run_timeout_margin_seconds": 60
+    },
+    {
+      "handler_id": "napalm.rollback",
+      "display_name": "NAPALM Rollback",
+      "description": "Return devices to the configuration before the last NAPALM commit.",
+      "category": "Actions",
+      "supported_kinds": [
+        "ACTION",
+        "EXECUTE"
+      ],
+      "targeting": {
+        "roles": true,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``napalm.rollback``.",
+        "properties": {
+          "connect_timeout_seconds": {
+            "default": 15,
+            "description": "How long logging in to the device may take. Defaults to 15.",
+            "maximum": 300,
+            "minimum": 1,
+            "title": "Connect Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "command_timeout_seconds": {
+            "default": 120,
+            "description": "How long the device may take to answer one NAPALM operation (a large configuration, a commit). Defaults to 120.",
+            "maximum": 3600,
+            "minimum": 1,
+            "title": "Command Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "allow_legacy_ssh": {
+            "default": false,
+            "description": "Accept weak SSH algorithms and small keys for this step, for old devices. Off: the platform's SSH policy applies.",
+            "title": "Allow legacy SSH",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "max_parallel_devices": {
+            "default": 1,
+            "description": "Devices worked on at the same time (1 = one after another). Defaults to 1.",
+            "maximum": 32,
+            "minimum": 1,
+            "title": "Max Parallel Devices",
+            "type": "integer"
+          }
+        },
+        "title": "NapalmRollbackConfig",
+        "type": "object"
+      },
+      "default_config": {},
       "hidden": false,
       "has_docs": true,
       "container_backed": false,
@@ -7206,8 +7457,8 @@
               }
             ],
             "default": null,
-            "description": "Folders of registered Git repositories, copied read-only into the container. One entry per folder: kind (git), repository (its name on the platform), ref (branch, tag or commit; blank for the repository's branch), path (folder; blank for the whole tree) and mount (absolute path in the container; defaults to /sources/<repository>). The run pins each branch to one commit when it starts, so every step sees the same files.",
-            "title": "Git sources",
+            "description": "Folders of registered Git repositories and file repositories, copied read-only into the container. One entry per folder: kind (git or file), repository (its name on the platform), ref (Git only: branch, tag or commit; blank for the repository's branch), path (folder, or one file of a file repository; blank for the whole tree) and mount (absolute path in the container; defaults to /sources/<repository>). A file source with delivery link is not copied: the container gets a links.json at the mount with one short-lived download link per file, for large files such as software images. The run pins each branch to one commit and each file to its checksum when it starts, so every step sees the same files.",
+            "title": "Sources",
             "x_advanced": true,
             "x_col_span": 2,
             "x_widget": "git-sources"
@@ -7404,8 +7655,8 @@
               }
             ],
             "default": null,
-            "description": "Folders of registered Git repositories, copied read-only into the container. One entry per folder: kind (git), repository (its name on the platform), ref (branch, tag or commit; blank for the repository's branch), path (folder; blank for the whole tree) and mount (absolute path in the container; defaults to /sources/<repository>). The run pins each branch to one commit when it starts, so every step sees the same files.",
-            "title": "Git sources",
+            "description": "Folders of registered Git repositories and file repositories, copied read-only into the container. One entry per folder: kind (git or file), repository (its name on the platform), ref (Git only: branch, tag or commit; blank for the repository's branch), path (folder, or one file of a file repository; blank for the whole tree) and mount (absolute path in the container; defaults to /sources/<repository>). A file source with delivery link is not copied: the container gets a links.json at the mount with one short-lived download link per file, for large files such as software images. The run pins each branch to one commit and each file to its checksum when it starts, so every step sees the same files.",
+            "title": "Sources",
             "x_advanced": true,
             "x_col_span": 2,
             "x_widget": "git-sources"
@@ -7616,11 +7867,11 @@
           },
           "image": {
             "default": "",
-            "description": "Container image with the tool, run as root with a POSIX sh. Leave empty for the engine's default: ghcr.io/hegemony-sh/opentofu-runner:0.64 (OpenTofu 1.12, or the series OpenTofu version names) for OpenTofu, hashicorp/terraform (Terraform 1.16) for Terraform. An image replaces OpenTofu version, so set only one. The step output names the version that ran (tool_version).",
+            "description": "Container image with the tool, run as root with a POSIX sh. Leave empty for the engine's default: ghcr.io/hegemony-sh/opentofu-runner:0.66 (OpenTofu 1.12, or the series OpenTofu version names) for OpenTofu, hashicorp/terraform (Terraform 1.16) for Terraform. An image replaces OpenTofu version, so set only one. The step output names the version that ran (tool_version).",
             "title": "Image",
             "type": "string",
             "x_advanced": true,
-            "x_placeholder": "ghcr.io/hegemony-sh/opentofu-runner:0.64"
+            "x_placeholder": "ghcr.io/hegemony-sh/opentofu-runner:0.66"
           },
           "cache_image": {
             "default": true,

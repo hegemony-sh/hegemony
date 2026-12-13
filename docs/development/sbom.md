@@ -142,6 +142,12 @@ it was written for. Keying on the exact version is what makes it safe: a version
 bump stops the override matching and the gate fails until the new release is
 re-read.
 
+The other common case is a legacy `license` field that is free text rather than
+an SPDX identifier: `Apache 2.0` (`junos-eznc`), `BSD-3` (`pyeapi`) or
+`BSD License` (`netaddr`), all pulled in by NAPALM. `task licenses:python:verify`
+fails on such a value until someone reads the licence file and records the SPDX
+identifier it supports, because "BSD" alone does not say which BSD licence it is.
+
 The same table settles the allowlist gate (`pip-licenses --allow-only`) for a
 distribution that ships no licence metadata at all, which `pip-licenses`
 reports as `UNKNOWN` (`pysnmp` is one). `scripts/first-party-packages.py

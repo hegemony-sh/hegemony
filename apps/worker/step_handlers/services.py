@@ -14,10 +14,11 @@ notification SDK.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import AbstractAsyncContextManager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
 
 import httpx
@@ -27,6 +28,7 @@ if TYPE_CHECKING:
 
     from hegemony_step_sdk import (
         DeviceCredentials,
+        NapalmSession,
         NetconfChannel,
         ProbeResult,
         SecretWriteResult,
@@ -50,7 +52,11 @@ _HOST_KEY_CHECKING_TRANSPORTS = {
     "netmiko": "hegemony-transport-netmiko",
     "asyncssh": "hegemony-transport-asyncssh",
     "scrapli": "hegemony-transport-scrapli",
+    "napalm": "hegemony-transport-napalm",
 }
+
+#: The device transport that serves NAPALM sessions (``open_napalm``).
+_NAPALM_TRANSPORT_ID = "napalm"
 
 
 def _select_transport_id(device: dict[str, Any]) -> str:
@@ -93,6 +99,32 @@ class WorkerHandlerServices:
         step_run_id: str | None = None,
     ) -> Transport:
         """Open a device transport with host-resolved credentials.
+
+        See :meth:`_connect`; the transport is the one the device requests.
+        """
+        return self._connect(
+            device,
+            platform=platform,
+            connect_timeout=connect_timeout,
+            command_timeout=command_timeout,
+            step_run_id=step_run_id,
+        )
+
+    def _connect(
+        self,
+        device: dict[str, Any],
+        *,
+        platform: str | None = None,
+        connect_timeout: float | None = None,
+        command_timeout: float | None = None,
+        step_run_id: str | None = None,
+        transport_id: str | None = None,
+    ) -> Transport:
+        """Open a device transport with host-resolved credentials.
+
+        ``transport_id`` names the transport to use instead of the one the
+        device requests (:meth:`open_napalm` needs the ``napalm`` one); every
+        check below applies to it all the same.
 
         The device — and any ``access_config.jump_host`` bastion — must pass
         the flow egress gate before any secret is touched. Credential refs are
@@ -175,7 +207,8 @@ class WorkerHandlerServices:
         # named in a handler id. A transport that cannot check SSH host keys
         # is refused here, before any credential is resolved: an older
         # first-party wheel, or a transport from another plugin.
-        transport_id = _select_transport_id(device)
+        if transport_id is None:
+            transport_id = _select_transport_id(device)
         transport_cls = transport_registry.get_transport_class(transport_id)
         if not getattr(transport_cls, "supports_host_key_verifier", False):
             if transport_id in _HOST_KEY_CHECKING_TRANSPORTS:
@@ -811,6 +844,63 @@ class WorkerHandlerServices:
         return await open_netconf_channel(
             device, port=port, connect_timeout=connect_timeout, allow_legacy_ssh=allow_legacy_ssh
         )
+
+    async def open_napalm(
+        self,
+        device: dict[str, Any],
+        *,
+        connect_timeout: float | None = None,
+        command_timeout: float | None = None,
+        allow_legacy_ssh: bool = False,
+    ) -> NapalmSession:
+        """Open a NAPALM driver session to ``device``.
+
+        Built on :meth:`_connect` with the ``napalm`` transport, whatever
+        transport the device requests for CLI steps: the flow egress gate,
+        host-side credentials registered for redaction, the organization's
+        trusted host keys on both hops, the SSH algorithm record and
+        cancellation all apply. The transport hands NAPALM's SSH driver its
+        own hardened login, picks the driver from the device's platform and
+        refuses a platform it has no secured driver for. The caller owns the
+        session.
+
+        Raises:
+            NotImplementedError: the NAPALM transport is not installed on
+                this worker, or the device's platform has no NAPALM driver
+                it supports.
+        """
+        from packages.core import transports as transport_registry
+        from packages.core.defaults import DEFAULT_DEVICE_PLATFORM
+
+        if not transport_registry.has_transport(_NAPALM_TRANSPORT_ID):
+            raise NotImplementedError(
+                "NAPALM sessions need hegemony-transport-napalm, which is not installed "
+                "on this worker"
+            )
+        transport_cls = transport_registry.get_transport_class(_NAPALM_TRANSPORT_ID)
+        if not getattr(transport_cls, "supports_napalm_sessions", False):
+            raise NotImplementedError(
+                "the installed napalm device transport cannot open NAPALM sessions"
+            )
+        # The napalm transport's own surface (configure_ssh_security,
+        # open_napalm) is wider than the SDK's Transport protocol. _connect
+        # blocks (the egress gate resolves the host name, secrets resolve
+        # synchronously), so it runs off the event loop; to_thread copies the
+        # context, so the bound step run and organization still apply.
+        transport = cast(
+            Any,
+            await asyncio.to_thread(
+                self._connect,
+                device,
+                platform=str(device.get("platform") or DEFAULT_DEVICE_PLATFORM),
+                connect_timeout=connect_timeout,
+                command_timeout=command_timeout,
+                transport_id=_NAPALM_TRANSPORT_ID,
+            ),
+        )
+        if allow_legacy_ssh:
+            transport.configure_ssh_security(allow_legacy=True)
+        return await transport.open_napalm()
 
     async def run_probe(
         self,

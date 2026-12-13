@@ -615,9 +615,10 @@ USES: tuple[Use, ...] = (
         "ssh-netmiko",
         NETWORK,
         "Device SSH: netmiko transport",
-        "Sessions through netmiko, including its bastion hop. paramiko 5.1 "
-        "offers mlkem768x25519-sha256 first; a device without it gets "
-        "classical key exchange.",
+        "Sessions through netmiko, including its bastion hop, and the napalm "
+        "transport's sessions, which log in through the netmiko transport. "
+        "paramiko 5.1 offers mlkem768x25519-sha256 first; a device without it "
+        "gets classical key exchange.",
         "protocol",
         (
             "mlkem768x25519-sha256",
@@ -637,6 +638,8 @@ USES: tuple[Use, ...] = (
         (
             "hegemony-step-plugins:transports/transport_netmiko/src/"
             "hegemony_transport_netmiko/transport.py",
+            "hegemony-step-plugins:transports/transport_napalm/src/"
+            "hegemony_transport_napalm/transport.py",
         ),
         key="Device credentials from the secret store; host keys checked "
         "against the organization's trust store",

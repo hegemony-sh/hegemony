@@ -267,13 +267,13 @@ Sessions to network devices and servers. mlkem768x25519-sha256 is offered first;
 
 ### Device SSH: netmiko transport
 
-Sessions through netmiko, including its bastion hop. paramiko 5.1 offers mlkem768x25519-sha256 first; a device without it gets classical key exchange.
+Sessions through netmiko, including its bastion hop, and the napalm transport's sessions, which log in through the netmiko transport. paramiko 5.1 offers mlkem768x25519-sha256 first; a device without it gets classical key exchange.
 
 - **Protocol:** SSH 2.0
 - **Algorithms:** mlkem768x25519-sha256 (SSH) (hybrid post-quantum), X25519 (quantum-vulnerable), ECDH over NIST P-256, P-384 and P-521 (quantum-vulnerable), Finite-field Diffie-Hellman (groups 14 and 16) (quantum-vulnerable), Ed25519 (quantum-vulnerable), ECDSA over NIST P-256, P-384 and P-521 (quantum-vulnerable), RSA with SHA-256 or SHA-512 (quantum-vulnerable), AES-128 and AES-256 in counter mode (quantum-resistant), AES-128-GCM (quantum-resistant), AES-256-GCM (quantum-resistant), HMAC-SHA256 (quantum-resistant)
 - **Implemented by:** paramiko 5.1 defaults through netmiko, filtered by the step SDK's SSH policy; group exchange refuses a server group under 2048 bits
 - **Key:** Device credentials from the secret store; host keys checked against the organization's trust store
-- **Where:** `transports/transport_netmiko/src/hegemony_transport_netmiko/transport.py` in [hegemony-step-plugins](https://github.com/hegemony-sh/hegemony-step-plugins)
+- **Where:** `transports/transport_netmiko/src/hegemony_transport_netmiko/transport.py` in [hegemony-step-plugins](https://github.com/hegemony-sh/hegemony-step-plugins), `transports/transport_napalm/src/hegemony_transport_napalm/transport.py` in [hegemony-step-plugins](https://github.com/hegemony-sh/hegemony-step-plugins)
 
 ### Git over SSH
 

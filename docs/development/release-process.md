@@ -327,9 +327,14 @@ first: `python3 scripts/release/check-plugin-wheels.py --python 3.15`.
 A dependency without such a wheel fails the check. When it has a documented
 way round, list it in `EXCEPTIONS` in `scripts/release/wheels.py`, with the
 reason and a pointer to that workaround. An exception that is no longer needed
-fails the check too, so it goes once the wheel exists. The one today:
-`onepassword-sdk` publishes no wheel for Python 3.14 yet. The secret plugins'
-1Password README gives the workaround.
+fails the check too, so it goes once the wheel exists. There are two today:
+
+- `onepassword-sdk` publishes no wheel for Python 3.14 yet. The secret plugins'
+  1Password README gives the workaround.
+- `pyeapi`, which NAPALM imports, publishes no wheel at all, only an sdist. It is
+  pure Python, so the images build it while they install, and
+  [Plugins](../guides/plugins.md#an-offline-install-of-the-napalm-wheels) gives
+  the workaround for an offline install.
 
 ### Dispatch to the demo
 
