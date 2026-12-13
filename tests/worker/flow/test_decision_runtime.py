@@ -215,7 +215,7 @@ class TestDecisionEngine:
     async def test_blocking_decision_returns_the_option_outcome(self) -> None:
         host = _Host()
 
-        async def _execute_approval_step(step, flow_input):
+        async def _execute_approval_step(step, flow_input, **_kwargs):
             return {"success": True, "outcome": "case:go"}
 
         host._execute_approval_step = _execute_approval_step  # type: ignore[attr-defined]

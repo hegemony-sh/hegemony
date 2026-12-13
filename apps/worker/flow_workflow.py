@@ -72,6 +72,14 @@ logger = logging.getLogger(__name__)
 # timeout; a run that did so replays, and carries on, as it recorded.
 _PATCH_BLOCKING_APPROVAL_TAKES_EARLY_DECISION = "blocking-approval-takes-early-decision"
 
+# Workflow patch: a blocking approval rejected while its Rejected output is
+# wired puts the run back to RUNNING and follows that output, as an approval
+# does with Approved. Before the patch the rejection marked the run FAILED (a
+# "Run failed" event and the failure notification) and still followed the
+# output; a run rejected that way replays, and carries on, as it recorded.
+# With nothing wired the rejection fails the run either way.
+_PATCH_WIRED_REJECTION_KEEPS_RUN_GOING = "wired-rejection-keeps-run-going"
+
 
 @dataclass
 class FlowInput:
@@ -494,6 +502,7 @@ class FlowExecutionWorkflow:
         step: dict[str, Any],
         flow_input: FlowInput,
         start_watch: Callable[[str, int | None], Any] | None = None,
+        rejected_wired: bool = False,
     ) -> dict[str, Any]:
         """Execute an approval step (control.approval handler).
 
@@ -508,6 +517,10 @@ class FlowExecutionWorkflow:
         ``flow.approval_watch`` step when an external system decides the
         approval (the engine passes it); the watch is cancelled as soon as the
         wait ends, however it ends.
+
+        ``rejected_wired`` says the step's Rejected output leads somewhere: a
+        rejection then puts the run back to RUNNING for the engine to follow
+        it, instead of failing the run.
 
         Returns:
             dict with success, error, and optional failed_at_step_id
@@ -864,15 +877,34 @@ class FlowExecutionWorkflow:
                 retry_policy=RetryPolicy(maximum_attempts=3),
             )
 
-            # Update run status to FAILED
+            rejected_error = f"Approval rejected: {comment or 'No reason given'}"
+            if rejected_wired and workflow.patched(_PATCH_WIRED_REJECTION_KEEPS_RUN_GOING):
+                # The engine follows the Rejected output: the run goes on, so
+                # it is not failed and its monitors resume, as on approval.
+                result = await workflow.execute_activity(
+                    update_run_status,
+                    args=[run_id, RunStatus.RUNNING.value, None, None],
+                    start_to_close_timeout=timedelta(seconds=20),
+                    retry_policy=RetryPolicy(maximum_attempts=3),
+                )
+                await self._dispatch_notifications_if_needed(run_id, result.notification)
+                if self._monitors_paused:
+                    await workflow.execute_activity(
+                        resume_run_monitors,
+                        args=[run_id],
+                        start_to_close_timeout=timedelta(seconds=30),
+                        retry_policy=RetryPolicy(maximum_attempts=MONITOR_PAUSE_MAX_ATTEMPTS),
+                    )
+                    self._monitors_paused = False
+                    workflow.logger.info("Monitors resumed after rejection")
+                self._pending_approval_id = None
+                self._approval_decision = None
+                return {"success": False, "error": rejected_error}
+
+            # Nothing wired to Rejected: the run stops here, failed.
             result: UpdateRunStatusOutput = await workflow.execute_activity(
                 update_run_status,
-                args=[
-                    run_id,
-                    RunStatus.FAILED.value,
-                    f"Approval rejected: {comment or 'No reason given'}",
-                    step_id,
-                ],
+                args=[run_id, RunStatus.FAILED.value, rejected_error, step_id],
                 start_to_close_timeout=timedelta(seconds=20),
                 retry_policy=RetryPolicy(maximum_attempts=3),
             )
@@ -886,7 +918,7 @@ class FlowExecutionWorkflow:
             return {
                 "success": False,
                 "failed_at_step_id": step_id,
-                "error": f"Approval rejected: {comment or 'No reason given'}",
+                "error": rejected_error,
             }
 
     async def _finish_decision_choice(
