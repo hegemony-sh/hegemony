@@ -127,9 +127,28 @@ class FileLink:
     direct: bool = False
 
 
-def file_scope(file_id: UUID) -> str:
-    """The run-token scope that opens ``file_id``."""
-    return f"{FILE_SCOPE_PREFIX}{file_id}"
+#: Separates a file's id from the SHA-256 it had when its link was issued.
+FILE_SCOPE_SHA_SEPARATOR = "@"
+
+
+def file_scope(file_id: UUID, sha256: str = "") -> str:
+    """The run-token scope that opens ``file_id``, while its content is ``sha256``.
+
+    A file keeps its id when its content is replaced in place (a Git sync of
+    its repository does that), so a link also names the content it was issued
+    for, and stops working once the file no longer has it.
+    """
+    scope = f"{FILE_SCOPE_PREFIX}{file_id}"
+    return f"{scope}{FILE_SCOPE_SHA_SEPARATOR}{sha256}" if sha256 else scope
+
+
+def _parse_file_scope(scope: str) -> tuple[UUID, str] | None:
+    """``(file id, sha256)`` of a file scope; sha256 is "" for a link issued without one."""
+    file_part, _, sha256 = scope[len(FILE_SCOPE_PREFIX) :].partition(FILE_SCOPE_SHA_SEPARATOR)
+    try:
+        return UUID(file_part), sha256
+    except ValueError:
+        return None
 
 
 def download_path(token: str, filename: str) -> str:
@@ -230,7 +249,11 @@ async def open_link(
 
     ttl = max(MIN_TTL_SECONDS, min(MAX_TTL_SECONDS, ttl_seconds))
     token, row = await mint_run_token(
-        db, run, step_id=step_run.step_id, scope=file_scope(stored.id), ttl_seconds=ttl
+        db,
+        run,
+        step_id=step_run.step_id,
+        scope=file_scope(stored.id, stored.sha256 or ""),
+        ttl_seconds=ttl,
     )
     path = download_path(token, stored.filename)
     base = external_base_url()
@@ -363,12 +386,22 @@ async def resolve_download(db: AsyncSession, token: str, filename: str) -> Store
             result.scope,
         )
         return None
-    try:
-        file_id = UUID(result.scope[len(FILE_SCOPE_PREFIX) :])
-    except ValueError:
+    parsed = _parse_file_scope(result.scope)
+    if parsed is None:
         return None
+    file_id, issued_sha256 = parsed
     stored = await _readable_file(db, result.org_id, file_id)
     if stored is None or stored.filename != filename:
+        return None
+    if issued_sha256 and stored.sha256 != issued_sha256:
+        # The file was replaced in place since the link was issued: the link
+        # opens the content it was issued for, or nothing.
+        logger.warning(
+            "Download link refused: file %s changed since link %s was issued",
+            file_id,
+            result.token_id,
+            extra={"run_id": str(result.run_id), "step_id": result.step_id},
+        )
         return None
     logger.info(
         "File %s (%s) downloaded through link %s of step %s of run %s",

@@ -448,10 +448,12 @@ credential, because the HTTP client of a network device sends no header and
 often handles neither a query string nor a redirect. The API streams the
 file, so a target never talks to the object store.
 
-- The token is a run token (`hgm_run_…`) with the scope `file:<file id>`.
-  It opens that one file under its stored name, for at most an hour (ten
-  minutes unless the step asks otherwise). A download that started in time
-  runs to its end.
+- The token is a run token (`hgm_run_…`) with the scope
+  `file:<file id>@<sha256>`. It opens that one file under its stored name,
+  for at most an hour (ten minutes unless the step asks otherwise), and only
+  while the file still has the content it had when the link was issued: a
+  Git sync that replaces a file under the same id ends its links. A download
+  that started in time runs to its end.
 - The worker revokes it when the step is done with it
   (`DELETE /internal/runs/{run_id}/file-links/{token_id}`), and the run's end
   ends it like any run token.

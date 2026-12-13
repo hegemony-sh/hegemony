@@ -295,7 +295,9 @@ does not change what the run reads.
   Each link opens one file for an hour at most, is audited and redacted like
   any download link, and is revoked when the step ends. If a file's SHA-256
   no longer matches the pinned one (it was deleted or replaced), the step
-  fails rather than read another file. Size does not count against
+  fails rather than read another file; a link whose file is replaced after
+  it was issued answers 404. `links.json` carries each file's `sha256`, so
+  the container can check what it fetched as well. Size does not count against
   `HEGEMONY_RUN_SOURCE_MAX_BYTES`.
 
 Limits and errors, all checked before the run is created:
