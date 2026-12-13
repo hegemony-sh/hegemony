@@ -217,6 +217,7 @@ task perf:down                 # remove the stack and its volumes
 | `HEGEMONY_PERF_API_PORT` | `18000` | Loopback port the API is published on |
 | `HEGEMONY_PERF_DIR` | `.perf` | Where the generated env file lives |
 | `HEGEMONY_PERF_EXTRA_FILES` | (empty) | More compose files to apply, e.g. `deploy/compose/docker-compose.otel.yml` for traces |
+| `HEGEMONY_PERF_PROJECT` | `hegemony-perf` | Compose project name; the [flow end-to-end tests](flow-e2e-tests.md) run the same stack as `hegemony-e2e-flows` |
 
 `scripts/perf/stack.sh stats` prints each container's CPU and memory; run it
 during a test to see which part is busiest.

@@ -316,6 +316,15 @@ tasks:
         uv run pytest -n ${PYTEST_WORKERS:-auto} --dist loadfile
         --cov=apps --cov=packages --cov-report=term-missing
 
+  test:e2e:flows:
+    desc: "Run real flows on a throwaway stack (API, Temporal, worker with the pinned step plugins); CI flow-e2e"
+    # Builds the images, starts the load-test stack under its own project,
+    # runs tests/e2e and removes the stack. Arguments after -- go to the
+    # script (--keep, --api-url URL) and, after a second --, to pytest.
+    # See docs/development/flow-e2e-tests.md.
+    cmds:
+      - uv run python -m scripts.e2e.run_flows {{.CLI_ARGS}}
+
   fuzz:replay:
     desc: Replay every fuzz target's seed corpus once, no fuzzing (CI Lint & Test (Python))
     cmds:

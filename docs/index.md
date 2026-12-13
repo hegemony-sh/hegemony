@@ -127,6 +127,7 @@ Conventions, tooling, and design records for contributors.
 - [Database Migrations](development/migrations.md)
 - [Documentation System](development/documentation-system.md)
 - [Extension Development](development/extensions.md)
+- [Flow End-to-End Tests](development/flow-e2e-tests.md)
 - [Fuzzing](development/fuzzing.md)
 - [Inventory Plugin Development](development/inventory-plugins.md)
 - [Performance Testing](development/performance-testing.md)

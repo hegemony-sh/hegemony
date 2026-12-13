@@ -393,6 +393,9 @@ pythonpath = ["."]
 # turns the limit off by itself; a test that has to wait longer says so with
 # `@pytest.mark.timeout`, and `--timeout=0` lifts it for one run.
 timeout = 300
+markers = [
+    "e2e: runs against a live stack (tests/e2e; skipped unless HEGEMONY_E2E_API_URL is set)",
+]
 
 [tool.coverage.run]
 # sys.monitoring (Python 3.12 and later) measures line coverage with less
