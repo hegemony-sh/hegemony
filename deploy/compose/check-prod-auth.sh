@@ -28,7 +28,8 @@
 #
 # The stack runs under its own Compose project with its own env file, subnet
 # and a random loopback port, so it does not touch deploy/compose/.env.prod or
-# a stack already running. Everything it created is removed on exit.
+# a stack already running. On exit it removes its containers and network, and
+# only the volumes labelled with its own project.
 #
 # Environment:
 #   HEGEMONY_AUTH_CHECK_TIMEOUT      seconds to wait for Keycloak (default 300)
@@ -66,7 +67,16 @@ cleanup() {
     compose logs --no-color --tail=200 keycloak keycloak-init >&2 || true
   fi
   if [ -f "$ENV_FILE" ]; then
-    compose down -v --remove-orphans >/dev/null 2>&1 || true
+    # Not `down -v`: docker-compose.prod.yml gives shared-workspaces a fixed
+    # name (hegemony-prod-shared-workspaces), so a project name does not
+    # isolate it, and some Compose versions remove a declared volume by name
+    # whatever project made it. On a host that runs the production stack that
+    # would delete its workspaces. Remove only the volumes this project made.
+    compose down --remove-orphans >/dev/null 2>&1 || true
+    docker volume ls -q --filter "label=com.docker.compose.project=$PROJECT" |
+      while read -r volume; do
+        docker volume rm "$volume" >/dev/null 2>&1 || true
+      done
   fi
   rm -rf "$WORK_DIR"
   exit "$status"
