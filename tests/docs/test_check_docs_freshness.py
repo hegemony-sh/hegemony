@@ -191,12 +191,23 @@ def test_a_checksum_outside_an_image_reference_is_not_digest_only() -> None:
     assert not check_docs_freshness.is_digest_only_change(
         unused_arg.format(d=DIGEST_A) + before, unused_arg.format(d=DIGEST_B) + before
     )
-    compose = "services:\n  api:\n    environment:\n      BUNDLE_DIGEST: sha256:{d}\n"
-    assert not check_docs_freshness.is_cosmetic_change(
-        "deploy/compose/docker-compose.otel.yml",
-        compose.format(d=DIGEST_A),
-        compose.format(d=DIGEST_B),
+    # An `@` outside an image line does not make a checksum an image digest,
+    # nor does it make an ARG one: only an image line's use counts.
+    run_ref = "RUN fetch tool@sha256:{d} && fetch other@${{TOOL_SHA256}}\n"
+    assert not check_docs_freshness.is_digest_only_change(
+        unused_arg.format(d=DIGEST_A) + before + run_ref.format(d=DIGEST_A),
+        unused_arg.format(d=DIGEST_B) + before + run_ref.format(d=DIGEST_A),
     )
+    assert not check_docs_freshness.is_digest_only_change(
+        before + run_ref.format(d=DIGEST_A), before + run_ref.format(d=DIGEST_B)
+    )
+    for value in ("sha256:{d}", "bundle@sha256:{d}"):
+        compose = "services:\n  api:\n    environment:\n      BUNDLE: " + value + "\n"
+        assert not check_docs_freshness.is_cosmetic_change(
+            "deploy/compose/docker-compose.otel.yml",
+            compose.format(d=DIGEST_A),
+            compose.format(d=DIGEST_B),
+        )
 
 
 def test_only_dockerfiles_and_compose_files_get_the_digest_rule() -> None:

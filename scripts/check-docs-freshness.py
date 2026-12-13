@@ -19,8 +19,8 @@ are left out before the check, each printed so the skip stays on the record:
 - a workflow or action whose only changed lines are ``uses:`` pins moved to
   another commit SHA of the same action (Renovate's digest updates);
 - a Dockerfile or compose file whose only changed text is image digests
-  (``sha256:...``, after an image's ``@``, or in an ``ARG`` an image reference
-  uses) moved to another digest, the image names and tags unchanged
+  (``sha256:...`` after an image's ``@`` on a line that names an image, or in
+  an ``ARG`` such a line uses) moved to another digest, the image names and tags unchanged
   (Renovate's digest updates of base and service images);
 - a lockfile (``uv.lock``, ``package-lock.json``) whose packages and dependency
   links are the same before and after, only versions, hashes and URLs moved
@@ -68,13 +68,24 @@ USES_PIN_RE = re.compile(
 # revision moves with a version bump; a local path does not.
 LOCAL_SOURCE_KEYS = frozenset({"editable", "virtual", "path", "directory"})
 WORKFLOW_GLOBS = (".github/workflows/*.yml", ".github/workflows/*.yaml", ".github/actions/**")
-# An image digest right after an image's `@`. Only the digest is blanked: the
+# A line that names an image: the Dockerfile syntax directive, `FROM`,
+# `COPY`/`ADD --from=`, `RUN --mount=...from=`, and a compose `image:` key.
+# Only on these lines is a digest an image digest; a sha256 anywhere else (a
+# checksum in a RUN line, a compose environment value, a comment) stays in the
+# compared text, so changing it is not digest-only.
+IMAGE_LINE_RE = re.compile(
+    r"^\s*(?:#\s*syntax\s*=|FROM\s|(?:COPY|ADD)\s.*--from=|RUN\s.*--mount=\S*from="
+    r"|-?\s*image\s*:)",
+    re.IGNORECASE,
+)
+# An image digest right after the image's `@`. Only the digest is blanked: the
 # image name and tag around it stay in the compared text, so a new image or tag
-# is still a change. Any other sha256 (a checksum in a RUN line or a compose
-# value) stays, so changing it is not digest-only.
+# is still a change.
 IMAGE_DIGEST_RE = re.compile(r"(?<=@)sha256:[0-9a-f]{64}\b")
+# An ARG digest used by an image reference on an image line (`FROM x@${NAME}`).
+ARG_USE_RE = re.compile(r"@\$\{?([A-Za-z_][A-Za-z0-9_]*)")
 # A digest held in an ARG (`ARG X_DIGEST=sha256:...`). It counts as an image
-# digest only when an image reference in the same file uses it (`@${X_DIGEST}`).
+# digest only when an image line in the same file uses it.
 ARG_DIGEST_RE = re.compile(r"^(\s*ARG\s+([A-Za-z_][A-Za-z0-9_]*)=)sha256:[0-9a-f]{64}\b", re.M)
 
 
@@ -140,14 +151,16 @@ def is_digest_only_change(base_text: str, head_text: str) -> bool:
 def _blank_image_digests(text: str) -> str:
     """Blank the digests of image references, and of the ARGs those references use."""
     blank = "sha256:<digest>"
+    lines = text.splitlines(keepends=True)
+    image_lines = [i for i, line in enumerate(lines) if IMAGE_LINE_RE.match(line)]
+    used_args = {name for i in image_lines for name in ARG_USE_RE.findall(lines[i])}
+    for i in image_lines:
+        lines[i] = IMAGE_DIGEST_RE.sub(blank, lines[i])
 
     def blank_arg(match: re.Match[str]) -> str:
-        name = re.escape(match.group(2))
-        if re.search(rf"@\$(\{{{name}\}}|{name}\b)", text):
-            return match.group(1) + blank
-        return match.group(0)
+        return match.group(1) + blank if match.group(2) in used_args else match.group(0)
 
-    return IMAGE_DIGEST_RE.sub(blank, ARG_DIGEST_RE.sub(blank_arg, text))
+    return ARG_DIGEST_RE.sub(blank_arg, "".join(lines))
 
 
 def _uv_source(package: dict[str, Any]) -> tuple[Any, ...]:
