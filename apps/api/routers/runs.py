@@ -69,6 +69,7 @@ from ..schemas import (
     RunFilterOptions,
     RunListItem,
     RunListResponse,
+    RunSourceInfo,
     RunTree,
     RunUpdate,
     RunWindowResponse,
@@ -999,6 +1000,34 @@ async def get_run_tree(
     # is the Query object itself.
     limit = max_nodes if isinstance(max_nodes, int) else DEFAULT_TREE_MAX_NODES
     return await load_run_tree(db, run.id, org, max_nodes=limit)
+
+
+@router.get(
+    "/{run_id}/sources",
+    response_model=list[RunSourceInfo],
+    responses={
+        404: {"description": "Run not found", "model": ErrorDetail},
+        **AUTH_ERROR_RESPONSES,
+    },
+)
+async def list_run_sources(
+    run_id: UUID,
+    org: CurrentOrg,
+    db: AsyncSession = Depends(get_db),
+) -> list[RunSourceInfo]:
+    """The Git sources the run pinned when it started, oldest first.
+
+    One entry per repository, ref and folder its steps name, with the commit
+    the run pinned it to, so every step read the same files. Empty for a run
+    whose steps name no source. Readable exactly where ``GET /runs/{run_id}``
+    is: a run of another organization reads as 404.
+    """
+    from ..services.run_sources import list_run_source_infos
+
+    run = await _get_run_in_org(db, run_id, org, readable=True)
+    if not run:
+        raise HTTPException(status_code=404, detail="Run not found")
+    return await list_run_source_infos(db, run_id)
 
 
 @router.get(

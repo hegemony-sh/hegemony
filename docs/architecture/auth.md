@@ -531,6 +531,10 @@ service token (`internal:resolve`). The API serves only sources recorded for
 that run, so a worker cannot use the routes to read a repository the run's
 flow did not name.
 
+People see the same list, without the archives, from `GET /runs/{run_id}/sources`
+under `run:view`, scoped like `GET /runs/{run_id}`: a run of another
+organization reads as 404. No public route serves an archive's content.
+
 ## Role-Based Access Control
 
 Hegemony uses a **centralized permission registry** for API authorization, declared in two files:

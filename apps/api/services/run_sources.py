@@ -51,6 +51,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from packages.core.settings import get_settings
 
 from ..models import GitRepository, RunSource
+from ..schemas import RunSourceInfo
 from . import git_ops
 
 logger = logging.getLogger(__name__)
@@ -445,3 +446,27 @@ def describe_sources(sources: list[RunSource]) -> str:
             where += f":{s.path}"
         parts.append(f"{where} ({s.commit_sha[:12]})")
     return "Pinned run sources: " + ", ".join(parts)
+
+
+async def list_run_source_infos(db: AsyncSession, run_id: UUID) -> list[RunSourceInfo]:
+    """The Git sources a run pinned when it started, oldest first."""
+    rows = (
+        await db.execute(
+            select(RunSource).where(RunSource.run_id == run_id).order_by(RunSource.created_at)
+        )
+    ).scalars()
+    return [
+        RunSourceInfo(
+            id=r.id,
+            kind=r.kind,
+            repository=r.repository_name,
+            ref=r.ref,
+            path=r.path,
+            resolved_ref=r.resolved_ref,
+            commit_sha=r.commit_sha,
+            size_bytes=r.size_bytes,
+            sha256=r.sha256,
+            file_count=r.file_count,
+        )
+        for r in rows
+    ]

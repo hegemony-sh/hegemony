@@ -1676,28 +1676,11 @@ async def list_run_sources_internal(
     db: AsyncSession = Depends(get_db),
 ) -> list[RunSourceInfo]:
     """The Git sources the run pinned when it started, for the worker to match a step's."""
+    from ..services.run_sources import list_run_source_infos
+
     if await db.scalar(select(Run.id).where(Run.id == run_id)) is None:
         raise HTTPException(status_code=404, detail="Run not found")
-    rows = (
-        await db.execute(
-            select(RunSource).where(RunSource.run_id == run_id).order_by(RunSource.created_at)
-        )
-    ).scalars()
-    return [
-        RunSourceInfo(
-            id=r.id,
-            kind=r.kind,
-            repository=r.repository_name,
-            ref=r.ref,
-            path=r.path,
-            resolved_ref=r.resolved_ref,
-            commit_sha=r.commit_sha,
-            size_bytes=r.size_bytes,
-            sha256=r.sha256,
-            file_count=r.file_count,
-        )
-        for r in rows
-    ]
+    return await list_run_source_infos(db, run_id)
 
 
 @router.get(

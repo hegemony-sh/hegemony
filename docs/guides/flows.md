@@ -720,6 +720,13 @@ the file's repository and path, and **Template** takes a reference such as
 `{{ inputs.firmware }}`, the value of a **Repository file** field on the run
 form. See [Use repository files in flows](file-repositories.md#use-repository-files-in-flows).
 
+Container, Ansible, Terraform and Git commit steps can also read a folder from a
+registered Git repository. Add a row to the step's **Git sources** (under
+**Advanced Options**): pick the repository, and optionally a ref, a folder and
+where the step finds it (`/sources/<repository>` by default). Each run pins the
+ref to one commit, so every step reads the same files. See
+[Pinned run sources](../features/git-integration.md#pinned-run-sources).
+
 ## Git sync
 
 A flow can be linked to a Git repository (the editor's **Git** tab):

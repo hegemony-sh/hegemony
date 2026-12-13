@@ -4184,7 +4184,10 @@ class AttachmentContent(BaseModel):
 
 
 class RunSourceInfo(BaseModel):
-    """A Git source a run pinned when it started (internal, for the worker).
+    """A Git source a run pinned when it started.
+
+    Served to the worker (``GET /internal/runs/{run_id}/sources``) and to the
+    run page (``GET /runs/{run_id}/sources``).
 
     ``repository``, ``ref`` and ``path`` are as the step names the source
     (``ref`` "" for the repository's own branch, ``path`` "" for its root);
