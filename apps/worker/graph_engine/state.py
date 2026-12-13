@@ -218,6 +218,11 @@ class GraphExecutionState:
     terminal_reached: bool = False
     terminal_node_id: str | None = None
     terminal_outcome: str | None = None
+    # The first step whose failure outcome (failure, rejected, expired, ...)
+    # had no outgoing edge, so its token was dropped there. A run that then
+    # ends without reaching a terminal failed at this step: it is reported as
+    # the run's failed_at_step_id.
+    unrouted_failure_step_id: str | None = None
 
     # =========================================================================
     # Helper methods (thin wrappers - no behavior change)
