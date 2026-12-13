@@ -89,6 +89,8 @@ def test_release_workflow_nudges_the_website() -> None:
         "needs.release.outputs.new_release == 'true' && github.ref == 'refs/heads/main'"
     )
     assert notify["permissions"] == {}
+    # The token must never reach a non-ephemeral runner (CI_RUNNER).
+    assert notify["runs-on"] == "ubuntu-latest"
     assert notify["env"]["WEBSITE_DISPATCH_TOKEN"] == "${{ secrets.WEBSITE_DISPATCH_TOKEN }}"
     assert notify["env"]["WEBSITE_REPOSITORY"] == "hegemony-sh/hegemony-sh.github.io"
     dispatch = next(s for s in notify["steps"] if "dispatches" in s.get("run", ""))

@@ -340,7 +340,9 @@ repository only). The website's deploy workflow listens for
 compatibility pages always follow the newest stable release, resolved from
 this repository's GitHub Releases and its `hegemony-release.json`, never the
 dispatch payload and never a prerelease. Without the secret the job skips with
-a notice and the website picks the release up on its daily run.
+a notice and the website picks the release up on its daily run. Unlike
+`notify-demo`, it always runs on a GitHub-hosted runner, so its token never
+reaches a runner that earlier jobs have used.
 
 ### Renovate: pin bumps and version floors
 
@@ -1121,7 +1123,7 @@ repository, so leaving the variable unset costs nothing.
 | `stack-scan.yml` | `CI_RUNNER` |
 | `docker-publish.yml` | `CI_RUNNER` |
 | `release.yml`, `notify-demo` job | `CI_RUNNER` |
-| `release.yml`, `release` job | GitHub-hosted, always |
+| `release.yml`, `release` and `notify-website` jobs | GitHub-hosted, always |
 | `scorecard.yml` | GitHub-hosted, always |
 | `fuzz_nightly.yml` | GitHub-hosted, always |
 

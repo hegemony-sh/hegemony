@@ -267,7 +267,10 @@ jobs:
     name: Notify the website of the release
     needs: release
     if: needs.release.outputs.new_release == 'true' && github.ref == 'refs/heads/main'
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    # GitHub-hosted, like the release job: on a non-ephemeral runner, a
+    # process left by an earlier job could read this job's token from its
+    # environment. It runs a few times a month, so no minutes are lost.
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
     env:
