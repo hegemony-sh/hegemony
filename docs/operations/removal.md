@@ -39,8 +39,9 @@ Only the volumes of the overlays in `SERVICES` are removed, so pass every
 overlay the stack ever ran with, `openbao-internal` and `registry` included.
 The shared workspace volume has a fixed name,
 `hegemony-prod-shared-workspaces`. If another stack on the host uses it,
-check that your Docker Compose keeps a volume another project created before
-you run `-v`, or remove this stack's volumes by hand instead.
+do not use `-v`, whatever your Docker Compose version: Compose removes that
+volume when this stack created it. Run `down` without `-v`, then remove this
+stack's other volumes by hand with `docker volume rm`.
 List what is left afterwards (filter by your `PROJECT_NAME` if you set one):
 
 ```bash
