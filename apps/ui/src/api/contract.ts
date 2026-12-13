@@ -287,6 +287,7 @@ export type NestedRunSummary = components['schemas']['NestedRunSummary'];
 export type RunDescendantRef = components['schemas']['RunDescendantRef'];
 export type RunDescendantSummary = components['schemas']['RunDescendantSummary'];
 export type RunTree = components['schemas']['RunTree'];
+export type RunSourceInfo = components['schemas']['RunSourceInfo'];
 export type RunWindowUpdateRequest = components['schemas']['RunWindowUpdateRequest'];
 export type RunWindowResponse = components['schemas']['RunWindowResponse'];
 export type RunMaintenanceWindow = components['schemas']['RunMaintenanceWindow'];

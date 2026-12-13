@@ -230,6 +230,11 @@ page does not link to that console - it authenticates nobody and is scoped to no
 organization, so it stays closed and is opened deliberately from the host. See
 [Temporal Admin Access](../operations/temporal-admin-access.md).
 
+When the run's steps copy in folders from Git, the header's **Sources** section
+lists each one: repository, folder, the ref the step named and the commit the run
+pinned it to, with the file count. Every step of the run saw those exact files.
+See [Pinned run sources](../features/git-integration.md#pinned-run-sources).
+
 ## Control a running run
 
 While a run is active you can **Pause** it (if background monitors are

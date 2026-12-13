@@ -219,6 +219,23 @@ run's event log records each source with its commit ID.
   download answers 503, which the worker retries.
 - Deleting a run permanently also deletes its stored archives.
 
+### Sources in the editor and on the run page
+
+`container.run`, `container.build`, `ansible.playbook`, `tf.plan`,
+`tf.apply` and `git.commit` take a **Git sources** field under the step's advanced options. Each
+row picks a registered repository and takes an optional ref, folder and mount;
+the step finds the folder read-only at the mount, or at
+`/sources/<repository>` when the mount is left blank. A repository the step
+names that the list no longer has (deleted, or not shared with your
+organization) stays in its row, marked "not found", so it is not dropped
+silently. A run that uses it is refused when it starts.
+
+The run page lists a run's pinned sources under **Sources** in its header:
+repository, folder, the ref the step named and the short commit ID it was
+pinned to, with the file count. The same list is
+`GET /runs/{run_id}/sources`, readable by anyone who can read the run
+(`run:view`).
+
 ## Exploded Format
 
 Hegemony stores flows in Git as a directory tree ("exploded format"):

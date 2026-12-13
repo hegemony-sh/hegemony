@@ -281,6 +281,97 @@ test.describe('Answers to the questions a CLI command asks', () => {
   });
 });
 
+test.describe('Git sources picker', () => {
+  /** container.run's schema with the `sources` field the step plugins add. */
+  async function withSourcesField(page: Page) {
+    const catalog = structuredClone(stepHandlerTypesFixture) as {
+      items: Array<{ handler_id: string; config_schema: { properties: Record<string, unknown> } }>;
+    };
+    const run = catalog.items.find((item) => item.handler_id === 'container.run');
+    if (!run) throw new Error('container.run is missing from the handler fixture');
+    run.config_schema.properties.sources = {
+      type: 'array',
+      title: 'Git sources',
+      description: 'Folders of registered Git repositories, copied read-only into the container.',
+      items: { type: 'object' },
+      x_widget: 'git-sources',
+      x_advanced: true,
+      x_col_span: 2,
+    };
+    await page.route('**/api/flows/step-handler-types', (route) =>
+      route.fulfill({ status: 200, json: catalog }),
+    );
+  }
+
+  test('each source is a row, and a repository that is gone stays named', async ({ page }) => {
+    await openContainerFlowEditor(page, {
+      sources: [
+        { kind: 'git', repository: 'Infra Configs', ref: 'main', path: 'ansible' },
+        { kind: 'git', repository: 'retired-repo' },
+      ],
+    });
+    await withSourcesField(page);
+    await page.reload();
+    await openContainerStepEditor(page);
+    await expandHandlerAdvanced(page);
+    const handler = page.getByRole('tabpanel', { name: 'Handler' });
+
+    await expect(handler.getByText('[object Object]')).toHaveCount(0);
+    await expect(handler.getByLabel('Repository for source 1')).toHaveText('Infra Configs');
+    await expect(handler.getByLabel('Ref for source 1')).toHaveValue('main');
+    await expect(handler.getByLabel('Folder for source 1')).toHaveValue('ansible');
+    // A blank mount shows where the step will find the folder.
+    await expect(handler.getByLabel('Mount for source 1')).toHaveAttribute(
+      'placeholder',
+      '/sources/Infra Configs',
+    );
+    await expect(handler.getByLabel('Repository for source 2')).toHaveText(
+      'retired-repo (not found)',
+    );
+
+    // Add a row, pick a repository, then remove the first.
+    await handler.getByRole('button', { name: 'Add source' }).click();
+    await handler.getByLabel('Repository for source 3').click();
+    await page.getByRole('option', { name: 'Lab Backups' }).click();
+    await handler.getByLabel('Mount for source 3').fill('/work/backups');
+    await expect(handler.getByLabel('Mount for source 3')).toHaveValue('/work/backups');
+    await handler.getByRole('button', { name: 'Remove source Infra Configs' }).click();
+    await expect(handler.getByLabel('Repository for source 1')).toHaveText(
+      'retired-repo (not found)',
+    );
+    await expect(handler.getByLabel('Repository for source 2')).toHaveText('Lab Backups');
+    await expect(handler.getByLabel('Repository for source 3')).toHaveCount(0);
+  });
+
+  test('a failed repository list says so and retries', async ({ page }) => {
+    await openContainerFlowEditor(page);
+    await withSourcesField(page);
+    let fail = true;
+    await page.route(/\/api\/git-repositories(\?.*)?$/, async (route) => {
+      if (fail) {
+        await route.fulfill({ status: 500, json: { detail: 'boom' } });
+        return;
+      }
+      await route.fallback();
+    });
+    await page.reload();
+    await openContainerStepEditor(page);
+    await expandHandlerAdvanced(page);
+    const handler = page.getByRole('tabpanel', { name: 'Handler' });
+
+    await expect(handler.getByText('Could not load Git repositories.')).toBeVisible({
+      timeout: 15000,
+    });
+    // No row can be added while there is nothing to pick.
+    await expect(handler.getByRole('button', { name: 'Add source' })).toBeDisabled();
+    fail = false;
+    await handler.getByRole('button', { name: 'Retry' }).click();
+    await expect(handler.getByText('Could not load Git repositories.')).toBeHidden();
+    await expect(handler.getByText(/No sources\. Click "Add source"/)).toBeVisible();
+    await expect(handler.getByRole('button', { name: 'Add source' })).toBeEnabled();
+  });
+});
+
 test.describe('Container Handler @smoke', () => {
   test('container step node renders in flow editor', async ({ page }) => {
     await openContainerFlowEditor(page);
