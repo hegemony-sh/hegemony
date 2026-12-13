@@ -790,6 +790,12 @@ subsystems:
       - scripts/perf/*
       - deploy/compose/docker-compose.perf.yml
       - .github/workflows/perf.yml
+  - id: flow-e2e-tests
+    docs:
+      - docs/development/flow-e2e-tests.md
+    watch:
+      - tests/e2e/*
+      - scripts/e2e/*
 
 # Generated artifacts: freshness is enforced by task docs:verify-sync
 # (strictly stronger than the diff gate); listed here so they are not orphans
