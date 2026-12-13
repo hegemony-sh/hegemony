@@ -2069,6 +2069,31 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/runs/{run_id}/sources': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Run Sources
+     * @description The Git sources the run pinned when it started, oldest first.
+     *
+     *     One entry per repository, ref and folder its steps name, with the commit
+     *     the run pinned it to, so every step read the same files. Empty for a run
+     *     whose steps name no source. Readable exactly where ``GET /runs/{run_id}``
+     *     is: a run of another organization reads as 404.
+     */
+    get: operations['list_run_sources_runs__run_id__sources_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/runs/{run_id}/events': {
     parameters: {
       query?: never;
@@ -18224,7 +18249,10 @@ export interface components {
     };
     /**
      * RunSourceInfo
-     * @description A Git source a run pinned when it started (internal, for the worker).
+     * @description A Git source a run pinned when it started.
+     *
+     *     Served to the worker (``GET /internal/runs/{run_id}/sources``) and to the
+     *     run page (``GET /runs/{run_id}/sources``).
      *
      *     ``repository``, ``ref`` and ``path`` are as the step names the source
      *     (``ref`` "" for the repository's own branch, ``path`` "" for its root);
@@ -27116,6 +27144,64 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['RunTree'];
+        };
+      };
+      /** @description Unauthorized - Missing or invalid authentication token */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Forbidden - Insufficient permissions for this operation */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Run not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  list_run_sources_runs__run_id__sources_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        run_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RunSourceInfo'][];
         };
       };
       /** @description Unauthorized - Missing or invalid authentication token */

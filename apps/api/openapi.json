@@ -9350,6 +9350,96 @@
                 ]
             }
         },
+        "/runs/{run_id}/sources": {
+            "get": {
+                "tags": [
+                    "runs"
+                ],
+                "summary": "List Run Sources",
+                "description": "The Git sources the run pinned when it started, oldest first.\n\nOne entry per repository, ref and folder its steps name, with the commit\nthe run pinned it to, so every step read the same files. Empty for a run\nwhose steps name no source. Readable exactly where ``GET /runs/{run_id}``\nis: a run of another organization reads as 404.",
+                "operationId": "list_run_sources_runs__run_id__sources_get",
+                "parameters": [
+                    {
+                        "name": "run_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid",
+                            "title": "Run Id"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/RunSourceInfo"
+                                    },
+                                    "title": "Response List Run Sources Runs  Run Id  Sources Get"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Run not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized - Missing or invalid authentication token",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden - Insufficient permissions for this operation",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    },
+                    {
+                        "OAuth2": [
+                            "openid",
+                            "profile",
+                            "email"
+                        ]
+                    }
+                ]
+            }
+        },
         "/runs/{run_id}/events": {
             "get": {
                 "tags": [
@@ -54101,7 +54191,7 @@
                     "file_count"
                 ],
                 "title": "RunSourceInfo",
-                "description": "A Git source a run pinned when it started (internal, for the worker).\n\n``repository``, ``ref`` and ``path`` are as the step names the source\n(``ref`` \"\" for the repository's own branch, ``path`` \"\" for its root);\n``resolved_ref`` and ``commit_sha`` are what the run pinned. The archive\n(``GET /internal/runs/{run_id}/sources/{id}/archive``) is a tar of the\nfolder's regular files, ``size_bytes`` long, with SHA-256 ``sha256``."
+                "description": "A Git source a run pinned when it started.\n\nServed to the worker (``GET /internal/runs/{run_id}/sources``) and to the\nrun page (``GET /runs/{run_id}/sources``).\n\n``repository``, ``ref`` and ``path`` are as the step names the source\n(``ref`` \"\" for the repository's own branch, ``path`` \"\" for its root);\n``resolved_ref`` and ``commit_sha`` are what the run pinned. The archive\n(``GET /internal/runs/{run_id}/sources/{id}/archive``) is a tar of the\nfolder's regular files, ``size_bytes`` long, with SHA-256 ``sha256``."
             },
             "RunStatus": {
                 "type": "string",

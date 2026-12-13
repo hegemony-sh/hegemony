@@ -193,6 +193,7 @@ viewer:
   - GET /runs/filter-options
   - GET /runs/{run_id}
   - GET /runs/{run_id}/tree
+  - GET /runs/{run_id}/sources
   - GET /runs/{run_id}/events
   - GET /runs/{run_id}/approvals
   - GET /runs/{run_id}/artifacts/{artifact_id}/download

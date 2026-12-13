@@ -23,12 +23,21 @@ from botocore.exceptions import ClientError, EndpointConnectionError
 from fastapi import HTTPException
 from sqlalchemy import func, select
 
-from apps.api.models import FlowDefinition, FlowDefinitionVersion, GitRepository, Run, RunSource
+from apps.api.models import (
+    FlowDefinition,
+    FlowDefinitionVersion,
+    GitRepository,
+    Organization,
+    Run,
+    RunSource,
+)
 from apps.api.routers.internal import download_run_source_internal, list_run_sources_internal
+from apps.api.routers.runs import list_run_sources
 from apps.api.schemas import RunCreate
 from apps.api.services import git_ops, run_sources, s3_client
 from apps.api.services.runs import create_run_from_request
 from packages.core.settings import get_settings
+from tests.tenancy_helpers import DEFAULT_ORG_CTX, org_ctx
 
 
 def _git(cwd, *args: str) -> str:
@@ -319,6 +328,28 @@ async def test_worker_lists_and_downloads_only_its_runs_sources(
 
     with pytest.raises(HTTPException) as exc:
         await download_run_source_internal(run_id=other.run_id, source_id=listed.id, db=db_session)
+    assert exc.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_run_page_lists_the_pinned_sources_of_its_own_runs_only(
+    db_session, default_org, remote, store, fake_temporal
+):
+    await _repository(db_session, default_org.id, remote)
+    flow = await _flow(db_session, default_org.id, [{"kind": "git", "repository": "netops"}])
+    run = await _start(db_session, default_org.id, flow)
+    plain = await _start(db_session, default_org.id, await _flow(db_session, default_org.id))
+
+    (listed,) = await list_run_sources(run_id=run.run_id, org=DEFAULT_ORG_CTX, db=db_session)
+    (pinned,) = await _sources(db_session, run.run_id)
+    assert (listed.repository, listed.commit_sha) == ("netops", pinned.commit_sha)
+    assert await list_run_sources(run_id=plain.run_id, org=DEFAULT_ORG_CTX, db=db_session) == []
+
+    other = Organization(id=uuid4(), slug="org-other", name="Other Org", is_active=True)
+    db_session.add(other)
+    await db_session.commit()
+    with pytest.raises(HTTPException) as exc:
+        await list_run_sources(run_id=run.run_id, org=org_ctx(other), db=db_session)
     assert exc.value.status_code == 404
 
 
