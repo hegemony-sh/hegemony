@@ -50,8 +50,9 @@ def _get_ui_base_url() -> str:
     return get_settings().ui_base_url.rstrip("/")
 
 
-_MESSAGE_TITLE_RE = re.compile(r"{{\s*title\s*}}")
-_MESSAGE_BODY_RE = re.compile(r"{{\s*body\s*}}")
+# One pattern for both placeholders, so a single pass splices them: a title
+# that contains the text "{{ body }}" (or a body "{{ title }}") stays literal.
+_MESSAGE_PLACEHOLDER_RE = re.compile(r"{{\s*(title|body)\s*}}")
 
 
 def splice_destination_message(
@@ -67,12 +68,13 @@ def splice_destination_message(
     top of the upstream-rendered notification via simple, single-pass textual
     replacement of the ``{{ title }}`` / ``{{ body }}`` placeholders -- no Jinja
     and no further resolution, so the upstream render stays the single JIT point.
+    Both placeholders are replaced in the same pass: text spliced in for one is
+    never searched for the other.
     """
     title_value = json.dumps(title)[1:-1] if escape_json_strings else title
     body_value = json.dumps(body)[1:-1] if escape_json_strings else body
-    out = _MESSAGE_TITLE_RE.sub(lambda _: title_value, template)
-    out = _MESSAGE_BODY_RE.sub(lambda _: body_value, out)
-    return out
+    values = {"title": title_value, "body": body_value}
+    return _MESSAGE_PLACEHOLDER_RE.sub(lambda match: values[match.group(1)], template)
 
 
 def _normalize_status(value: Any) -> Any:

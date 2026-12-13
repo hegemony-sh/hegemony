@@ -381,7 +381,9 @@ refused with `400`. See
 **Payload template:**
 
 When `payload_template` is set, `{{title}}` and `{{body}}` placeholders are
-replaced before sending. When null, the default payload is:
+replaced before sending, both in one pass: a title or body that itself
+contains `{{ body }}` or `{{ title }}` is sent as written. When null, the
+default payload is:
 
 ```json
 {"title": "<title>", "body": "<body>"}
