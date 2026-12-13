@@ -649,11 +649,11 @@ async def _create_run_from_request(
         flow_definition_version=version_to_run,
     )
 
-    # Pin the Git sources the steps name before the run exists: a source that
+    # Pin the sources the steps name before the run exists: a source that
     # cannot be resolved refuses the run, and the run never starts on files
     # other than the ones its event log names. Done before the admission
     # limits below, whose flow-row lock lasts until the run commits: a slow
-    # Git remote must not hold up every other admission for the flow.
+    # Git remote or file store must not hold up every other admission for the flow.
     # create_run_from_request removes these archives if the run never commits.
     run_id = uuid4()
     pinned.run_id = run_id
@@ -882,10 +882,12 @@ async def _create_run_from_request(
                 attrs={
                     "run_sources": [
                         {
+                            "kind": s.kind,
                             "repository": s.repository_name,
                             "ref": s.resolved_ref,
                             "path": s.path,
                             "commit_sha": s.commit_sha,
+                            "file_count": s.file_count,
                         }
                         for s in run_sources
                     ]

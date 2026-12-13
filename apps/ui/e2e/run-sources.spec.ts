@@ -19,6 +19,8 @@ const SOURCES = [
     size_bytes: 18432,
     sha256: 'a'.repeat(64),
     file_count: 12,
+    archived: true,
+    files: [],
   },
   {
     id: 'source-2',
@@ -31,6 +33,25 @@ const SOURCES = [
     size_bytes: 512,
     sha256: 'b'.repeat(64),
     file_count: 1,
+    archived: true,
+    files: [],
+  },
+];
+
+const FILE_SOURCES = [
+  {
+    id: 'source-3',
+    kind: 'file',
+    repository: 'Firmware',
+    ref: '',
+    path: 'ios-xe/17.9',
+    resolved_ref: '',
+    commit_sha: '',
+    size_bytes: 1_200_000_000,
+    sha256: '',
+    file_count: 2,
+    archived: false,
+    files: [],
   },
 ];
 
@@ -55,6 +76,22 @@ test.describe('Run sources', () => {
     const second = page.getByRole('listitem').filter({ hasText: 'Lab Backups' });
     await expect(second.getByText('repository branch →')).toBeVisible();
     await expect(second.getByText('1 file', { exact: true })).toBeVisible();
+  });
+
+  test('a file-repository source shows its folder, how it is taken and its files', async ({
+    page,
+  }) => {
+    await setupApiMocks(page);
+    await serveSources(page, () => ({ status: 200, json: FILE_SOURCES }));
+    await page.goto('/runs/run-1');
+
+    await page.getByRole('button', { name: /^Sources \(1\)/ }).click({ timeout: 30000 });
+    const item = page.getByRole('listitem').filter({ hasText: 'Firmware' });
+    await expect(item.getByText('ios-xe/17.9', { exact: true })).toBeVisible();
+    await expect(item.getByText('file repository, by link')).toBeVisible();
+    await expect(item.getByText('2 files')).toBeVisible();
+    // A file repository has no branch or commit.
+    await expect(item.getByText('repository branch →')).toHaveCount(0);
   });
 
   test('a run without sources shows no Sources section', async ({ page }) => {

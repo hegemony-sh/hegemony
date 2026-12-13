@@ -190,6 +190,10 @@ sources:
     path: ansible/site              # folder in the repository; whole tree if left out
 ```
 
+A source can also be a file-repository folder or file (`kind: file`),
+copied into the container or taken by download link; see
+[Files in step containers](file-repositories.md#files-in-step-containers-run-sources).
+
 When a run starts, the API resolves every such source once, before the run is
 created. Each branch or tag resolves to one commit, and every step in the run
 gets that same commit, even if the branch moves while the run is going. The
@@ -222,7 +226,9 @@ run's event log records each source with its commit ID.
 ### Sources in the editor and on the run page
 
 `container.run`, `container.build`, `ansible.playbook`, `tf.plan`,
-`tf.apply` and `git.commit` take a **Git sources** field under the step's advanced options. Each
+`tf.apply` and `git.commit` take a **Sources** field under the step's advanced options. Each
+row is a **Git** or a **File Repository** source
+([file sources](file-repositories.md#files-in-step-containers-run-sources)). A Git
 row picks a registered repository and takes an optional ref, folder and mount;
 the step finds the folder read-only at the mount, or at
 `/sources/<repository>` when the mount is left blank. A repository the step

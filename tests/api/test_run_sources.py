@@ -3,14 +3,16 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""Run sources: a run pins the Git sources its steps name, and the worker reads them.
+"""Run sources: a run pins the Git and file-repository sources its steps name.
 
-Git is real (a local repository); the object store is a dict.
+Git is real (a local repository); the object store, which also holds the file
+repositories' files, is a dict.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import io
 import subprocess
 import tarfile
@@ -24,12 +26,15 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 
 from apps.api.models import (
+    FileRepository,
+    FileRepositoryFolder,
     FlowDefinition,
     FlowDefinitionVersion,
     GitRepository,
     Organization,
     Run,
     RunSource,
+    StoredFile,
 )
 from apps.api.routers.internal import download_run_source_internal, list_run_sources_internal
 from apps.api.routers.runs import list_run_sources
@@ -601,4 +606,403 @@ def test_sources_are_read_from_config_and_params_once_each():
     assert specs == [
         run_sources.GitSourceSpec(repository="r", ref="", path=""),
         run_sources.GitSourceSpec(repository="r", ref="", path="x"),
+    ]
+
+
+# ── File-repository sources ───────────────────────────────────────────────────
+
+
+@pytest.fixture
+def file_store(store, monkeypatch):
+    """The file repositories' store: the same dict, reached with a resolved connection."""
+    from apps.api.services.storage import connections
+
+    async def _connection(db, repo):
+        return SimpleNamespace(repository=repo.name)
+
+    monkeypatch.setattr(connections, "resolve_repository_connection", _connection)
+    return store
+
+
+async def _file_repository(db, org_id, name="images") -> FileRepository:
+    repo = FileRepository(
+        id=uuid4(),
+        org_id=org_id,
+        name=name,
+        kind="s3",
+        endpoint_url="http://objectstore:9000",
+        bucket="files-bucket",
+        prefix="files",
+        is_default=False,
+    )
+    db.add(repo)
+    await db.commit()
+    return repo
+
+
+async def _stored(db, store, repo, folder, filename, content: bytes) -> StoredFile:
+    key = f"files/{uuid4().hex}/{filename}"
+    store[key] = content
+    stored = StoredFile(
+        id=uuid4(),
+        org_id=repo.org_id,
+        file_repository_id=repo.id,
+        type="file",
+        filename=filename,
+        size_bytes=len(content),
+        sha256=hashlib.sha256(content).hexdigest(),
+        object_key=key,
+        source="upload",
+        folder_path=folder,
+    )
+    db.add(stored)
+    await db.commit()
+    return stored
+
+
+async def _images(db, store, org_id) -> tuple[FileRepository, dict[str, StoredFile]]:
+    """images: ios/a.bin, ios/17.9/b.bin, ios-old/c.bin (a folder with a longer name)."""
+    repo = await _file_repository(db, org_id)
+    files = {
+        "a": await _stored(db, store, repo, "ios", "a.bin", b"aaa"),
+        "b": await _stored(db, store, repo, "ios/17.9", "b.bin", b"bbbb"),
+        "c": await _stored(db, store, repo, "ios-old", "c.bin", b"c"),
+    }
+    return repo, files
+
+
+def _run_source_keys(store) -> set[str]:
+    return {key for key in store if "/run-sources/" in key}
+
+
+@pytest.mark.asyncio
+async def test_a_copied_folder_is_pinned_file_by_file_and_archived(
+    db_session, default_org, file_store, fake_temporal
+):
+    repo, files = await _images(db_session, file_store, default_org.id)
+    flow = await _flow(
+        db_session, default_org.id, [{"kind": "file", "repository": "images", "path": "/ios/"}]
+    )
+
+    created = await _start(db_session, default_org.id, flow)
+
+    (source,) = await _sources(db_session, created.run_id)
+    assert (source.kind, source.file_repository_id, source.path) == ("file", repo.id, "ios")
+    assert (source.ref, source.resolved_ref, source.commit_sha) == ("", "", "")
+    # Subfolders come along; a folder whose name only starts the same does not.
+    assert [(f["path"], f["id"], f["sha256"]) for f in source.files] == [
+        ("a.bin", str(files["a"].id), files["a"].sha256),
+        ("17.9/b.bin", str(files["b"].id), files["b"].sha256),
+    ]
+    assert source.file_count == 2
+    archive = file_store[source.object_key]
+    assert _files(archive) == {"a.bin": "aaa", "17.9/b.bin": "bbbb"}
+    assert source.sha256 == hashlib.sha256(archive).hexdigest()
+    assert source.size_bytes == len(archive)
+
+
+@pytest.mark.asyncio
+async def test_a_linked_file_is_pinned_without_an_archive_or_an_object_store(
+    db_session, default_org, file_store, fake_temporal, monkeypatch
+):
+    _, files = await _images(db_session, file_store, default_org.id)
+    # Links are served from the file repository itself: no platform store needed.
+    monkeypatch.setattr(get_settings(), "s3_access_key_id", None, raising=False)
+    flow = await _flow(
+        db_session,
+        default_org.id,
+        [{"kind": "file", "repository": "images", "path": "ios/17.9/b.bin", "delivery": "link"}],
+    )
+
+    created = await _start(db_session, default_org.id, flow)
+
+    (source,) = await _sources(db_session, created.run_id)
+    assert (source.object_key, source.sha256, source.size_bytes) == ("", "", 4)
+    assert source.files == [
+        {"id": str(files["b"].id), "path": "b.bin", "size_bytes": 4, "sha256": files["b"].sha256}
+    ]
+    assert _run_source_keys(file_store) == set()
+
+    (listed,) = await list_run_sources_internal(run_id=created.run_id, db=db_session)
+    assert listed.archived is False
+    assert [(f.id, f.path) for f in listed.files] == [(files["b"].id, "b.bin")]
+    with pytest.raises(HTTPException) as exc:
+        await download_run_source_internal(
+            run_id=created.run_id, source_id=listed.id, db=db_session
+        )
+    assert exc.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_steps_that_copy_and_link_one_source_share_it(
+    db_session, default_org, file_store, fake_temporal
+):
+    await _images(db_session, file_store, default_org.id)
+    flow = await _flow(
+        db_session,
+        default_org.id,
+        [{"kind": "file", "repository": "images", "path": "ios", "delivery": "link"}],
+        [{"kind": "file", "repository": "images", "path": "ios"}],
+    )
+
+    created = await _start(db_session, default_org.id, flow)
+
+    (source,) = await _sources(db_session, created.run_id)
+    assert source.object_key in file_store
+    assert source.file_count == 2
+
+
+@pytest.mark.asyncio
+async def test_a_git_and_a_file_repository_of_one_name_are_two_sources(
+    db_session, default_org, remote, file_store, fake_temporal
+):
+    await _repository(db_session, default_org.id, remote)
+    await _file_repository(db_session, default_org.id, name="netops")
+    flow = await _flow(
+        db_session,
+        default_org.id,
+        [{"kind": "git", "repository": "netops"}, {"kind": "file", "repository": "netops"}],
+    )
+
+    created = await _start(db_session, default_org.id, flow)
+
+    assert sorted(s.kind for s in await _sources(db_session, created.run_id)) == ["file", "git"]
+
+
+@pytest.mark.asyncio
+async def test_an_empty_folder_the_repository_has_is_a_source_without_files(
+    db_session, default_org, file_store, fake_temporal
+):
+    repo = await _file_repository(db_session, default_org.id)
+    db_session.add(
+        FileRepositoryFolder(
+            id=uuid4(), org_id=repo.org_id, file_repository_id=repo.id, path="empty"
+        )
+    )
+    await db_session.commit()
+    flow = await _flow(
+        db_session, default_org.id, [{"kind": "file", "repository": "images", "path": "empty"}]
+    )
+
+    created = await _start(db_session, default_org.id, flow)
+
+    (source,) = await _sources(db_session, created.run_id)
+    assert (source.file_count, source.files) == (0, [])
+    assert _files(file_store[source.object_key]) == {}
+
+
+@pytest.mark.asyncio
+async def test_a_shared_organizations_repository_is_a_source_for_others(
+    db_session, default_org, file_store, fake_temporal
+):
+    shared = Organization(id=uuid4(), slug="shared", name="Shared", is_active=True, is_shared=True)
+    db_session.add(shared)
+    await db_session.commit()
+    _, files = await _images(db_session, file_store, shared.id)
+    flow = await _flow(
+        db_session, default_org.id, [{"kind": "file", "repository": "images", "path": "ios-old"}]
+    )
+
+    created = await _start(db_session, default_org.id, flow)
+
+    (source,) = await _sources(db_session, created.run_id)
+    assert [f["id"] for f in source.files] == [str(files["c"].id)]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        {"kind": "file", "repository": "nope"},
+        {"kind": "file", "repository": "images", "path": "no/such/thing"},
+        {"kind": "file", "repository": "images", "path": "../ios"},
+        {"kind": "file", "repository": "images", "delivery": "push"},
+        {"kind": "file", "repository": "images", "path": "{{ inputs.folder }}"},
+        {"kind": "file"},
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_file_source_the_run_cannot_pin_refuses_the_run(
+    db_session, default_org, file_store, fake_temporal, source
+):
+    await _images(db_session, file_store, default_org.id)
+    flow = await _flow(db_session, default_org.id, [source])
+
+    with pytest.raises(HTTPException) as exc:
+        await _start(db_session, default_org.id, flow)
+
+    assert exc.value.status_code == 400
+    assert await db_session.scalar(select(func.count()).select_from(Run)) == 0
+    assert _run_source_keys(file_store) == set()
+
+
+@pytest.mark.parametrize(
+    ("setting", "limit", "delivery"),
+    [
+        # Two files and seven bytes under ios.
+        ("run_source_max_files", 1, "copy"),
+        ("run_source_max_links", 1, "link"),
+        ("run_source_max_bytes", 6, "copy"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_file_source_over_a_limit_refuses_the_run(
+    db_session, default_org, file_store, fake_temporal, monkeypatch, setting, limit, delivery
+):
+    monkeypatch.setattr(get_settings(), setting, limit, raising=False)
+    await _images(db_session, file_store, default_org.id)
+    flow = await _flow(
+        db_session,
+        default_org.id,
+        [{"kind": "file", "repository": "images", "path": "ios", "delivery": delivery}],
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        await _start(db_session, default_org.id, flow)
+
+    assert exc.value.status_code == 413
+    assert setting.upper() in exc.value.detail
+
+
+@pytest.mark.asyncio
+async def test_the_size_limit_does_not_apply_to_files_taken_by_link(
+    db_session, default_org, file_store, fake_temporal, monkeypatch
+):
+    monkeypatch.setattr(get_settings(), "run_source_max_bytes", 1, raising=False)
+    await _images(db_session, file_store, default_org.id)
+    flow = await _flow(
+        db_session,
+        default_org.id,
+        [{"kind": "file", "repository": "images", "path": "ios", "delivery": "link"}],
+    )
+
+    created = await _start(db_session, default_org.id, flow)
+
+    (source,) = await _sources(db_session, created.run_id)
+    assert source.size_bytes == 7
+
+
+@pytest.mark.asyncio
+async def test_a_file_whose_bytes_do_not_match_its_record_refuses_the_run(
+    db_session, default_org, remote, file_store, fake_temporal
+):
+    await _repository(db_session, default_org.id, remote)
+    _, files = await _images(db_session, file_store, default_org.id)
+    file_store[files["b"].object_key] = b"bbbX"  # the recorded size, other bytes
+    flow = await _flow(
+        db_session,
+        default_org.id,
+        # The Git archive is stored first; the failure must remove it too.
+        [{"kind": "git", "repository": "netops"}],
+        [{"kind": "file", "repository": "images", "path": "ios"}],
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        await _start(db_session, default_org.id, flow)
+
+    assert exc.value.status_code == 502
+    assert "SHA-256" in exc.value.detail
+    assert _run_source_keys(file_store) == set()
+
+
+@pytest.mark.asyncio
+async def test_a_file_larger_than_its_record_is_not_read_past_its_size(
+    db_session, default_org, file_store, fake_temporal, monkeypatch
+):
+    from apps.api.services import s3_client
+
+    _, files = await _images(db_session, file_store, default_org.id)
+    file_store[files["b"].object_key] = b"bbbb" + b"x" * 1000
+    served: list[int] = []
+
+    def _stream(bucket, key, conn=None):
+        for i in range(0, len(file_store[key]), 2):
+            served.append(2)
+            yield file_store[key][i : i + 2]
+
+    monkeypatch.setattr(s3_client, "stream_object", _stream)
+    flow = await _flow(
+        db_session, default_org.id, [{"kind": "file", "repository": "images", "path": "ios"}]
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        await _start(db_session, default_org.id, flow)
+
+    assert exc.value.status_code == 502
+    assert "larger than its recorded size" in exc.value.detail
+    # a.bin (3 bytes) and b.bin up to one chunk past its 4 bytes, not the whole object.
+    assert sum(served) <= 3 + 1 + 4 + 2
+    assert _run_source_keys(file_store) == set()
+
+
+@pytest.mark.asyncio
+async def test_a_file_named_like_another_files_folder_refuses_the_run(
+    db_session, default_org, file_store, fake_temporal
+):
+    repo, _ = await _images(db_session, file_store, default_org.id)
+    # A file ios/17.9 beside the folder ios/17.9 that holds b.bin.
+    await _stored(db_session, file_store, repo, "ios", "17.9", b"clash")
+    flow = await _flow(
+        db_session, default_org.id, [{"kind": "file", "repository": "images", "path": "ios"}]
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        await _start(db_session, default_org.id, flow)
+
+    assert exc.value.status_code == 400
+    assert "both a file and the folder" in exc.value.detail
+    assert await db_session.scalar(select(func.count()).select_from(Run)) == 0
+
+
+@pytest.mark.asyncio
+async def test_the_run_page_counts_a_file_sources_files_but_does_not_list_them(
+    db_session, default_org, file_store, fake_temporal
+):
+    await _images(db_session, file_store, default_org.id)
+    flow = await _flow(
+        db_session, default_org.id, [{"kind": "file", "repository": "images", "path": "ios"}]
+    )
+    created = await _start(db_session, default_org.id, flow)
+
+    (listed,) = await list_run_sources(run_id=created.run_id, org=DEFAULT_ORG_CTX, db=db_session)
+    assert (listed.kind, listed.repository, listed.file_count, listed.files) == (
+        "file",
+        "images",
+        2,
+        [],
+    )
+    assert listed.archived is True
+
+
+def test_file_sources_are_read_once_each_and_merge_their_deliveries():
+    definition = {
+        "graph": {
+            "nodes": [
+                {
+                    "id": "a",
+                    "config": {
+                        "sources": [
+                            {"kind": "file", "repository": "images", "path": "ios/"},
+                            {"kind": "git", "repository": "images"},
+                        ]
+                    },
+                },
+                {
+                    "id": "b",
+                    "params": {
+                        "sources": [
+                            {
+                                "kind": "file",
+                                "repository": "images",
+                                "path": "ios",
+                                "delivery": "link",
+                            }
+                        ]
+                    },
+                },
+            ]
+        }
+    }
+
+    assert run_sources.iter_file_source_specs(definition) == [
+        run_sources.FileSourceSpec(repository="images", path="ios", copy=True, link=True)
     ]

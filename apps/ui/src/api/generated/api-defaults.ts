@@ -582,6 +582,9 @@ export const apiDefaults = {
     start_now: false,
     timezone: 'UTC',
   },
+  RunSourceInfo: {
+    archived: true,
+  },
   RunTree: {
     truncated: false,
   },

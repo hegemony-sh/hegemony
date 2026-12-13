@@ -234,6 +234,9 @@ When the run's steps copy in folders from Git, the header's **Sources** section
 lists each one: repository, folder, the ref the step named and the commit the run
 pinned it to, with the file count. Every step of the run saw those exact files.
 See [Pinned run sources](../features/git-integration.md#pinned-run-sources).
+A file-repository folder or file shows with its file count instead of a commit,
+and "by link" when steps fetch its files by download link rather than copy them;
+see [Files in step containers](../features/file-repositories.md#files-in-step-containers-run-sources).
 
 ## Control a running run
 

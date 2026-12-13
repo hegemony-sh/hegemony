@@ -4183,17 +4183,37 @@ class AttachmentContent(BaseModel):
     content: str
 
 
+class RunSourceFile(BaseModel):
+    """A file-repository file a run pinned as part of a source.
+
+    ``path`` is relative to the source's folder (the file's name for a
+    one-file source). A step's download link for it names ``id``; the worker
+    checks the link's SHA-256 against ``sha256``.
+    """
+
+    id: UUID
+    path: str
+    size_bytes: int
+    sha256: str
+
+
 class RunSourceInfo(BaseModel):
-    """A Git source a run pinned when it started.
+    """A source a run pinned when it started: a Git folder or a file-repository folder or file.
 
     Served to the worker (``GET /internal/runs/{run_id}/sources``) and to the
     run page (``GET /runs/{run_id}/sources``).
 
-    ``repository``, ``ref`` and ``path`` are as the step names the source
-    (``ref`` "" for the repository's own branch, ``path`` "" for its root);
-    ``resolved_ref`` and ``commit_sha`` are what the run pinned. The archive
+    ``kind`` is ``git`` or ``file``. ``repository``, ``ref`` and ``path`` are
+    as the step names the source (``ref`` "" for the repository's own branch,
+    and always "" for a file repository; ``path`` "" for the root).
+    ``resolved_ref`` and ``commit_sha`` are what the run pinned for a Git
+    source ("" for a file repository). The archive
     (``GET /internal/runs/{run_id}/sources/{id}/archive``) is a tar of the
-    folder's regular files, ``size_bytes`` long, with SHA-256 ``sha256``.
+    folder's regular files, ``size_bytes`` long, with SHA-256 ``sha256``;
+    ``archived`` is false for a file-repository source that steps take by
+    download link only, which has no archive (``size_bytes`` is then the
+    files' total and ``sha256`` ""). ``files`` lists a file-repository
+    source's pinned files for the worker; the run page gets it empty.
     """
 
     id: UUID
@@ -4206,6 +4226,8 @@ class RunSourceInfo(BaseModel):
     size_bytes: int
     sha256: str
     file_count: int
+    archived: bool = True
+    files: list[RunSourceFile] = Field(default_factory=list)
 
 
 class RunCreate(BaseModel):
