@@ -182,6 +182,23 @@ def _step_may_use_managed_state(config: dict[str, Any]) -> bool:
     return state is None or state == "" or state == "managed"
 
 
+def _step_takes_source_links(config: dict[str, Any]) -> bool:
+    """Whether the step takes a file-repository source by download link.
+
+    Its container then fetches each file from the API itself (``/dl/``), with
+    a link that opens that one file, so it needs a route to the API endpoint
+    whatever the handler. Read from the same ``sources`` setting the API
+    pinned the run's sources from.
+    """
+    sources = config.get("sources")
+    if not isinstance(sources, list):
+        return False
+    return any(
+        isinstance(entry, dict) and entry.get("kind") == "file" and entry.get("delivery") == "link"
+        for entry in sources
+    )
+
+
 async def _prepare_container_egress(
     network_policy: JsonDict | None,
     config: dict[str, Any],
@@ -210,9 +227,12 @@ async def _prepare_container_egress(
     platform_api_rule = ""
     try:
         effective = resolve_effective_egress(network_policy, config)
-        if platform_api and _step_may_use_managed_state(config):
-            # The step's container calls the platform API (managed state) with a
-            # token limited to that step: let it reach the API endpoint.
+        if (platform_api and _step_may_use_managed_state(config)) or _step_takes_source_links(
+            config
+        ):
+            # The step's container calls the platform API (managed state, or
+            # download links for source files) with a token limited to that
+            # step: let it reach the API endpoint.
             from packages.core.egress import with_platform_endpoint
 
             from .step_handlers.state_backend import sandbox_api_egress_rule

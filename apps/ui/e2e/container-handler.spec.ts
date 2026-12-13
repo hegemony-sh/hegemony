@@ -343,11 +343,51 @@ test.describe('Git sources picker', () => {
     await expect(handler.getByLabel('Repository for source 3')).toHaveCount(0);
   });
 
+  test('a File Repository source keeps its kind and says how the step takes it', async ({
+    page,
+  }) => {
+    await openContainerFlowEditor(page, {
+      sources: [
+        { kind: 'file', repository: 'Golden Artifacts', path: 'ios', delivery: 'link' },
+        { kind: 'git', repository: 'Infra Configs' },
+      ],
+    });
+    await withSourcesField(page);
+    await page.reload();
+    await openContainerStepEditor(page);
+    await expandHandlerAdvanced(page);
+    const handler = page.getByRole('tabpanel', { name: 'Handler' });
+
+    await expect(handler.getByLabel('Type of source 1')).toHaveText('File Repository');
+    await expect(handler.getByLabel('Repository for source 1')).toHaveText('Golden Artifacts');
+    await expect(handler.getByLabel('Delivery for source 1')).toHaveText('Download links');
+    // A File Repository has no ref; a Git source still does.
+    await expect(handler.getByLabel('Ref for source 1')).toHaveCount(0);
+    await expect(handler.getByLabel('Ref for source 2')).toBeVisible();
+
+    // Editing a file source keeps it one.
+    await handler.getByLabel('Folder for source 1').fill('ios/17.9');
+    await expect(handler.getByLabel('Type of source 1')).toHaveText('File Repository');
+    await expect(handler.getByLabel('Delivery for source 1')).toHaveText('Download links');
+    await handler.getByLabel('Delivery for source 1').click();
+    await page.getByRole('option', { name: 'Copy' }).click();
+    await expect(handler.getByLabel('Delivery for source 1')).toHaveText('Copy');
+
+    // Switching a Git source to a File Repository picks one of those, and keeps its folder.
+    await handler.getByLabel('Folder for source 2').fill('configs');
+    await handler.getByLabel('Type of source 2').click();
+    await page.getByRole('option', { name: 'File Repository' }).click();
+    await expect(handler.getByLabel('Repository for source 2')).toHaveText('Golden Artifacts');
+    await expect(handler.getByLabel('Folder for source 2')).toHaveValue('configs');
+    await expect(handler.getByLabel('Delivery for source 2')).toHaveText('Copy');
+  });
+
   test('a failed repository list says so and retries', async ({ page }) => {
     await openContainerFlowEditor(page);
     await withSourcesField(page);
     let fail = true;
-    await page.route(/\/api\/git-repositories(\?.*)?$/, async (route) => {
+    // Both lists fail, so there is nothing to pick until a retry.
+    await page.route(/\/api\/(git|file)-repositories(\?.*)?$/, async (route) => {
       if (fail) {
         await route.fulfill({ status: 500, json: { detail: 'boom' } });
         return;
@@ -364,9 +404,12 @@ test.describe('Git sources picker', () => {
     });
     // No row can be added while there is nothing to pick.
     await expect(handler.getByRole('button', { name: 'Add source' })).toBeDisabled();
+    await expect(handler.getByText('Could not load File Repositories.')).toBeVisible();
     fail = false;
-    await handler.getByRole('button', { name: 'Retry' }).click();
+    await handler.getByRole('button', { name: 'Retry loading Git repositories' }).click();
+    await handler.getByRole('button', { name: 'Retry loading File Repositories' }).click();
     await expect(handler.getByText('Could not load Git repositories.')).toBeHidden();
+    await expect(handler.getByText('Could not load File Repositories.')).toBeHidden();
     await expect(handler.getByText(/No sources\. Click "Add source"/)).toBeVisible();
     await expect(handler.getByRole('button', { name: 'Add source' })).toBeEnabled();
   });

@@ -464,3 +464,44 @@ async def test_a_failed_service_login_at_hold_release_returns_false(api, caplog,
     finally:
         state_backend.reset_state_backend_step(step)
     assert api.calls == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("config", "expected"),
+    [
+        (
+            {"sources": [{"kind": "file", "repository": "images", "delivery": "link"}]},
+            EffectiveEgressPolicy(mode="allow-listed", allow=("api:8000",)),
+        ),
+        # Copied files reach the container through the worker: no route.
+        (
+            {"sources": [{"kind": "file", "repository": "images"}]},
+            EffectiveEgressPolicy(mode="deny-all"),
+        ),
+        (
+            {"sources": [{"kind": "git", "repository": "netops"}]},
+            EffectiveEgressPolicy(mode="deny-all"),
+        ),
+    ],
+)
+async def test_a_step_taking_source_files_by_link_reaches_the_api_whatever_its_handler(
+    monkeypatch, config, expected
+):
+    from apps.worker import flow_activities
+    from apps.worker.egress_enforcement import StepEgress
+
+    captured: dict[str, Any] = {}
+
+    async def prepare(effective, emit, identity):
+        captured["policy"] = effective
+        return StepEgress(network="hegemony-egress-x")
+
+    monkeypatch.setattr("apps.worker.egress_enforcement.prepare_step_egress", prepare)
+    monkeypatch.setattr(get_settings(), "api_base_url", "http://api:8000")
+    monkeypatch.setattr(get_settings(), "sandbox_api_base_url", "")
+    _, _, error = await flow_activities._prepare_container_egress(
+        {"egress": {"mode": "deny-all"}}, config, None, "step#1", platform_api=False
+    )
+    assert error is None
+    assert captured["policy"] == expected

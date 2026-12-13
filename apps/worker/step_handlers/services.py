@@ -38,7 +38,7 @@ if TYPE_CHECKING:
 
     from ..handler_registry import ContainerRuntime, Transport
     from ..step_run_context import StepRunBinding
-    from .file_links import FileDownload
+    from .file_links import FileDownload, SourceLinks
 
 logger = logging.getLogger(__name__)
 
@@ -635,6 +635,21 @@ class WorkerHandlerServices:
 
         return await trusted_ca_certificates()
 
+    def open_source_links(
+        self, files: list[dict[str, Any]], *, ttl_seconds: int = 3600
+    ) -> AbstractAsyncContextManager[SourceLinks]:
+        """Download links a step's container fetches a file-repository source's files by.
+
+        ``files`` are one source's pinned files as :meth:`fetch_run_sources`
+        lists them. The links point at the API as step containers reach it,
+        and the worker opens that endpoint in the egress policy of a step
+        that takes a source by link. A file that changed since the run
+        started fails the call. The links are revoked when the context exits.
+        """
+        from .file_links import open_source_links
+
+        return open_source_links(files, ttl_seconds=ttl_seconds)
+
     def open_state_backend(
         self, name: str, *, ttl_seconds: int, hold_until_apply: bool = False
     ) -> AbstractAsyncContextManager[StateBackendAccess]:
@@ -1185,7 +1200,7 @@ class WorkerHandlerServices:
         return await fetch_run_attachments(run_id)
 
     async def fetch_run_sources(self, run_id: str) -> list[dict]:
-        """The Git sources a run pinned when it started (see ``api_utils.fetch_run_sources``)."""
+        """The sources a run pinned when it started (see ``api_utils.fetch_run_sources``)."""
         from ..api_utils import fetch_run_sources
 
         return await fetch_run_sources(run_id)

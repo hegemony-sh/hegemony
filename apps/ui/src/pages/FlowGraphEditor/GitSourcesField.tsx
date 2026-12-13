@@ -6,16 +6,18 @@
 /**
  * GitSourcesField - the ``git-sources`` widget of a step's ``sources`` field.
  *
- * One row per folder of a registered Git repository: the repository (by its
- * name on the platform), a ref (blank for the repository's own branch), a
- * folder (blank for the whole tree) and where the step sees it (blank for
- * ``/sources/<repository>``). The run pins each ref to one commit when it
- * starts; the step plugins copy the folder in read-only.
+ * One row per source. A Git source names a registered Git repository (by its
+ * name on the platform), a ref (blank for the repository's own branch) and a
+ * folder (blank for the whole tree); the run pins the ref to one commit when it
+ * starts. A File Repository source names a File Repository and a folder or one
+ * file in it; the run pins each file by its checksum, and the step takes it as
+ * a read-only copy or as short-lived download links. Either kind has a mount,
+ * where the step sees it (blank for ``/sources/<repository>``).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Plus, Trash2 } from 'lucide-react';
-import { listGitRepositories } from '@/api/client';
+import { listFileRepositories, listGitRepositories } from '@/api/client';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -26,22 +28,43 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { readGitSources, type GitSourceEntry } from './gitSources';
+import {
+  readGitSources,
+  toStoredSources,
+  type GitSourceEntry,
+  type SourceDelivery,
+  type SourceKind,
+} from './gitSources';
 import type { FieldSchema } from './handlerTypes';
 
 type SourceKey = 'repository' | 'ref' | 'path' | 'mount';
 
-/** The value to store: blank optional parts are left out, and no rows is unset. */
-function toStored(entries: GitSourceEntry[]): GitSourceEntry[] | undefined {
-  if (entries.length === 0) return undefined;
-  return entries.map((entry) => {
-    const out: GitSourceEntry = { kind: 'git', repository: entry.repository };
-    for (const key of ['ref', 'path', 'mount'] as const) {
-      const part = entry[key];
-      if (part) out[key] = part;
-    }
-    return out;
-  });
+const KIND_LABELS: Record<SourceKind, string> = {
+  git: 'Git',
+  file: 'File Repository',
+};
+
+function sortedNames(items: { name: string }[] | undefined): string[] {
+  return [...new Set((items ?? []).map((item) => item.name))].sort((a, b) => a.localeCompare(b));
+}
+
+/** A list that failed to load, with a way to try again. */
+function LoadError({ what, onRetry }: { what: string; onRetry: () => void }) {
+  return (
+    <div className="flex items-center gap-2 text-xs text-destructive" role="alert">
+      <span>Could not load {what}.</span>
+      <Button
+        type="button"
+        variant="link"
+        size="sm"
+        className="h-auto p-0 text-xs"
+        onClick={onRetry}
+        aria-label={`Retry loading ${what}`}
+      >
+        Retry
+      </Button>
+    </div>
+  );
 }
 
 export function GitSourcesField({
@@ -58,9 +81,13 @@ export function GitSourcesField({
   const entries = useMemo(() => readGitSources(value), [value]);
   const rowCounter = useRef(0);
   const [rowIds, setRowIds] = useState<string[]>([]);
-  const repositories = useQuery({
+  const gitRepositories = useQuery({
     queryKey: ['git-repositories'],
     queryFn: listGitRepositories,
+  });
+  const fileRepositories = useQuery({
+    queryKey: ['file-repositories'],
+    queryFn: listFileRepositories,
   });
 
   // Stable row keys, so typing in one row does not remount the others.
@@ -77,35 +104,72 @@ export function GitSourcesField({
     });
   }, [entries.length]);
 
-  const names = useMemo(
-    () => (repositories.data ?? []).map((repo) => repo.name).sort((a, b) => a.localeCompare(b)),
-    [repositories.data],
+  const names: Record<SourceKind, string[]> = useMemo(
+    () => ({
+      git: sortedNames(gitRepositories.data),
+      file: sortedNames(fileRepositories.data),
+    }),
+    [gitRepositories.data, fileRepositories.data],
+  );
+  // A kind can be picked once its list has loaded with at least one repository.
+  const pickable: SourceKind[] = useMemo(
+    () =>
+      (['git', 'file'] as const).filter(
+        (kind) =>
+          (kind === 'git' ? gitRepositories.isSuccess : fileRepositories.isSuccess) &&
+          names[kind].length > 0,
+      ),
+    [gitRepositories.isSuccess, fileRepositories.isSuccess, names],
   );
 
   const addSource = useCallback(() => {
+    const kind = pickable[0];
+    if (!kind) return;
     rowCounter.current += 1;
     setRowIds((prev) => [...prev, `git-source-row-${rowCounter.current}`]);
-    onChange(field.key, toStored([...entries, { kind: 'git', repository: names[0] ?? '' }]));
-  }, [entries, field.key, names, onChange]);
+    onChange(field.key, toStoredSources([...entries, { kind, repository: names[kind][0] ?? '' }]));
+  }, [entries, field.key, names, onChange, pickable]);
 
   const removeSource = useCallback(
     (index: number) => {
       setRowIds((prev) => prev.filter((_, i) => i !== index));
-      onChange(field.key, toStored(entries.filter((_, i) => i !== index)));
+      onChange(field.key, toStoredSources(entries.filter((_, i) => i !== index)));
+    },
+    [entries, field.key, onChange],
+  );
+
+  const replace = useCallback(
+    (index: number, entry: GitSourceEntry) => {
+      // A cleared box stores nothing, so the step falls back to its default.
+      onChange(field.key, toStoredSources(entries.map((e, i) => (i === index ? entry : e))));
     },
     [entries, field.key, onChange],
   );
 
   const update = useCallback(
-    (index: number, key: SourceKey, part: string) => {
-      const next = entries.map((entry, i) => (i === index ? { ...entry, [key]: part } : entry));
-      // A cleared box stores nothing, so the step falls back to its default.
-      onChange(field.key, toStored(next));
-    },
-    [entries, field.key, onChange],
+    (index: number, key: SourceKey, part: string) =>
+      replace(index, { ...entries[index], [key]: part }),
+    [entries, replace],
   );
 
-  const noRepositories = repositories.isSuccess && names.length === 0;
+  const changeKind = useCallback(
+    (index: number, kind: SourceKind) => {
+      const current = entries[index];
+      if (current.kind === kind) return;
+      // The repository lists differ, so the row starts over with the first of the new kind.
+      replace(index, {
+        kind,
+        repository: names[kind][0] ?? '',
+        path: current.path,
+        mount: current.mount,
+      });
+    },
+    [entries, names, replace],
+  );
+
+  const loading = gitRepositories.isLoading || fileRepositories.isLoading;
+  const nothingToPick =
+    gitRepositories.isSuccess && fileRepositories.isSuccess && pickable.length === 0;
 
   return (
     <div className={`space-y-2 ${disabled ? 'opacity-60' : ''}`}>
@@ -119,56 +183,74 @@ export function GitSourcesField({
           variant="ghost"
           size="sm"
           onClick={addSource}
-          // A row needs a repository to pick: not while the list loads or failed.
-          disabled={disabled || !repositories.isSuccess || noRepositories}
+          // A row needs a repository to pick: not while the lists load, or when none can be.
+          disabled={disabled || pickable.length === 0}
         >
           <Plus className="mr-1 h-3 w-3" />
           Add source
         </Button>
       </div>
-      {repositories.isLoading && (
+      {loading && (
         <p className="text-xs text-muted-foreground" role="status">
-          Loading Git repositories…
+          Loading repositories…
         </p>
       )}
-      {repositories.isError && (
-        <div className="flex items-center gap-2 text-xs text-destructive" role="alert">
-          <span>Could not load Git repositories.</span>
-          <Button
-            type="button"
-            variant="link"
-            size="sm"
-            className="h-auto p-0 text-xs"
-            onClick={() => void repositories.refetch()}
-          >
-            Retry
-          </Button>
-        </div>
+      {gitRepositories.isError && (
+        <LoadError what="Git repositories" onRetry={() => void gitRepositories.refetch()} />
       )}
-      {noRepositories && (
+      {fileRepositories.isError && (
+        <LoadError what="File Repositories" onRetry={() => void fileRepositories.refetch()} />
+      )}
+      {nothingToPick && (
         <p className="text-xs text-muted-foreground italic">
-          No Git repositories are registered. Add one under Git Repositories first.
+          No Git repositories or File Repositories are set up. Add one under Git Repositories or
+          File Repositories first.
         </p>
       )}
-      {entries.length === 0 && !noRepositories && (
+      {entries.length === 0 && !nothingToPick && (
         <p className="text-xs text-muted-foreground italic">
-          No sources. Click "Add source" to copy a folder of a Git repository into the step.
+          No sources. Click "Add source" to give the step a folder of a Git repository or a File
+          Repository.
         </p>
       )}
       {entries.map((entry, index) => {
         const label = entry.repository || `source ${index + 1}`;
+        const known = names[entry.kind];
         // A repository this flow names but the list lacks (deleted, or not
         // shared with this organization) stays visible rather than blank.
         const options =
-          entry.repository && !names.includes(entry.repository)
-            ? [entry.repository, ...names]
-            : names;
+          entry.repository && !known.includes(entry.repository)
+            ? [entry.repository, ...known]
+            : known;
+        const isFile = entry.kind === 'file';
+        const kinds: SourceKind[] = pickable.includes(entry.kind)
+          ? pickable
+          : [entry.kind, ...pickable];
         return (
           <div
             key={rowIds[index] ?? `${entry.repository}-${index}`}
             className="rounded-md border border-border bg-muted/30 p-2 space-y-1.5"
           >
             <div className="flex items-center gap-2">
+              <Select
+                value={entry.kind}
+                onValueChange={(kind) => changeKind(index, kind as SourceKind)}
+                disabled={disabled}
+              >
+                <SelectTrigger
+                  className="h-7 text-xs w-36 shrink-0"
+                  aria-label={`Type of source ${index + 1}`}
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {kinds.map((kind) => (
+                    <SelectItem key={kind} value={kind}>
+                      {KIND_LABELS[kind]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
               <Select
                 value={entry.repository || undefined}
                 onValueChange={(repo) => update(index, 'repository', repo)}
@@ -183,7 +265,7 @@ export function GitSourcesField({
                 <SelectContent>
                   {options.map((name) => (
                     <SelectItem key={name} value={name}>
-                      {names.includes(name) ? name : `${name} (not found)`}
+                      {known.includes(name) ? name : `${name} (not found)`}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -201,20 +283,49 @@ export function GitSourcesField({
               </Button>
             </div>
             <div className="grid grid-cols-3 gap-2">
-              <Input
-                value={entry.ref ?? ''}
-                onChange={(e) => update(index, 'ref', e.target.value)}
-                placeholder="Default branch"
-                title="Branch, tag or commit; blank for the repository's branch"
-                className="h-7 text-xs font-mono"
-                disabled={disabled}
-                aria-label={`Ref for source ${index + 1}`}
-              />
+              {isFile ? (
+                <Select
+                  value={entry.delivery ?? 'copy'}
+                  onValueChange={(delivery) =>
+                    replace(index, {
+                      ...entry,
+                      delivery: delivery as SourceDelivery,
+                    })
+                  }
+                  disabled={disabled}
+                >
+                  <SelectTrigger
+                    className="h-7 text-xs"
+                    aria-label={`Delivery for source ${index + 1}`}
+                    title="Copy: a read-only copy in the container. Link: short-lived download links, listed in links.json"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="copy">Copy</SelectItem>
+                    <SelectItem value="link">Download links</SelectItem>
+                  </SelectContent>
+                </Select>
+              ) : (
+                <Input
+                  value={entry.ref ?? ''}
+                  onChange={(e) => update(index, 'ref', e.target.value)}
+                  placeholder="Default branch"
+                  title="Branch, tag or commit; blank for the repository's branch"
+                  className="h-7 text-xs font-mono"
+                  disabled={disabled}
+                  aria-label={`Ref for source ${index + 1}`}
+                />
+              )}
               <Input
                 value={entry.path ?? ''}
                 onChange={(e) => update(index, 'path', e.target.value)}
-                placeholder="Folder (whole tree)"
-                title="Folder in the repository; blank for the whole tree"
+                placeholder={isFile ? 'Folder or file (all)' : 'Folder (whole tree)'}
+                title={
+                  isFile
+                    ? 'A folder (with its subfolders) or one file; blank for the whole repository'
+                    : 'Folder in the repository; blank for the whole tree'
+                }
                 className="h-7 text-xs font-mono"
                 disabled={disabled}
                 aria-label={`Folder for source ${index + 1}`}
