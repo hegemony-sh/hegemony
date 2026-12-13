@@ -319,6 +319,13 @@ the whole repository), the mount, and **Copy** or **Download links**. Editing
 a row keeps its type; switching a row to the other type picks the first
 repository of that type and keeps its folder and mount.
 
+Downgrading the database below this feature (migration `011_run_source_files`)
+deletes every run's file sources, since the older schema describes Git sources
+only. Runs keep their Git sources. The archives copied for file sources stay in
+the object store under `<HEGEMONY_S3_PREFIX>/run-sources/<run id>/`, because
+deleting a run finds its archives through those rows: remove them from the
+bucket by hand if the downgrade is kept.
+
 The run page lists a file source under **Sources** with its folder, its file
 count and whether steps take it by link. `GET /runs/{run_id}/sources` returns
 the same, without the file list. The worker's
