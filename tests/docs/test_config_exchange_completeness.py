@@ -67,6 +67,7 @@ EXCLUDED: dict[str, str] = {
     "StepRun": "run history",
     "RunEvent": "run history (event stream)",
     "RunArtifact": "run history (collected evidence)",
+    "RunSource": "run history (Git folders pinned at run start)",
     "Monitor": "run history (monitor instances live under runs)",
     "MonitorSample": "run history (probe time series)",
     "ApprovalRequest": "run history (the gate definition lives in the flow)",

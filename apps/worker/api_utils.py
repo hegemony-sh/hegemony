@@ -13,6 +13,7 @@ import hashlib
 import logging
 import uuid
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -323,6 +324,84 @@ async def fetch_run_attachments(run_id: str) -> list[dict]:
         )
         resp.raise_for_status()
         return resp.json()
+
+
+async def fetch_run_sources(run_id: str) -> list[dict]:
+    """The Git sources a run pinned when it started, from the internal API.
+
+    Each is a dict with ``id``, ``kind``, ``repository``, ``ref``, ``path``,
+    ``resolved_ref``, ``commit_sha``, ``size_bytes``, ``sha256`` and ``file_count``.
+    """
+    if not run_id or not run_id.strip():
+        return []
+    settings = get_settings()
+    base_url = settings.api_base_url.rstrip("/")
+    async with httpx.AsyncClient(base_url=base_url) as client:
+        resp = await _get_with_transient_retries(
+            client,
+            f"/internal/runs/{run_id}/sources",
+            timeout=30,
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+
+class RunSourceDownloadError(Exception):
+    """A run source's archive could not be downloaded intact."""
+
+
+async def download_run_source(run_id: str, source_id: str, dest: Path) -> str:
+    """Download a run source's tar archive to ``dest`` and return its SHA-256.
+
+    Streams to disk, so a large source never sits in memory. Retries
+    transient failures like the other internal reads, and refuses an archive
+    whose SHA-256 differs from the one the API names
+    (:class:`RunSourceDownloadError`, not retried: the stored archive is wrong).
+    """
+    settings = get_settings()
+    base_url = settings.api_base_url.rstrip("/")
+    url = f"/internal/runs/{run_id}/sources/{source_id}/archive"
+    for attempt in range(_API_RETRY_ATTEMPTS):
+        last = attempt == _API_RETRY_ATTEMPTS - 1
+        try:
+            async with (
+                httpx.AsyncClient(base_url=base_url, auth=internal_auth()) as client,
+                client.stream("GET", url, timeout=300) as resp,
+            ):
+                if resp.status_code in _API_TRANSIENT_STATUS_CODES and not last:
+                    await resp.aclose()
+                else:
+                    resp.raise_for_status()
+                    expected = resp.headers.get("X-Hegemony-Sha256", "").strip().lower()
+                    if not expected:
+                        # Without the API's checksum nothing proves these are
+                        # the pinned files: refuse rather than trust the body.
+                        await resp.aclose()
+                        raise RunSourceDownloadError(
+                            f"Run source {source_id} archive came without a checksum"
+                        )
+                    digest = hashlib.sha256()
+                    with dest.open("wb") as fh:
+                        async for chunk in resp.aiter_bytes(1024 * 1024):
+                            digest.update(chunk)
+                            fh.write(chunk)
+                    actual = digest.hexdigest()
+                    if actual != expected:
+                        dest.unlink(missing_ok=True)
+                        raise RunSourceDownloadError(
+                            f"Run source {source_id} archive checksum mismatch"
+                        )
+                    return actual
+        except httpx.HTTPStatusError:
+            raise
+        except ServiceLoginError as exc:
+            if not exc.transient or last:
+                raise
+        except httpx.HTTPError:
+            if last:
+                raise
+        await asyncio.sleep(min(2**attempt, _API_RETRY_MAX_DELAY_SECONDS))
+    raise RunSourceDownloadError(f"Run source {source_id} could not be downloaded")
 
 
 async def fetch_run_artifacts(run_id: str) -> list[dict]:

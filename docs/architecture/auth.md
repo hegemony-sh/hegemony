@@ -520,6 +520,17 @@ manage the list under `/trusted-cas` (`trusted_ca:view`, default policy
 certificates chain to it pass the organization's TLS checks, which is why
 changing the list is an admin action.
 
+### Run Sources Served to Steps
+
+A run's [pinned Git sources](../features/git-integration.md#pinned-run-sources)
+are fetched by the API, never by the worker, with the repository's own
+credentials. The worker lists them with `GET /internal/runs/{run_id}/sources`
+and downloads each archive from
+`GET /internal/runs/{run_id}/sources/{source_id}/archive`, with the worker's
+service token (`internal:resolve`). The API serves only sources recorded for
+that run, so a worker cannot use the routes to read a repository the run's
+flow did not name.
+
 ## Role-Based Access Control
 
 Hegemony uses a **centralized permission registry** for API authorization, declared in two files:

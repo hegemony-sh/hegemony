@@ -61,6 +61,8 @@
 # internal:resolve
 "GET /internal/flows/{flow_id}/attachments": [worker]
 "GET /internal/runs/{run_id}/attachments": [worker]
+"GET /internal/runs/{run_id}/sources": [worker]
+"GET /internal/runs/{run_id}/sources/{source_id}/archive": [worker]
 "GET /internal/runs/{run_id}/registry-credentials": [worker]
 "GET /internal/runs/{run_id}/trusted-cas": [worker]
 "GET /internal/flows/{flow_id}/notification-subscriptions": [worker]

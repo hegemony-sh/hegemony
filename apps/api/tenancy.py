@@ -207,6 +207,7 @@ ORG_SCOPED_DERIVED: frozenset[str] = frozenset(
         "step_runs",  # via runs
         "run_events",  # via runs
         "run_artifacts",  # via runs
+        "run_sources",  # via runs
         "monitors",  # via runs
         "monitor_samples",  # via runs
         "webhook_deliveries",  # via webhook_endpoints

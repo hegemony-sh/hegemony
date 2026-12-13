@@ -139,6 +139,7 @@ Example env files live in `deploy/compose/.env.dev.example` and `deploy/compose/
 | `HEGEMONY_IMAGE_REPO_REQUEST_TIMEOUT_SECONDS` | int | `600` | HTTP request timeout for file downloads |
 | `HEGEMONY_IMAGE_REPO_MAX_IMAGE_SIZE_BYTES` | int | `4294967296` | Maximum allowed file size in bytes |
 | `HEGEMONY_RUN_ARTIFACT_MAX_FILE_SIZE_BYTES` | int (&gt; 0) | `52428800` | Maximum size in bytes for a downloadable binary run artifact. Generated files larger than this are skipped. Env: HEGEMONY_RUN_ARTIFACT_MAX_FILE_SIZE_BYTES |
+| `HEGEMONY_RUN_SOURCE_MAX_BYTES` | int (&gt; 0) | `268435456` | Maximum size in bytes of one run source: the files a step takes from a Git repository at the commit a run pins, after symbolic links are left out. A run whose source is larger is refused before it starts. Env: HEGEMONY_RUN_SOURCE_MAX_BYTES |
 | `HEGEMONY_S3_ENDPOINT_URL` | str | `http://objectstore:9000` | S3-compatible endpoint URL (the bundled object store in dev) |
 | `HEGEMONY_S3_EXTERNAL_URL` | str | (empty) | Client-reachable base URL of the platform object store, substituted into presigned browser download URLs. If not set, the API answers 503 for them. Example: https://files.example.com |
 | `HEGEMONY_S3_REGION` | str | `us-east-1` | S3 region (the bundled object store uses us-east-1 by default) |

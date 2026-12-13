@@ -1567,6 +1567,52 @@ class RunArtifact(Base):
     device: Mapped["Device | None"] = relationship("Device")
 
 
+class RunSource(Base):
+    """One run source: files a run's steps take from a Git repository, pinned for the run.
+
+    The API resolves every source a flow's steps name when the run starts:
+    the ref to one commit, that commit's folder to a tar archive in the
+    platform object store. Every step and every retry of the run then reads
+    the same files, even after the branch moves. One row per distinct
+    repository, ref and folder; steps that name the same one share it.
+    """
+
+    __tablename__ = "run_sources"
+    __table_args__ = (
+        # Leads with run_id, so it also serves the foreign key and the
+        # per-run listing the worker reads.
+        UniqueConstraint("run_id", "repository_name", "ref", "path", name="uq_run_sources_spec"),
+        Index("ix_run_sources_git_repository_id", "git_repository_id"),
+    )
+
+    id: Mapped[UUIDType] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    run_id: Mapped[UUIDType] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("runs.id", ondelete="CASCADE"), nullable=False
+    )
+    # "git" for now; the column leaves room for other kinds of source.
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    git_repository_id: Mapped[UUIDType | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("git_repositories.id", ondelete="SET NULL"), nullable=True
+    )
+    # As the step names it: the repository's name, the ref ("" for the
+    # repository's own branch) and the folder ("" for the root).
+    repository_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    ref: Mapped[str] = mapped_column(String(255), nullable=False)
+    path: Mapped[str] = mapped_column(String(1024), nullable=False)
+    # What the run pinned: the ref fetched and the commit it named.
+    resolved_ref: Mapped[str] = mapped_column(String(255), nullable=False)
+    commit_sha: Mapped[str] = mapped_column(String(64), nullable=False)
+    # The archive in the object store.
+    object_bucket: Mapped[str] = mapped_column(String(255), nullable=False)
+    object_key: Mapped[str] = mapped_column(String(500), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    file_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTimeTZ, default=lambda: datetime.now(UTC), nullable=False
+    )
+
+
 # ============================================================
 # Connectivity Monitor Models
 # ============================================================

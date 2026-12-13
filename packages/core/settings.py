@@ -1334,6 +1334,15 @@ class Settings(BaseSettings):
         "Env: HEGEMONY_RUN_ARTIFACT_MAX_FILE_SIZE_BYTES",
     )
 
+    run_source_max_bytes: int = Field(
+        default=268_435_456,  # 256 MiB
+        gt=0,
+        description="Maximum size in bytes of one run source: the files a step takes from a "
+        "Git repository at the commit a run pins, after symbolic links are left out. A run "
+        "whose source is larger is refused before it starts. "
+        "Env: HEGEMONY_RUN_SOURCE_MAX_BYTES",
+    )
+
     # ================================
     # S3 / bundled object store settings
     # ================================

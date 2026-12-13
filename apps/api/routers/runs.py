@@ -45,6 +45,7 @@ from ..models import (
     Run as RunModel,
     RunArtifact as RunArtifactModel,
     RunEvent as RunEventModel,
+    RunSource,
     RunTarget as RunTargetModel,
     StepRun as StepRunModel,
     WebhookDelivery as WebhookDeliveryModel,
@@ -2248,6 +2249,12 @@ async def permanent_delete_run(
                         "error": str(exc),
                     },
                 )
+
+    # The run's pinned source archives go with it, best effort as above.
+    from ..services.run_sources import delete_source_objects
+
+    source_rows = (await db.execute(select(RunSource).where(RunSource.run_id == run_id))).scalars()
+    await delete_source_objects(list(source_rows))
 
     # Emit audit log before deletion
     await emit_audit_log(

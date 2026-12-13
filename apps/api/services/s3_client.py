@@ -23,6 +23,7 @@ import boto3
 from boto3.s3.transfer import TransferConfig
 from botocore.config import Config
 from botocore.exceptions import (
+    ClientError,
     ConnectionClosedError,
     ConnectTimeoutError,
     EndpointConnectionError,
@@ -416,6 +417,24 @@ def stream_object(
     except Exception as e:
         logger.error(f"Failed to stream object s3://{bucket}/{key}: {e}")
         raise ValueError(f"Failed to stream object: {e}") from e
+
+
+def object_missing(exc: BaseException) -> bool:
+    """Whether an error from ``get_object_info`` means the object does not exist.
+
+    ``get_object_info`` raises ``ValueError`` for every failure. A missing key
+    raises it with no cause (``NoSuchKey``) or from a 404 ``ClientError`` (a
+    HEAD request has no error body); anything else, such as an unreachable
+    store, is not a missing object.
+    """
+    cause = exc.__cause__
+    if cause is None:
+        return True
+    if isinstance(cause, ClientError):
+        error = cause.response.get("Error", {})
+        status = cause.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+        return str(error.get("Code")) in {"404", "NoSuchKey", "NotFound"} or status == 404
+    return False
 
 
 def get_object_info(bucket: str, key: str, *, conn: S3Connection | None = None) -> dict:
