@@ -72,6 +72,11 @@ logger = logging.getLogger(__name__)
 # timeout; a run that did so replays, and carries on, as it recorded.
 _PATCH_BLOCKING_APPROVAL_TAKES_EARLY_DECISION = "blocking-approval-takes-early-decision"
 
+# Workflow patch: a Pause step records its pause_wait event before it marks the
+# run PAUSED, so a resume that comes at once finds it (see _execute_pause_step).
+# A run that paused before the patch replays the old order.
+_PATCH_PAUSE_EVENT_BEFORE_PAUSED_STATUS = "pause-event-before-paused-status"
+
 
 @dataclass
 class FlowInput:
@@ -1031,6 +1036,39 @@ class FlowExecutionWorkflow:
         # resume signal (POST /runs/{id}/resume) unblocks this step
         self._is_paused = True
 
+        async def emit_pause_event() -> None:
+            # Milestone marker lets the run page surface the pause message in
+            # a banner while the run waits.
+            await workflow.execute_activity(
+                emit_run_event,
+                args=[
+                    run_id,
+                    step_run_id,
+                    step_id,
+                    tags.get("phase"),
+                    "log",
+                    f"Run paused: {message}",
+                    {
+                        "message": message,
+                        "timeout_seconds": timeout_seconds,
+                        "milestone": "pause_wait",
+                    },
+                    None,
+                    None,
+                ],
+                start_to_close_timeout=timedelta(seconds=20),
+                retry_policy=RetryPolicy(maximum_attempts=3),
+            )
+
+        # The event goes before the PAUSED status. A resume can come as soon as
+        # the run shows PAUSED, and the resume route reads the newest pause
+        # event to choose whether to send run.resumed: written later, an
+        # earlier step-mode pause would still be the newest, and run.resumed
+        # would be dropped.
+        event_first = workflow.patched(_PATCH_PAUSE_EVENT_BEFORE_PAUSED_STATUS)
+        if event_first:
+            await emit_pause_event()
+
         # Update run status to PAUSED (the internal API also syncs is_paused/paused_at)
         result: UpdateRunStatusOutput = await workflow.execute_activity(
             update_run_status,
@@ -1052,28 +1090,8 @@ class FlowExecutionWorkflow:
             notification = {**notification, "notification_templates": templates}
         await self._dispatch_notifications_if_needed(run_id, notification)
 
-        # Emit event: Run paused (milestone marker lets the run page surface
-        # the pause message in a banner while the run waits)
-        await workflow.execute_activity(
-            emit_run_event,
-            args=[
-                run_id,
-                step_run_id,
-                step_id,
-                tags.get("phase"),
-                "log",
-                f"Run paused: {message}",
-                {
-                    "message": message,
-                    "timeout_seconds": timeout_seconds,
-                    "milestone": "pause_wait",
-                },
-                None,
-                None,
-            ],
-            start_to_close_timeout=timedelta(seconds=20),
-            retry_policy=RetryPolicy(maximum_attempts=3),
-        )
+        if not event_first:
+            await emit_pause_event()
 
         # Pause monitors if configured (default: False for pause steps)
         pause_monitors = step_params.get("pause_monitors", False)
