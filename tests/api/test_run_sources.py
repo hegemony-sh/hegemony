@@ -17,6 +17,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from botocore.exceptions import ClientError, EndpointConnectionError
 from fastapi import HTTPException
 from sqlalchemy import func, select
 
@@ -316,6 +317,90 @@ async def test_worker_lists_and_downloads_only_its_runs_sources(
 
     with pytest.raises(HTTPException) as exc:
         await download_run_source_internal(run_id=other.run_id, source_id=listed.id, db=db_session)
+    assert exc.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_a_database_failure_after_pinning_removes_the_archives(
+    db_session, default_org, remote, store, fake_temporal, monkeypatch
+):
+    """Not only a conflict: any failure before the run row commits cleans up."""
+    await _repository(db_session, default_org.id, remote)
+    flow = await _flow(db_session, default_org.id, [{"kind": "git", "repository": "netops"}])
+
+    async def _fail(*args, **kwargs):
+        raise RuntimeError("connection dropped")
+
+    monkeypatch.setattr("apps.api.services.runs.append_run_started_event", _fail)
+
+    with pytest.raises(RuntimeError, match="connection dropped"):
+        await _start(db_session, default_org.id, flow)
+
+    assert store == {}
+    assert await db_session.scalar(select(func.count()).select_from(Run)) == 0
+
+
+class _HeadOnlyClient:
+    """An S3 client whose head_object raises what a real store would."""
+
+    class exceptions:  # noqa: N801 - mirrors boto3's client.exceptions
+        class NoSuchKey(Exception):
+            pass
+
+    def __init__(self, error: Exception):
+        self._error = error
+
+    def head_object(self, **kwargs):
+        raise self._error
+
+
+def _wrapped_info_error(monkeypatch, error: Exception) -> ValueError:
+    monkeypatch.setattr(s3_client, "get_s3_client", lambda conn=None: _HeadOnlyClient(error))
+    with pytest.raises(ValueError) as exc:
+        s3_client.get_object_info("bucket", "key")
+    return exc.value
+
+
+def test_only_a_missing_key_counts_as_a_missing_object(monkeypatch):
+    missing = ClientError(
+        {"Error": {"Code": "404"}, "ResponseMetadata": {"HTTPStatusCode": 404}}, "HeadObject"
+    )
+    down = EndpointConnectionError(endpoint_url="https://s3.example.test")
+    refused = ClientError(
+        {"Error": {"Code": "403"}, "ResponseMetadata": {"HTTPStatusCode": 403}}, "HeadObject"
+    )
+
+    assert s3_client.object_missing(_wrapped_info_error(monkeypatch, missing))
+    assert not s3_client.object_missing(_wrapped_info_error(monkeypatch, down))
+    assert not s3_client.object_missing(_wrapped_info_error(monkeypatch, refused))
+
+
+@pytest.mark.asyncio
+async def test_an_unreachable_store_answers_503_so_the_worker_retries(
+    db_session, default_org, remote, store, fake_temporal, monkeypatch
+):
+    await _repository(db_session, default_org.id, remote)
+    flow = await _flow(db_session, default_org.id, [{"kind": "git", "repository": "netops"}])
+    run = await _start(db_session, default_org.id, flow)
+    (listed,) = await list_run_sources_internal(run_id=run.run_id, db=db_session)
+
+    def _down(bucket, key, *, conn=None):
+        cause = EndpointConnectionError(endpoint_url="https://s3.example.test")
+        raise ValueError(f"Failed to get object info: {cause}") from cause
+
+    monkeypatch.setattr(s3_client, "get_object_info", _down)
+    with pytest.raises(HTTPException) as exc:
+        await download_run_source_internal(run_id=run.run_id, source_id=listed.id, db=db_session)
+    assert exc.value.status_code == 503
+
+    store.clear()
+    monkeypatch.setattr(
+        s3_client,
+        "get_object_info",
+        lambda bucket, key, *, conn=None: (_ for _ in ()).throw(ValueError("Object not found")),
+    )
+    with pytest.raises(HTTPException) as exc:
+        await download_run_source_internal(run_id=run.run_id, source_id=listed.id, db=db_session)
     assert exc.value.status_code == 404
 
 

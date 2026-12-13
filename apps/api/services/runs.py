@@ -721,6 +721,10 @@ async def create_run_from_request(
         seen_keys.add(key)
         deduped_targets.append(target)
 
+    # Read before the sources are pinned, so that every database step after
+    # the upload sits inside the try below that removes the archives again.
+    triggers_snapshot = await _capture_triggers_snapshot(db, flow)
+
     # Pin the Git sources the steps name before the run exists: a source that
     # cannot be resolved refuses the run, and the run never starts on files
     # other than the ones its event log names.
@@ -758,7 +762,7 @@ async def create_run_from_request(
         submitted_inputs_json=submitted_inputs_json,
         resolved_inputs_snapshot_json=resolved_inputs_snapshot_json,
         step_targets_resolved_json=step_targets_resolved,
-        triggers_snapshot_json=await _capture_triggers_snapshot(db, flow),
+        triggers_snapshot_json=triggers_snapshot,
         created_at=datetime.now(UTC),
         created_by=created_by,
         step_mode=step_mode,
@@ -826,6 +830,12 @@ async def create_run_from_request(
                     workflow_id=existing_nested_run.workflow_id,
                 )
         raise HTTPException(status_code=409, detail="Run creation conflict") from None
+    except Exception:
+        # Any other failure (a dropped connection, a failed event write) leaves
+        # no run row, so permanent deletion could never find these archives.
+        await db.rollback()
+        await delete_source_objects(run_sources)
+        raise
     await db.refresh(run)
 
     logger.info(

@@ -1719,7 +1719,12 @@ async def download_run_source_internal(
     The ``X-Hegemony-Sha256`` header carries the archive's SHA-256, which the
     worker checks before it gives the files to a step.
     """
-    from ..services.s3_client import STORE_UNREACHABLE_ERRORS, get_object_info, stream_object
+    from ..services.s3_client import (
+        STORE_UNREACHABLE_ERRORS,
+        get_object_info,
+        object_missing,
+        stream_object,
+    )
 
     source = await db.get(RunSource, source_id)
     if source is None or source.run_id != run_id:
@@ -1729,6 +1734,15 @@ async def download_run_source_internal(
     except STORE_UNREACHABLE_ERRORS as exc:
         raise HTTPException(status_code=503, detail="Object storage is not reachable") from exc
     except ValueError as exc:
+        # get_object_info wraps every storage error in ValueError; only a
+        # missing key is a 404, anything else (store down, refused) is 503 so
+        # the worker's download retries still apply.
+        if not object_missing(exc):
+            logger.warning(
+                "Run source archive unavailable",
+                extra={"run_id": str(run_id), "source_id": str(source_id), "error": str(exc)},
+            )
+            raise HTTPException(status_code=503, detail="Object storage is not reachable") from exc
         logger.error(
             "Run source archive missing",
             extra={"run_id": str(run_id), "source_id": str(source_id), "error": str(exc)},
