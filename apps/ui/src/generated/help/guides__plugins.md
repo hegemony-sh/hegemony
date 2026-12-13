@@ -90,8 +90,8 @@ readable; install the wheel on the API before editing it.
 
 Device transports are different from the other groups: they are not an
 extension point for other parties. A transport is handed device passwords and
-keys and enforces the SSH host-key rules, so only the netmiko, scrapli and
-asyncssh transports from the `hegemony-step-plugins` repository are supported,
+keys and enforces the SSH host-key rules, so only the netmiko, scrapli,
+asyncssh and napalm transports from the `hegemony-step-plugins` repository are supported,
 and the interface they use may change in any release - see
 [Compatibility Rules](../development/compatibility.md#device-transports).
 

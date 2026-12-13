@@ -291,6 +291,14 @@ EXAMPLE_CONFIGS: dict[str, dict] = {
     "netconf.commit": {"change_step": "change", "save_config": True},
     "netconf.cancel_commit": {"change_step": "change"},
     "netconf.rpc": {"rpc": '<save-config xmlns="http://cisco.com/yang/cisco-ia"/>'},
+    "napalm.get": {"getters": ["facts", "bgp_neighbors"], "max_parallel_devices": 5},
+    "napalm.config": {
+        "config": "interface Loopback100\n ip address 192.0.2.1 255.255.255.255",
+        "mode": "merge",
+        "dry_run": False,
+        "revert_in_seconds": 300,
+    },
+    "napalm.rollback": {},
     "git.commit": {
         "repository_url": "https://git.example.com/network/configs.git",
         "branch": "main",

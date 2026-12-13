@@ -226,7 +226,7 @@ flowchart LR
 | `api` and `worker` to OpenBao | Secret reads (worker), writes and Transit (API) | AppRole credentials, rotated and bound to OpenBao's network |
 | `worker` to the sandbox daemon | Container steps | The compose network only: `dind` drops its API port on every other interface, so flow containers cannot reach it; the worker checks the daemon's marker before using it |
 | Flow containers to `api` and zot | Managed state; image pulls and pushes | Per-step run tokens |
-| `worker`, sandbox and `api` to devices and integrated systems | SSH sessions (shell, network CLI and NETCONF over SSH), HTTP requests, git (flow sync, and `git.commit` pushes from the sandbox), notifications, image pulls | Credentials from the secret store; device host keys |
+| `worker`, sandbox and `api` to devices and integrated systems | SSH sessions (shell, network CLI, NAPALM and NETCONF over SSH), HTTP requests, git (flow sync, and `git.commit` pushes from the sandbox), notifications, image pulls | Credentials from the secret store; device host keys |
 | Devices to `ui` and `api` | File downloads (`GET /dl/{token}/{filename}`); the API streams the file from the object store | The link's run token, which opens one file |
 
 ## Threats by Boundary
@@ -321,7 +321,7 @@ the object store.
 
 | STRIDE | Threat | Controls in place | Residual risk |
 |---|---|---|---|
-| S | A device impostor receives credentials | Shell, network-CLI and NETCONF steps check the device's and the jump host's SSH key (NETCONF's for the NETCONF port, 830 by default), and store a first key before any credential is sent ([SSH Host Keys](../features/ssh-host-keys.md#trust-on-first-use)) | Accepted: first contact trusts whatever answers unless a key is pinned and the mode is `strict`; the [documented limits](../features/ssh-host-keys.md#limits) apply |
+| S | A device impostor receives credentials | Shell, network-CLI, NAPALM and NETCONF steps check the device's and the jump host's SSH key (NETCONF's for the NETCONF port, 830 by default), and store a first key before any credential is sent ([SSH Host Keys](../features/ssh-host-keys.md#trust-on-first-use)) | Accepted: first contact trusts whatever answers unless a key is pinned and the mode is `strict`; the [documented limits](../features/ssh-host-keys.md#limits) apply |
 | S | A server impostor passes a step's TLS check | Steps trust the system store plus only the run organization's own [trusted CAs](../features/trusted-cas.md), which admins manage; another organization's or the shared organization's list never applies, and a step's CA bundle pins its CAs | Operator: add only CAs you control or have checked; a trusted CA can vouch for any name its certificates cover |
 | I | Credentials appear in output, evidence or logs | The values a step resolved are masked in its live output, evidence, result and the worker's log ([Redaction of step output](../features/secrets.md#redaction-of-step-output)) | Values resolved outside a step are not covered; Accepted: the documented limits of redaction |
 | I | Recorded device sessions are decrypted later | Post-quantum key exchange where the transport and device offer it ([Network](../reference/cryptography.md#network)) | Not on most devices yet |
