@@ -73,6 +73,9 @@ export function FileRepositoryFileSelectDialog({
   const [currentFolderPath, setCurrentFolderPath] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>(initialSelectedIds);
   const [selectedFilesMap, setSelectedFilesMap] = useState<Record<string, StoredFileSummary>>({});
+  // Earlier picks whose look-up failed, and a counter that retries them.
+  const [lookupFailedIds, setLookupFailedIds] = useState<string[]>([]);
+  const [lookupAttempt, setLookupAttempt] = useState(0);
   const previousFileRepositoryRef = useRef<string | null>(null);
 
   // Reset selection when dialog opens
@@ -177,6 +180,7 @@ export function FileRepositoryFileSelectDialog({
       return;
     }
     const unresolved = initialSelectedIds.filter((id) => !selectedFilesMap[id]);
+    setLookupFailedIds([]);
     if (unresolved.length === 0) return;
     let cancelled = false;
     Promise.allSettled(unresolved.map((id) => getFile(id))).then((results) => {
@@ -184,6 +188,7 @@ export function FileRepositoryFileSelectDialog({
       const found = results.flatMap((result) =>
         result.status === 'fulfilled' ? [result.value as StoredFileSummary] : [],
       );
+      setLookupFailedIds(unresolved.filter((_, index) => results[index].status === 'rejected'));
       if (found.length === 0) return;
       setSelectedFilesMap((prev) => {
         const next = { ...prev };
@@ -195,7 +200,7 @@ export function FileRepositoryFileSelectDialog({
       cancelled = true;
     };
     // selectedFilesMap is read for what is already known, not as a trigger.
-  }, [open, initialSelectedIds, setSearch]);
+  }, [open, initialSelectedIds, setSearch, lookupAttempt]);
 
   const browserColumns: Column<FileBrowserItem>[] = [
     {
@@ -227,11 +232,13 @@ export function FileRepositoryFileSelectDialog({
     activeRepository !== undefined &&
     (!wantedRepositoryName || activeRepository.name === wantedRepositoryName);
 
+  // A selected file not looked up yet would be dropped on Confirm.
+  const unresolvedIds = selectedIds.filter((id) => !selectedFilesMap[id]);
+  const failedIds = unresolvedIds.filter((id) => lookupFailedIds.includes(id));
+
   const handleConfirm = () => {
-    if (!repositoryMatches) return;
-    const selectedFiles = selectedIds
-      .map((id) => selectedFilesMap[id])
-      .filter((file): file is StoredFileSummary => file !== undefined);
+    if (!repositoryMatches || unresolvedIds.length > 0) return;
+    const selectedFiles = selectedIds.map((id) => selectedFilesMap[id]);
     onConfirm(selectedFiles, activeRepository);
     onOpenChange(false);
   };
@@ -291,6 +298,37 @@ export function FileRepositoryFileSelectDialog({
             </div>
           )}
 
+          {failedIds.length > 0 && (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-2 bg-destructive/10 border border-destructive/20 rounded-lg p-3"
+            >
+              <p className="text-sm text-destructive">
+                {failedIds.length === 1
+                  ? '1 file picked earlier could not be loaded.'
+                  : `${failedIds.length} files picked earlier could not be loaded.`}
+              </p>
+              <div className="flex gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setLookupAttempt((attempt) => attempt + 1)}
+                >
+                  Try again
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    setSelectedIds((ids) => ids.filter((id) => !failedIds.includes(id)))
+                  }
+                >
+                  Remove from selection
+                </Button>
+              </div>
+            </div>
+          )}
+
           <div className="flex-1 min-h-0 overflow-y-auto">
             <FileRepositoryBrowser
               browser={browser}
@@ -318,7 +356,12 @@ export function FileRepositoryFileSelectDialog({
               </Button>
               <Button
                 onClick={handleConfirm}
-                disabled={selectedIds.length === 0 || !repositoryMatches || repositoriesLoading}
+                disabled={
+                  selectedIds.length === 0 ||
+                  unresolvedIds.length > 0 ||
+                  !repositoryMatches ||
+                  repositoriesLoading
+                }
               >
                 Confirm Selection
               </Button>

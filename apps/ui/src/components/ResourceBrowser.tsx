@@ -237,6 +237,12 @@ export function ResourceBrowser<T = any>({
               item.type === 'folder' ? 'cursor-pointer hover:bg-muted/50' : ''
             }
           />
+          {/* In a folder the ".." row keeps the table from being empty. */}
+          {currentPath && items.length === 0 && (
+            <p className="border-t px-4 py-6 text-center text-sm text-muted-foreground">
+              {folderEmptyMessage}
+            </p>
+          )}
         </div>
       )}
     </div>

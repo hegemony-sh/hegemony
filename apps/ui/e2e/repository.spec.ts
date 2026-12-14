@@ -12,11 +12,15 @@ async function waitForFileRepositoriesPage(page: import('@playwright/test').Page
   await expect(page.getByRole('heading', { name: 'File Repositories', exact: true })).toBeVisible({
     timeout: 30000,
   });
-  await expect(page.getByText('File Repository:')).toBeVisible({ timeout: 30000 });
+  await expect(page.getByText('File Repository:')).toBeVisible({
+    timeout: 30000,
+  });
   await expect(page.getByRole('button', { name: 'Import from URL' })).toBeVisible({
     timeout: 30000,
   });
-  await expect(page.getByRole('button', { name: 'Upload' })).toBeVisible({ timeout: 30000 });
+  await expect(page.getByRole('button', { name: 'Upload' })).toBeVisible({
+    timeout: 30000,
+  });
 }
 
 test.describe('File Repositories Page', () => {
@@ -384,5 +388,65 @@ test.describe('File Repositories Page', () => {
     // The oldest file came with the second page.
     await page.getByPlaceholder('Filter').first().fill('backup-000');
     await expect(page.getByText('backup-000.cfg')).toBeVisible();
+  });
+
+  test('more files cannot be loaded while the list is refreshing', async ({ page }) => {
+    const many = Array.from({ length: 205 }, (_, index) =>
+      createStoredFile({
+        id: `bulk-${index}`,
+        filename: `backup-${String(index).padStart(3, '0')}.cfg`,
+        folder_path: 'configs/backups',
+        created_at: new Date(Date.UTC(2026, 0, 1, 0, index)).toISOString(),
+      }),
+    );
+    await setupApiMocks(page, { storedFiles: many });
+    // Once armed, the refresh of the first page waits until released.
+    let hold = false;
+    let release = () => {};
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(/\/api\/files\?/, async (route) => {
+      const offset = new URL(route.request().url()).searchParams.get('offset') ?? '0';
+      if (hold && route.request().method() === 'GET' && offset === '0') await released;
+      await route.fallback();
+    });
+    await page.goto('/file-repositories?repo=repo-default&folder=configs%2Fbackups');
+    const loadMore = page.getByRole('button', {
+      name: /Load more files|Loading/,
+    });
+    await expect(loadMore).toBeEnabled({ timeout: 30000 });
+
+    hold = true;
+    const row = page.locator('tr').filter({ hasText: 'backup-204.cfg' });
+    await row.locator('button[title="Delete"]').click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click();
+    // A next page now would cancel the refresh and keep the deleted file.
+    await expect(loadMore).toBeDisabled();
+
+    release();
+    await expect(loadMore).toBeEnabled();
+    await loadMore.click();
+    await expect(page.getByText('204 files loaded')).toBeVisible();
+    await expect(page.getByText('backup-204.cfg')).toHaveCount(0);
+  });
+
+  test('a search with no match inside a folder says so', async ({ page }) => {
+    await setupApiMocks(page, {
+      storedFiles: [
+        createStoredFile({
+          id: 'cfg-1',
+          filename: 'edge.cfg',
+          folder_path: 'configs/golden',
+        }),
+      ],
+    });
+    await page.goto('/file-repositories?repo=repo-default&folder=configs%2Fgolden');
+    await expect(page.getByText('edge.cfg')).toBeVisible();
+
+    await page.getByRole('searchbox', { name: 'Search file names' }).fill('core');
+    await expect(page.getByText(/No files match “core” in this folder/)).toBeVisible();
+    // The way up stays.
+    await expect(page.getByRole('cell', { name: '..' })).toBeVisible();
   });
 });

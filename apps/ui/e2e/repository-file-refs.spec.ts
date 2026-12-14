@@ -135,7 +135,12 @@ test.describe('file field limits, rules and conditions', () => {
       repository_from: 'repo',
       include_subfolders: false,
     };
-    expect(fileFieldLimits(config, { platform: '/cat9k/', repo: 'Golden Artifacts' })).toEqual({
+    expect(
+      fileFieldLimits(config, {
+        platform: '/cat9k/',
+        repo: 'Golden Artifacts',
+      }),
+    ).toEqual({
       repository: 'Golden Artifacts',
       folder: 'images/cat9k',
       includeSubfolders: false,
@@ -232,7 +237,11 @@ test.describe('file field limits, rules and conditions', () => {
             type: 'core.text',
             label: 'Notes',
             required: true,
-            visible_when: { field_id: 'fw', operator: 'name_matches', value: pattern },
+            visible_when: {
+              field_id: 'fw',
+              operator: 'name_matches',
+              value: pattern,
+            },
           },
         },
       }) as unknown as CompiledInterfaceContract;
@@ -241,7 +250,12 @@ test.describe('file field limits, rules and conditions', () => {
     // A condition the browser can decide still applies both ways.
     expect(collectContractIssues(contractFor('^a'), values)).toEqual([]);
     expect(collectContractIssues(contractFor('^b'), values)).toEqual([
-      { fieldId: 'notes', label: 'Notes', messages: ['Notes is required.'], kind: 'required' },
+      {
+        fieldId: 'notes',
+        label: 'Notes',
+        messages: ['Notes is required.'],
+        kind: 'required',
+      },
     ]);
   });
 
@@ -250,7 +264,11 @@ test.describe('file field limits, rules and conditions', () => {
     // cannot decide it, while the server (RE2) can. A hidden field the server
     // requires would block the run, so an undecided condition shows and
     // enables the field, and does not make it required.
-    const costly = { field_id: 'fw', operator: 'name_matches', value: '^a+a+a+a+a+$' };
+    const costly = {
+      field_id: 'fw',
+      operator: 'name_matches',
+      value: '^a+a+a+a+a+$',
+    };
     const values = { fw: ref(`x/${'a'.repeat(64)}`) };
     expect(evaluateContractCondition(costly, values)).toBe(true);
     expect(evaluateContractCondition(costly, values, false)).toBe(false);
@@ -260,13 +278,23 @@ test.describe('file field limits, rules and conditions', () => {
     const yes = { field_id: 'fw', operator: 'truthy' };
     expect(
       evaluateContractCondition(
-        { field_id: 'fw', operator: 'truthy', combinator: 'AND', conditions: [costly, no] },
+        {
+          field_id: 'fw',
+          operator: 'truthy',
+          combinator: 'AND',
+          conditions: [costly, no],
+        },
         values,
       ),
     ).toBe(false);
     expect(
       evaluateContractCondition(
-        { field_id: 'fw', operator: 'truthy', combinator: 'OR', conditions: [costly, yes] },
+        {
+          field_id: 'fw',
+          operator: 'truthy',
+          combinator: 'OR',
+          conditions: [costly, yes],
+        },
         values,
         false,
       ),
@@ -313,7 +341,10 @@ type SavedFlowRequest = FlowCreate;
 /** The handler catalog with shell.file_download's `file` setting as the platform declares it. */
 function handlerTypesWithFileSetting(widget = 'repository-file-ref') {
   const catalog = structuredClone(stepHandlerTypesFixture) as {
-    items: Array<{ handler_id: string; config_schema: Record<string, unknown> }>;
+    items: Array<{
+      handler_id: string;
+      config_schema: Record<string, unknown>;
+    }>;
   };
   const handler = catalog.items.find((item) => item.handler_id === 'shell.file_download');
   if (!handler) throw new Error('shell.file_download missing from the handler fixture');
@@ -341,7 +372,13 @@ async function openDownloadStep(
     definition_json: {
       graph: {
         nodes: [
-          { id: 'start_1', type: 'start', name: 'Start', position_x: 100, position_y: 200 },
+          {
+            id: 'start_1',
+            type: 'start',
+            name: 'Start',
+            position_x: 100,
+            position_y: 200,
+          },
           {
             id: 'fetch',
             type: 'step',
@@ -351,11 +388,27 @@ async function openDownloadStep(
             position_x: 100,
             position_y: 320,
           },
-          { id: 'end', type: 'terminal', name: 'End', position_x: 100, position_y: 460 },
+          {
+            id: 'end',
+            type: 'terminal',
+            name: 'End',
+            position_x: 100,
+            position_y: 460,
+          },
         ],
         edges: [
-          { id: 'e1', source: 'start_1', target: 'fetch', source_outcome: 'start' },
-          { id: 'e2', source: 'fetch', target: 'end', source_outcome: 'success' },
+          {
+            id: 'e1',
+            source: 'start_1',
+            target: 'fetch',
+            source_outcome: 'start',
+          },
+          {
+            id: 'e2',
+            source: 'fetch',
+            target: 'end',
+            source_outcome: 'success',
+          },
         ],
       },
     },
@@ -371,7 +424,10 @@ async function openDownloadStep(
     ],
   });
   await page.route('**/api/flows/step-handler-types', async (route) => {
-    await route.fulfill({ status: 200, json: handlerTypesWithFileSetting(widget) });
+    await route.fulfill({
+      status: 200,
+      json: handlerTypesWithFileSetting(widget),
+    });
   });
   await page.route('**/api/flows/*/versioning-info', async (route) => {
     await route.fulfill({
@@ -403,7 +459,9 @@ async function openDownloadStep(
   );
 
   await page.goto('/flows/flow-1/edit');
-  await expect(page.getByRole('heading', { name: 'Edit Flow' })).toBeVisible({ timeout: 15000 });
+  await expect(page.getByRole('heading', { name: 'Edit Flow' })).toBeVisible({
+    timeout: 15000,
+  });
   const node = page.getByRole('application').getByText('Fetch Firmware').first();
   await expect(node).toBeVisible({ timeout: 15000 });
   const editButton = page.getByRole('button', { name: 'Edit node' });
@@ -435,7 +493,9 @@ test.describe('Download step File setting', () => {
       'true',
     );
     await fileField.getByRole('button', { name: 'Browse File Repositories...' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Browse File Repositories' });
+    const dialog = page.getByRole('dialog', {
+      name: 'Browse File Repositories',
+    });
     // The file sits in a folder: the root lists the folder, not the file.
     await dialog.getByRole('cell', { name: 'firmware' }).click();
     await dialog.getByRole('checkbox', { name: 'Select cat9k.bin' }).click();
@@ -463,11 +523,45 @@ test.describe('Download step File setting', () => {
       },
     );
     await panel.getByRole('button', { name: 'Browse File Repositories...' }).click();
-    const dialog = page.getByRole('dialog', { name: 'Browse File Repositories' });
+    const dialog = page.getByRole('dialog', {
+      name: 'Browse File Repositories',
+    });
     // The root lists notes.txt; cat9k.bin, picked before, sits in firmware/.
     await dialog.getByRole('checkbox', { name: 'Select notes.txt' }).click();
     await expect(dialog.getByText('2 files selected')).toBeVisible();
     await dialog.getByRole('button', { name: 'Confirm Selection' }).click();
+
+    expect((await savedParams(page, () => saved))?.file).toEqual(['file-fw', 'file-root']);
+  });
+
+  test('a file picked earlier that cannot be loaded blocks Confirm until removed', async ({
+    page,
+  }) => {
+    let saved: SavedFlowRequest | null = null;
+    const panel = await openDownloadStep(
+      page,
+      { file: ['file-fw', 'file-gone'] },
+      (request) => {
+        saved = request;
+      },
+      {
+        widget: 'repository-file-select',
+        extraFiles: [createStoredFile({ id: 'file-root', filename: 'notes.txt' })],
+      },
+    );
+    await panel.getByRole('button', { name: 'Browse File Repositories...' }).click();
+    const dialog = page.getByRole('dialog', {
+      name: 'Browse File Repositories',
+    });
+    await dialog.getByRole('checkbox', { name: 'Select notes.txt' }).click();
+    const alert = dialog.getByRole('alert');
+    await expect(alert).toContainText('1 file picked earlier could not be loaded.');
+    const confirm = dialog.getByRole('button', { name: 'Confirm Selection' });
+    await expect(confirm).toBeDisabled();
+
+    await alert.getByRole('button', { name: 'Remove from selection' }).click();
+    await expect(dialog.getByText('2 files selected')).toBeVisible();
+    await confirm.click();
 
     expect((await savedParams(page, () => saved))?.file).toEqual(['file-fw', 'file-root']);
   });
@@ -483,7 +577,10 @@ test.describe('Download step File setting', () => {
       'aria-pressed',
       'true',
     );
-    const template = fileField.getByRole('textbox', { name: 'File', exact: true });
+    const template = fileField.getByRole('textbox', {
+      name: 'File',
+      exact: true,
+    });
     await expect(template).toHaveValue('{{ inputs.firmware }}');
 
     await template.fill('{{ steps.prior.output.file }}');
@@ -508,7 +605,12 @@ const FILE_FIELD_TYPE = {
     is_target_role: false,
     routes_to: 'inputs',
     validation_ops: [
-      { op: 'ext_in', label: 'extension is one of', arity: 'binary', operand_kind: 'text' },
+      {
+        op: 'ext_in',
+        label: 'extension is one of',
+        arity: 'binary',
+        operand_kind: 'text',
+      },
       {
         op: 'metadata_eq',
         label: 'attribute value equals',
@@ -558,7 +660,9 @@ async function openFileField(
     ],
     edges: [],
   };
-  const validated: Array<{ nodes: Array<{ id: string; data: Record<string, unknown> }> }> = [];
+  const validated: Array<{
+    nodes: Array<{ id: string; data: Record<string, unknown> }>;
+  }> = [];
   await setupApiMocks(page);
   await page.route('**/api/flow-interface/field-types', async (route) => {
     await route.fulfill({ status: 200, json: [FILE_FIELD_TYPE] });
@@ -573,15 +677,24 @@ async function openFileField(
     }
     await route.fulfill({
       status: 200,
-      json: { graph: formGraph, compiled_contract: { sections: [], fields: {} } },
+      json: {
+        graph: formGraph,
+        compiled_contract: { sections: [], fields: {} },
+      },
     });
   });
   await page.route(/\/api\/flows\/[^/]+\/interface\/validate$/, async (route) => {
-    const body = route.request().postDataJSON() as { graph?: (typeof validated)[number] } | null;
+    const body = route.request().postDataJSON() as {
+      graph?: (typeof validated)[number];
+    } | null;
     if (body?.graph) validated.push(body.graph);
     await route.fulfill({
       status: 200,
-      json: { valid: true, problems: [], compiled_contract: { sections: [], fields: {} } },
+      json: {
+        valid: true,
+        problems: [],
+        compiled_contract: { sections: [], fields: {} },
+      },
     });
   });
   if (options.folders) {
@@ -627,7 +740,9 @@ test.describe('Form builder Repository file field', () => {
       default_value: { repository: REPO, path: 'firmware/a.bin' },
     });
 
-    const defaultFile = page.getByText(`${REPO}: firmware/a.bin`, { exact: true });
+    const defaultFile = page.getByText(`${REPO}: firmware/a.bin`, {
+      exact: true,
+    });
     await expect(defaultFile).toBeVisible();
     await expect(page.getByText(/is not in the/)).toHaveCount(0);
 
@@ -661,7 +776,10 @@ test.describe('Form builder Repository file field', () => {
   });
 
   test('a repository name that does not exist is flagged', async ({ page }) => {
-    await openFileField(page, { ...FIELD_DATA, config: { repository: 'Old images' } });
+    await openFileField(page, {
+      ...FIELD_DATA,
+      config: { repository: 'Old images' },
+    });
 
     const repository = page.getByLabel('Repository', { exact: true });
     await expect(repository).toHaveValue('Old images');
@@ -744,7 +862,10 @@ test.describe('Form builder Repository file field', () => {
 
     await expect
       .poll(() => form.lastFieldData()?.default_value)
-      .toEqual({ repository: '{{ vars.FW_REPO }}', path: 'iosxe/{{ vars.IMAGE }}' });
+      .toEqual({
+        repository: '{{ vars.FW_REPO }}',
+        path: 'iosxe/{{ vars.IMAGE }}',
+      });
 
     // Back to picking: the typed default is cleared (the form is as saved again).
     await page.getByRole('button', { name: 'Pick a file instead' }).click();
