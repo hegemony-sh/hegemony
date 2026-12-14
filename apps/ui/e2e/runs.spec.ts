@@ -947,6 +947,8 @@ test.describe('Runs Page', () => {
     const dialog = page.getByRole('dialog', {
       name: 'Browse File Repositories',
     });
+    // The browser opens in the field's folder; notes.txt is at the root.
+    await dialog.getByRole('button', { name: 'Root' }).click();
     await dialog.getByRole('checkbox', { name: 'Select notes.txt' }).click();
     await dialog.getByRole('button', { name: 'Confirm Selection' }).click();
     await expect(
@@ -954,6 +956,7 @@ test.describe('Runs Page', () => {
     ).toBeVisible();
 
     await browseFirmware.click();
+    await dialog.getByRole('cell', { name: 'iosxe' }).click();
     await dialog.getByRole('checkbox', { name: 'Select cat9k.bin' }).click();
     await dialog.getByRole('button', { name: 'Confirm Selection' }).click();
     await expect(page.getByText('Internal object storage: firmware/iosxe/cat9k.bin')).toBeVisible();

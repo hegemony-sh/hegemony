@@ -58,10 +58,17 @@ services:
       # HTTP settings
       KC_HTTP_ENABLED: true
       KC_HTTP_PORT: 8081
+      # Production mode (`start`) needs a fixed hostname or strict checks off.
+      # With KC_HOSTNAME_STRICT=true and no KC_HOSTNAME, keycloak-start.sh
+      # takes the hostname from HEGEMONY_KEYCLOAK_PUBLIC_ISSUER (the browser's
+      # address). Set KC_HOSTNAME only to override that.
+      KC_HOSTNAME: ${KC_HOSTNAME:-}
       KC_HOSTNAME_STRICT: ${KC_HOSTNAME_STRICT:-false}
+      HEGEMONY_KEYCLOAK_PUBLIC_ISSUER: ${HEGEMONY_KEYCLOAK_PUBLIC_ISSUER:-}
       KC_PROXY_HEADERS: ${KC_PROXY_HEADERS:-xforwarded}
       # Health endpoint (served on management port 9000)
       KC_HEALTH_ENABLED: "true"
+    entrypoint: ["/bin/bash", "/scripts/keycloak-start.sh"]
     # KEYCLOAK_START_MODE must be explicit per environment:
     # - dev: start-dev
     # - prod: start
@@ -71,6 +78,7 @@ services:
         "--import-realm",
       ]
     volumes:
+      - ./keycloak/keycloak-start.sh:/scripts/keycloak-start.sh:ro
       - ./keycloak/realm-export.json:/opt/keycloak/data/import/realm-export.json:ro
       - ./keycloak/themes/hegemony:/opt/keycloak/themes/hegemony:ro
     ports:

@@ -391,8 +391,9 @@ setting later keeps older versions readable as long as their key still exists.
   does **not** include either, and a Raft snapshot needs an operator token that
   cannot be obtained on OpenBao 2.6 or later (see the OpenBao page). Back both
   volumes up yourself in the same window as the database, with OpenBao
-  stopped, for example
-  `docker run --rm -v <project>_openbao-data:/data:ro -v <project>_openbao-seal:/seal:ro -v "$PWD":/backup alpine tar czf /backup/openbao.tgz /data /seal`
+  stopped, together with `openbao-bootstrap-creds` (the only login
+  `openbao-init` has to a restored store) and `openbao-recovery`, for example
+  `docker run --rm -v <project>_openbao-data:/data:ro -v <project>_openbao-seal:/seal:ro -v <project>_openbao-bootstrap-creds:/bootstrap-creds:ro -v <project>_openbao-recovery:/recovery:ro -v "$PWD":/backup alpine tar czf /backup/openbao.tgz /data /seal /bootstrap-creds /recovery`
   (managed state and secret reads fail while it is stopped). If you cannot,
   use the platform key instead.
 - **External Vault or OpenBao**: follow its own backup procedure, and keep its

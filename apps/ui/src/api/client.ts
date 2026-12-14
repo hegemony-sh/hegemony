@@ -3730,6 +3730,7 @@ import type {
   FileRepositoryTestConnectionResult,
   FileRepositoryUpdate,
   FileRepositoryFolder,
+  FileRepositoryFolderSummary,
   FileRepositoryFolderRenameRequest,
   FileUsageResponse,
   StoredFile,
@@ -3955,6 +3956,17 @@ export async function listFileRepositoryFolders(
     headers: createHeaders(),
   });
   return handleResponse<FileRepositoryFolder[]>(response);
+}
+
+/** Every folder of a repository once, implied ones included, with its direct file count. */
+export async function listFileRepositoryFolderSummary(
+  fileRepositoryId: string,
+): Promise<FileRepositoryFolderSummary[]> {
+  const response = await fetch(
+    `${API_BASE}/file-repositories/${fileRepositoryId}/folders/summary`,
+    { headers: createHeaders() },
+  );
+  return handleResponse<FileRepositoryFolderSummary[]>(response);
 }
 
 export async function createFileRepositoryFolder(

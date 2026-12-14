@@ -289,6 +289,11 @@ tasks:
           ENV: prod
           CMD: "up -d {{.CLI_ARGS}}"
 
+  prod:auth:check:
+    desc: "Start Keycloak with the .env.prod.example settings in a throwaway stack and check it comes up (CI runs this)"
+    cmds:
+      - bash {{.COMPOSE_DIR}}/check-prod-auth.sh
+
   prod:down:
     desc: Stop prod stack
     cmds:

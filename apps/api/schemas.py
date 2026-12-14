@@ -7267,6 +7267,23 @@ class FileRepositoryFolder(BaseModel):
     updated_at: datetime | None = None
 
 
+class FileRepositoryFolderSummary(BaseModel):
+    """One folder of a file repository, as a file browser shows it.
+
+    A folder exists when it was created on its own (``registered``) or when a
+    stored file sits in it or below it. Most folders are the second kind: an
+    upload or a flow names a folder path and no folder row is ever written.
+    """
+
+    path: str = Field(..., description="Folder path, without leading or trailing slashes.")
+    file_count: int = Field(
+        ..., ge=0, description="Stored files directly in this folder, not in folders below it."
+    )
+    registered: bool = Field(
+        ..., description="Whether the folder was created on its own, not only implied by files."
+    )
+
+
 class FileMoveRequest(BaseModel):
     """Request schema for moving a file between logical folders."""
 

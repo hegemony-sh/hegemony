@@ -28,6 +28,7 @@ import {
   updateFile,
 } from '../api/client';
 import type { StoredFile } from '@/api/contract';
+import { queryKeys } from '@/lib/queries';
 import { PageHeader } from '../layout/PageHeader';
 import { PermissionButton } from '@/components/PermissionButton';
 import { Button } from '@/components/ui/button';
@@ -82,6 +83,7 @@ function FileFieldsCard({ file }: { file: StoredFile }) {
     onSuccess: (updated) => {
       queryClient.setQueryData(['file', file.id], updated);
       queryClient.invalidateQueries({ queryKey: ['files'] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.fileRepositoryBrowsers });
       setEditing(false);
     },
     onError: (err) => setSaveError(err instanceof Error ? err.message : 'Failed to save'),
@@ -234,6 +236,7 @@ export default function FileDetail() {
     mutationFn: deleteFile,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['files'] });
+      queryClient.invalidateQueries({ queryKey: queryKeys.fileRepositoryBrowsers });
       navigate('/file-repositories');
     },
   });

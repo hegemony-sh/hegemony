@@ -54,7 +54,8 @@
           { "path": "sbom/README.md", "name": "sbom-README.md", "label": "SBOM licence summary" },
           { "path": "sbom/README.md.sigstore.json", "name": "sbom-README.md.sigstore.json" }
         ],
-        "releasedLabels": false
+        "releasedLabels": false,
+        "releaseBodyTemplate": "<%= nextRelease.notes %>\n\n---\n\n<% if (nextRelease.version.includes('-')) { %>**This is a prerelease, for testing only.** It is not a supported release, and the demo installer at https://hegemony.sh/install.sh does not install it. The current stable release is named on https://hegemony.sh/docs/releases.<% } else { %>**Before you upgrade**, read the notes above and the [compatibility policy](https://github.com/hegemony-sh/hegemony/blob/v<%= nextRelease.version %>/docs/operations/compatibility-policy.md). `hegemony-release.json` below names the plugin releases this release was built and tested with; https://hegemony.sh/docs/compatibility shows them for the current stable release. Which versions get security fixes: [SECURITY.md](https://github.com/hegemony-sh/hegemony/blob/main/SECURITY.md#supported-versions).<% } %>\n"
       }
     ]
   ]

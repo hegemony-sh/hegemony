@@ -933,6 +933,17 @@ HEGEMONY_KEYCLOAK_ISSUER=http://keycloak:8081/realms/hegemony
 HEGEMONY_KEYCLOAK_PUBLIC_ISSUER=http://localhost:8081/realms/hegemony
 ```
 
+In production (`KC_HOSTNAME_STRICT=true`), Keycloak also takes its hostname
+from `HEGEMONY_KEYCLOAK_PUBLIC_ISSUER`: the auth overlay starts it through
+`deploy/compose/keycloak/keycloak-start.sh`, which sets `KC_HOSTNAME` to the
+issuer's part before `/realms/` unless `KC_HOSTNAME` is set. Keycloak then
+writes that address into every token, discovery document and sign-in page,
+also when the API, the workers and `keycloak-init` reach it at
+`keycloak:8081`. The API fetches signing keys from `HEGEMONY_KEYCLOAK_ISSUER`
+directly, not through the discovery document, so the internal calls keep
+working. In dev (`KC_HOSTNAME_STRICT=false`) Keycloak takes its address from
+each request instead.
+
 ---
 
 ## Security Features
@@ -1005,7 +1016,7 @@ and then by `identify_service` in `apps/api/auth/service_identity.py`:
 | Security Feature | Implementation |
 |------------------|----------------|
 | **Signature and algorithm** | RS256 only, keys from the realm's JWKS |
-| **Issuer validation** | `HEGEMONY_KEYCLOAK_ISSUER` or `HEGEMONY_KEYCLOAK_PUBLIC_ISSUER`. A service asks Keycloak at the internal address, and Keycloak names that address as the issuer; both are the same realm, signed with the same keys |
+| **Issuer validation** | `HEGEMONY_KEYCLOAK_ISSUER` or `HEGEMONY_KEYCLOAK_PUBLIC_ISSUER`. A service asks Keycloak at the internal address. With a fixed hostname (production, `KC_HOSTNAME_STRICT=true`) Keycloak names the public address as the issuer; without one (dev) it names the address it was asked at. Both are the same realm, signed with the same keys |
 | **Audience validation** | Must include `HEGEMONY_KEYCLOAK_AUDIENCE` (default `hegemony-api`) |
 | **Expiration check** | With 30-second clock skew tolerance |
 | **Required claims** | `exp`, `iat`, `sub`, `azp` |
