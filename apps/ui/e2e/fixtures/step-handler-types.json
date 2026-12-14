@@ -398,7 +398,7 @@
             "x_advanced": true
           },
           "image": {
-            "default": "ghcr.io/hegemony-sh/ansible-runner:0.67",
+            "default": "ghcr.io/hegemony-sh/ansible-runner:0.68",
             "description": "Container image with ansible-playbook and the collections the playbook needs. The default has ansible-core 2.19, or the series ansible-core version names; an image of your own replaces that setting, so set only one. The step output names the version that ran (ansible_version). Any Ansible execution environment image works.",
             "minLength": 1,
             "title": "Execution image",
@@ -967,6 +967,13 @@
             "x_advanced": true,
             "x_col_span": 2,
             "x_placeholder": "/shared"
+          },
+          "shared_read_only": {
+            "default": false,
+            "description": "Mount the shared run workspace read-only, so this step can read what earlier steps left there (a saved plan, say) but cannot change it.",
+            "title": "Shared workspace read-only",
+            "type": "boolean",
+            "x_advanced": true
           }
         },
         "required": [
@@ -1757,7 +1764,7 @@
             "x_advanced": true
           },
           "image": {
-            "default": "ghcr.io/hegemony-sh/git-runner:0.67",
+            "default": "ghcr.io/hegemony-sh/git-runner:0.68",
             "description": "Container image with git and /bin/sh. Change it only to pull the default image from a mirror.",
             "minLength": 1,
             "title": "Execution image",
@@ -7818,6 +7825,13 @@
               "value": "managed"
             }
           },
+          "keep_json_plan": {
+            "default": false,
+            "description": "Also leave the plan as JSON (plan.json) in the working directory, for a container.run step that checks it before tf.apply (a policy or scanner step). It holds every value in the plan, secrets included, in clear text: only this run's steps can read it, and it is deleted when the run ends. Needs a shared workspace, like tf.apply.",
+            "title": "Keep the JSON plan",
+            "type": "boolean",
+            "x_advanced": true
+          },
           "backend_config": {
             "additionalProperties": {
               "type": "string"
@@ -7948,11 +7962,11 @@
           },
           "image": {
             "default": "",
-            "description": "Container image with the tool, run as root with a POSIX sh. Leave empty for the engine's default: ghcr.io/hegemony-sh/opentofu-runner:0.67 (OpenTofu 1.12, or the series OpenTofu version names) for OpenTofu, hashicorp/terraform (Terraform 1.16) for Terraform. An image replaces OpenTofu version, so set only one. The step output names the version that ran (tool_version).",
+            "description": "Container image with the tool, run as root with a POSIX sh. Leave empty for the engine's default: ghcr.io/hegemony-sh/opentofu-runner:0.68 (OpenTofu 1.12, or the series OpenTofu version names) for OpenTofu, hashicorp/terraform (Terraform 1.16) for Terraform. An image replaces OpenTofu version, so set only one. The step output names the version that ran (tool_version).",
             "title": "Image",
             "type": "string",
             "x_advanced": true,
-            "x_placeholder": "ghcr.io/hegemony-sh/opentofu-runner:0.67"
+            "x_placeholder": "ghcr.io/hegemony-sh/opentofu-runner:0.68"
           },
           "cache_image": {
             "default": true,
