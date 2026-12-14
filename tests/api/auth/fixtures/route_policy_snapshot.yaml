@@ -209,6 +209,7 @@ viewer:
   - GET /file-repositories/kinds
   - GET /file-repositories/{file_repository_id}
   - GET /file-repositories/{file_repository_id}/folders
+  - GET /file-repositories/{file_repository_id}/folders/summary
   # Registry credentials (read-only)
   - GET /registry-credentials
   - GET /registry-credentials/{credential_id}

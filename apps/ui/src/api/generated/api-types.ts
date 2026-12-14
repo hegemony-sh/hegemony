@@ -4271,6 +4271,30 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/file-repositories/{file_repository_id}/folders/summary': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List File Repository Folder Summary
+     * @description List every folder of a repository once, with the number of files directly in it.
+     *
+     *     Covers folders created on their own and folders implied by the files'
+     *     paths, ancestors included, so a browser can draw the whole tree without
+     *     listing every file.
+     */
+    get: operations['list_file_repository_folder_summary_file_repositories__file_repository_id__folders_summary_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/file-repositories/{file_repository_id}/folders/rename': {
     parameters: {
       query?: never;
@@ -11187,6 +11211,31 @@ export interface components {
        * @description Destination folder path
        */
       to_path: string;
+    };
+    /**
+     * FileRepositoryFolderSummary
+     * @description One folder of a file repository, as a file browser shows it.
+     *
+     *     A folder exists when it was created on its own (``registered``) or when a
+     *     stored file sits in it or below it. Most folders are the second kind: an
+     *     upload or a flow names a folder path and no folder row is ever written.
+     */
+    FileRepositoryFolderSummary: {
+      /**
+       * Path
+       * @description Folder path, without leading or trailing slashes.
+       */
+      path: string;
+      /**
+       * File Count
+       * @description Stored files directly in this folder, not in folders below it.
+       */
+      file_count: number;
+      /**
+       * Registered
+       * @description Whether the folder was created on its own, not only implied by files.
+       */
+      registered: boolean;
     };
     /**
      * FileRepositoryKindInfo
@@ -32060,6 +32109,64 @@ export interface operations {
       };
       /** @description Conflict - folder contains child folders or files */
       409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  list_file_repository_folder_summary_file_repositories__file_repository_id__folders_summary_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        file_repository_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['FileRepositoryFolderSummary'][];
+        };
+      };
+      /** @description Unauthorized - Missing or invalid authentication token */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Forbidden - Insufficient permissions for this operation */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Not Found - file repository does not exist */
+      404: {
         headers: {
           [name: string]: unknown;
         };
