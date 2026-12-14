@@ -104,6 +104,8 @@ def decode_png(data: bytes) -> Image:
         body = data[pos + 8 : pos + 8 + length]
         pos += 12 + length
         if kind == b"IHDR":
+            if len(body) != 13:
+                raise UnsupportedPngError("malformed IHDR chunk")
             header = struct.unpack(">IIBBBBB", body)
         elif kind == b"IDAT":
             idat += body
@@ -166,7 +168,7 @@ def noise_pixels(path: str, repo: Path) -> int | None:
     try:
         new = decode_png((repo / path).read_bytes())
         old = decode_png(_git("show", f"HEAD:{path}", repo=repo))
-    except (UnsupportedPngError, zlib.error) as exc:
+    except (UnsupportedPngError, zlib.error, struct.error) as exc:
         print(f"{path}: kept, cannot compare ({exc})")
         return None
     pixels = differing_pixels(new, old)

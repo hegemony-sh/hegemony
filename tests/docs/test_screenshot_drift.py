@@ -29,19 +29,40 @@ def _chunk(kind: bytes, body: bytes) -> bytes:
     return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", crc)
 
 
+def _predict(kind: int, line: bytes, prev: bytes, i: int) -> int:
+    """PNG filter predictor for byte ``i``, written out from the spec (3 bytes per pixel)."""
+    a = line[i - 3] if i >= 3 else 0
+    b = prev[i]
+    c = prev[i - 3] if i >= 3 else 0
+    if kind == 1:
+        return a
+    if kind == 2:
+        return b
+    if kind == 3:
+        return (a + b) // 2
+    p = a + b - c
+    pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+    if pa <= pb and pa <= pc:
+        return a
+    return b if pb <= pc else c
+
+
 def _png(
     pixels: list[list[tuple[int, int, int]]], *, filter_type: int = 0, depth: int = 8
 ) -> bytes:
-    """Encode RGB rows; filter 1 (Sub) exercises the unfiltering path."""
+    """Encode RGB rows, every row with ``filter_type`` (0 None, 1 Sub, 2 Up, 3 Average, 4 Paeth)."""
     height, width = len(pixels), len(pixels[0])
     raw = bytearray()
+    prev = bytes(width * 3)
     for row in pixels:
         line = bytes(c for px in row for c in px)
-        if filter_type == 1:
-            line = bytes(
-                (line[i] - (line[i - 3] if i >= 3 else 0)) & 0xFF for i in range(len(line))
+        filtered = line
+        if filter_type:
+            filtered = bytes(
+                (line[i] - _predict(filter_type, line, prev, i)) & 0xFF for i in range(len(line))
             )
-        raw += bytes([filter_type]) + line
+        raw += bytes([filter_type]) + filtered
+        prev = line
     header = struct.pack(">IIBBBBB", width, height, depth, 2, 0, 0, 0)
     return (
         b"\x89PNG\r\n\x1a\n"
@@ -68,9 +89,10 @@ def _with_changed(
     return out
 
 
-def test_decode_reverses_sub_filter() -> None:
+@pytest.mark.parametrize("filter_type", [1, 2, 3, 4], ids=["sub", "up", "average", "paeth"])
+def test_decode_reverses_filter(filter_type: int) -> None:
     pixels = _canvas()
-    assert decode_png(_png(pixels, filter_type=1)) == decode_png(_png(pixels))
+    assert decode_png(_png(pixels, filter_type=filter_type)) == decode_png(_png(pixels))
 
 
 def test_counts_differing_pixels() -> None:
@@ -80,6 +102,13 @@ def test_counts_differing_pixels() -> None:
 
 def test_size_change_is_not_comparable() -> None:
     assert differing_pixels(decode_png(_png(_canvas(40))), decode_png(_png(_canvas(41)))) is None
+
+
+def test_rejects_malformed_header() -> None:
+    data = bytearray(_png(_canvas()))
+    data[8:12] = struct.pack(">I", 12)  # IHDR claims 12 bytes instead of 13
+    with pytest.raises(UnsupportedPngError):
+        decode_png(bytes(data))
 
 
 def test_rejects_unsupported_png() -> None:
