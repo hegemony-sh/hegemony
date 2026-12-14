@@ -12,7 +12,9 @@ async function waitForFileRepositoriesPage(page: import('@playwright/test').Page
   await expect(page.getByRole('heading', { name: 'File Repositories', exact: true })).toBeVisible({
     timeout: 30000,
   });
-  await expect(page.getByText('File Repository:')).toBeVisible({ timeout: 30000 });
+  await expect(page.getByRole('combobox', { name: 'File repository' })).toBeVisible({
+    timeout: 30000,
+  });
   await expect(page.getByRole('button', { name: 'Import from URL' })).toBeVisible({
     timeout: 30000,
   });
@@ -60,8 +62,8 @@ test.describe('File Repositories Page', () => {
     await page.goto('/file-repositories');
     await waitForFileRepositoriesPage(page);
 
-    // File repository selector label
-    await expect(page.getByText('File Repository:')).toBeVisible();
+    // The repository selector sits in the page header.
+    await expect(page.getByRole('combobox', { name: 'File repository' })).toBeVisible();
 
     // Click to open dropdown - use filter to select file repository combobox (not pagination)
     await page
@@ -110,6 +112,7 @@ test.describe('File Repositories Page', () => {
     await expect(page.getByRole('checkbox')).toHaveCount(0);
     await row.getByRole('button', { name: 'Open menu' }).click();
     await expect(page.getByRole('menuitem')).toHaveText([
+      'Details',
       'Download',
       'Copy file reference',
       'Copy file ID',
@@ -248,6 +251,7 @@ test.describe('File Repositories Page', () => {
     const fileRow = page.locator('tr').filter({ hasText: 'cat9k_iosxe.17.09.04.SPA.bin' }).first();
     await fileRow.getByRole('button', { name: 'Open menu' }).click();
     await expect(page.getByRole('menuitem')).toHaveText([
+      'Details',
       'Download',
       'Copy file reference',
       'Copy file ID',
@@ -255,6 +259,19 @@ test.describe('File Repositories Page', () => {
       'Move…',
       'Delete',
     ]);
+  });
+
+  test('Details in the row menu opens the file page', async ({ page }) => {
+    await page.goto('/file-repositories');
+    await waitForFileRepositoriesPage(page);
+
+    await page
+      .locator('tr')
+      .filter({ hasText: 'nxos64.10.2.3.M.bin' })
+      .getByRole('button', { name: 'Open menu' })
+      .click();
+    await page.getByRole('menuitem', { name: 'Details' }).click();
+    await expect(page).toHaveURL(/\/file-repositories\/files\/file-3$/);
   });
 
   test('right-clicking a file row opens the same menu', async ({ page }) => {
@@ -364,8 +381,7 @@ test.describe('File Repositories Page', () => {
 
     const dialog = page.getByRole('dialog', { name: 'Move 2 files' });
     await dialog.getByRole('button', { name: /^archive/ }).click();
-    await expect(dialog).toContainText('Move to archive');
-    await dialog.getByRole('button', { name: 'Move', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Move to archive' }).click();
 
     await expect(page.getByText('2 files moved')).toBeVisible();
     await expect(page.getByRole('cell', { name: /cat9k_iosxe/ })).toHaveCount(0);
@@ -568,17 +584,22 @@ test.describe('File Repositories Page', () => {
     );
     await setupApiMocks(page, { storedFiles: many });
     await page.goto('/file-repositories?repo=repo-default&folder=configs%2Fbackups');
-    await expect(page.getByText('200 files loaded, more on the server')).toBeVisible({
+    await expect(
+      page.getByText('Showing 200 files in configs/backups, more on the server'),
+    ).toBeVisible({
       timeout: 30000,
     });
 
     await page.getByRole('button', { name: 'Load more files' }).click();
-    await expect(page.getByText('205 files loaded')).toBeVisible();
+    await expect(page.getByText('Showing 205 files in configs/backups')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Load more files' })).toHaveCount(0);
 
-    // The oldest file came with the second page.
-    await page.getByPlaceholder('Filter').first().fill('backup-000');
-    await expect(page.getByText('backup-000.cfg')).toBeVisible();
+    // The oldest file came with the second batch, and every loaded file is
+    // listed: no table pages, no filter boxes under the column headers.
+    await expect(page.getByRole('cell', { name: 'backup-000.cfg', exact: true })).toBeVisible();
+    await expect(page.getByRole('row')).toHaveCount(1 + 1 + 205); // header, "..", files
+    await expect(page.getByPlaceholder('Filter')).toHaveCount(0);
+    await expect(page.getByText(/^Page \d+ of \d+$/)).toHaveCount(0);
   });
 
   test('more files cannot be loaded while the list is refreshing', async ({ page }) => {
@@ -619,7 +640,7 @@ test.describe('File Repositories Page', () => {
     release();
     await expect(loadMore).toBeEnabled();
     await loadMore.click();
-    await expect(page.getByText('204 files loaded')).toBeVisible();
+    await expect(page.getByText('Showing 204 files in configs/backups')).toBeVisible();
     await expect(page.getByRole('cell', { name: 'backup-204.cfg', exact: true })).toHaveCount(0);
   });
 

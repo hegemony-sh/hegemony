@@ -4,11 +4,38 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import * as React from 'react';
-import { Folder, File as FileIcon, ChevronRight, CornerLeftUp } from 'lucide-react';
+import {
+  Archive,
+  ChevronRight,
+  CornerLeftUp,
+  File as FileIcon,
+  FileCode,
+  FileText,
+  Folder,
+  HardDrive,
+} from 'lucide-react';
 import { DataTable, type Column } from './DataTable';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { EmptyState } from './EmptyState';
+
+/** Disk images, archives, text and config files each get their own icon. */
+const FILE_KINDS: { pattern: RegExp; icon: typeof FileIcon; label: string }[] = [
+  { pattern: /\.(bin|img|iso|qcow2|vmdk|ova|ovf|pkg)$/i, icon: HardDrive, label: 'Image' },
+  { pattern: /\.(tar|tgz|gz|zip|bz2|xz|7z|rpm|deb)$/i, icon: Archive, label: 'Archive' },
+  {
+    pattern: /\.(cfg|conf|ya?ml|json|j2|jinja2?|py|sh|xml|toml|ini)$/i,
+    icon: FileCode,
+    label: 'Config or script',
+  },
+  { pattern: /\.(txt|md|pdf|csv|log|rst)$/i, icon: FileText, label: 'Document' },
+];
+
+function FileKindIcon({ name }: { name: string }) {
+  const kind = FILE_KINDS.find(({ pattern }) => pattern.test(name));
+  const Icon = kind?.icon ?? FileIcon;
+  return <Icon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />;
+}
 
 export interface ResourceItem<T = any> {
   id: string;
@@ -166,18 +193,19 @@ export function ResourceBrowser<T = any>({
           ) : item.type === 'folder' ? (
             <Folder className="h-4 w-4 text-primary fill-primary/20" />
           ) : (
-            <FileIcon className="h-4 w-4 text-muted-foreground" />
+            <FileKindIcon name={item.name} />
           )}
           <span className="font-medium text-foreground">{item.name}</span>
         </div>
       ),
       sortValue: (item) =>
         item.id === '..' ? '-1' : `${item.type === 'folder' ? '0' : '1'}_${item.name}`,
-      filterValue: (item) => item.name,
+      // The search box asks the server; a filter per column would only see
+      // the loaded rows.
+      filterable: false,
     });
 
-    // Add the rest of the custom columns
-    cols.push(...columns);
+    cols.push(...columns.map((column) => ({ ...column, filterable: false })));
 
     return cols;
   }, [columns, selectionMode, selectedIds, onSelectionChange]);
@@ -250,6 +278,8 @@ export function ResourceBrowser<T = any>({
             getSelectionLabel={(item) => item.name}
             selectAllLabel="Select all files shown"
             wrapRow={wrapRow}
+            // Every loaded row shows; the caller counts them and loads more.
+            paged={false}
             emptyMessage={currentPath ? folderEmptyMessage : emptyMessage}
             getRowClassName={(item) =>
               item.type === 'folder' ? 'cursor-pointer hover:bg-muted/50' : ''

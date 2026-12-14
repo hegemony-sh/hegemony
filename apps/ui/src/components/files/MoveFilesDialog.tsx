@@ -11,6 +11,7 @@
  */
 
 import { useEffect, useState } from 'react';
+import { FolderInput } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import {
@@ -67,9 +68,6 @@ export function MoveFilesDialog({
             onNavigate={setDestination}
           />
         </div>
-        <p className="text-sm text-muted-foreground">
-          Move to <span className="font-mono text-foreground">{destination || '/'}</span>
-        </p>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={moving}>
             Cancel
@@ -85,7 +83,8 @@ export function MoveFilesDialog({
               }
             }}
           >
-            {moving ? 'Moving…' : 'Move'}
+            <FolderInput className="h-4 w-4 mr-2" aria-hidden="true" />
+            {moving ? 'Moving…' : `Move to ${destination || 'the root'}`}
           </Button>
         </DialogFooter>
       </DialogContent>

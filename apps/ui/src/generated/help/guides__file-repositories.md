@@ -26,7 +26,7 @@ Repository names follow the platform's
 
 ## Browse and organize
 
-Pick a repository from the **File Repository** selector (the default one
+Pick a repository from the selector in the page header (the default one
 is preselected). The folder tree on the left shows every folder and how many
 files it holds; click one to open it, or use the breadcrumb bar above the
 list. Drag the edge between the tree and the list to resize them. Each file
@@ -36,13 +36,16 @@ source (upload or URL import), content type, folder, storage location, tags
 and attributes.
 
 Folder tools sit in the browser toolbar: **New folder**, **Rename folder**
-for the current one, and **Delete folder** once it is empty.
+for the current one, and **Delete folder** once it is empty. **Import from
+URL** and **Upload** sit beside them. The line under the list says how many
+files are shown and where.
 
 ### Work with files
 
 Each file row has a **…** menu, which also opens when you right-click the
 row:
 
+- **Details** - open the file's detail page.
 - **Download** - open the file's download link.
 - **Copy file reference** - copy `{"repository": "…", "path": "folder/file"}`,
   the form a flow takes (see

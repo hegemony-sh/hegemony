@@ -225,7 +225,13 @@ export function FileRepositoryBrowser({
     />
   );
 
-  return (
+  const where = repositoryWide
+    ? 'in this repository'
+    : folderPath
+      ? `in ${folderPath}`
+      : 'in the root';
+
+  const body = (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative w-full sm:max-w-sm">
@@ -265,32 +271,12 @@ export function FileRepositoryBrowser({
         />
       )}
 
-      {showFolderTree ? (
-        <PanelGroup direction="horizontal" autoSaveId="file-repository-browser">
-          <Panel defaultSize={24} minSize={12} maxSize={45}>
-            <div className="h-full overflow-y-auto rounded-lg border bg-card p-2">
-              <FolderTree
-                label="Folders"
-                folders={browser.folders}
-                currentPath={folderPath}
-                onNavigate={navigate}
-              />
-            </div>
-          </Panel>
-          <PanelResizeHandle
-            className="mx-1 w-1 rounded-full bg-border transition-colors hover:bg-primary/30"
-            aria-label="Resize the folder tree"
-          />
-          <Panel minSize={40}>{list}</Panel>
-        </PanelGroup>
-      ) : (
-        list
-      )}
+      {list}
 
       {(browser.hasMore || files.length > 0) && (
         <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
           <span>
-            {files.length} {files.length === 1 ? 'file' : 'files'} loaded
+            Showing {files.length} {files.length === 1 ? 'file' : 'files'} {where}
             {browser.hasMore ? ', more on the server' : ''}
           </span>
           {browser.hasMore && (
@@ -301,5 +287,35 @@ export function FileRepositoryBrowser({
         </div>
       )}
     </div>
+  );
+
+  if (!showFolderTree) return body;
+
+  // The tree is a full-height column; search, list and footer sit beside it.
+  return (
+    <PanelGroup
+      direction="horizontal"
+      autoSaveId="file-repository-browser"
+      className="min-h-[28rem] rounded-lg border bg-card"
+    >
+      <Panel defaultSize={22} minSize={12} maxSize={45}>
+        <div className="h-full overflow-y-auto p-2">
+          <p className="px-2 pt-1 pb-2 text-xs font-medium text-muted-foreground">Folders</p>
+          <FolderTree
+            label="Folders"
+            folders={browser.folders}
+            currentPath={folderPath}
+            onNavigate={navigate}
+          />
+        </div>
+      </Panel>
+      <PanelResizeHandle
+        className="w-px bg-border transition-colors hover:bg-primary/40 data-[resize-handle-state=drag]:bg-primary/40"
+        aria-label="Resize the folder tree"
+      />
+      <Panel minSize={40}>
+        <div className="p-3">{body}</div>
+      </Panel>
+    </PanelGroup>
   );
 }

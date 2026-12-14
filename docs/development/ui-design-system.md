@@ -191,6 +191,9 @@ All list views must use the **DataTable** primitive:
    - Devices, Runs, Flows, Sites, Credentials
    - Consistent column structure
    - Built-in sorting, filtering (when needed)
+   - The filter row shows only when at least one column is filterable
+   - `paged={false}` shows every row with no page controls, for a caller
+     that pages on its own (for example **Load more**)
 
 2. **Column Structure**
 

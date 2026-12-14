@@ -21,6 +21,7 @@ import {
   Link,
   HardDrive,
   Hash,
+  Info,
   Tags,
   Trash2,
   FolderPlus,
@@ -61,7 +62,6 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { TagChipInput, chipsToTags, tagsToChips } from '@/components/TagChipInput';
 import { TagList } from '@/components/TagBadge';
-import { Card, CardContent } from '@/components/ui/card';
 import {
   Dialog,
   DialogContent,
@@ -509,6 +509,11 @@ export default function FileRepositoriesPage() {
     const repoName = repositories.find((repo) => repo.id === file.file_repository_id)?.name ?? '';
     const actions: RowAction[] = [
       {
+        label: 'Details',
+        icon: <Info className="h-4 w-4" />,
+        onClick: () => navigate(`/file-repositories/files/${file.id}`),
+      },
+      {
         label: 'Download',
         icon: <Download className="h-4 w-4" />,
         onClick: () => void handleDownload(file.id),
@@ -626,23 +631,27 @@ export default function FileRepositoriesPage() {
   return (
     <div className="space-y-6">
       <PageHeader title="File Repositories">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {repositories.length > 0 && (
+            <Select value={selectedRepository || ''} onValueChange={setSelectedRepository}>
+              <SelectTrigger className="w-72 max-w-full" aria-label="File repository">
+                <HardDrive className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+                <SelectValue placeholder="Select file repository" />
+              </SelectTrigger>
+              <SelectContent>
+                {repositories.map((repo) => (
+                  <SelectItem key={repo.id} value={repo.id}>
+                    {repo.name} {repo.is_default && !repo.shared && '(default)'}
+                    {repo.shared && '(shared)'}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
           {hasRole('admin') && (
             <Button variant="outline" onClick={() => navigate('/settings/file-repositories')}>
               Manage Repositories
             </Button>
-          )}
-          {repositories.length > 0 && !selectedIsShared && (
-            <>
-              <Button variant="outline" onClick={() => setShowImportModal(true)}>
-                <Link className="h-4 w-4 mr-2" />
-                Import from URL
-              </Button>
-              <Button onClick={() => setShowUploadModal(true)}>
-                <Upload className="h-4 w-4 mr-2" />
-                Upload
-              </Button>
-            </>
           )}
         </div>
       </PageHeader>
@@ -667,106 +676,91 @@ export default function FileRepositoriesPage() {
           }
         />
       ) : (
-        <Card>
-          <CardContent className="pt-6">
-            <div className="flex items-center gap-4 mb-4">
-              <Label htmlFor="repository-select" className="text-sm">
-                File Repository:
-              </Label>
-              <Select value={selectedRepository || ''} onValueChange={setSelectedRepository}>
-                <SelectTrigger className="w-64">
-                  <SelectValue placeholder="Select file repository" />
-                </SelectTrigger>
-                <SelectContent>
-                  {repositories.map((repo) => (
-                    <SelectItem key={repo.id} value={repo.id}>
-                      {repo.name} {repo.is_default && !repo.shared && '(default)'}
-                      {repo.shared && '(shared)'}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            <FileRepositoryBrowser
-              browser={browser}
-              folderPath={currentFolderPath}
-              onNavigate={setCurrentFolderPath}
-              onFileClick={(file) => navigate(`/file-repositories/files/${file.id}`)}
-              columns={browserColumns}
-              showFolderTree
-              selectionMode={selectedIsShared ? 'none' : 'bulk'}
-              selectedIds={selectedIds}
-              onSelectionChange={(ids) => setSelectedIds(ids)}
-              fileActions={fileActions}
-              bulkActions={bulkActions}
-              // Until the default repository is picked there is nothing to list.
-              loading={!browserRepositoryId}
-              actions={
-                selectedIsShared ? undefined : (
-                  <div className="flex gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        setCreateParentPath(currentFolderPath);
-                        setShowCreateFolderModal(true);
-                      }}
-                    >
-                      <FolderPlus className="h-4 w-4 mr-2" />
-                      New folder
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        setRenameFromPath(currentFolderPath);
-                        setShowRenameFolderModal(true);
-                      }}
-                      disabled={!currentFolderPath}
-                    >
-                      <FolderPen className="h-4 w-4 mr-2" />
-                      Rename folder
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        setDeleteFolderPath(currentFolderPath);
-                        setShowDeleteFolderModal(true);
-                      }}
-                      title="Only an empty folder can be deleted"
-                      disabled={
-                        !currentFolderPath ||
-                        currentFolderFileCount > 0 ||
-                        directChildFolders.length > 0
-                      }
-                    >
-                      <FolderMinus className="h-4 w-4 mr-2" />
-                      Delete folder
-                    </Button>
-                  </div>
-                )
-              }
-              emptyMessage="No files or folders found."
-              emptyIcon={<HardDrive className="h-12 w-12" />}
-              emptyAction={
-                selectedIsShared ? undefined : (
-                  <div className="flex gap-2">
-                    <Button variant="outline" onClick={() => setShowImportModal(true)}>
-                      <Link className="h-4 w-4 mr-2" />
-                      Import from URL
-                    </Button>
-                    <Button onClick={() => setShowUploadModal(true)}>
-                      <Upload className="h-4 w-4 mr-2" />
-                      Upload
-                    </Button>
-                  </div>
-                )
-              }
-            />
-          </CardContent>
-        </Card>
+        <FileRepositoryBrowser
+          browser={browser}
+          folderPath={currentFolderPath}
+          onNavigate={setCurrentFolderPath}
+          onFileClick={(file) => navigate(`/file-repositories/files/${file.id}`)}
+          columns={browserColumns}
+          showFolderTree
+          selectionMode={selectedIsShared ? 'none' : 'bulk'}
+          selectedIds={selectedIds}
+          onSelectionChange={(ids) => setSelectedIds(ids)}
+          fileActions={fileActions}
+          bulkActions={bulkActions}
+          // Until the default repository is picked there is nothing to list.
+          loading={!browserRepositoryId}
+          actions={
+            selectedIsShared ? undefined : (
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setCreateParentPath(currentFolderPath);
+                    setShowCreateFolderModal(true);
+                  }}
+                >
+                  <FolderPlus className="h-4 w-4 mr-2" />
+                  New folder
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setRenameFromPath(currentFolderPath);
+                    setShowRenameFolderModal(true);
+                  }}
+                  disabled={!currentFolderPath}
+                >
+                  <FolderPen className="h-4 w-4 mr-2" />
+                  Rename folder
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setDeleteFolderPath(currentFolderPath);
+                    setShowDeleteFolderModal(true);
+                  }}
+                  title="Only an empty folder can be deleted"
+                  disabled={
+                    !currentFolderPath ||
+                    currentFolderFileCount > 0 ||
+                    directChildFolders.length > 0
+                  }
+                >
+                  <FolderMinus className="h-4 w-4 mr-2" />
+                  Delete folder
+                </Button>
+                <Button variant="outline" size="sm" onClick={() => setShowImportModal(true)}>
+                  <Link className="h-4 w-4 mr-2" />
+                  Import from URL
+                </Button>
+                <Button size="sm" onClick={() => setShowUploadModal(true)}>
+                  <Upload className="h-4 w-4 mr-2" />
+                  Upload
+                </Button>
+              </div>
+            )
+          }
+          emptyMessage="No files or folders found."
+          emptyIcon={<HardDrive className="h-12 w-12" />}
+          emptyAction={
+            selectedIsShared ? undefined : (
+              <div className="flex gap-2">
+                <Button variant="outline" onClick={() => setShowImportModal(true)}>
+                  <Link className="h-4 w-4 mr-2" />
+                  Import from URL
+                </Button>
+                <Button onClick={() => setShowUploadModal(true)}>
+                  <Upload className="h-4 w-4 mr-2" />
+                  Upload
+                </Button>
+              </div>
+            )
+          }
+        />
       )}
 
       {/* Upload Modal */}
