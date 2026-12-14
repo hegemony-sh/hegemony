@@ -137,6 +137,9 @@ RUN install -D -m 0644 -t /out/licenses/docker-cli LICENSE NOTICE
 # v2.3.6 -> v2.3.7 (CVE-2026-95839, HIGH, the image scan's finding),
 # github.com/klauspost/compress v1.19.2 -> v1.20.2 (GO-2026-6865) and
 # golang.org/x/crypto v0.56.0 -> v0.59.0 (GO-2026-5932, fixed after 0.58.0).
+# github.com/go-openapi/swag/yamlutils v0.26.1 -> v0.27.1 (CVE-2026-85280,
+# HIGH, YAML alias expansion in YAMLToJSON); `go get` also lifts its sibling
+# swag modules conv, jsonutils and typeutils to v0.27.1 and adds swag/pools.
 # Drop each once a release vendors it.
 FROM golang:${GO_VERSION}-bookworm@${GO_IMAGE_DIGEST} AS buildx-builder
 
@@ -154,6 +157,7 @@ RUN git clone --depth 1 --branch "v${BUILDX_VERSION}" \
     && go get github.com/moby/go-archive@v0.3.0 golang.org/x/net@v0.62.0 \
         github.com/klauspost/compress@v1.20.2 golang.org/x/crypto@v0.59.0 \
         github.com/containerd/containerd/v2@v2.3.7 \
+        github.com/go-openapi/swag/yamlutils@v0.27.1 \
     && go mod vendor \
     && CGO_ENABLED=0 go build -mod=vendor -trimpath \
         -ldflags "-s -w -X github.com/docker/buildx/version.Version=v${BUILDX_VERSION} -X github.com/docker/buildx/version.Revision=${BUILDX_COMMIT} -X github.com/docker/buildx/version.Package=github.com/docker/buildx" \
