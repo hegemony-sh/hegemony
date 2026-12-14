@@ -57,7 +57,7 @@ api = [
     # Inventory providers. Only the API discovers and runs them; the SDK is a
     # base dependency. Each stays unused until an admin adds a provider of its type.
     "hegemony-inventory-netbox>=0.11.0,<0.12.0",
-    "hegemony-inventory-git>=0.6.3,<0.7.0",
+    "hegemony-inventory-git>=0.11.1,<0.12.0",
     # Jinja2 template resolution (secrets backend config)
     "jinja2>=3.1.6",
     # Template regex filters and interface regex rules: linear-time matching (RE2)
