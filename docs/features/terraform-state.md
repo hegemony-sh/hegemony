@@ -214,7 +214,8 @@ its old backend still set up:
 #!/bin/sh
 set -eu  # stop at the first failed import
 base=network-core
-for ws in $(tofu workspace list | tr -d ' *'); do
+workspaces=$(tofu workspace list)  # on its own line, so a failure stops the script
+for ws in $(printf '%s\n' "$workspaces" | tr -d ' *'); do
   tofu workspace select "$ws"
   tofu state pull > "$base-$ws.tfstate"
   curl --fail-with-body -X POST \
