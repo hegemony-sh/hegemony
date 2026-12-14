@@ -1,0 +1,103 @@
+# SPDX-FileCopyrightText: 2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Log shipping: the configuration of the `log-shipper` collector that the
+# `logs` overlay (docker-compose.logs.yml) runs. The collector merges the
+# export file (HEGEMONY_LOG_EXPORT_CONFIG) on top, which names where the logs
+# go.
+#
+# Docker sends every line of this stack's containers here with its fluentd
+# log driver (logging/fluentd.yml), along with the compose service and project
+# names as labels. Only lines that carry them are shipped: anything else that
+# reaches the port, and lines of another stack, are dropped. See
+# docs/deployment/log-shipping.md.
+
+receivers:
+  # The overlay publishes this port on the host's loopback only, and puts
+  # log-shipper on a network no other container joins: the Docker daemon makes
+  # the connection, from the host.
+  fluent_forward/containers:
+    endpoint: 0.0.0.0:24224
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_percentage: 75
+    spike_limit_percentage: 20
+
+  # Keep only this stack's services. Another stack on the same host (dev
+  # beside prod, a perf stack) carries the same labels under its own project
+  # name, so the project must match too: its logs go through its own
+  # collector, to its own destination. log-shipper, otel-collector and
+  # openbao-token log to a local json-file and never reach this port; the rules
+  # for them hold should one be pointed here by mistake.
+  filter/stack:
+    error_mode: ignore
+    logs:
+      log_record:
+        - log.attributes["com.docker.compose.service"] == nil
+        - log.attributes["com.docker.compose.service"] == "log-shipper"
+        - log.attributes["com.docker.compose.service"] == "otel-collector"
+        # openbao-token prints a live OpenBao token for the UI login
+        # (deploy/openbao/ui-token.sh). It never passes the services' secret
+        # redactor, so it stays on this host.
+        - log.attributes["com.docker.compose.service"] == "openbao-token"
+        - log.attributes["com.docker.compose.project"] != "${env:HEGEMONY_LOG_COMPOSE_PROJECT}"
+
+  transform/stack:
+    error_mode: ignore
+    log_statements:
+      - context: log
+        statements:
+          # The compose names become the standard service attributes. The rest
+          # of what Docker sends (container id and name, tag, stream) stays as
+          # it is.
+          - set(log.attributes["service.name"], log.attributes["com.docker.compose.service"])
+          - set(log.attributes["service.namespace"], log.attributes["com.docker.compose.project"])
+          - delete_key(log.attributes, "com.docker.compose.service")
+          - delete_key(log.attributes, "com.docker.compose.project")
+          - replace_pattern(log.body, "\\r?\\n$", "")
+          # Hegemony's services log one JSON object per line
+          # (packages/core/logging_setup.py). The line is shipped as it is, so
+          # a SIEM parses the same JSON; only its level is read here, to set
+          # the record's severity.
+          - set(log.cache, ParseJSON(log.body)) where IsMatch(log.body, "^\\{")
+          - set(log.severity_text, log.cache["level"]) where log.cache["level"] != nil
+          - set(log.severity_number, SEVERITY_NUMBER_DEBUG) where log.severity_text == "DEBUG"
+          - set(log.severity_number, SEVERITY_NUMBER_INFO) where log.severity_text == "INFO"
+          - set(log.severity_number, SEVERITY_NUMBER_WARN) where log.severity_text == "WARNING"
+          - set(log.severity_number, SEVERITY_NUMBER_ERROR) where log.severity_text == "ERROR"
+          - set(log.severity_number, SEVERITY_NUMBER_FATAL) where log.severity_text == "CRITICAL"
+          # The audit trail mirror (HEGEMONY_AUDIT_LOG_MIRROR) logs on the
+          # `hegemony.audit` logger; mark it so a SIEM can route it apart.
+          - set(log.attributes["hegemony.audit"], true) where log.cache["logger"] == "hegemony.audit"
+
+  # The service names move from each record to its resource, where exporters
+  # and backends look for them.
+  groupbyattrs/service:
+    keys: [service.name, service.namespace]
+
+  batch/logs:
+    timeout: 2s
+    send_batch_size: 512
+
+exporters:
+  # The default destination, replaced by the export file.
+  debug/logs:
+    verbosity: basic
+
+service:
+  pipelines:
+    logs:
+      receivers: [fluent_forward/containers]
+      processors:
+        [
+          memory_limiter,
+          filter/stack,
+          transform/stack,
+          groupbyattrs/service,
+          batch/logs,
+        ]
+      exporters: [debug/logs]

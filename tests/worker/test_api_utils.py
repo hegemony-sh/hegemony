@@ -585,3 +585,71 @@ async def test_an_ordinary_503_after_the_wait_is_still_retried(
     client = SimpleNamespace(post=request, delete=request)
     response = await helper(client, "/internal/x", headers={}, timeout=1)  # type: ignore[arg-type]
     assert response.status_code == 201
+
+
+def _patch_archive_server(monkeypatch: pytest.MonkeyPatch, answers: list) -> list[int]:
+    """Serve a run source archive from ``answers``, one (status, body, sha) per request."""
+    import httpx
+
+    real_client = httpx.AsyncClient
+    seen: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        status, body, sha = answers[len(seen)]
+        seen.append(status)
+        headers = {} if sha is None else {"X-Hegemony-Sha256": sha}
+        return httpx.Response(status, content=body, headers=headers)
+
+    monkeypatch.setattr(
+        api_utils, "get_settings", lambda: SimpleNamespace(api_base_url="http://api.example")
+    )
+    monkeypatch.setattr(api_utils, "internal_auth", lambda: None)
+    monkeypatch.setattr(api_utils.asyncio, "sleep", AsyncMock())
+    monkeypatch.setattr(
+        api_utils.httpx,
+        "AsyncClient",
+        lambda **kwargs: real_client(transport=httpx.MockTransport(handler), **kwargs),
+    )
+    return seen
+
+
+@pytest.mark.asyncio
+async def test_run_source_download_retries_a_transient_status_and_checks_the_sha(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    import hashlib
+
+    body = b"tar bytes"
+    sha = hashlib.sha256(body).hexdigest()
+    seen = _patch_archive_server(monkeypatch, [(503, b"", ""), (200, body, sha)])
+    dest = tmp_path / "source.tar"
+
+    assert await api_utils.download_run_source("run", "src", dest) == sha
+    assert dest.read_bytes() == body
+    assert seen == [503, 200]
+
+
+@pytest.mark.asyncio
+async def test_run_source_download_refuses_an_archive_with_another_sha(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    seen = _patch_archive_server(monkeypatch, [(200, b"tampered", "0" * 64)])
+    dest = tmp_path / "source.tar"
+
+    with pytest.raises(api_utils.RunSourceDownloadError):
+        await api_utils.download_run_source("run", "src", dest)
+    assert not dest.exists()
+    assert seen == [200]
+
+
+@pytest.mark.asyncio
+async def test_run_source_download_refuses_an_archive_without_a_sha(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    seen = _patch_archive_server(monkeypatch, [(200, b"anything", None)])
+    dest = tmp_path / "source.tar"
+
+    with pytest.raises(api_utils.RunSourceDownloadError, match="without a checksum"):
+        await api_utils.download_run_source("run", "src", dest)
+    assert not dest.exists()
+    assert seen == [200]

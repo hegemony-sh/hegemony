@@ -62,6 +62,7 @@ if "templates" in sys.modules:
 from templates.parser import (  # noqa: E402  # type: ignore[import-not-found]
     contains_jinja,
     is_jinja_expression,
+    jinja_expression_source,
     parse_secret_uri,
 )
 from templates.resolver import (  # noqa: E402  # type: ignore[import-not-found]
@@ -129,6 +130,50 @@ class TestIsJinjaExpression:
     def test_plain_string_rejected(self):
         assert not is_jinja_expression("just text")
         assert not is_jinja_expression("env://REJECTED")
+
+    @pytest.mark.parametrize(
+        ("value", "source"),
+        [
+            # A literal's closing brace may touch ``}}``.
+            ("{{ {'id': x}}}", " {'id': x}"),
+            # ``}}`` inside a string does not end the expression.
+            ("{{ '}}' }}", " '}}' "),
+            ("{{ {'a': {'b': 1}}}}", " {'a': {'b': 1}}"),
+            # Whitespace control is part of the delimiters, not the source.
+            ("{{- x -}}", " x "),
+            # Jinja drops one trailing line break, as the old pattern allowed.
+            ("{{ x }}\n", " x "),
+            # Text that does not lex still reads as one expression, so
+            # compiling it reports the syntax error.
+            ("{{ 'unclosed }}", " 'unclosed "),
+        ],
+    )
+    def test_the_lexer_reads_the_whole_expression(self, value, source):
+        assert is_jinja_expression(value)
+        assert jinja_expression_source(value) == source
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            "{{ a }} {{ b }}",
+            "{{ a }}{{ b }}",
+            "{{ a }}{# note #}",
+            "{% if a %}{{ a }}{% endif %}",
+            " {{ a }}",
+            "{{ a }} ",
+            "{{ a }}\n\n",
+            # ``-`` strips the whitespace from the tokens, not from the value.
+            " {{- a }}",
+            "\n{{- a }}",
+            "{{ a -}} ",
+            "{{ a -}}\n\n",
+            "{{ a",
+            "",
+        ],
+    )
+    def test_anything_but_one_whole_expression_is_rejected(self, value):
+        assert not is_jinja_expression(value)
+        assert jinja_expression_source(value) is None
 
 
 class TestParseSecretUri:

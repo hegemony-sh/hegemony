@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
+import threading
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
@@ -110,7 +111,7 @@ def _count_resolved_credentials(monkeypatch) -> list[str]:
     return resolved
 
 
-@pytest.mark.parametrize("transport_id", ["netmiko", "asyncssh", "scrapli"])
+@pytest.mark.parametrize("transport_id", ["netmiko", "asyncssh", "scrapli", "napalm"])
 def test_a_first_party_transport_that_cannot_check_is_refused(monkeypatch, transport_id):
     # An older wheel than the worker requires: dialling it would skip the check.
     _use(monkeypatch, _Unchecking)
@@ -278,7 +279,7 @@ async def ssh_server() -> AsyncIterator[tuple[Serve, dict[str, list]]]:
     await stop()
 
 
-@pytest.mark.parametrize("transport_id", ["netmiko", "asyncssh", "scrapli"])
+@pytest.mark.parametrize("transport_id", ["netmiko", "asyncssh", "scrapli", "napalm"])
 async def test_a_changed_host_key_fails_a_network_cli_step(transport_id, host_key_api, ssh_server):
     serve, seen = ssh_server
     original = asyncssh.generate_private_key("ssh-ed25519")
@@ -312,7 +313,7 @@ async def test_a_changed_host_key_fails_a_network_cli_step(transport_id, host_ke
 
 
 @pytest.mark.usefixtures("host_key_api", "ssh_algorithm_record")
-@pytest.mark.parametrize("transport_id", ["netmiko", "asyncssh", "scrapli"])
+@pytest.mark.parametrize("transport_id", ["netmiko", "asyncssh", "scrapli", "napalm"])
 async def test_a_network_cli_step_records_what_its_hop_agreed_on(transport_id, ssh_server):
     serve, _ = ssh_server
     port = await serve(asyncssh.generate_private_key("ssh-ed25519"))
@@ -399,3 +400,100 @@ async def test_a_shell_step_offers_no_weak_key_exchange(host_key_api, ssh_server
     finally:
         server.close()
         await server.wait_closed()
+
+
+# --- NAPALM sessions (services.open_napalm) -------------------------------------------------
+
+
+async def test_a_napalm_session_checks_the_host_key_whatever_transport_the_device_names(
+    host_key_api, ssh_server
+):
+    serve, seen = ssh_server
+    original = asyncssh.generate_private_key("ssh-ed25519")
+    port = await serve(original)
+    services = WorkerHandlerServices()
+    # The device names netmiko for its CLI steps; NAPALM sessions take the
+    # napalm transport all the same, with every check connect() applies.
+    device = {**_device(port, "netmiko"), "platform": "ios-xe"}
+
+    session = await services.open_napalm(device, connect_timeout=5)
+    try:
+        assert session.driver == "ios"
+    finally:
+        await session.close()
+    assert host_key_api.keys[("127.0.0.1", port)] == [_line(original)]
+    assert seen["passwords"] == [PASSWORD]
+
+    replaced = asyncssh.generate_private_key("ssh-ed25519")
+    await serve(replaced, port=port)
+    seen["passwords"].clear()
+
+    with pytest.raises(HostKeyNotTrustedError, match=f"127.0.0.1:{port} does not match"):
+        await services.open_napalm(device, connect_timeout=5)
+
+    assert seen["passwords"] == []
+    operation, body = host_key_api.calls[-1]
+    assert operation == "mismatch"
+    assert body["presented_key"] == _line(replaced)
+
+
+async def test_a_napalm_session_passes_the_egress_gate_first(monkeypatch, host_key_api):
+    dials: list[tuple[str, int]] = []
+
+    def refuse(host, port, _protocol, *, kind):
+        dials.append((host, port))
+        raise PermissionError(f"{kind} to {host}:{port} is not allowed by the flow")
+
+    monkeypatch.setattr("apps.worker.egress_gate.enforce_worker_dial", refuse)
+    resolved = _count_resolved_credentials(monkeypatch)
+
+    with pytest.raises(PermissionError, match="not allowed by the flow"):
+        await WorkerHandlerServices().open_napalm({**_device(22, "netmiko"), "platform": "eos"})
+
+    assert dials == [("127.0.0.1", 22)]
+    assert resolved == []
+
+
+async def test_a_napalm_session_resolves_and_gates_the_host_off_the_event_loop(
+    monkeypatch, host_key_api
+):
+    # The egress gate resolves the host name and secrets resolve
+    # synchronously: on the loop thread a slow resolver would stall every
+    # task on the worker, heartbeats included.
+    loop_thread = threading.get_ident()
+    gate_threads: list[int] = []
+
+    def refuse(host, port, _protocol, *, kind):
+        gate_threads.append(threading.get_ident())
+        raise PermissionError(f"{kind} to {host}:{port} is not allowed by the flow")
+
+    monkeypatch.setattr("apps.worker.egress_gate.enforce_worker_dial", refuse)
+
+    with pytest.raises(PermissionError, match="not allowed by the flow"):
+        await WorkerHandlerServices().open_napalm({**_device(22, "netmiko"), "platform": "eos"})
+
+    assert gate_threads
+    assert loop_thread not in gate_threads
+
+
+async def test_without_the_napalm_transport_no_session_is_offered(monkeypatch, host_key_api):
+    monkeypatch.setattr("packages.core.transports.has_transport", lambda transport_id: False)
+    resolved = _count_resolved_credentials(monkeypatch)
+
+    with pytest.raises(NotImplementedError, match="hegemony-transport-napalm"):
+        await WorkerHandlerServices().open_napalm(_device(22, "netmiko"))
+
+    assert resolved == []
+
+
+async def test_a_platform_without_a_napalm_driver_is_refused_before_dialling(
+    host_key_api, ssh_server
+):
+    serve, seen = ssh_server
+    port = await serve(asyncssh.generate_private_key("ssh-ed25519"))
+
+    with pytest.raises(NotImplementedError, match="junos"):
+        await WorkerHandlerServices().open_napalm({**_device(port, "netmiko"), "platform": "junos"})
+
+    assert seen["connections"] == []
+    assert seen["passwords"] == []

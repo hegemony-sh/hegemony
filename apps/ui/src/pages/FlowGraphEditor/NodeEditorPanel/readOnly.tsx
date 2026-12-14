@@ -22,6 +22,7 @@ import { createContext, useContext } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
+import { describeSource, readGitSources } from '../gitSources';
 import type { FieldSchema } from '../handlerTypes';
 
 const ReadOnlyModeContext = createContext(false);
@@ -235,6 +236,10 @@ export function renderReadOnlyValue(field: FieldSchema, value: unknown): React.R
           })}
         />
       );
+    }
+    // git-sources carry {kind, repository, ref, path, mount, delivery}; one line per source.
+    if (field.type === 'git-sources') {
+      return <ReadOnlyList items={readGitSources(value).map(describeSource)} />;
     }
     return (
       <ReadOnlyList

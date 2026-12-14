@@ -131,6 +131,10 @@ _REVIEWED: dict[str, tuple[str, str]] = {
     # including inside a comment, and would take it as this file's own licence.)
     "pyserial==3.5": ("BSD-3-Clause", "LICENSE.txt declares the SPDX identifier"),
     "protobuf==6.33.5": ("BSD-3-Clause", "LICENSE carries the non-endorsement clause"),
+    # NAPALM's drivers. Both declare a free-text "BSD": each LICENSE has three
+    # clauses, the third the non-endorsement clause, and nothing else.
+    "netaddr==1.3.0": ("BSD-3-Clause", "LICENSE.rst carries the non-endorsement clause"),
+    "pyeapi==1.0.4": ("BSD-3-Clause", "LICENSE carries the non-endorsement clause"),
     # Each ships the verbatim Apache License 2.0 text under a differently worded
     # legacy `license` field, such as "Apache 2.0", "Apache License 2.0" or
     # "Apache License, Version 2.0".
@@ -138,6 +142,7 @@ _REVIEWED: dict[str, tuple[str, str]] = {
     "sortedcontainers==2.4.0": ("Apache-2.0", "LICENSE is the Apache 2.0 text"),
     "s3transfer==0.16.0": ("Apache-2.0", "LICENSE.txt is the Apache 2.0 text"),
     "textfsm==2.1.0": ("Apache-2.0", "COPYING and LICENSE.txt are the Apache 2.0 text"),
+    "junos-eznc==2.8.3": ("Apache-2.0", "LICENSE is the Apache 2.0 text"),
     # grpcio's LICENSE also reproduces the licences of code it vendors; the
     # distribution's own grant is Apache-2.0.
     "grpcio==1.76.0": ("Apache-2.0", "LICENSE is the Apache 2.0 text for grpcio itself"),

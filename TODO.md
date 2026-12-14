@@ -111,7 +111,6 @@ here, not in the docs.
 
 ## File Repositories
 
-- [ ] **Repository files in step containers** - A step can hand a device or a server a download link to a repository file (`services.open_file_download`), and the target fetches the file itself (`netcli.file_download`, `shell.file_download`). `container.run`, `ansible.playbook` and the `tf.*` steps cannot use one yet. Preferred design: a files field on those steps; the host issues a link per file, built on the address containers reach the platform at, and passes it to the container as an environment variable, so the script, playbook or module fetches the file itself and the worker never handles it. No step pushes a file to a target over SCP/SFTP: targets pull, and push is only worth adding for targets that cannot reach the platform at all
 - [ ] **File-store migration path** - Configuration Exchange carries the repository connection and, with **Include file catalog**, the file and folder metadata, which an import uses to claim objects already in the bucket. The objects themselves still move at the storage level (same bucket, or a copy); a one-to-one move to a different store needs a tool that copies the objects too. Git platform sync profiles do not export the catalog yet
 - [ ] **Tag rule for repository file fields** - A run form's file field can require an attribute value (`metadata_eq`) but not a tag; add a rule such as `tag_eq` now that files carry tags
 
@@ -121,7 +120,8 @@ here, not in the docs.
 - [ ] **SSH host-key trust** - The shell transport and the netmiko, asyncssh and scrapli transports check both hops against the organization's trusted keys (`ssh_host_keys`, `accept_new` by default, `strict` and an audited `off`; [SSH Host Keys](docs/features/ssh-host-keys.md)). Remaining: CA-signed host certificates; keys supplied by an inventory provider
 - [ ] **SSH CA certificates for bastions and Linux hosts** - An ephemeral key signed by the Vault/OpenBao SSH CA per step; the shell transport takes (key, certificate) pairs in-tree, the bastion hop needs a `JumpHostSpec.certificate` field in the step SDK and three wheel call sites
 - [ ] **Per-call SSH re-authentication in the device transports** - The netmiko, asyncssh and scrapli wheels open a fresh session inside every transport method, so a one-time password dies on the second call; one-time passwords for network devices need a session-lifecycle redesign first
-- [ ] **Additional device platforms** - Support device platforms beyond Cisco IOS XE
+- [ ] **Additional device platforms** - Support device platforms beyond Cisco IOS XE. The `napalm.*` steps cover Arista EOS and Cisco NX-OS for structured reads and configuration changes; `netcli.*` steps still have IOS XE prompt handling only
+- [ ] **NAPALM on Junos and IOS-XR** - The NAPALM Junos driver connects through PyEZ, which skips SSH host-key checks unless `hostkey_verify` is passed, and NAPALM does not pass it; IOS-XR's driver has its own SSH stack. Both need the driver handed a hardened connection, as the SSH drivers are, before the napalm transport can offer them
 
 ## DinD Sandbox
 

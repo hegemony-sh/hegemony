@@ -43,6 +43,8 @@ import type {
   InventoryObjectRead,
   InventoryObjectListResponse,
   InventoryObjectListParams,
+  InventoryReferencedBy,
+  InventoryReferencingListResponse,
   InstalledPluginsResponse,
   ExtensionAdminListResponse,
   ExtensionAdminRead,
@@ -97,6 +99,7 @@ import type {
   RunFilterOptions,
   RunListItem,
   RunDetail,
+  RunSourceInfo,
   RunTree,
   RunWindowResponse,
   RunWindowUpdateRequest,
@@ -421,7 +424,13 @@ function formatApiErrorDetail(detail: unknown): string | null {
       return formatApiErrorDetail(record.detail);
     }
     if (typeof record.message === 'string') {
-      return record.message;
+      // A refusal that lists its reasons ({message, errors: [...]}, as a
+      // flow commit does) shows them: the headline alone does not say what
+      // to fix.
+      const reasons = Array.isArray(record.errors)
+        ? record.errors.filter((e): e is string => typeof e === 'string')
+        : [];
+      return reasons.length > 0 ? `${record.message}: ${reasons.join('; ')}` : record.message;
     }
     try {
       return JSON.stringify(detail);
@@ -1689,6 +1698,42 @@ export async function getInventoryObject(
   return handleResponse<InventoryObjectRead>(response);
 }
 
+/** What points at one inventory object, counted by source type and relationship. */
+export async function getInventoryObjectReferencedBy(
+  objectType: string,
+  objectId: string,
+): Promise<InventoryReferencedBy> {
+  const response = await fetch(
+    `${API_BASE}/inventory/objects/${encodeURIComponent(objectType)}/${encodeURIComponent(
+      objectId,
+    )}/referenced-by`,
+    { headers: createHeaders() },
+  );
+  return handleResponse<InventoryReferencedBy>(response);
+}
+
+/** One page of the `sourceObjectType` objects pointing at one inventory object. */
+export async function listInventoryObjectReferencedBy(
+  objectType: string,
+  objectId: string,
+  sourceObjectType: string,
+  options: { rel?: string; page?: number; per_page?: number } = {},
+): Promise<InventoryReferencingListResponse> {
+  const params = new URLSearchParams();
+  if (options.rel) params.set('rel', options.rel);
+  if (options.page != null) params.set('page', String(options.page));
+  if (options.per_page != null) params.set('per_page', String(options.per_page));
+  const response = await fetch(
+    `${API_BASE}/inventory/objects/${encodeURIComponent(objectType)}/${encodeURIComponent(
+      objectId,
+    )}/referenced-by/${encodeURIComponent(sourceObjectType)}${
+      params.toString() ? `?${params}` : ''
+    }`,
+    { headers: createHeaders() },
+  );
+  return handleResponse<InventoryReferencingListResponse>(response);
+}
+
 /**
  * The object a relationship points at, by its exact provider identity, or null
  * when the store holds no such row.
@@ -2892,6 +2937,14 @@ export async function getRunTree(runId: string): Promise<RunTree> {
   return handleResponse<RunTree>(response);
 }
 
+/** The Git sources a run pinned when it started, with the commit of each. */
+export async function getRunSources(runId: string): Promise<RunSourceInfo[]> {
+  const response = await fetch(`${API_BASE}/runs/${encodeURIComponent(runId)}/sources`, {
+    headers: createHeaders(),
+  });
+  return handleResponse<RunSourceInfo[]>(response);
+}
+
 /**
  * Download a binary/downloadable run artifact and trigger a browser save.
  *
@@ -3890,10 +3943,7 @@ export async function deleteFile(fileId: string): Promise<void> {
     method: 'DELETE',
     headers: createHeaders(),
   });
-  if (!response.ok) {
-    const error = await response.text();
-    throw new Error(`API Error: ${response.status} - ${error}`);
-  }
+  await ensureResponseOk(response);
 }
 
 export async function listFileRepositoryFolders(

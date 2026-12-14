@@ -2134,6 +2134,14 @@ class Site(BaseModel):
     deleted_by: str | None = None
     sync_status: Literal["active", "stale"] = "active"
     last_seen_at: datetime | None = None
+    source_object_id: UUID | None = Field(
+        None,
+        description="The stored inventory object this site was projected from, if any.",
+    )
+    source_object_type: str | None = Field(
+        None,
+        description="That object's type. Set on the single-site read only.",
+    )
     shared: bool = Field(
         False,
         description="True when this site belongs to the designated shared "
@@ -4175,6 +4183,53 @@ class AttachmentContent(BaseModel):
     content: str
 
 
+class RunSourceFile(BaseModel):
+    """A file-repository file a run pinned as part of a source.
+
+    ``path`` is relative to the source's folder (the file's name for a
+    one-file source). A step's download link for it names ``id``; the worker
+    checks the link's SHA-256 against ``sha256``.
+    """
+
+    id: UUID
+    path: str
+    size_bytes: int
+    sha256: str
+
+
+class RunSourceInfo(BaseModel):
+    """A source a run pinned when it started: a Git folder or a file-repository folder or file.
+
+    Served to the worker (``GET /internal/runs/{run_id}/sources``) and to the
+    run page (``GET /runs/{run_id}/sources``).
+
+    ``kind`` is ``git`` or ``file``. ``repository``, ``ref`` and ``path`` are
+    as the step names the source (``ref`` "" for the repository's own branch,
+    and always "" for a file repository; ``path`` "" for the root).
+    ``resolved_ref`` and ``commit_sha`` are what the run pinned for a Git
+    source ("" for a file repository). The archive
+    (``GET /internal/runs/{run_id}/sources/{id}/archive``) is a tar of the
+    folder's regular files, ``size_bytes`` long, with SHA-256 ``sha256``;
+    ``archived`` is false for a file-repository source that steps take by
+    download link only, which has no archive (``size_bytes`` is then the
+    files' total and ``sha256`` ""). ``files`` lists a file-repository
+    source's pinned files for the worker; the run page gets it empty.
+    """
+
+    id: UUID
+    kind: str
+    repository: str
+    ref: str
+    path: str
+    resolved_ref: str
+    commit_sha: str
+    size_bytes: int
+    sha256: str
+    file_count: int
+    archived: bool = True
+    files: list[RunSourceFile] = Field(default_factory=list)
+
+
 class RunCreate(BaseModel):
     """Request schema for creating/starting a run."""
 
@@ -5445,6 +5500,40 @@ class InventoryObjectListResponse(BaseModel):
     """One page of inventory objects."""
 
     items: list[InventoryObjectRead]
+    total: int = Field(ge=0)
+    page: int = Field(ge=1)
+    per_page: int = Field(ge=1, le=500)
+    total_pages: int = Field(ge=0)
+
+
+class InventoryReferenceGroup(BaseModel):
+    """Objects of one type that point at a target through one relationship."""
+
+    object_type: str = Field(description="Type of the objects that carry the edge")
+    rel: str = Field(description="The relationship name on those objects")
+    count: int = Field(ge=0, description="How many active objects carry it")
+
+
+class InventoryReferencedBy(BaseModel):
+    """What points at one inventory object, grouped by source type and relationship."""
+
+    groups: list[InventoryReferenceGroup]
+    total: int = Field(ge=0, description="Distinct active objects pointing at the target")
+
+
+class InventoryReferencingObject(InventoryObjectRead):
+    """An object pointing at the target, with the device or site projected from it."""
+
+    device_id: UUID | None = Field(
+        None, description="The device projected from this object, if any"
+    )
+    site_id: UUID | None = Field(None, description="The site projected from this object, if any")
+
+
+class InventoryReferencingListResponse(BaseModel):
+    """One page of the objects of one type that point at a target."""
+
+    items: list[InventoryReferencingObject]
     total: int = Field(ge=0)
     page: int = Field(ge=1)
     per_page: int = Field(ge=1, le=500)
@@ -7093,15 +7182,25 @@ class StoredFileSummary(_StoredFileFields):
 
 
 class StoredFileUpdate(BaseModel):
-    """Field-by-field edit of a stored file's tags and attributes.
+    """Field-by-field edit of a stored file's name, tags and attributes.
 
     Only the keys named change. ``remove_tags`` and ``remove_attributes`` go
     first, then ``tags`` and ``attributes`` set their keys; every other key
     keeps its value. A key may not be both set and removed in one edit.
+    ``filename`` renames the file in its folder.
     """
 
     model_config = ConfigDict(extra="forbid")
 
+    filename: str | None = Field(
+        None,
+        min_length=1,
+        max_length=255,
+        description=(
+            "New name of the file in its folder; one path segment (no '/', '\\' or NUL). "
+            "The stored object keeps its key: the name lives in the catalog."
+        ),
+    )
     tags: FileTags | None = Field(None, description="Tags to add or change")
     remove_tags: list[str] = Field(
         default_factory=list, max_length=MAX_FILE_TAGS, description="Tag keys to remove"
@@ -7113,9 +7212,15 @@ class StoredFileUpdate(BaseModel):
 
     @model_validator(mode="after")
     def _one_change_per_key(self) -> "StoredFileUpdate":
-        if not (self.tags or self.remove_tags or self.attributes or self.remove_attributes):
+        if not (
+            self.filename
+            or self.tags
+            or self.remove_tags
+            or self.attributes
+            or self.remove_attributes
+        ):
             raise ValueError(
-                "Send at least one of tags, remove_tags, attributes or remove_attributes"
+                "Send at least one of filename, tags, remove_tags, attributes or remove_attributes"
             )
         for label, set_values, removed in (
             ("Tag", self.tags, self.remove_tags),

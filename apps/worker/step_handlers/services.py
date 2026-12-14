@@ -14,9 +14,11 @@ notification SDK.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import AbstractAsyncContextManager
-from typing import TYPE_CHECKING, Any
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
 
 import httpx
@@ -26,6 +28,7 @@ if TYPE_CHECKING:
 
     from hegemony_step_sdk import (
         DeviceCredentials,
+        NapalmSession,
         NetconfChannel,
         ProbeResult,
         SecretWriteResult,
@@ -35,7 +38,7 @@ if TYPE_CHECKING:
 
     from ..handler_registry import ContainerRuntime, Transport
     from ..step_run_context import StepRunBinding
-    from .file_links import FileDownload
+    from .file_links import FileDownload, SourceLinks
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +52,11 @@ _HOST_KEY_CHECKING_TRANSPORTS = {
     "netmiko": "hegemony-transport-netmiko",
     "asyncssh": "hegemony-transport-asyncssh",
     "scrapli": "hegemony-transport-scrapli",
+    "napalm": "hegemony-transport-napalm",
 }
+
+#: The device transport that serves NAPALM sessions (``open_napalm``).
+_NAPALM_TRANSPORT_ID = "napalm"
 
 
 def _select_transport_id(device: dict[str, Any]) -> str:
@@ -92,6 +99,32 @@ class WorkerHandlerServices:
         step_run_id: str | None = None,
     ) -> Transport:
         """Open a device transport with host-resolved credentials.
+
+        See :meth:`_connect`; the transport is the one the device requests.
+        """
+        return self._connect(
+            device,
+            platform=platform,
+            connect_timeout=connect_timeout,
+            command_timeout=command_timeout,
+            step_run_id=step_run_id,
+        )
+
+    def _connect(
+        self,
+        device: dict[str, Any],
+        *,
+        platform: str | None = None,
+        connect_timeout: float | None = None,
+        command_timeout: float | None = None,
+        step_run_id: str | None = None,
+        transport_id: str | None = None,
+    ) -> Transport:
+        """Open a device transport with host-resolved credentials.
+
+        ``transport_id`` names the transport to use instead of the one the
+        device requests (:meth:`open_napalm` needs the ``napalm`` one); every
+        check below applies to it all the same.
 
         The device — and any ``access_config.jump_host`` bastion — must pass
         the flow egress gate before any secret is touched. Credential refs are
@@ -174,7 +207,8 @@ class WorkerHandlerServices:
         # named in a handler id. A transport that cannot check SSH host keys
         # is refused here, before any credential is resolved: an older
         # first-party wheel, or a transport from another plugin.
-        transport_id = _select_transport_id(device)
+        if transport_id is None:
+            transport_id = _select_transport_id(device)
         transport_cls = transport_registry.get_transport_class(transport_id)
         if not getattr(transport_cls, "supports_host_key_verifier", False):
             if transport_id in _HOST_KEY_CHECKING_TRANSPORTS:
@@ -601,6 +635,21 @@ class WorkerHandlerServices:
 
         return await trusted_ca_certificates()
 
+    def open_source_links(
+        self, files: list[dict[str, Any]], *, ttl_seconds: int = 3600
+    ) -> AbstractAsyncContextManager[SourceLinks]:
+        """Download links a step's container fetches a file-repository source's files by.
+
+        ``files`` are one source's pinned files as :meth:`fetch_run_sources`
+        lists them. The links point at the API as step containers reach it,
+        and the worker opens that endpoint in the egress policy of a step
+        that takes a source by link. A file that changed since the run
+        started fails the call. The links are revoked when the context exits.
+        """
+        from .file_links import open_source_links
+
+        return open_source_links(files, ttl_seconds=ttl_seconds)
+
     def open_state_backend(
         self, name: str, *, ttl_seconds: int, hold_until_apply: bool = False
     ) -> AbstractAsyncContextManager[StateBackendAccess]:
@@ -795,6 +844,63 @@ class WorkerHandlerServices:
         return await open_netconf_channel(
             device, port=port, connect_timeout=connect_timeout, allow_legacy_ssh=allow_legacy_ssh
         )
+
+    async def open_napalm(
+        self,
+        device: dict[str, Any],
+        *,
+        connect_timeout: float | None = None,
+        command_timeout: float | None = None,
+        allow_legacy_ssh: bool = False,
+    ) -> NapalmSession:
+        """Open a NAPALM driver session to ``device``.
+
+        Built on :meth:`_connect` with the ``napalm`` transport, whatever
+        transport the device requests for CLI steps: the flow egress gate,
+        host-side credentials registered for redaction, the organization's
+        trusted host keys on both hops, the SSH algorithm record and
+        cancellation all apply. The transport hands NAPALM's SSH driver its
+        own hardened login, picks the driver from the device's platform and
+        refuses a platform it has no secured driver for. The caller owns the
+        session.
+
+        Raises:
+            NotImplementedError: the NAPALM transport is not installed on
+                this worker, or the device's platform has no NAPALM driver
+                it supports.
+        """
+        from packages.core import transports as transport_registry
+        from packages.core.defaults import DEFAULT_DEVICE_PLATFORM
+
+        if not transport_registry.has_transport(_NAPALM_TRANSPORT_ID):
+            raise NotImplementedError(
+                "NAPALM sessions need hegemony-transport-napalm, which is not installed "
+                "on this worker"
+            )
+        transport_cls = transport_registry.get_transport_class(_NAPALM_TRANSPORT_ID)
+        if not getattr(transport_cls, "supports_napalm_sessions", False):
+            raise NotImplementedError(
+                "the installed napalm device transport cannot open NAPALM sessions"
+            )
+        # The napalm transport's own surface (configure_ssh_security,
+        # open_napalm) is wider than the SDK's Transport protocol. _connect
+        # blocks (the egress gate resolves the host name, secrets resolve
+        # synchronously), so it runs off the event loop; to_thread copies the
+        # context, so the bound step run and organization still apply.
+        transport = cast(
+            Any,
+            await asyncio.to_thread(
+                self._connect,
+                device,
+                platform=str(device.get("platform") or DEFAULT_DEVICE_PLATFORM),
+                connect_timeout=connect_timeout,
+                command_timeout=command_timeout,
+                transport_id=_NAPALM_TRANSPORT_ID,
+            ),
+        )
+        if allow_legacy_ssh:
+            transport.configure_ssh_security(allow_legacy=True)
+        return await transport.open_napalm()
 
     async def run_probe(
         self,
@@ -1092,6 +1198,18 @@ class WorkerHandlerServices:
         from ..api_utils import fetch_run_attachments
 
         return await fetch_run_attachments(run_id)
+
+    async def fetch_run_sources(self, run_id: str) -> list[dict]:
+        """The sources a run pinned when it started (see ``api_utils.fetch_run_sources``)."""
+        from ..api_utils import fetch_run_sources
+
+        return await fetch_run_sources(run_id)
+
+    async def download_run_source(self, run_id: str, source_id: str, dest: Path) -> str:
+        """Download a pinned run source's tar archive to ``dest``; return its SHA-256."""
+        from ..api_utils import download_run_source
+
+        return await download_run_source(run_id, source_id, dest)
 
     async def fetch_run_step_outputs(self, run_id: str) -> dict[str, dict[str, Any]]:
         """Fetch a run's completed step-output summaries, keyed by step id."""

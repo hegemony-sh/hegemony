@@ -22,9 +22,16 @@
 # removes the containers, so a stack you took down stays down.
 name: hegemony-dev
 
+# Each service takes its logging from ./logging/ through `extends`: a rotated
+# local json-file by default, or the log-shipping overlay's fluentd when dc.sh
+# or the compose Taskfile set HEGEMONY_LOG_DRIVER (see logging/json-file.yml).
+
 services:
   # Application PostgreSQL database
   postgres-app:
+    extends:
+      file: ./logging/${HEGEMONY_LOG_DRIVER:-json-file}.yml
+      service: hegemony-logging
     image: postgres:15-alpine
     restart: unless-stopped
     environment:
@@ -43,6 +50,9 @@ services:
 
   # Temporal PostgreSQL database
   postgres-temporal:
+    extends:
+      file: ./logging/${HEGEMONY_LOG_DRIVER:-json-file}.yml
+      service: hegemony-logging
     image: postgres:15-alpine
     restart: unless-stopped
     environment:
@@ -90,6 +100,9 @@ services:
   # before its server has run, and the schema then looks done. While a release
   # is recorded, this job refuses to start Temporal.
   temporal-schema:
+    extends:
+      file: ./logging/${HEGEMONY_LOG_DRIVER:-json-file}.yml
+      service: hegemony-logging
     image: temporalio/admin-tools:1.32.2
     depends_on:
       postgres-temporal:
@@ -191,6 +204,9 @@ services:
 
   # Temporal server
   temporal:
+    extends:
+      file: ./logging/${HEGEMONY_LOG_DRIVER:-json-file}.yml
+      service: hegemony-logging
     # tini as PID 1, with the server beneath it, so signals reach the server
     # and anything it leaves behind is reaped.
     init: true
@@ -250,6 +266,9 @@ services:
   # deployments must change it by hand - see
   # docs/operations/temporal-history-limits.md.
   temporal-namespace:
+    extends:
+      file: ./logging/${HEGEMONY_LOG_DRIVER:-json-file}.yml
+      service: hegemony-logging
     image: temporalio/admin-tools:1.32.2
     depends_on:
       temporal:
@@ -292,6 +311,9 @@ services:
   # Open it on demand with `task compose:temporal:ui:dev`, then close it again; see
   # docs/operations/temporal-admin-access.md.
   temporal-ui:
+    extends:
+      file: ./logging/${HEGEMONY_LOG_DRIVER:-json-file}.yml
+      service: hegemony-logging
     image: temporalio/ui:2.59.0
     profiles: ["temporal-ui"]
     restart: "no"
@@ -307,6 +329,9 @@ services:
 
   # Hegemony API (dev mode with reload + bind mount)
   api:
+    extends:
+      file: ./logging/${HEGEMONY_LOG_DRIVER:-json-file}.yml
+      service: hegemony-logging
     # tini as PID 1, with python beneath it, so orphaned grandchildren get
     # reaped. Without it python holds PID 1 and never waits on children it did
     # not spawn: git's `gc --auto` forks, setsids and lets its parent exit, and
@@ -359,6 +384,9 @@ services:
   # Temporal task queue (hegemony-host-<id>) used for shared/explicit execution
   # affinity; a stable id keeps a run's pinned queue valid across recreation.
   worker:
+    extends:
+      file: ./logging/${HEGEMONY_LOG_DRIVER:-json-file}.yml
+      service: hegemony-logging
     init: true
     build:
       context: ../..
@@ -414,6 +442,9 @@ services:
 
   # Hegemony Scheduler (dedicated service for schedule polling)
   scheduler:
+    extends:
+      file: ./logging/${HEGEMONY_LOG_DRIVER:-json-file}.yml
+      service: hegemony-logging
     init: true
     build:
       context: ../..
@@ -442,6 +473,9 @@ services:
 
   # Hegemony UI (dev server with hot reload)
   ui:
+    extends:
+      file: ./logging/${HEGEMONY_LOG_DRIVER:-json-file}.yml
+      service: hegemony-logging
     # tini as PID 1, with npm beneath it. dev-entrypoint.sh correctly execs,
     # but it execs npm, which would otherwise hold PID 1 — and npm neither
     # forwards signals reliably nor reaps orphans. The prod UI image needs no
@@ -483,6 +517,9 @@ services:
   # explicit "no" keeps a blanket restart-policy sweep from turning a command
   # that exits 0 into an infinite restart loop.
   migrate:
+    extends:
+      file: ./logging/${HEGEMONY_LOG_DRIVER:-json-file}.yml
+      service: hegemony-logging
     build:
       context: ../..
       dockerfile: deploy/compose/Dockerfile.api

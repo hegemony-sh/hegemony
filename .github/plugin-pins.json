@@ -1,18 +1,18 @@
 {
   "hegemony-inventory-plugins": {
-    "ref": "v0.7.0",
-    "commit": "2b1f14fd8a3c99b88d76adcfcff54c77a5ea9973"
+    "ref": "v0.11.1",
+    "commit": "0a503161b9c0613d0896d40a59d499b64c864244"
   },
   "hegemony-notification-plugins": {
-    "ref": "v0.3.5",
-    "commit": "e77fcc234b88b19b6f9bde712b74be3c1d4d0fb8"
+    "ref": "v0.4.0",
+    "commit": "8aa76d533cc04e508c8ef28d99be8a489c9f00a2"
   },
   "hegemony-secret-plugins": {
-    "ref": "v0.3.8",
-    "commit": "b5534d0fec21ddc2163fcaeee64344dfa6714fab"
+    "ref": "v0.9.0",
+    "commit": "fb0d2766f086197a7f4400d5f3d01be8f4a9e32a"
   },
   "hegemony-step-plugins": {
-    "ref": "v0.61.0",
-    "commit": "715ff6b1e40e253ea2945a75c368835b03655652"
+    "ref": "v0.68.0",
+    "commit": "bb0864750d4816f948b52d21c1ad04252c37d81b"
   }
 }

@@ -26,8 +26,8 @@
 # shape of argument that pins the Go toolchain in Dockerfile.worker. It also
 # makes the build reproducible, which is what the bill of materials claims
 # about the bundle it lists.
-# Re-resolve with: docker buildx imagetools inspect node:24-alpine
-FROM node:24-alpine@sha256:e67514e5d0f6c46656005e1b693b2ec9d52e80b641307de684d4a015ba7a4eaf AS builder
+# Re-resolve with: docker buildx imagetools inspect node:26-alpine
+FROM node:26-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS builder
 
 # See Dockerfile.ui for why the npm pin stays and why 11.21.2 rather than 12.
 ARG NPM_VERSION=11.21.2

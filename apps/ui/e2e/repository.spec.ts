@@ -12,7 +12,9 @@ async function waitForFileRepositoriesPage(page: import('@playwright/test').Page
   await expect(page.getByRole('heading', { name: 'File Repositories', exact: true })).toBeVisible({
     timeout: 30000,
   });
-  await expect(page.getByText('File Repository:')).toBeVisible({ timeout: 30000 });
+  await expect(page.getByRole('combobox', { name: 'File repository' })).toBeVisible({
+    timeout: 30000,
+  });
   await expect(page.getByRole('button', { name: 'Import from URL' })).toBeVisible({
     timeout: 30000,
   });
@@ -44,9 +46,11 @@ test.describe('File Repositories Page', () => {
     // Table headers
     await expect(page.getByRole('columnheader', { name: 'Name' })).toBeVisible();
     await expect(page.getByRole('columnheader', { name: 'Size' })).toBeVisible();
-    await expect(page.getByRole('columnheader', { name: 'SHA-256' })).toBeVisible();
-    await expect(page.getByRole('columnheader', { name: 'Source' })).toBeVisible();
+    await expect(page.getByRole('columnheader', { name: 'Tags' })).toBeVisible();
     await expect(page.getByRole('columnheader', { name: 'Created' })).toBeVisible();
+    // The hash and the source are on the file's own page, not in the list.
+    await expect(page.getByRole('columnheader', { name: 'SHA-256' })).toHaveCount(0);
+    await expect(page.getByRole('columnheader', { name: 'Source' })).toHaveCount(0);
 
     // Data from mocks (matches factories.ts)
     await expect(page.getByText('cat9k_iosxe.17.09.04.SPA.bin')).toBeVisible();
@@ -58,8 +62,8 @@ test.describe('File Repositories Page', () => {
     await page.goto('/file-repositories');
     await waitForFileRepositoriesPage(page);
 
-    // File repository selector label
-    await expect(page.getByText('File Repository:')).toBeVisible();
+    // The repository selector sits in the page header.
+    await expect(page.getByRole('combobox', { name: 'File repository' })).toBeVisible();
 
     // Click to open dropdown - use filter to select file repository combobox (not pagination)
     await page
@@ -87,7 +91,33 @@ test.describe('File Repositories Page', () => {
     await page.getByRole('option', { name: /Golden Artifacts/ }).click();
     await expect(page.getByRole('button', { name: 'Upload' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Import from URL' })).toHaveCount(0);
-    await expect(page.getByTitle('Create Folder')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'New folder' })).toHaveCount(0);
+  });
+
+  test('a shared repository offers only reading actions on its files', async ({ page }) => {
+    await setupApiMocks(page, {
+      storedFiles: [
+        createStoredFile({
+          id: 'golden-1',
+          filename: 'golden.bin',
+          file_repository_id: 'repo-shared-golden',
+        }),
+      ],
+    });
+    await page.goto('/file-repositories?repo=repo-shared-golden');
+    const row = page.locator('tr').filter({ hasText: 'golden.bin' });
+    await expect(row).toBeVisible({ timeout: 30000 });
+
+    // No ticking or dragging files to change them, and only reading actions in the row menu.
+    await expect(page.getByRole('checkbox')).toHaveCount(0);
+    await expect(row).not.toHaveAttribute('draggable', 'true');
+    await row.getByRole('button', { name: 'Open menu' }).click();
+    await expect(page.getByRole('menuitem')).toHaveText([
+      'Details',
+      'Download',
+      'Copy file reference',
+      'Copy file ID',
+    ]);
   });
 
   test('?repo= deep link selects the repository and selection updates the URL', async ({
@@ -215,31 +245,65 @@ test.describe('File Repositories Page', () => {
     await expect(page.getByText(/Repository configuration lives in Settings/)).toBeVisible();
   });
 
-  test('shows action buttons for each file row @smoke', async ({ page }) => {
+  test('a file row menu offers the file actions @smoke', async ({ page }) => {
     await page.goto('/file-repositories');
     await waitForFileRepositoriesPage(page);
 
-    // Find first file row (matches factories.ts)
     const fileRow = page.locator('tr').filter({ hasText: 'cat9k_iosxe.17.09.04.SPA.bin' }).first();
-
-    // Should have copy, download, delete buttons (as icons with title attribute)
-    await expect(fileRow.getByRole('button', { name: 'Copy File ID' })).toBeVisible();
-    await expect(fileRow.getByRole('button', { name: 'Download' })).toBeVisible();
-    await expect(fileRow.getByRole('button', { name: 'Delete' })).toBeVisible();
+    await fileRow.getByRole('button', { name: 'Open menu' }).click();
+    await expect(page.getByRole('menuitem')).toHaveText([
+      'Details',
+      'Download',
+      'Copy file reference',
+      'Copy file ID',
+      'Rename…',
+      'Edit tags…',
+      'Move…',
+      'Delete',
+    ]);
   });
 
-  test('can open delete confirmation dialog', async ({ page }) => {
+  test('Details in the row menu opens the file page', async ({ page }) => {
     await page.goto('/file-repositories');
     await waitForFileRepositoriesPage(page);
 
-    // Find first file row and click delete
-    const fileRow = page.locator('tr').filter({ hasText: 'cat9k_iosxe.17.09.04.SPA.bin' }).first();
-    await fileRow.getByRole('button', { name: 'Delete' }).click();
+    await page
+      .locator('tr')
+      .filter({ hasText: 'nxos64.10.2.3.M.bin' })
+      .getByRole('button', { name: 'Open menu' })
+      .click();
+    await page.getByRole('menuitem', { name: 'Details' }).click();
+    await expect(page).toHaveURL(/\/file-repositories\/files\/file-3$/);
+  });
 
-    // Confirmation dialog should appear (ConfirmDialog uses Dialog)
-    // Wait for the second dialog to appear
-    await expect(page.locator('[role="dialog"]').last()).toBeVisible();
-    await expect(page.getByText('Are you sure you want to delete')).toBeVisible();
+  test('right-clicking a file row opens the same menu', async ({ page }) => {
+    await page.goto('/file-repositories');
+    await waitForFileRepositoriesPage(page);
+
+    await page
+      .getByRole('cell', { name: 'nxos64.10.2.3.M.bin', exact: true })
+      .click({ button: 'right' });
+    await expect(page.getByRole('menuitem', { name: 'Move…' })).toBeVisible();
+    await page.getByRole('menuitem', { name: 'Delete' }).click();
+    await expect(page.getByRole('dialog', { name: 'Delete file' })).toContainText(
+      'Delete nxos64.10.2.3.M.bin?',
+    );
+  });
+
+  test('copying a file reference says so', async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.goto('/file-repositories');
+    await waitForFileRepositoriesPage(page);
+
+    const fileRow = page.locator('tr').filter({ hasText: 'nxos64.10.2.3.M.bin' });
+    await fileRow.getByRole('button', { name: 'Open menu' }).click();
+    await page.getByRole('menuitem', { name: 'Copy file reference' }).click();
+    await expect(page.getByText('File reference copied')).toBeVisible();
+    // The JSON form a flow field takes.
+    expect(JSON.parse(await page.evaluate(() => navigator.clipboard.readText()))).toEqual({
+      repository: 'Internal object storage',
+      path: 'nxos64.10.2.3.M.bin',
+    });
   });
 
   test('can cancel delete operation', async ({ page }) => {
@@ -247,53 +311,308 @@ test.describe('File Repositories Page', () => {
     await waitForFileRepositoriesPage(page);
 
     const fileRow = page.locator('tr').filter({ hasText: 'cat9k_iosxe.17.09.04.SPA.bin' }).first();
-    await fileRow.getByRole('button', { name: 'Delete' }).click();
+    await fileRow.getByRole('button', { name: 'Open menu' }).click();
+    await page.getByRole('menuitem', { name: 'Delete' }).click();
 
-    // ConfirmDialog uses Dialog role
-    const confirmDialog = page.getByRole('dialog', { name: /Delete File/ });
+    const confirmDialog = page.getByRole('dialog', { name: 'Delete file' });
     await expect(confirmDialog).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(confirmDialog).toBeHidden();
-
-    // File should still be visible
-    const fileRowAfterCancel = page
-      .locator('tr')
-      .filter({ hasText: 'cat9k_iosxe.17.09.04.SPA.bin' })
-      .first();
-    await expect(fileRowAfterCancel).toBeVisible();
+    await expect(fileRow).toBeVisible();
   });
 
   test('can confirm delete operation', async ({ page }) => {
     await page.goto('/file-repositories');
     await waitForFileRepositoriesPage(page);
 
-    // Target a specific file for deletion
     const fileRow = page.locator('tr').filter({ hasText: 'nxos64.10.2.3.M.bin' }).first();
-    await fileRow.locator('button[title="Delete"]').click();
+    await fileRow.getByRole('button', { name: 'Open menu' }).click();
+    await page.getByRole('menuitem', { name: 'Delete' }).click();
+    const confirmDialog = page.getByRole('dialog', { name: 'Delete file' });
+    await confirmDialog.getByRole('button', { name: 'Delete', exact: true }).click();
 
-    // Wait for dialog to appear (use last dialog as it mounts in portal)
-    const confirmDialog = page.locator('[role="dialog"]').last();
-    await expect(confirmDialog).toBeVisible();
-    await expect(page.getByText('Are you sure you want to delete')).toBeVisible();
-
-    // Use keyboard to quickly click delete - Tab to Delete button, then Enter
-    await page.keyboard.press('Tab');
-    await page.keyboard.press('Enter');
-
-    // Dialog should close
     await expect(confirmDialog).toBeHidden();
-
-    // File should be removed from table (or table shows fewer files)
-    await expect(page.getByText('nxos64.10.2.3.M.bin')).not.toBeVisible();
+    await expect(page.getByText('nxos64.10.2.3.M.bin deleted')).toBeVisible();
+    await expect(page.getByRole('cell', { name: 'nxos64.10.2.3.M.bin', exact: true })).toHaveCount(
+      0,
+    );
   });
 
-  test('displays file source type (upload/import)', async ({ page }) => {
+  test('the folder tree opens a folder and marks it', async ({ page }) => {
+    await setupApiMocks(page, {
+      storedFiles: [
+        ...getAllStoredFiles(),
+        createStoredFile({ id: 'cfg-1', filename: 'edge.cfg', folder_path: 'configs/golden' }),
+      ],
+    });
     await page.goto('/file-repositories');
     await waitForFileRepositoriesPage(page);
 
-    // Source column should show upload/import values
-    const table = page.getByRole('table');
-    await expect(table.getByText(/upload/i).first()).toBeVisible();
+    const tree = page.getByRole('navigation', { name: 'Folders' });
+    await tree.getByRole('button', { name: 'Expand configs' }).click();
+    await tree.getByRole('button', { name: /^golden/ }).click();
+    await expect(page).toHaveURL(/folder=configs%2Fgolden/);
+    await expect(page.getByRole('cell', { name: 'edge.cfg', exact: true })).toBeVisible();
+    await expect(tree.getByRole('button', { name: /^golden/ })).toHaveAttribute(
+      'aria-current',
+      'true',
+    );
+
+    await tree.getByRole('button', { name: 'Root' }).click();
+    await expect(
+      page.getByRole('cell', { name: 'nxos64.10.2.3.M.bin', exact: true }),
+    ).toBeVisible();
+  });
+
+  test('ticked files move together to a folder picked in the tree', async ({ page }) => {
+    await setupApiMocks(page, {
+      storedFiles: [
+        // Copies: a move changes the file it is given.
+        ...getAllStoredFiles().map((file) => ({ ...file })),
+        createStoredFile({ id: 'cfg-1', filename: 'edge.cfg', folder_path: 'archive' }),
+      ],
+    });
+    await page.goto('/file-repositories');
+    await waitForFileRepositoriesPage(page);
+
+    await page.getByRole('checkbox', { name: 'Select cat9k_iosxe.17.09.04.SPA.bin' }).check();
+    await page.getByRole('checkbox', { name: 'Select cat9k_iosxe.17.06.01.SPA.bin' }).check();
+    const bar = page.getByRole('region', { name: 'Bulk actions' });
+    await expect(bar).toContainText('2 files selected');
+    await bar.getByRole('button', { name: 'Move…' }).click();
+
+    const dialog = page.getByRole('dialog', { name: 'Move 2 files' });
+    await dialog.getByRole('button', { name: /^archive/ }).click();
+    await dialog.getByRole('button', { name: 'Move to archive' }).click();
+
+    await expect(page.getByText('2 files moved')).toBeVisible();
+    await expect(page.getByRole('cell', { name: /cat9k_iosxe/ })).toHaveCount(0);
+    await expect(bar).toBeHidden();
+  });
+
+  test('a file can be renamed from its row menu', async ({ page }) => {
+    await setupApiMocks(page, {
+      storedFiles: getAllStoredFiles().map((file) => ({ ...file })),
+    });
+    await page.goto('/file-repositories');
+    await waitForFileRepositoriesPage(page);
+
+    await page
+      .locator('tr')
+      .filter({ hasText: 'nxos64.10.2.3.M.bin' })
+      .getByRole('button', { name: 'Open menu' })
+      .click();
+    await page.getByRole('menuitem', { name: 'Rename…' }).click();
+
+    const dialog = page.getByRole('dialog', { name: 'Rename file' });
+    const name = dialog.getByLabel('New name');
+    await expect(name).toHaveValue('nxos64.10.2.3.M.bin');
+    await name.fill('archive/nxos.bin');
+    await expect(dialog.getByText('The name cannot contain "/" or "\\".')).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Rename' })).toBeDisabled();
+
+    const request = page.waitForRequest(
+      (req) => req.method() === 'PATCH' && /\/api\/files\/[\w-]+$/.test(req.url()),
+    );
+    await name.fill('nxos64-golden.bin');
+    await dialog.getByRole('button', { name: 'Rename' }).click();
+    expect((await request).postDataJSON()).toEqual({ filename: 'nxos64-golden.bin' });
+
+    await expect(page.getByText('nxos64.10.2.3.M.bin renamed to nxos64-golden.bin')).toBeVisible();
+    await expect(page.getByRole('cell', { name: 'nxos64-golden.bin', exact: true })).toBeVisible();
+  });
+
+  test('a rename to a name the folder has says why it failed', async ({ page }) => {
+    await setupApiMocks(page, {
+      storedFiles: getAllStoredFiles().map((file) => ({ ...file })),
+    });
+    await page.goto('/file-repositories');
+    await waitForFileRepositoriesPage(page);
+
+    await page
+      .locator('tr')
+      .filter({ hasText: 'nxos64.10.2.3.M.bin' })
+      .getByRole('button', { name: 'Open menu' })
+      .click();
+    await page.getByRole('menuitem', { name: 'Rename…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Rename file' });
+    await dialog.getByLabel('New name').fill('cat9k_iosxe.17.09.04.SPA.bin');
+    await dialog.getByRole('button', { name: 'Rename' }).click();
+
+    await expect(page.getByRole('alert')).toContainText(
+      'A file named cat9k_iosxe.17.09.04.SPA.bin already exists in this folder',
+    );
+    await expect(
+      page.getByRole('cell', { name: 'nxos64.10.2.3.M.bin', exact: true }),
+    ).toBeVisible();
+  });
+
+  test('a file dragged onto a folder in the tree moves there', async ({ page }) => {
+    await setupApiMocks(page, {
+      storedFiles: [
+        ...getAllStoredFiles().map((file) => ({ ...file })),
+        createStoredFile({ id: 'cfg-1', filename: 'edge.cfg', folder_path: 'archive' }),
+      ],
+    });
+    await page.goto('/file-repositories');
+    await waitForFileRepositoriesPage(page);
+
+    const moves: string[] = [];
+    page.on('request', (req) => {
+      if (req.method() === 'POST' && req.url().endsWith('/move')) moves.push(req.url());
+    });
+    const tree = page.getByRole('navigation', { name: 'Folders' });
+    await page
+      .getByRole('row', { name: /nxos64\.10\.2\.3\.M\.bin/ })
+      .dragTo(tree.getByRole('button', { name: /^archive/ }));
+
+    await expect(page.getByText('nxos64.10.2.3.M.bin moved')).toBeVisible();
+    await expect(page.getByRole('cell', { name: 'nxos64.10.2.3.M.bin', exact: true })).toHaveCount(
+      0,
+    );
+    expect(moves).toHaveLength(1);
+  });
+
+  test('dragging a ticked file moves every ticked file onto a folder row', async ({ page }) => {
+    await setupApiMocks(page, {
+      storedFiles: [
+        ...getAllStoredFiles().map((file) => ({ ...file })),
+        createStoredFile({ id: 'cfg-1', filename: 'edge.cfg', folder_path: 'archive' }),
+      ],
+    });
+    await page.goto('/file-repositories');
+    await waitForFileRepositoriesPage(page);
+
+    await page.getByRole('checkbox', { name: 'Select cat9k_iosxe.17.09.04.SPA.bin' }).check();
+    await page.getByRole('checkbox', { name: 'Select cat9k_iosxe.17.06.01.SPA.bin' }).check();
+    await page
+      .getByRole('row', { name: /cat9k_iosxe\.17\.09\.04/ })
+      .dragTo(page.getByRole('row', { name: /^archive/ }));
+
+    await expect(page.getByText('2 files moved')).toBeVisible();
+    await expect(page.getByRole('cell', { name: /cat9k_iosxe/ })).toHaveCount(0);
+    await expect(
+      page.getByRole('cell', { name: 'nxos64.10.2.3.M.bin', exact: true }),
+    ).toBeVisible();
+  });
+
+  test('a bulk delete that fails for some files keeps those ticked and says which', async ({
+    page,
+  }) => {
+    await page.route(/\/api\/files\/file-2$/, async (route) => {
+      if (route.request().method() !== 'DELETE') return route.fallback();
+      await route.fulfill({ status: 409, json: { detail: 'File is used by a flow' } });
+    });
+    await page.goto('/file-repositories');
+    await waitForFileRepositoriesPage(page);
+
+    await page.getByRole('checkbox', { name: 'Select all files shown' }).check();
+    const bar = page.getByRole('region', { name: 'Bulk actions' });
+    await expect(bar).toContainText('3 files selected');
+    await bar.getByRole('button', { name: 'Delete' }).click();
+    await page
+      .getByRole('dialog', { name: 'Delete 3 files' })
+      .getByRole('button', { name: 'Delete', exact: true })
+      .click();
+
+    await expect(page.getByRole('alert')).toContainText(
+      'Could not delete 1 of 3 files (cat9k_iosxe.17.06.01.SPA.bin): File is used by a flow',
+    );
+    await expect(page.getByRole('cell', { name: 'nxos64.10.2.3.M.bin', exact: true })).toHaveCount(
+      0,
+    );
+    await expect(bar).toContainText('1 file selected');
+    await expect(
+      page.getByRole('checkbox', { name: 'Select cat9k_iosxe.17.06.01.SPA.bin' }),
+    ).toBeChecked();
+  });
+
+  test('a row action on another file keeps the ticked files ticked', async ({ page }) => {
+    await page.goto('/file-repositories');
+    await waitForFileRepositoriesPage(page);
+
+    await page.getByRole('checkbox', { name: 'Select cat9k_iosxe.17.09.04.SPA.bin' }).check();
+    await page.getByRole('checkbox', { name: 'Select cat9k_iosxe.17.06.01.SPA.bin' }).check();
+    await page
+      .locator('tr')
+      .filter({ hasText: 'nxos64.10.2.3.M.bin' })
+      .getByRole('button', { name: 'Open menu' })
+      .click();
+    await page.getByRole('menuitem', { name: 'Delete' }).click();
+    await page
+      .getByRole('dialog', { name: 'Delete file' })
+      .getByRole('button', { name: 'Delete', exact: true })
+      .click();
+
+    await expect(page.getByText('nxos64.10.2.3.M.bin deleted')).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Bulk actions' })).toContainText(
+      '2 files selected',
+    );
+  });
+
+  test('tags can be added to and removed from several files at once', async ({ page }) => {
+    await setupApiMocks(page, {
+      storedFiles: [
+        createStoredFile({ id: 'a', filename: 'a.cfg', tags: { site: 'brno' } }),
+        createStoredFile({ id: 'b', filename: 'b.cfg', tags: { site: 'brno', role: 'core' } }),
+      ],
+    });
+    await page.goto('/file-repositories');
+    await waitForFileRepositoriesPage(page);
+
+    await page.getByRole('checkbox', { name: 'Select all files shown' }).check();
+    await page
+      .getByRole('region', { name: 'Bulk actions' })
+      .getByRole('button', { name: 'Edit tags…' })
+      .click();
+    const dialog = page.getByRole('dialog', { name: 'Edit tags of 2 files' });
+    await dialog.getByRole('checkbox', { name: /role=core/ }).check();
+    const add = dialog.getByLabel('Add or change');
+    await add.fill('env=lab');
+    await add.press('Enter');
+    await dialog.getByRole('button', { name: 'Save' }).click();
+
+    await expect(page.getByText('2 files updated')).toBeVisible();
+    const rowB = page.locator('tr').filter({ hasText: 'b.cfg' });
+    await expect(rowB.getByRole('cell', { name: 'site brno env lab', exact: true })).toBeVisible();
+  });
+
+  test('a tag named like a built-in property can be removed', async ({ page }) => {
+    await setupApiMocks(page, {
+      storedFiles: [createStoredFile({ id: 'a', filename: 'a.cfg', tags: { constructor: 'x' } })],
+    });
+    await page.goto('/file-repositories');
+    await waitForFileRepositoriesPage(page);
+
+    const row = page.locator('tr').filter({ hasText: 'a.cfg' });
+    await row.getByRole('button', { name: 'Open menu' }).click();
+    await page.getByRole('menuitem', { name: 'Edit tags…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Edit tags of a.cfg' });
+    await dialog.getByRole('checkbox', { name: /constructor=x/ }).check();
+    await dialog.getByRole('button', { name: 'Save' }).click();
+
+    await expect(page.getByText('a.cfg updated')).toBeVisible();
+    await expect(row).not.toContainText('constructor');
+  });
+
+  test('the tag editor stays on screen with many tags', async ({ page }) => {
+    const tags = Object.fromEntries(Array.from({ length: 64 }, (_, index) => [`key${index}`, 'v']));
+    await setupApiMocks(page, {
+      storedFiles: [createStoredFile({ id: 'a', filename: 'a.cfg', tags })],
+    });
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.goto('/file-repositories');
+    await waitForFileRepositoriesPage(page);
+
+    await page
+      .locator('tr')
+      .filter({ hasText: 'a.cfg' })
+      .getByRole('button', { name: 'Open menu' })
+      .click();
+    await page.getByRole('menuitem', { name: 'Edit tags…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Edit tags of a.cfg' });
+    await expect(dialog.getByRole('button', { name: 'Save' })).toBeInViewport();
+    await expect(dialog.getByLabel('Add or change')).toBeInViewport();
   });
 
   test('file repository info remains available through the repository selector', async ({
@@ -373,17 +692,22 @@ test.describe('File Repositories Page', () => {
     );
     await setupApiMocks(page, { storedFiles: many });
     await page.goto('/file-repositories?repo=repo-default&folder=configs%2Fbackups');
-    await expect(page.getByText('200 files loaded, more on the server')).toBeVisible({
+    await expect(
+      page.getByText('Showing 200 files in configs/backups, more on the server'),
+    ).toBeVisible({
       timeout: 30000,
     });
 
     await page.getByRole('button', { name: 'Load more files' }).click();
-    await expect(page.getByText('205 files loaded')).toBeVisible();
+    await expect(page.getByText('Showing 205 files in configs/backups')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Load more files' })).toHaveCount(0);
 
-    // The oldest file came with the second page.
-    await page.getByPlaceholder('Filter').first().fill('backup-000');
-    await expect(page.getByText('backup-000.cfg')).toBeVisible();
+    // The oldest file came with the second batch, and every loaded file is
+    // listed: no table pages, no filter boxes under the column headers.
+    await expect(page.getByRole('cell', { name: 'backup-000.cfg', exact: true })).toBeVisible();
+    await expect(page.getByRole('row')).toHaveCount(1 + 1 + 205); // header, "..", files
+    await expect(page.getByPlaceholder('Filter')).toHaveCount(0);
+    await expect(page.getByText(/^Page \d+ of \d+$/)).toHaveCount(0);
   });
 
   test('more files cannot be loaded while the list is refreshing', async ({ page }) => {
@@ -415,7 +739,8 @@ test.describe('File Repositories Page', () => {
 
     hold = true;
     const row = page.locator('tr').filter({ hasText: 'backup-204.cfg' });
-    await row.locator('button[title="Delete"]').click();
+    await row.getByRole('button', { name: 'Open menu' }).click();
+    await page.getByRole('menuitem', { name: 'Delete' }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click();
     // A next page now would cancel the refresh and keep the deleted file.
     await expect(loadMore).toBeDisabled();
@@ -423,8 +748,8 @@ test.describe('File Repositories Page', () => {
     release();
     await expect(loadMore).toBeEnabled();
     await loadMore.click();
-    await expect(page.getByText('204 files loaded')).toBeVisible();
-    await expect(page.getByText('backup-204.cfg')).toHaveCount(0);
+    await expect(page.getByText('Showing 204 files in configs/backups')).toBeVisible();
+    await expect(page.getByRole('cell', { name: 'backup-204.cfg', exact: true })).toHaveCount(0);
   });
 
   test('a search with no match inside a folder says so', async ({ page }) => {

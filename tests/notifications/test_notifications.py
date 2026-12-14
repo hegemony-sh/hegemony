@@ -15,6 +15,7 @@ Note: Dispatcher tests are skipped in CI without database configuration.
 The providers can be tested in isolation by importing directly.
 """
 
+import json
 import os
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -1231,6 +1232,49 @@ def test_an_oversized_notification_override_falls_back_to_the_default():
     assert title == "Nightly started"
     assert "template size limit" in errors["title"]
     assert peak < 64 * 1024 * 1024
+
+
+class TestSpliceDestinationMessage:
+    """A destination's ``{{ title }}`` / ``{{ body }}`` wrapping, spliced in one pass."""
+
+    def test_placeholders_take_the_title_and_body(self):
+        from apps.worker.notifications.format import splice_destination_message
+
+        out = splice_destination_message(
+            "[P] {{title}} | {{  body  }} | {{ title }}", title="Run ok", body="All done"
+        )
+
+        assert out == "[P] Run ok | All done | Run ok"
+
+    def test_a_title_with_a_body_placeholder_stays_literal(self):
+        from apps.worker.notifications.format import splice_destination_message
+
+        out = splice_destination_message(
+            "{{ title }}: {{ body }}", title="Use {{ body }} in a template", body="BODY"
+        )
+
+        assert out == "Use {{ body }} in a template: BODY"
+
+    def test_a_body_with_a_title_placeholder_stays_literal(self):
+        from apps.worker.notifications.format import splice_destination_message
+
+        out = splice_destination_message(
+            "{{ body }} / {{ title }}", title="TITLE", body="write {{ title }} here"
+        )
+
+        assert out == "write {{ title }} here / TITLE"
+
+    def test_json_strings_are_escaped(self):
+        from apps.worker.notifications.format import splice_destination_message
+
+        out = splice_destination_message(
+            '{"t": "{{ title }}", "b": "{{ body }}"}',
+            title='say "{{ body }}"',
+            body="line1\nline2",
+            escape_json_strings=True,
+        )
+
+        assert json.loads(out) == {"t": 'say "{{ body }}"', "b": "line1\nline2"}
 
 
 class TestFormatTestMessage:

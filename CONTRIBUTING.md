@@ -54,7 +54,7 @@ Use the same toolchain as CI whenever possible:
 
 | Tool | Expected version or note |
 | --- | --- |
-| Python | 3.12+ for local development and CI parity |
+| Python | 3.14 for local development and CI parity (3.11.5 or later is supported) |
 | uv | Python dependency management and command runner |
 | Node.js | 20+ |
 | npm | Use the lockfile in `apps/ui/package-lock.json` |
@@ -286,6 +286,7 @@ Notes:
 - Run the tests for the area you changed first (`uv run pytest tests/<area>`), and the whole suite (`task test`) once before review.
 - Don't rerun a failing test hoping it passes. Rerun it after a change it covers, as part of the full suite, or to diagnose it (for example `task test:serial` for an order-sensitive failure). A test that passes on a second run without a change is flaky: that is a bug to report, not a pass.
 - Keep tests deterministic; avoid network/device dependencies unless the test is explicitly integration-oriented.
+- `task test:e2e:flows` runs real flows through a throwaway stack (API, PostgreSQL, Temporal and a worker with the pinned step plugins). Run it when you change the engine, the worker or the plugin pins; see [Flow End-to-End Tests](docs/development/flow-e2e-tests.md).
 
 ### When to add a test
 

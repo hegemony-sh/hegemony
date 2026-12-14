@@ -115,3 +115,17 @@ def test_the_signing_clock_is_really_frozen() -> None:
     url = _presign(bucket="bucket", key="key", conn=CONNECTION)
 
     assert _query(url, "X-Amz-Date") == FROZEN_SIGNING_TIME.strftime("%Y%m%dT%H%M%SZ")
+
+
+def test_a_named_download_signs_the_name_the_browser_saves() -> None:
+    """A renamed file keeps its key; the link must carry the catalog name."""
+    disposition = "attachment; filename=\"new.bin\"; filename*=UTF-8''new.bin"
+    url = _presign(
+        bucket="bucket",
+        key="files/file/ab/abcd/old.bin",
+        conn=CONNECTION,
+        content_disposition=disposition,
+    )
+
+    assert _query(url, "response-content-disposition") == disposition
+    assert _query(url, "X-Amz-Signature")

@@ -9,7 +9,9 @@
 #
 # Environment variables:
 #   ENV       dev|prod            (default: dev)
-#   SERVICES  Comma-separated:    auth,s3,otel,https,openbao-internal,prod-local
+#   SERVICES  Comma-separated:    auth,s3,otel,logs,https,openbao-internal,prod-local
+#             `logs` ships every container's log to a SIEM through a collector
+#             of its own (docs/deployment/log-shipping.md).
 #             Defaults by ENV: dev=auth,s3,otel,openbao-internal; prod=auth,s3,otel
 #             Set to "core" for a minimal stack with no optional services; it
 #             still carries the Docker-in-Docker sandbox, like every stack.
@@ -33,6 +35,7 @@
 #   SERVICES=core ENV=dev ./dc.sh up -d           # minimal dev (base + sandbox)
 #   SERVICES=auth,s3 ENV=prod ./dc.sh up -d       # prod + auth + s3 (no otel)
 #   SERVICES=auth,https ENV=dev ./dc.sh up -d     # dev + Keycloak + HTTPS proxy
+#   SERVICES=auth,s3,otel,logs ENV=prod ./dc.sh up -d  # prod + log shipping
 #   SERVICES=auth,s3,otel,openbao-internal ENV=prod ./dc.sh up -d  # prod + bundled OpenBao
 #   BUILD=local ENV=prod ./dc.sh up -d            # prod built from source
 #   ENV=prod ./dc.sh run --rm --service-ports temporal-ui  # open the Temporal console
@@ -57,6 +60,9 @@ esac
 
 FILES="-f ./docker-compose.${ENV}.yml"
 PROD_LOCAL_ADDED=0
+# Which file in ./logging/ every service takes its logging from: fluentd
+# sends each line to the logs overlay's log-shipper, json-file keeps it local.
+LOG_DRIVER=json-file
 
 # The bundled OpenBao's dev-only settings (its web UI) ride with the overlay in a
 # companion file rather than in docker-compose.dev.yml: the base file is also
@@ -73,11 +79,12 @@ if [ "$SERVICES" != "core" ]; then
       auth) FILES="$FILES -f ./docker-compose.auth.yml" ;;
       s3)   FILES="$FILES -f ./docker-compose.s3.yml" ;;
       otel) FILES="$FILES -f ./docker-compose.otel.yml" ;;
+      logs) FILES="$FILES -f ./docker-compose.logs.yml"; LOG_DRIVER=fluentd ;;
       https) FILES="$FILES -f ./docker-compose.https.yml" ;;
       registry) FILES="$FILES -f ./docker-compose.registry.yml" ;;
       openbao-internal) FILES="$FILES $OPENBAO_FILES" ;;
       prod-local) FILES="$FILES -f ./docker-compose.prod-local.yml"; PROD_LOCAL_ADDED=1 ;;
-      *)    echo "Unknown service overlay: $svc (valid: auth, s3, otel, https, registry, openbao-internal, prod-local)" >&2; exit 1 ;;
+      *)    echo "Unknown service overlay: $svc (valid: auth, s3, otel, logs, https, registry, openbao-internal, prod-local)" >&2; exit 1 ;;
     esac
   done
 fi
@@ -152,6 +159,16 @@ if [ -n "${EXTRA_FILES:-}" ]; then
   done
   # A trailing flag with no file after it is passed on for compose to reject.
   FILES="$FILES$EXTRA${FLAG:+ $FLAG}"
+fi
+
+# The logging follows SERVICES, never the env file: an env file that picked
+# json-file under the logs overlay would ship nothing and say nothing.
+# with-env-file.sh itself says whether the file sets it: the name is gone from
+# the environment it hands on exactly when the file wins, in every form the
+# file can spell it.
+export HEGEMONY_LOG_DRIVER="$LOG_DRIVER"
+if ! bash ./with-env-file.sh "./.env.${ENV}" bash -c '[ -n "${HEGEMONY_LOG_DRIVER+set}" ]'; then
+  echo "Remove HEGEMONY_LOG_DRIVER from .env.${ENV}: SERVICES sets it (logs ships, otherwise json-file)" >&2; exit 1
 fi
 
 # Through with-env-file.sh, so a setting the env file holds comes from the file

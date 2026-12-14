@@ -448,10 +448,12 @@ credential, because the HTTP client of a network device sends no header and
 often handles neither a query string nor a redirect. The API streams the
 file, so a target never talks to the object store.
 
-- The token is a run token (`hgm_run_…`) with the scope `file:<file id>`.
-  It opens that one file under its stored name, for at most an hour (ten
-  minutes unless the step asks otherwise). A download that started in time
-  runs to its end.
+- The token is a run token (`hgm_run_…`) with the scope
+  `file:<file id>@<sha256>`. It opens that one file under its stored name,
+  for at most an hour (ten minutes unless the step asks otherwise), and only
+  while the file still has the content it had when the link was issued: a
+  Git sync that replaces a file under the same id ends its links. A download
+  that started in time runs to its end.
 - The worker revokes it when the step is done with it
   (`DELETE /internal/runs/{run_id}/file-links/{token_id}`), and the run's end
   ends it like any run token.
@@ -470,6 +472,15 @@ file, so a target never talks to the object store.
   wrong file name, a file deleted since, an object missing from the store, a
   repository that cannot be reached) answers the same `404`; the reason is in
   the API's log.
+
+A step that takes a file-repository [run source](../features/file-repositories.md#files-in-step-containers-run-sources)
+by link gets the same links, one per file the run pinned, with two
+differences. Their address is the API as step containers reach it
+(`HEGEMONY_SANDBOX_API_BASE_URL`), never a direct download URL, and the
+worker opens that endpoint in the step's egress policy, as it does for
+managed state. The worker also compares each link's SHA-256 with the pinned
+one and fails the step on a mismatch, so a file replaced after the run
+started is never read.
 
 A repository that names a direct download URL (`direct_download_url`)
 changes where the target goes, not who gets a link. For such a repository the
@@ -519,6 +530,21 @@ manage the list under `/trusted-cas` (`trusted_ca:view`, default policy
 `viewer`; `trusted_ca:manage`, `admin`). Adding a CA lets servers whose
 certificates chain to it pass the organization's TLS checks, which is why
 changing the list is an admin action.
+
+### Run Sources Served to Steps
+
+A run's [pinned Git sources](../features/git-integration.md#pinned-run-sources)
+are fetched by the API, never by the worker, with the repository's own
+credentials. The worker lists them with `GET /internal/runs/{run_id}/sources`
+and downloads each archive from
+`GET /internal/runs/{run_id}/sources/{source_id}/archive`, with the worker's
+service token (`internal:resolve`). The API serves only sources recorded for
+that run, so a worker cannot use the routes to read a repository the run's
+flow did not name.
+
+People see the same list, without the archives, from `GET /runs/{run_id}/sources`
+under `run:view`, scoped like `GET /runs/{run_id}`: a run of another
+organization reads as 404. No public route serves an archive's content.
 
 ## Role-Based Access Control
 

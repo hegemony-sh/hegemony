@@ -35,9 +35,22 @@ that hold no equipment themselves - a NetBox region or site group - and those
 rows carry a **Region** or **Site group** badge, show the device count of every
 site beneath them, and cannot be duplicated. Filter by column, or use the source
 buttons (**All Sources**, **local**, provider names) to see only sites from one
-inventory source. Click a row to open the site's detail page, which shows
-its info, full path (for example `Europe / DC1 / Rack 3`), location, and
-tags.
+inventory source. Click **Name**, **Description**, **Location** or **Devices**
+in the header to sort by that column, and again to reverse it. Sorting keeps the
+tree: it reorders the sites that share a parent, so a site always stays under its
+parent.
+
+Click a row to open the site's detail page. It shows the site's info, full path
+(for example `Europe / DC1 / Rack 3`), location and tags, and three lists:
+
+- **Devices** - the devices at the site, a page at a time with their total.
+  **Include devices at child sites** (on by default) adds those of every site
+  beneath it.
+- **Child sites** - the sites directly below it.
+- **Referenced by** - for a provider-sourced site, the other inventory objects
+  that point at it (a NetBox rack, prefix or VLAN at that site), grouped by type
+  and relationship with a count. Open a group to list its objects. The list
+  appears after the site's provider has synced once on this version.
 
 ## Provider-sourced sites
 

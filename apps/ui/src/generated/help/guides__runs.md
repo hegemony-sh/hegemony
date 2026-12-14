@@ -230,6 +230,14 @@ page does not link to that console - it authenticates nobody and is scoped to no
 organization, so it stays closed and is opened deliberately from the host. See
 [Temporal Admin Access](../operations/temporal-admin-access.md).
 
+When the run's steps copy in folders from Git, the header's **Sources** section
+lists each one: repository, folder, the ref the step named and the commit the run
+pinned it to, with the file count. Every step of the run saw those exact files.
+See [Pinned run sources](../features/git-integration.md#pinned-run-sources).
+A file-repository folder or file shows with its file count instead of a commit,
+and "by link" when steps fetch its files by download link rather than copy them;
+see [Files in step containers](../features/file-repositories.md#files-in-step-containers-run-sources).
+
 ## Control a running run
 
 While a run is active you can **Pause** it (if background monitors are
@@ -250,7 +258,7 @@ an amber card appears with a **Review** button - see the
 waits the same way; its card lists the options and has a **Decide** button,
 and the run graph highlights the output of the option picked. A step that
 an external system decides shows that system and its ticket on the card,
-for example *Jira · OPS-42* (see [Decided in Jira](approvals.md#decided-in-jira)).
+for example *Jira · OPS-42* (see [Decided in Jira or ServiceNow](approvals.md#decided-in-jira-or-servicenow)).
 
 ## Run again
 

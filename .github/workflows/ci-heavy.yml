@@ -21,8 +21,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  PYTHON_VERSION: "3.12"
-  NODE_VERSION: "24"
+  PYTHON_VERSION: "3.14"
+  NODE_VERSION: "26"
 
 jobs:
   security:
@@ -416,7 +416,7 @@ jobs:
             -p "127.0.0.1:${zot_port}:5000" \
             -v "$RUNNER_TEMP/registry-zot-config.json:/etc/zot/config.json:ro" \
             -v "$RUNNER_TEMP/registry-token-public.pem:/etc/zot/token/public.pem:ro" \
-            ghcr.io/project-zot/zot:v2.1.21
+            ghcr.io/project-zot/zot:v2.1.23
           # Up means: anonymous requests get the bearer challenge. Then one
           # full round by hand, a token from the stub accepted by zot, so a
           # key or realm mix-up is told apart from a failing test.
@@ -468,7 +468,7 @@ jobs:
             -p "127.0.0.1:${REGISTRY_ZOT_PORT}:5000" \
             -v "$RUNNER_TEMP/registry-zot-config.json:/etc/zot/config.json:ro" \
             -v "$RUNNER_TEMP/registry-token-public.pem:/etc/zot/token/public.pem:ro" \
-            ghcr.io/project-zot/zot:v2.1.21
+            ghcr.io/project-zot/zot:v2.1.23
           for _ in $(seq 1 30); do
             if [ "$(curl -sS -o /dev/null -w '%{http_code}' "$HEGEMONY_TEST_REGISTRY_URL/v2/")" = "401" ]; then break; fi
             sleep 2
@@ -526,6 +526,67 @@ jobs:
                 versity/versitygw:v1.11.0 -c 'rm -rf /data/* /data/.[!.]*' || true
             fi
           done
+
+  flow-e2e:
+    name: Flow End-to-End (API, Temporal, worker with the pinned step plugins)
+    # Docker in Docker and images built from the checkout: always a hosted
+    # runner, never CI_RUNNER, so pull request code never reaches a machine
+    # that outlives the job.
+    runs-on: ubuntu-latest
+    # Building the images is most of it.
+    timeout-minutes: 60
+    # Real flows through the whole stack for the step plugins that need no
+    # outside system (general, flow, evidence, monitor): fork and join, a
+    # child flow, evidence assert and compare, failure edges and join
+    # policies, an approval decided through the API and a count monitor.
+    # scripts/e2e/run_flows.py starts the load-test stack (scripts/perf/
+    # stack.sh) under its own project, runs tests/e2e and removes it;
+    # `task test:e2e:flows` runs the same. See
+    # docs/development/flow-e2e-tests.md.
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      # Hosted runners start with about 14 GB free; the images need more.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          version: "0.13.15"
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      # The tests skip themselves without a stack, so a skip here means the
+      # runner did not hand them one: count it as a failure.
+      - name: Flow end-to-end tests
+        run: |
+          set -euo pipefail
+          log="${RUNNER_TEMP:-/tmp}/flow-e2e.log"
+          uv run --frozen python -m scripts.e2e.run_flows -- -rs | tee "$log"
+          if grep -qiE "[0-9]+ skipped" "$log"; then
+            echo "::error::flow end-to-end tests were skipped; the stack was not picked up"
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: failure()
+        with:
+          name: flow-e2e-compose-logs
+          path: .e2e-flows/compose-logs.txt
+          if-no-files-found: ignore
+          retention-days: 7
 
   cron-compat:
     name: Cron Expression Compatibility
@@ -986,6 +1047,17 @@ jobs:
 
       - name: Regenerate screenshots
         run: npm --prefix apps/ui run shots
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      # Anti-aliasing moves a few dozen pixels between runs. Restore each
+      # screenshot that differs from main by fewer than 500 pixels, so the
+      # next step only proposes images a reader would see change.
+      - name: Drop screenshots that changed only by noise
+        run: python3 scripts/screenshot_drift.py --min-pixels 500
 
       - name: Open a refresh PR if screenshots changed
         env:

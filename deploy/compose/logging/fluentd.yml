@@ -1,0 +1,30 @@
+# SPDX-FileCopyrightText: 2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Logging for a stack with the `logs` overlay, which dc.sh and the compose
+# Taskfile pick by setting HEGEMONY_LOG_DRIVER=fluentd (json-file.yml has the
+# rest of the story). Docker sends each line to the OpenTelemetry Collector's
+# Fluent Forward receiver, which the overlay publishes on the host's loopback
+# only: the Docker daemon, not the container, makes that connection.
+#
+# - fluentd-async: a container starts and keeps running while the collector is
+#   down; Docker holds up to fluentd-buffer-limit lines per container in
+#   memory and retries. Lines past that limit are not shipped.
+# - cache-*: Docker still keeps a rotated local copy, so `docker logs` works
+#   and nothing fills the disk.
+# - labels: the service and project travel with each line; the collector ships
+#   only this stack's services by them.
+services:
+  hegemony-logging:
+    logging:
+      driver: fluentd
+      options:
+        fluentd-address: 127.0.0.1:${HEGEMONY_LOG_FORWARD_PORT:-24224}
+        fluentd-async: "true"
+        fluentd-request-ack: "true"
+        fluentd-buffer-limit: ${HEGEMONY_LOG_FORWARD_BUFFER:-100000}
+        cache-max-size: ${HEGEMONY_LOG_MAX_SIZE:-50m}
+        cache-max-file: ${HEGEMONY_LOG_MAX_FILES:-3}
+        labels: com.docker.compose.service,com.docker.compose.project

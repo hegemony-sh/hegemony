@@ -73,8 +73,8 @@ from packages.core.templates import (
     contains_jinja,
     create_jinja_env,
     find_secret_ref_schemes,
-    is_jinja_expression,
     iter_jinja_blocks,
+    jinja_expression_source,
     redact_secrets_in_dict,
     uses_env_or_file,
     wrap_loops_namespace,
@@ -298,8 +298,8 @@ def _resolve_value_native_with_path(resolver: TemplateResolver, value: Any, *, p
             return value
         try:
             jinja_env = resolver.jinja_env or create_jinja_env(resolver)
-            if is_jinja_expression(value):
-                expression = value.strip()[2:-2].strip()
+            expression = jinja_expression_source(value)
+            if expression is not None:
                 compiled = jinja_env.compile_expression(expression, undefined_to_none=False)
                 return compiled()
             return jinja_env.from_string(value).render()

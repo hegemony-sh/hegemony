@@ -41,6 +41,57 @@ for a lock, the tool's "Error acquiring the state lock" message shows the
 lock's `Info`, which names the run and step (or the user) that holds it and
 since when.
 
+### Checks Before Apply
+
+A policy or scanner step can check the plan before anyone approves it, and
+stop the run when the check fails. Build the flow in this order:
+
+1. **`tf.plan`** with shared execution affinity and **Keep the JSON plan**
+   on. The step leaves the plan as JSON in its working directory, and its
+   `json_plan` output gives the path (for example
+   `/shared/tf/plan/plan.json`). The output is empty only when the step has
+   no shared workspace.
+2. **`container.run`**, the check, with:
+   - shared execution affinity, so it runs on the plan's worker and sees its
+     workspace;
+   - **Shared workspace read-only** on, so the check cannot change the plan's
+     working directory, where `tf.apply` later runs the providers;
+   - Shared workspace mount path left empty, so the workspace is at `/shared`,
+     where `json_plan` and `working_dir` point;
+   - Egress policy mode `deny-all`, since a check needs no network: bake the
+     policies and rules into the image, or copy them in from a repository
+     with **Sources**;
+   - your scanner image pinned by digest
+     (`registry.example.com/checks/terraform@sha256:<digest>`), so the image
+     that checks every plan is the one you reviewed.
+3. The **approval** node, so the approvers decide on a plan that passed the
+   check.
+4. **`tf.apply`**.
+
+The check reads the plan through `json_plan`, the configuration through
+`working_dir`, or both. Pass them in as environment variables, for example
+`PLAN_JSON={{ steps.plan.output.json_plan }}` and
+`PLAN_DIR={{ steps.plan.output.working_dir }}` (`plan` is the `tf.plan`
+step's ID), and keep the Command to plain shell:
+
+```sh
+conftest test --policy /policy "$PLAN_JSON"  # policies on the plan
+tflint --chdir "$PLAN_DIR"                    # lint the configuration
+trivy config --exit-code 1 "$PLAN_DIR"        # misconfigurations
+checkov -d "$PLAN_DIR" --quiet                # or Checkov
+```
+
+Use the tools you need. Every tool exits non-zero when it finds a problem, the
+Command stops at the first failure, and a non-zero exit fails the step, so
+the run never reaches the approval or `tf.apply`. The step's log shows what
+the tool found.
+
+> **Warning:** `plan.json` holds every value in the plan in clear text, secrets included,
+> as the saved plan does. Only root can read it, so the scanner image must run
+> as root: an image that sets a non-root `USER` cannot open the file. Keep the
+> check's network on `deny-all` and print findings, not the plan. The file is
+> deleted with the run's workspace when the run ends.
+
 ### Holding the State from Plan to Apply
 
 The lock covers the plan and the apply themselves, not the time between them.
@@ -204,6 +255,38 @@ curl -X POST "https://hegemony.example.com/api/tf-states/network-core/import" \
   -H "Content-Type: application/json" \
   --data-binary @network-core.tfstate
 ```
+
+### From Workspaces
+
+Hegemony has no workspaces: each environment is a state of its own. To move a
+configuration that uses `terraform workspace`, import each workspace as
+`<base>-<workspace>`. Run this script from the configuration's folder, with
+its old backend still set up:
+
+```sh
+#!/bin/sh
+set -eu  # stop at the first failed import
+base=network-core
+workspaces=$(tofu workspace list)  # on its own line, so a failure stops the script
+for ws in $(printf '%s\n' "$workspaces" | tr -d ' *'); do
+  tofu workspace select "$ws"
+  tofu state pull > "$base-$ws.tfstate"
+  curl --fail-with-body -X POST \
+    "https://hegemony.example.com/api/tf-states/$base-$ws/import" \
+    -H "Authorization: Bearer $HEGEMONY_TOKEN" \
+    -H "Content-Type: application/json" \
+    --data-binary @"$base-$ws.tfstate"
+  rm "$base-$ws.tfstate"
+done
+```
+
+Use `terraform` in place of `tofu` if that is the tool. Workspace names must
+fit the state name rules (letters, digits, `.`, `_` and `-`). A state file can
+hold secrets, so the loop deletes each one after its import; if an import
+fails, the script stops and leaves that file for you to delete. Then one flow
+serves every environment: give `tf.plan` a templated State such as
+`network-core-{{ inputs.environment }}`. A configuration that reads
+`terraform.workspace` needs that value as a variable instead.
 
 ## Browse, Roll Back, Unlock
 

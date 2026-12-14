@@ -98,6 +98,26 @@
             "x_rows": 3,
             "x_widget": "commands"
           },
+          "sources": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Folders of registered Git repositories and file repositories, copied read-only into the container. One entry per folder: kind (git or file), repository (its name on the platform), ref (Git only: branch, tag or commit; blank for the repository's branch), path (folder, or one file of a file repository; blank for the whole tree) and mount (absolute path in the container; defaults to /sources/<repository>). A file source with delivery link is not copied: the container gets a links.json at the mount with one short-lived download link per file, for large files such as software images. The run pins each branch to one commit and each file to its checksum when it starts, so every step sees the same files.",
+            "title": "Sources",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_widget": "git-sources"
+          },
           "mounted_files": {
             "anyOf": [
               {
@@ -118,7 +138,7 @@
             "x_widget": "mounted-files"
           },
           "playbook": {
-            "description": "Path of the playbook among the flow attachments, e.g. site.yml or ansible/site.yml. It runs from its own folder, so roles/, group_vars/ and ansible.cfg next to it are picked up.",
+            "description": "Path of the playbook among the flow attachments, e.g. site.yml or ansible/site.yml, or an absolute path inside a Git source, e.g. /sources/playbooks/site.yml. It runs from its own folder, so roles/, group_vars/ and ansible.cfg next to it are picked up.",
             "minLength": 1,
             "title": "Playbook",
             "type": "string",
@@ -142,6 +162,13 @@
             "description": "Run with --diff so changed files and configuration show before/after.",
             "title": "Show differences",
             "type": "boolean"
+          },
+          "syntax_check": {
+            "default": false,
+            "description": "Run with --syntax-check: parse the playbook, its roles and included files without connecting to any host, as a cheap gate before a real run. The step fails when the playbook does not parse.",
+            "title": "Syntax check only",
+            "type": "boolean",
+            "x_advanced": true
           },
           "tags": {
             "description": "Only run tasks with these tags (--tags), one per line.",
@@ -176,6 +203,18 @@
             "x_placeholder": "service_name={{ inputs.service_name }}",
             "x_rows": 3,
             "x_widget": "env-vars"
+          },
+          "extra_vars_files": {
+            "description": "YAML or JSON files of variables, one per line, passed as -e @file: attachment paths, or absolute paths inside a Git source. Extra variables above win over them.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Extra variables files",
+            "type": "array",
+            "x_advanced": true,
+            "x_placeholder": "vars/prod.yml",
+            "x_rows": 2,
+            "x_widget": "commands"
           },
           "secrets": {
             "additionalProperties": {
@@ -267,6 +306,13 @@
             "type": "boolean",
             "x_advanced": true
           },
+          "become_with_login_password": {
+            "default": false,
+            "description": "Give Ansible each device's login password as its become (sudo) password, for servers where the login user may sudo with its own password. The playbook still decides where to become. Network devices keep their enable password.",
+            "title": "Use the login password for sudo",
+            "type": "boolean",
+            "x_advanced": true
+          },
           "host_key_checking": {
             "default": "accept_new",
             "description": "accept_new trusts a host's key on first contact within the run and rejects a change; strict needs the keys in the image's known_hosts; off disables checking.",
@@ -286,6 +332,32 @@
             "type": "string",
             "x_advanced": true,
             "x_placeholder": "requirements.yml"
+          },
+          "galaxy_servers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "NAME=https URL, one per line, of the Galaxy or Automation Hub servers the requirements file installs from, tried in this order instead of the configured ones, e.g. hub=https://hub.example.com/api/galaxy/.",
+            "title": "Galaxy servers",
+            "type": "object",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_placeholder": "hub=https://hub.example.com/api/galaxy/",
+            "x_rows": 2,
+            "x_widget": "env-vars"
+          },
+          "galaxy_tokens": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "NAME=secret reference, one per line: the API token for the Galaxy server of that name. Kept out of the play's environment: ansible-galaxy reads it from a file, and it is redacted from output.",
+            "title": "Galaxy tokens",
+            "type": "object",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_placeholder": "hub=vault://orgs/acme/secrets/ansible/hub-token",
+            "x_rows": 2,
+            "x_widget": "env-vars"
           },
           "forks": {
             "anyOf": [
@@ -326,7 +398,7 @@
             "x_advanced": true
           },
           "image": {
-            "default": "ghcr.io/hegemony-sh/ansible-runner:0.61",
+            "default": "ghcr.io/hegemony-sh/ansible-runner:0.68",
             "description": "Container image with ansible-playbook and the collections the playbook needs. The default has ansible-core 2.19, or the series ansible-core version names; an image of your own replaces that setting, so set only one. The step output names the version that ran (ansible_version). Any Ansible execution environment image works.",
             "minLength": 1,
             "title": "Execution image",
@@ -401,6 +473,26 @@
             "title": "Build context folder",
             "type": "string",
             "x_placeholder": "images/netbox-sync"
+          },
+          "sources": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Build from a folder of a registered Git repository or a file repository instead of the flow attachments: one entry with kind (git or file), repository, ref (Git only; blank for the repository's branch) and path. The run pins it to one commit, or each file to its checksum, when it starts. The build context folder is then a folder inside it.",
+            "title": "Source",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_widget": "git-sources"
           },
           "dockerfile": {
             "default": "Dockerfile",
@@ -792,6 +884,26 @@
             "x_col_span": 2,
             "x_widget": "mounted-step-outputs"
           },
+          "sources": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Folders of registered Git repositories and file repositories, copied read-only into the container. One entry per folder: kind (git or file), repository (its name on the platform), ref (Git only: branch, tag or commit; blank for the repository's branch), path (folder, or one file of a file repository; blank for the whole tree) and mount (absolute path in the container; defaults to /sources/<repository>). A file source with delivery link is not copied: the container gets a links.json at the mount with one short-lived download link per file, for large files such as software images. The run pins each branch to one commit and each file to its checksum when it starts, so every step sees the same files.",
+            "title": "Sources",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_widget": "git-sources"
+          },
           "mounted_files": {
             "anyOf": [
               {
@@ -855,6 +967,13 @@
             "x_advanced": true,
             "x_col_span": 2,
             "x_placeholder": "/shared"
+          },
+          "shared_read_only": {
+            "default": false,
+            "description": "Mount the shared run workspace read-only, so this step can read what earlier steps left there (a saved plan, say) but cannot change it.",
+            "title": "Shared workspace read-only",
+            "type": "boolean",
+            "x_advanced": true
           }
         },
         "required": [
@@ -1523,6 +1642,26 @@
             "x_rows": 3,
             "x_widget": "commands"
           },
+          "sources": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Folders of registered Git repositories and file repositories, copied read-only into the container. One entry per folder: kind (git or file), repository (its name on the platform), ref (Git only: branch, tag or commit; blank for the repository's branch), path (folder, or one file of a file repository; blank for the whole tree) and mount (absolute path in the container; defaults to /sources/<repository>). A file source with delivery link is not copied: the container gets a links.json at the mount with one short-lived download link per file, for large files such as software images. The run pins each branch to one commit and each file to its checksum when it starts, so every step sees the same files.",
+            "title": "Sources",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_widget": "git-sources"
+          },
           "mounted_files": {
             "anyOf": [
               {
@@ -1625,7 +1764,7 @@
             "x_advanced": true
           },
           "image": {
-            "default": "ghcr.io/hegemony-sh/git-runner:0.61",
+            "default": "ghcr.io/hegemony-sh/git-runner:0.68",
             "description": "Container image with git and /bin/sh. Change it only to pull the default image from a mirror.",
             "minLength": 1,
             "title": "Execution image",
@@ -2875,6 +3014,257 @@
         "schedule_mode": "count",
         "count": 10
       },
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": null,
+      "run_timeout_margin_seconds": 60
+    },
+    {
+      "handler_id": "napalm.config",
+      "display_name": "NAPALM Config",
+      "description": "Change device configuration with NAPALM: merge or replace, diff, dry run and confirmed commit.",
+      "category": "Actions",
+      "supported_kinds": [
+        "ACTION",
+        "EXECUTE"
+      ],
+      "targeting": {
+        "roles": true,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``napalm.config``.",
+        "properties": {
+          "connect_timeout_seconds": {
+            "default": 15,
+            "description": "How long logging in to the device may take. Defaults to 15.",
+            "maximum": 300,
+            "minimum": 1,
+            "title": "Connect Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "command_timeout_seconds": {
+            "default": 120,
+            "description": "How long the device may take to answer one NAPALM operation (a large configuration, a commit). Defaults to 120.",
+            "maximum": 3600,
+            "minimum": 1,
+            "title": "Command Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "allow_legacy_ssh": {
+            "default": false,
+            "description": "Accept weak SSH algorithms and small keys for this step, for old devices. Off: the platform's SSH policy applies.",
+            "title": "Allow legacy SSH",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "config": {
+            "description": "The configuration in the device's own syntax. Templates such as {{ inputs.service_address }} are filled in before it is sent.",
+            "minLength": 1,
+            "title": "Configuration",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "interface Loopback100\n ip address 192.0.2.1 255.255.255.255",
+            "x_rows": 10,
+            "x_widget": "textarea"
+          },
+          "mode": {
+            "default": "merge",
+            "description": "Merge adds the lines to the running configuration. Replace makes the text the whole configuration: anything it leaves out is removed. Cisco NX-OS supports merge only. Defaults to merge.",
+            "enum": [
+              "merge",
+              "replace"
+            ],
+            "title": "Mode",
+            "type": "string",
+            "x_option_labels": {
+              "merge": "Merge into running",
+              "replace": "Replace running"
+            }
+          },
+          "dry_run": {
+            "default": false,
+            "description": "Only show the difference, then discard it: nothing on the device changes. Use it before an approval, and commit in a later step.",
+            "title": "Dry run",
+            "type": "boolean"
+          },
+          "revert_in_seconds": {
+            "default": 0,
+            "description": "0 commits at once. Otherwise a confirmed commit: the device rolls the change back by itself after this long unless the step confirms it, which it does once a new session shows the device can still be managed. A multiple of 60, from 60 to 86340 (23 h 59 min) on Arista EOS, and to 7200 (2 h) on Cisco IOS, which also needs the archive feature. Cisco NX-OS does not support it.",
+            "maximum": 86340,
+            "minimum": 0,
+            "title": "Confirm Within (sec)",
+            "type": "integer"
+          },
+          "max_parallel_devices": {
+            "default": 1,
+            "description": "Devices worked on at the same time (1 = one after another). Defaults to 1.",
+            "maximum": 32,
+            "minimum": 1,
+            "title": "Max Parallel Devices",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "config"
+        ],
+        "title": "NapalmConfigConfig",
+        "type": "object"
+      },
+      "default_config": {
+        "mode": "merge",
+        "dry_run": false,
+        "revert_in_seconds": 0
+      },
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": null,
+      "run_timeout_margin_seconds": 60
+    },
+    {
+      "handler_id": "napalm.get",
+      "display_name": "NAPALM Get",
+      "description": "Read vendor-neutral structured data (facts, interfaces, BGP, ...) with NAPALM.",
+      "category": "Checks",
+      "supported_kinds": [
+        "CHECK",
+        "EXECUTE"
+      ],
+      "targeting": {
+        "roles": true,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``napalm.get``.",
+        "properties": {
+          "connect_timeout_seconds": {
+            "default": 15,
+            "description": "How long logging in to the device may take. Defaults to 15.",
+            "maximum": 300,
+            "minimum": 1,
+            "title": "Connect Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "command_timeout_seconds": {
+            "default": 120,
+            "description": "How long the device may take to answer one NAPALM operation (a large configuration, a commit). Defaults to 120.",
+            "maximum": 3600,
+            "minimum": 1,
+            "title": "Command Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "allow_legacy_ssh": {
+            "default": false,
+            "description": "Accept weak SSH algorithms and small keys for this step, for old devices. Off: the platform's SSH policy applies.",
+            "title": "Allow legacy SSH",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "getters": {
+            "description": "What to read, one getter per line, such as facts, interfaces or bgp_neighbors. Each gives the same data shape on every platform. Defaults to facts.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Getters",
+            "type": "array",
+            "x_placeholder": "facts",
+            "x_rows": 3,
+            "x_widget": "commands"
+          },
+          "max_parallel_devices": {
+            "default": 10,
+            "description": "Devices worked on at the same time (1 = one after another). Defaults to 10.",
+            "maximum": 32,
+            "minimum": 1,
+            "title": "Max Parallel Devices",
+            "type": "integer"
+          }
+        },
+        "title": "NapalmGetConfig",
+        "type": "object"
+      },
+      "default_config": {
+        "getters": [
+          "facts"
+        ]
+      },
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": null,
+      "run_timeout_margin_seconds": 60
+    },
+    {
+      "handler_id": "napalm.rollback",
+      "display_name": "NAPALM Rollback",
+      "description": "Return devices to the configuration before the last NAPALM commit.",
+      "category": "Actions",
+      "supported_kinds": [
+        "ACTION",
+        "EXECUTE"
+      ],
+      "targeting": {
+        "roles": true,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``napalm.rollback``.",
+        "properties": {
+          "connect_timeout_seconds": {
+            "default": 15,
+            "description": "How long logging in to the device may take. Defaults to 15.",
+            "maximum": 300,
+            "minimum": 1,
+            "title": "Connect Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "command_timeout_seconds": {
+            "default": 120,
+            "description": "How long the device may take to answer one NAPALM operation (a large configuration, a commit). Defaults to 120.",
+            "maximum": 3600,
+            "minimum": 1,
+            "title": "Command Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "allow_legacy_ssh": {
+            "default": false,
+            "description": "Accept weak SSH algorithms and small keys for this step, for old devices. Off: the platform's SSH policy applies.",
+            "title": "Allow legacy SSH",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "max_parallel_devices": {
+            "default": 1,
+            "description": "Devices worked on at the same time (1 = one after another). Defaults to 1.",
+            "maximum": 32,
+            "minimum": 1,
+            "title": "Max Parallel Devices",
+            "type": "integer"
+          }
+        },
+        "title": "NapalmRollbackConfig",
+        "type": "object"
+      },
+      "default_config": {},
       "hidden": false,
       "has_docs": true,
       "container_backed": false,
@@ -5863,6 +6253,786 @@
       "run_timeout_margin_seconds": 60
     },
     {
+      "handler_id": "servicenow.change.comment",
+      "display_name": "Comment on ServiceNow Change",
+      "description": "Add a work note or an additional comment to a ServiceNow change request, such as a run's result or a link to it.",
+      "category": "ServiceNow",
+      "supported_kinds": [
+        "ACTION"
+      ],
+      "targeting": {
+        "roles": false,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``servicenow.change.comment``.",
+        "properties": {
+          "change": {
+            "description": "The change request's sys_id, or its number such as CHG0030001. Prefer the sys_id, such as {{ steps.change.output.sys_id }}: a number can be shared by more than one change, and then the step fails.",
+            "minLength": 1,
+            "title": "Change",
+            "type": "string",
+            "x_placeholder": "{{ steps.change.output.sys_id }}"
+          },
+          "url": {
+            "description": "Address of the ServiceNow instance, such as https://acme.service-now.com, without /api. Record links in the output are built from it. May use templates such as {{ vars.SERVICENOW.url }}.",
+            "minLength": 1,
+            "title": "Instance URL",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "https://acme.service-now.com"
+          },
+          "auth_type": {
+            "default": "basic",
+            "description": "How the step signs in. Basic, the default, sends a ServiceNow user's name and password. Bearer sends Password as Authorization: Bearer, for an OAuth access token.",
+            "enum": [
+              "basic",
+              "bearer"
+            ],
+            "title": "Authentication",
+            "type": "string",
+            "x_option_labels": {
+              "basic": "Basic (user name and password)",
+              "bearer": "Bearer (OAuth access token)"
+            }
+          },
+          "username": {
+            "default": "",
+            "description": "For Basic: the ServiceNow user's name (user_name). May use templates.",
+            "title": "Username",
+            "type": "string",
+            "x_placeholder": "hegemony.integration",
+            "x_show_when": {
+              "field": "auth_type",
+              "value": "basic"
+            }
+          },
+          "password": {
+            "description": "The user's password (Basic) or an OAuth access token (Bearer): a secret reference such as vault://orgs/acme/secrets/servicenow/password, a {{ secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user only the roles the flow needs, such as itil.",
+            "minLength": 1,
+            "title": "Password or Token",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "vault://orgs/acme/secrets/servicenow/password"
+          },
+          "allow_insecure_auth": {
+            "default": false,
+            "description": "Send the password or token to a plain http:// instance URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal instance that offers no HTTPS.",
+            "title": "Allow password over HTTP",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "verify_tls": {
+            "default": true,
+            "description": "Validate the instance's certificate on HTTPS. Turn off only for a test instance with a self-signed certificate, and prefer CA Bundle. On by default.",
+            "title": "Verify TLS certificate",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "ca_bundle": {
+            "default": "",
+            "description": "PEM certificates to trust for the instance instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a {{ secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off.",
+            "title": "CA Bundle",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_placeholder": "-----BEGIN CERTIFICATE-----",
+            "x_rows": 4,
+            "x_show_when": {
+              "field": "verify_tls",
+              "value": true
+            }
+          },
+          "request_timeout_seconds": {
+            "default": 30,
+            "description": "Time limit for each request to ServiceNow, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120.",
+            "maximum": 120,
+            "minimum": 1,
+            "title": "Request Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "comment": {
+            "default": "",
+            "description": "The text to add, as plain text. May use templates such as Run {{ run_id }} finished.",
+            "title": "Comment",
+            "type": "string",
+            "x_col_span": 2,
+            "x_rows": 4
+          },
+          "journal_field": {
+            "default": "work_notes",
+            "description": "Where the text goes: a work note (work_notes, the default), which only fulfillers see, or an additional comment (comments), which the caller sees too.",
+            "enum": [
+              "work_notes",
+              "comments"
+            ],
+            "title": "Add As",
+            "type": "string",
+            "x_option_labels": {
+              "comments": "Additional comment",
+              "work_notes": "Work note"
+            }
+          }
+        },
+        "required": [
+          "change",
+          "url",
+          "password"
+        ],
+        "title": "CommentConfig",
+        "type": "object"
+      },
+      "default_config": {
+        "journal_field": "work_notes"
+      },
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": null,
+      "run_timeout_margin_seconds": 60
+    },
+    {
+      "handler_id": "servicenow.change.create",
+      "display_name": "Create ServiceNow Change",
+      "description": "Open a ServiceNow change request with a short description, type, assignment group, configuration item, planned dates and other fields, and return its number and link for later steps.",
+      "category": "ServiceNow",
+      "supported_kinds": [
+        "ACTION"
+      ],
+      "targeting": {
+        "roles": false,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``servicenow.change.create``.",
+        "properties": {
+          "url": {
+            "description": "Address of the ServiceNow instance, such as https://acme.service-now.com, without /api. Record links in the output are built from it. May use templates such as {{ vars.SERVICENOW.url }}.",
+            "minLength": 1,
+            "title": "Instance URL",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "https://acme.service-now.com"
+          },
+          "auth_type": {
+            "default": "basic",
+            "description": "How the step signs in. Basic, the default, sends a ServiceNow user's name and password. Bearer sends Password as Authorization: Bearer, for an OAuth access token.",
+            "enum": [
+              "basic",
+              "bearer"
+            ],
+            "title": "Authentication",
+            "type": "string",
+            "x_option_labels": {
+              "basic": "Basic (user name and password)",
+              "bearer": "Bearer (OAuth access token)"
+            }
+          },
+          "username": {
+            "default": "",
+            "description": "For Basic: the ServiceNow user's name (user_name). May use templates.",
+            "title": "Username",
+            "type": "string",
+            "x_placeholder": "hegemony.integration",
+            "x_show_when": {
+              "field": "auth_type",
+              "value": "basic"
+            }
+          },
+          "password": {
+            "description": "The user's password (Basic) or an OAuth access token (Bearer): a secret reference such as vault://orgs/acme/secrets/servicenow/password, a {{ secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user only the roles the flow needs, such as itil.",
+            "minLength": 1,
+            "title": "Password or Token",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "vault://orgs/acme/secrets/servicenow/password"
+          },
+          "allow_insecure_auth": {
+            "default": false,
+            "description": "Send the password or token to a plain http:// instance URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal instance that offers no HTTPS.",
+            "title": "Allow password over HTTP",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "verify_tls": {
+            "default": true,
+            "description": "Validate the instance's certificate on HTTPS. Turn off only for a test instance with a self-signed certificate, and prefer CA Bundle. On by default.",
+            "title": "Verify TLS certificate",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "ca_bundle": {
+            "default": "",
+            "description": "PEM certificates to trust for the instance instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a {{ secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off.",
+            "title": "CA Bundle",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_placeholder": "-----BEGIN CERTIFICATE-----",
+            "x_rows": 4,
+            "x_show_when": {
+              "field": "verify_tls",
+              "value": true
+            }
+          },
+          "request_timeout_seconds": {
+            "default": 30,
+            "description": "Time limit for each request to ServiceNow, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120.",
+            "maximum": 120,
+            "minimum": 1,
+            "title": "Request Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "short_description": {
+            "description": "The change request's one-line title, at most 160 characters. May use templates such as Upgrade {{ inputs.site }}.",
+            "minLength": 1,
+            "title": "Short Description",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "Upgrade {{ inputs.site }}"
+          },
+          "description": {
+            "default": "",
+            "description": "The change request's description, as plain text. May use templates.",
+            "title": "Description",
+            "type": "string",
+            "x_col_span": 2,
+            "x_rows": 6
+          },
+          "type": {
+            "default": "normal",
+            "description": "The change's type: normal (the default), standard or emergency.",
+            "enum": [
+              "normal",
+              "standard",
+              "emergency"
+            ],
+            "title": "Type",
+            "type": "string",
+            "x_option_labels": {
+              "emergency": "Emergency",
+              "normal": "Normal",
+              "standard": "Standard"
+            }
+          },
+          "assignment_group": {
+            "default": "",
+            "description": "The group the change is assigned to: its name, such as Network, or its sys_id. Empty leaves it unset. A name ServiceNow cannot match is kept as written, without a group, so prefer the sys_id.",
+            "title": "Assignment Group",
+            "type": "string",
+            "x_placeholder": "Network"
+          },
+          "cmdb_ci": {
+            "default": "",
+            "description": "The configuration item the change is about: its name or sys_id. Empty leaves it unset. May use templates such as {{ device.name }}.",
+            "title": "Configuration Item",
+            "type": "string",
+            "x_placeholder": "core-1"
+          },
+          "start_date": {
+            "default": "",
+            "description": "When the change is planned to start: 2026-12-20 01:00:00 (UTC) or ISO 8601 with an offset, such as 2026-12-20T02:00:00+01:00. Empty leaves it unset.",
+            "title": "Planned Start",
+            "type": "string",
+            "x_placeholder": "2026-12-20 01:00:00"
+          },
+          "end_date": {
+            "default": "",
+            "description": "When the change is planned to end, in the form of Planned Start. Empty leaves it unset.",
+            "title": "Planned End",
+            "type": "string",
+            "x_placeholder": "2026-12-20 03:00:00"
+          },
+          "fields": {
+            "additionalProperties": true,
+            "description": "More change request fields as JSON, by field name, such as {\"risk\": \"3\", \"justification\": \"Firmware fix\"}. Values are text, numbers or true/false. The fields above have their own settings.",
+            "title": "Other Fields",
+            "type": "object",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_rows": 4
+          }
+        },
+        "required": [
+          "url",
+          "password",
+          "short_description"
+        ],
+        "title": "CreateChangeConfig",
+        "type": "object"
+      },
+      "default_config": {
+        "type": "normal"
+      },
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": null,
+      "run_timeout_margin_seconds": 60
+    },
+    {
+      "handler_id": "servicenow.change.get",
+      "display_name": "Get ServiceNow Change",
+      "description": "Read a ServiceNow change request's state, approval and chosen fields, and optionally require a state or an approval, such as an approved change.",
+      "category": "ServiceNow",
+      "supported_kinds": [
+        "CHECK"
+      ],
+      "targeting": {
+        "roles": false,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``servicenow.change.get``.",
+        "properties": {
+          "change": {
+            "description": "The change request's sys_id, or its number such as CHG0030001. Prefer the sys_id, such as {{ steps.change.output.sys_id }}: a number can be shared by more than one change, and then the step fails.",
+            "minLength": 1,
+            "title": "Change",
+            "type": "string",
+            "x_placeholder": "{{ steps.change.output.sys_id }}"
+          },
+          "url": {
+            "description": "Address of the ServiceNow instance, such as https://acme.service-now.com, without /api. Record links in the output are built from it. May use templates such as {{ vars.SERVICENOW.url }}.",
+            "minLength": 1,
+            "title": "Instance URL",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "https://acme.service-now.com"
+          },
+          "auth_type": {
+            "default": "basic",
+            "description": "How the step signs in. Basic, the default, sends a ServiceNow user's name and password. Bearer sends Password as Authorization: Bearer, for an OAuth access token.",
+            "enum": [
+              "basic",
+              "bearer"
+            ],
+            "title": "Authentication",
+            "type": "string",
+            "x_option_labels": {
+              "basic": "Basic (user name and password)",
+              "bearer": "Bearer (OAuth access token)"
+            }
+          },
+          "username": {
+            "default": "",
+            "description": "For Basic: the ServiceNow user's name (user_name). May use templates.",
+            "title": "Username",
+            "type": "string",
+            "x_placeholder": "hegemony.integration",
+            "x_show_when": {
+              "field": "auth_type",
+              "value": "basic"
+            }
+          },
+          "password": {
+            "description": "The user's password (Basic) or an OAuth access token (Bearer): a secret reference such as vault://orgs/acme/secrets/servicenow/password, a {{ secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user only the roles the flow needs, such as itil.",
+            "minLength": 1,
+            "title": "Password or Token",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "vault://orgs/acme/secrets/servicenow/password"
+          },
+          "allow_insecure_auth": {
+            "default": false,
+            "description": "Send the password or token to a plain http:// instance URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal instance that offers no HTTPS.",
+            "title": "Allow password over HTTP",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "verify_tls": {
+            "default": true,
+            "description": "Validate the instance's certificate on HTTPS. Turn off only for a test instance with a self-signed certificate, and prefer CA Bundle. On by default.",
+            "title": "Verify TLS certificate",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "ca_bundle": {
+            "default": "",
+            "description": "PEM certificates to trust for the instance instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a {{ secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off.",
+            "title": "CA Bundle",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_placeholder": "-----BEGIN CERTIFICATE-----",
+            "x_rows": 4,
+            "x_show_when": {
+              "field": "verify_tls",
+              "value": true
+            }
+          },
+          "request_timeout_seconds": {
+            "default": 30,
+            "description": "Time limit for each request to ServiceNow, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120.",
+            "maximum": 120,
+            "minimum": 1,
+            "title": "Request Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "fields": {
+            "description": "More fields to read, by field name, such as risk, start_date or cmdb_ci; later steps read steps.<id>.output.fields.<field>.value and .display_value. Number, state, approval, short description, type and assignment group are always read.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Fields",
+            "type": "array",
+            "x_placeholder": "risk"
+          },
+          "require_state": {
+            "description": "States the change must be in, by value or name, case ignored, such as -2 (Scheduled) or -1 (Implement); the step fails when it is in any other. Names follow the account's language; values do not. Empty requires none.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Required State",
+            "type": "array",
+            "x_placeholder": "-2"
+          },
+          "require_approval": {
+            "description": "Approval values the change must have, case ignored, such as approved; the step fails on any other. Empty requires none.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Required Approval",
+            "type": "array",
+            "x_placeholder": "approved"
+          }
+        },
+        "required": [
+          "change",
+          "url",
+          "password"
+        ],
+        "title": "GetChangeConfig",
+        "type": "object"
+      },
+      "default_config": {},
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": null,
+      "run_timeout_margin_seconds": 60
+    },
+    {
+      "handler_id": "servicenow.change.update",
+      "display_name": "Update ServiceNow Change",
+      "description": "Move a ServiceNow change request to a state, such as Implement or Closed, and set other fields, such as close notes.",
+      "category": "ServiceNow",
+      "supported_kinds": [
+        "ACTION"
+      ],
+      "targeting": {
+        "roles": false,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``servicenow.change.update``.",
+        "properties": {
+          "change": {
+            "description": "The change request's sys_id, or its number such as CHG0030001. Prefer the sys_id, such as {{ steps.change.output.sys_id }}: a number can be shared by more than one change, and then the step fails.",
+            "minLength": 1,
+            "title": "Change",
+            "type": "string",
+            "x_placeholder": "{{ steps.change.output.sys_id }}"
+          },
+          "url": {
+            "description": "Address of the ServiceNow instance, such as https://acme.service-now.com, without /api. Record links in the output are built from it. May use templates such as {{ vars.SERVICENOW.url }}.",
+            "minLength": 1,
+            "title": "Instance URL",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "https://acme.service-now.com"
+          },
+          "auth_type": {
+            "default": "basic",
+            "description": "How the step signs in. Basic, the default, sends a ServiceNow user's name and password. Bearer sends Password as Authorization: Bearer, for an OAuth access token.",
+            "enum": [
+              "basic",
+              "bearer"
+            ],
+            "title": "Authentication",
+            "type": "string",
+            "x_option_labels": {
+              "basic": "Basic (user name and password)",
+              "bearer": "Bearer (OAuth access token)"
+            }
+          },
+          "username": {
+            "default": "",
+            "description": "For Basic: the ServiceNow user's name (user_name). May use templates.",
+            "title": "Username",
+            "type": "string",
+            "x_placeholder": "hegemony.integration",
+            "x_show_when": {
+              "field": "auth_type",
+              "value": "basic"
+            }
+          },
+          "password": {
+            "description": "The user's password (Basic) or an OAuth access token (Bearer): a secret reference such as vault://orgs/acme/secrets/servicenow/password, a {{ secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user only the roles the flow needs, such as itil.",
+            "minLength": 1,
+            "title": "Password or Token",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "vault://orgs/acme/secrets/servicenow/password"
+          },
+          "allow_insecure_auth": {
+            "default": false,
+            "description": "Send the password or token to a plain http:// instance URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal instance that offers no HTTPS.",
+            "title": "Allow password over HTTP",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "verify_tls": {
+            "default": true,
+            "description": "Validate the instance's certificate on HTTPS. Turn off only for a test instance with a self-signed certificate, and prefer CA Bundle. On by default.",
+            "title": "Verify TLS certificate",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "ca_bundle": {
+            "default": "",
+            "description": "PEM certificates to trust for the instance instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a {{ secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off.",
+            "title": "CA Bundle",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_placeholder": "-----BEGIN CERTIFICATE-----",
+            "x_rows": 4,
+            "x_show_when": {
+              "field": "verify_tls",
+              "value": true
+            }
+          },
+          "request_timeout_seconds": {
+            "default": 30,
+            "description": "Time limit for each request to ServiceNow, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120.",
+            "maximum": 120,
+            "minimum": 1,
+            "title": "Request Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "state": {
+            "default": "",
+            "description": "The state to move the change to: its name as ServiceNow shows it, such as Implement or Closed (ServiceNow matches the case), or its value, such as -1. A change already in it is left alone, so a re-run passes. Empty sets only Other Fields.",
+            "title": "State",
+            "type": "string",
+            "x_placeholder": "Implement"
+          },
+          "fields": {
+            "additionalProperties": true,
+            "description": "Fields to set as JSON, by field name, such as {\"close_code\": \"successful\", \"close_notes\": \"Done\"}. Values are text, numbers or true/false. Written before the state.",
+            "title": "Other Fields",
+            "type": "object",
+            "x_col_span": 2,
+            "x_rows": 4
+          }
+        },
+        "required": [
+          "change",
+          "url",
+          "password"
+        ],
+        "title": "UpdateChangeConfig",
+        "type": "object"
+      },
+      "default_config": {},
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": null,
+      "run_timeout_margin_seconds": 60
+    },
+    {
+      "handler_id": "servicenow.change.wait",
+      "display_name": "Wait For ServiceNow Change",
+      "description": "Wait until a ServiceNow change request reaches a state or an approval, such as approved or Scheduled, and fail early on another, such as rejected or Canceled.",
+      "category": "ServiceNow",
+      "supported_kinds": [
+        "WAIT"
+      ],
+      "targeting": {
+        "roles": false,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``servicenow.change.wait``.",
+        "properties": {
+          "change": {
+            "description": "The change request's sys_id, or its number such as CHG0030001. Prefer the sys_id, such as {{ steps.change.output.sys_id }}: a number can be shared by more than one change, and then the step fails.",
+            "minLength": 1,
+            "title": "Change",
+            "type": "string",
+            "x_placeholder": "{{ steps.change.output.sys_id }}"
+          },
+          "url": {
+            "description": "Address of the ServiceNow instance, such as https://acme.service-now.com, without /api. Record links in the output are built from it. May use templates such as {{ vars.SERVICENOW.url }}.",
+            "minLength": 1,
+            "title": "Instance URL",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "https://acme.service-now.com"
+          },
+          "auth_type": {
+            "default": "basic",
+            "description": "How the step signs in. Basic, the default, sends a ServiceNow user's name and password. Bearer sends Password as Authorization: Bearer, for an OAuth access token.",
+            "enum": [
+              "basic",
+              "bearer"
+            ],
+            "title": "Authentication",
+            "type": "string",
+            "x_option_labels": {
+              "basic": "Basic (user name and password)",
+              "bearer": "Bearer (OAuth access token)"
+            }
+          },
+          "username": {
+            "default": "",
+            "description": "For Basic: the ServiceNow user's name (user_name). May use templates.",
+            "title": "Username",
+            "type": "string",
+            "x_placeholder": "hegemony.integration",
+            "x_show_when": {
+              "field": "auth_type",
+              "value": "basic"
+            }
+          },
+          "password": {
+            "description": "The user's password (Basic) or an OAuth access token (Bearer): a secret reference such as vault://orgs/acme/secrets/servicenow/password, a {{ secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user only the roles the flow needs, such as itil.",
+            "minLength": 1,
+            "title": "Password or Token",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "vault://orgs/acme/secrets/servicenow/password"
+          },
+          "allow_insecure_auth": {
+            "default": false,
+            "description": "Send the password or token to a plain http:// instance URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal instance that offers no HTTPS.",
+            "title": "Allow password over HTTP",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "verify_tls": {
+            "default": true,
+            "description": "Validate the instance's certificate on HTTPS. Turn off only for a test instance with a self-signed certificate, and prefer CA Bundle. On by default.",
+            "title": "Verify TLS certificate",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "ca_bundle": {
+            "default": "",
+            "description": "PEM certificates to trust for the instance instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a {{ secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off.",
+            "title": "CA Bundle",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_placeholder": "-----BEGIN CERTIFICATE-----",
+            "x_rows": 4,
+            "x_show_when": {
+              "field": "verify_tls",
+              "value": true
+            }
+          },
+          "request_timeout_seconds": {
+            "default": 30,
+            "description": "Time limit for each request to ServiceNow, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120.",
+            "maximum": 120,
+            "minimum": 1,
+            "title": "Request Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "until_states": {
+            "description": "States that end the wait with success, by value or name, case ignored, such as -2 (Scheduled) or -1 (Implement). Names follow the account's language; values do not.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Until States",
+            "type": "array",
+            "x_placeholder": "-2"
+          },
+          "until_approvals": {
+            "description": "Approval values that end the wait with success, case ignored, such as approved. Give these, Until States, or both.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Until Approvals",
+            "type": "array",
+            "x_placeholder": "approved"
+          },
+          "fail_states": {
+            "description": "States that end the wait with failure at once, such as 4 (Canceled). Empty waits until success or Max Wait.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Fail States",
+            "type": "array",
+            "x_placeholder": "4"
+          },
+          "fail_approvals": {
+            "description": "Approval values that end the wait with failure at once, such as rejected.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Fail Approvals",
+            "type": "array",
+            "x_placeholder": "rejected"
+          },
+          "poll_interval_seconds": {
+            "default": 60,
+            "description": "Seconds from the start of one read of the change to the start of the next. Defaults to 60; at least 15, to spare the instance.",
+            "maximum": 3600,
+            "minimum": 15,
+            "title": "Poll Interval (sec)",
+            "type": "integer"
+          },
+          "max_wait_seconds": {
+            "default": 3600,
+            "description": "Time limit for the whole step, in seconds; the step fails when the change has not reached Until States or Until Approvals by then. Defaults to 3600; at most 86400 (24 hours). The step's timeout is raised to cover it.",
+            "maximum": 86400,
+            "minimum": 1,
+            "title": "Max Wait (sec)",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "change",
+          "url",
+          "password"
+        ],
+        "title": "WaitChangeConfig",
+        "type": "object"
+      },
+      "default_config": {
+        "poll_interval_seconds": 60,
+        "max_wait_seconds": 3600
+      },
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": "max_wait_seconds",
+      "run_timeout_margin_seconds": 180
+    },
+    {
       "handler_id": "shell.execute",
       "display_name": "Execute Shell",
       "description": "Run shell commands on Linux/Unix hosts (exit codes, stdout/stderr).",
@@ -6332,6 +7502,26 @@
             "x_rows": 3,
             "x_widget": "commands"
           },
+          "sources": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Folders of registered Git repositories and file repositories, copied read-only into the container. One entry per folder: kind (git or file), repository (its name on the platform), ref (Git only: branch, tag or commit; blank for the repository's branch), path (folder, or one file of a file repository; blank for the whole tree) and mount (absolute path in the container; defaults to /sources/<repository>). A file source with delivery link is not copied: the container gets a links.json at the mount with one short-lived download link per file, for large files such as software images. The run pins each branch to one commit and each file to its checksum when it starts, so every step sees the same files.",
+            "title": "Sources",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_widget": "git-sources"
+          },
           "mounted_files": {
             "anyOf": [
               {
@@ -6371,6 +7561,14 @@
             "x_placeholder": "AWS_SECRET_ACCESS_KEY=vault://orgs/acme/secrets/aws/secret-key",
             "x_rows": 2,
             "x_widget": "env-vars"
+          },
+          "trusted_cas": {
+            "default": false,
+            "description": "Let the tool and its providers trust the organization's CAs (Settings, Trusted CAs) next to the worker's system trust store, for a private module or provider registry, a provider mirror or a provider API behind an internal CA. The combined bundle is a read-only file, /hegemony/ca/ca-bundle.pem, and SSL_CERT_FILE points at it; it replaces the image's own trust store, so it is off by default. A variable set in Environment Variables wins. No effect when the organization trusts no extra CA.",
+            "title": "Trust the organization's CAs",
+            "type": "boolean",
+            "x_advanced": true,
+            "x_col_span": 2
           },
           "plan_step": {
             "description": "The tf.plan step whose saved plan to apply. It must have run in this run.",
@@ -6510,6 +7708,26 @@
             "x_rows": 3,
             "x_widget": "commands"
           },
+          "sources": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Folders of registered Git repositories and file repositories, copied read-only into the container. One entry per folder: kind (git or file), repository (its name on the platform), ref (Git only: branch, tag or commit; blank for the repository's branch), path (folder, or one file of a file repository; blank for the whole tree) and mount (absolute path in the container; defaults to /sources/<repository>). A file source with delivery link is not copied: the container gets a links.json at the mount with one short-lived download link per file, for large files such as software images. The run pins each branch to one commit and each file to its checksum when it starts, so every step sees the same files.",
+            "title": "Sources",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_widget": "git-sources"
+          },
           "mounted_files": {
             "anyOf": [
               {
@@ -6550,6 +7768,14 @@
             "x_rows": 2,
             "x_widget": "env-vars"
           },
+          "trusted_cas": {
+            "default": false,
+            "description": "Let the tool and its providers trust the organization's CAs (Settings, Trusted CAs) next to the worker's system trust store, for a private module or provider registry, a provider mirror or a provider API behind an internal CA. The combined bundle is a read-only file, /hegemony/ca/ca-bundle.pem, and SSL_CERT_FILE points at it; it replaces the image's own trust store, so it is off by default. A variable set in Environment Variables wins. No effect when the organization trusts no extra CA.",
+            "title": "Trust the organization's CAs",
+            "type": "boolean",
+            "x_advanced": true,
+            "x_col_span": 2
+          },
           "engine": {
             "default": "opentofu",
             "description": "opentofu (default) or terraform. The apply step uses the same one.",
@@ -6562,7 +7788,7 @@
           },
           "source_dir": {
             "default": "",
-            "description": "Folder among the flow attachments holding the .tf files, e.g. terraform/network. Leave empty for the attachments root. Commit its .terraform.lock.hcl.",
+            "description": "Folder among the flow attachments holding the .tf files, e.g. terraform/network, or an absolute folder inside a Git source, e.g. /sources/infra/network. Leave empty for the attachments root. Commit its .terraform.lock.hcl.",
             "title": "Configuration folder",
             "type": "string",
             "x_placeholder": "terraform/network"
@@ -6580,7 +7806,7 @@
           },
           "state_name": {
             "default": "",
-            "description": "Name of the managed state in this organization, e.g. network-core. Every flow and laptop using the same name shares one state (and its lock).",
+            "description": "Name of the managed state in this organization, e.g. network-core. Every flow and laptop using the same name shares one state (and its lock). May use a template, such as network-{{ inputs.site }}, to keep one state per site or environment; the rendered name must follow the same rules. Anyone who can start the run can then pick any state the template can render to, so prefer a choice input over free text.",
             "title": "State name",
             "type": "string",
             "x_placeholder": "network-core",
@@ -6598,6 +7824,13 @@
               "field": "state",
               "value": "managed"
             }
+          },
+          "keep_json_plan": {
+            "default": false,
+            "description": "Also leave the plan as JSON (plan.json) in the working directory, for a container.run step that checks it before tf.apply (a policy or scanner step). It holds every value in the plan, secrets included, in clear text: only this run's steps can read it, and it is deleted when the run ends. Needs a shared workspace, like tf.apply.",
+            "title": "Keep the JSON plan",
+            "type": "boolean",
+            "x_advanced": true
           },
           "backend_config": {
             "additionalProperties": {
@@ -6638,7 +7871,7 @@
             "x_widget": "env-vars"
           },
           "var_files": {
-            "description": "Attachment paths of .tfvars or .tfvars.json files, one per line.",
+            "description": "Attachment paths of .tfvars or .tfvars.json files, one per line, or absolute paths inside a Git source.",
             "items": {
               "type": "string"
             },
@@ -6684,6 +7917,19 @@
             "x_rows": 2,
             "x_widget": "commands"
           },
+          "git_credentials": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "HOST=secret reference, one per line, for modules from private Git repositories over HTTPS, such as git::https://git.example.com/net/mod.git. The secret is a token; the user name is x-access-token unless the entry names one, as in deploy@git.example.com. Used only while init fetches modules, and redacted from output.",
+            "title": "Git HTTPS credentials",
+            "type": "object",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_placeholder": "git.example.com=vault://orgs/acme/secrets/git/token",
+            "x_rows": 2,
+            "x_widget": "env-vars"
+          },
           "lock_timeout": {
             "default": "300s",
             "description": "How long to wait for the state lock (-lock-timeout), e.g. 300s or 5m.",
@@ -6716,11 +7962,11 @@
           },
           "image": {
             "default": "",
-            "description": "Container image with the tool, run as root with a POSIX sh. Leave empty for the engine's default: ghcr.io/hegemony-sh/opentofu-runner:0.61 (OpenTofu 1.12, or the series OpenTofu version names) for OpenTofu, hashicorp/terraform (Terraform 1.16) for Terraform. An image replaces OpenTofu version, so set only one. The step output names the version that ran (tool_version).",
+            "description": "Container image with the tool, run as root with a POSIX sh. Leave empty for the engine's default: ghcr.io/hegemony-sh/opentofu-runner:0.68 (OpenTofu 1.12, or the series OpenTofu version names) for OpenTofu, hashicorp/terraform (Terraform 1.16) for Terraform. An image replaces OpenTofu version, so set only one. The step output names the version that ran (tool_version).",
             "title": "Image",
             "type": "string",
             "x_advanced": true,
-            "x_placeholder": "ghcr.io/hegemony-sh/opentofu-runner:0.61"
+            "x_placeholder": "ghcr.io/hegemony-sh/opentofu-runner:0.68"
           },
           "cache_image": {
             "default": true,

@@ -464,6 +464,14 @@ target_selectors:
   string matches a device id first, then a name; a name that two devices of
   the role share fails too, so select those by id. A `general.sleep` step
   narrows its devices the same way. Nothing outside what the run was allowed can be reached.
+- When a value reads `steps` or `vars` and the API cannot serve them, the
+  step is tried again while attempts remain (its `retries` setting; a
+  `general.sleep` step tries three times). After the last one it fails
+  without connecting to any device. A value is never matched against empty
+  step outputs or variables in their place.
+- Several `role_member` selectors for one role (YAML or the API only)
+  target the devices all of them name. The flow editor edits the first
+  value and lists the others beside it.
 - `{{ device }}`, `{{ devices }}` and the handler see only the chosen
   devices; `{{ targets.<role> }}` still lists the whole role. The step's
   events say which devices each run of the step targeted.
@@ -711,6 +719,19 @@ setting has two modes: **Pick file** opens the repository browser and stores
 the file's repository and path, and **Template** takes a reference such as
 `{{ inputs.firmware }}`, the value of a **Repository file** field on the run
 form. See [Use repository files in flows](file-repositories.md#use-repository-files-in-flows).
+
+Container, Ansible, Terraform and Git commit steps can also read a folder from a
+registered Git repository. Add a row to the step's **Sources** (under
+**Advanced Options**): pick the repository, and optionally a ref, a folder and
+where the step finds it (`/sources/<repository>` by default). Each run pins the
+ref to one commit, so every step reads the same files. See
+[Pinned run sources](../features/git-integration.md#pinned-run-sources).
+
+A row can instead be a **File Repository** source: pick the repository, a
+folder or one file, and whether the step gets a read-only **Copy** or
+**Download links** (for large files such as software images). Each run pins
+every file by its checksum. See
+[Files in step containers](../features/file-repositories.md#files-in-step-containers-run-sources).
 
 ## Git sync
 

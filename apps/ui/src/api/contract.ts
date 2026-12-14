@@ -134,6 +134,11 @@ export type InventoryObjectTypeCountsResponse =
   components['schemas']['InventoryObjectTypeCountsResponse'];
 export type InventoryObjectRead = components['schemas']['InventoryObjectRead'];
 export type InventoryObjectListResponse = components['schemas']['InventoryObjectListResponse'];
+export type InventoryReferencedBy = components['schemas']['InventoryReferencedBy'];
+export type InventoryReferenceGroup = components['schemas']['InventoryReferenceGroup'];
+export type InventoryReferencingObject = components['schemas']['InventoryReferencingObject'];
+export type InventoryReferencingListResponse =
+  components['schemas']['InventoryReferencingListResponse'];
 export type InventoryObjectListParams = NonNullable<
   operations['list_inventory_objects_inventory_objects__object_type__get']['parameters']['query']
 > & {
@@ -282,6 +287,7 @@ export type NestedRunSummary = components['schemas']['NestedRunSummary'];
 export type RunDescendantRef = components['schemas']['RunDescendantRef'];
 export type RunDescendantSummary = components['schemas']['RunDescendantSummary'];
 export type RunTree = components['schemas']['RunTree'];
+export type RunSourceInfo = components['schemas']['RunSourceInfo'];
 export type RunWindowUpdateRequest = components['schemas']['RunWindowUpdateRequest'];
 export type RunWindowResponse = components['schemas']['RunWindowResponse'];
 export type RunMaintenanceWindow = components['schemas']['RunMaintenanceWindow'];

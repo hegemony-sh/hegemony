@@ -23,6 +23,7 @@ import boto3
 from boto3.s3.transfer import TransferConfig
 from botocore.config import Config
 from botocore.exceptions import (
+    ClientError,
     ConnectionClosedError,
     ConnectTimeoutError,
     EndpointConnectionError,
@@ -229,6 +230,7 @@ def generate_presigned_get_url(
     use_external_url: bool = False,
     *,
     conn: S3Connection | None = None,
+    content_disposition: str | None = None,
 ) -> str:
     """Generate presigned URL for downloading an object.
 
@@ -239,6 +241,9 @@ def generate_presigned_get_url(
         use_external_url: If True, sign against the connection's external URL
             so the result is usable from a browser or device
         conn: Optional per-repository connection (platform if omitted)
+        content_disposition: Signed ``Content-Disposition`` the store answers
+            with, so a browser saves the object under this name and not the
+            last segment of its key
 
     Returns:
         Presigned URL string
@@ -263,9 +268,12 @@ def generate_presigned_get_url(
     if expiry_seconds is None:
         expiry_seconds = settings.s3_presign_expiry_seconds
 
+    params = {"Bucket": bucket, "Key": key}
+    if content_disposition:
+        params["ResponseContentDisposition"] = content_disposition
     return client.generate_presigned_url(
         "get_object",
-        Params={"Bucket": bucket, "Key": key},
+        Params=params,
         ExpiresIn=expiry_seconds,
     )
 
@@ -416,6 +424,24 @@ def stream_object(
     except Exception as e:
         logger.error(f"Failed to stream object s3://{bucket}/{key}: {e}")
         raise ValueError(f"Failed to stream object: {e}") from e
+
+
+def object_missing(exc: BaseException) -> bool:
+    """Whether an error from ``get_object_info`` means the object does not exist.
+
+    ``get_object_info`` raises ``ValueError`` for every failure. A missing key
+    raises it with no cause (``NoSuchKey``) or from a 404 ``ClientError`` (a
+    HEAD request has no error body); anything else, such as an unreachable
+    store, is not a missing object.
+    """
+    cause = exc.__cause__
+    if cause is None:
+        return True
+    if isinstance(cause, ClientError):
+        error = cause.response.get("Error", {})
+        status = cause.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+        return str(error.get("Code")) in {"404", "NoSuchKey", "NotFound"} or status == 404
+    return False
 
 
 def get_object_info(bucket: str, key: str, *, conn: S3Connection | None = None) -> dict:

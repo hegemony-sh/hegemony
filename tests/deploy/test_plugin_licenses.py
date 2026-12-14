@@ -189,4 +189,125 @@ def test_conduct_license_does_not_replace_the_code_license(tmp_path):
     assert "no approved first-party code licence text" in result.stderr
 
 
+def _third_party_test(repo: Path, path: str = "tests/integration/compose.yml") -> None:
+    target = repo / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        "# SPDX-FileCopyrightText: 2025 Upstream Ltd\n# SPDX-License-Identifier: Apache-2.0\n"
+    )
+
+
+def test_a_third_party_test_file_may_keep_its_licence(tmp_path):
+    repo = _plugin(tmp_path, "plugin-a", "AGPL-3.0-or-later", "Apache-2.0")
+    _third_party_test(repo)
+    (repo / "LICENSING.md").write_text("tests/integration/compose.yml keeps Apache-2.0.\n")
+    result = _run(tmp_path, {"plugin-a": PIN})
+    assert result.returncode == 0, result.stderr
+    assert "plugin-a: AGPL-3.0-or-later, Apache-2.0; builds no images" in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("reuse_toml", "pattern"),
+    [
+        ("REUSE.toml", "tests/fixtures/**"),
+        ("tests/REUSE.toml", "fixtures/*.json"),
+    ],
+)
+def test_a_test_licence_annotated_in_reuse_toml_passes(tmp_path, reuse_toml, pattern):
+    repo = _plugin(tmp_path, "plugin-a", "AGPL-3.0-or-later", "Apache-2.0")
+    (repo / "tests" / "fixtures").mkdir(parents=True)
+    (repo / "tests" / "fixtures" / "data.json").write_text("{}\n")
+    (repo / reuse_toml).write_text(
+        f'version = 1\n[[annotations]]\npath = ["{pattern}"]\n'
+        'SPDX-License-Identifier = "Apache-2.0"\n'
+    )
+    result = _run(tmp_path, {"plugin-a": PIN})
+    assert result.returncode == 0, result.stderr
+
+
+def test_an_annotation_that_covers_no_file_does_not_count_as_use(tmp_path):
+    repo = _plugin(tmp_path, "plugin-a", "AGPL-3.0-or-later", "Apache-2.0")
+    (repo / "tests" / "fixtures").mkdir(parents=True)
+    (repo / "tests" / "fixtures" / "data.json").write_text("{}\n")
+    (repo / "REUSE.toml").write_text(
+        'version = 1\n[[annotations]]\npath = ["tests/fixtures/*.yml"]\n'
+        'SPDX-License-Identifier = "Apache-2.0"\n'
+    )
+    result = _run(tmp_path, {"plugin-a": PIN})
+    assert result.returncode == 1
+    assert "LICENSES/Apache-2.0.txt is used by no third-party file under tests/" in (result.stderr)
+
+
+def test_an_unused_test_licence_fails(tmp_path):
+    _plugin(tmp_path, "plugin-a", "AGPL-3.0-or-later", "Apache-2.0")
+    result = _run(tmp_path, {"plugin-a": PIN})
+    assert result.returncode == 1
+    assert "LICENSES/Apache-2.0.txt is used by no third-party file under tests/" in (result.stderr)
+
+
+@pytest.mark.parametrize(
+    ("path", "content", "message"),
+    [
+        (
+            "plugins/a/plugin.py",
+            "# SPDX-License-Identifier: Apache-2.0\n",
+            "plugins/a/plugin.py: Apache-2.0 is allowed only for third-party files under tests/",
+        ),
+        (
+            "plugins/a/plugin.py",
+            "# SPDX-License-Identifier: AGPL-3.0-or-later OR Apache-2.0\n",
+            "plugins/a/plugin.py: Apache-2.0 is allowed only for third-party files under tests/",
+        ),
+        (
+            "plugins/a/tests/helper.py",
+            "# SPDX-License-Identifier: Apache-2.0\n",
+            "plugins/a/tests/helper.py: Apache-2.0 is allowed only",
+        ),
+        (
+            "plugins/a/README.md",
+            "<!-- SPDX-License-Identifier: Apache-2.0 -->\n",
+            "plugins/a/README.md: Apache-2.0 is allowed only for third-party files under tests/",
+        ),
+        (
+            "pyproject.toml",
+            '[project]\nlicense = "Apache-2.0"\n',
+            "pyproject.toml: Apache-2.0 is not a plugin package licence",
+        ),
+        (
+            "REUSE.toml",
+            'version = 1\n[[annotations]]\npath = "**"\nSPDX-License-Identifier = "Apache-2.0"\n',
+            "REUSE.toml: an annotation for Apache-2.0 must cover only paths under tests/",
+        ),
+        (
+            "tests/REUSE.toml",
+            'version = 1\n[[annotations]]\npath = "../plugins/**"\nSPDX-License-Identifier = "Apache-2.0"\n',
+            "tests/REUSE.toml: an annotation for Apache-2.0 must cover only paths under tests/",
+        ),
+        (
+            "REUSE.toml",
+            'version = 1\n[[annotations]]\npath = ["tests/**", "plugins/**"]\n'
+            'SPDX-License-Identifier = "Apache-2.0"\n',
+            "REUSE.toml: an annotation for Apache-2.0 must cover only paths under tests/",
+        ),
+    ],
+)
+def test_the_test_licence_cannot_reach_shipped_code(tmp_path, path, content, message):
+    repo = _plugin(tmp_path, "plugin-a", "AGPL-3.0-or-later", "Apache-2.0")
+    _third_party_test(repo)
+    target = repo / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content)
+    result = _run(tmp_path, {"plugin-a": PIN})
+    assert result.returncode == 1
+    assert f"plugin-a: {message}" in result.stderr
+
+
+def test_a_test_licence_does_not_replace_the_code_license(tmp_path):
+    repo = _plugin(tmp_path, "plugin-a", "Apache-2.0")
+    _third_party_test(repo)
+    result = _run(tmp_path, {"plugin-a": PIN})
+    assert result.returncode == 1
+    assert "no approved first-party code licence text" in result.stderr
+
+
 # REUSE-IgnoreEnd
