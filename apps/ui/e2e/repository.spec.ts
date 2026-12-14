@@ -280,9 +280,11 @@ test.describe('File Repositories Page', () => {
     await fileRow.getByRole('button', { name: 'Open menu' }).click();
     await page.getByRole('menuitem', { name: 'Copy file reference' }).click();
     await expect(page.getByText('File reference copied')).toBeVisible();
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
-      'Internal object storage: nxos64.10.2.3.M.bin',
-    );
+    // The JSON form a flow field takes.
+    expect(JSON.parse(await page.evaluate(() => navigator.clipboard.readText()))).toEqual({
+      repository: 'Internal object storage',
+      path: 'nxos64.10.2.3.M.bin',
+    });
   });
 
   test('can cancel delete operation', async ({ page }) => {
@@ -426,6 +428,44 @@ test.describe('File Repositories Page', () => {
     await expect(page.getByText('2 files updated')).toBeVisible();
     const rowB = page.locator('tr').filter({ hasText: 'b.cfg' });
     await expect(rowB.getByRole('cell', { name: 'site brno env lab', exact: true })).toBeVisible();
+  });
+
+  test('a tag named like a built-in property can be removed', async ({ page }) => {
+    await setupApiMocks(page, {
+      storedFiles: [createStoredFile({ id: 'a', filename: 'a.cfg', tags: { constructor: 'x' } })],
+    });
+    await page.goto('/file-repositories');
+    await waitForFileRepositoriesPage(page);
+
+    const row = page.locator('tr').filter({ hasText: 'a.cfg' });
+    await row.getByRole('button', { name: 'Open menu' }).click();
+    await page.getByRole('menuitem', { name: 'Edit tags…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Edit tags of a.cfg' });
+    await dialog.getByRole('checkbox', { name: /constructor=x/ }).check();
+    await dialog.getByRole('button', { name: 'Save' }).click();
+
+    await expect(page.getByText('a.cfg updated')).toBeVisible();
+    await expect(row).not.toContainText('constructor');
+  });
+
+  test('the tag editor stays on screen with many tags', async ({ page }) => {
+    const tags = Object.fromEntries(Array.from({ length: 64 }, (_, index) => [`key${index}`, 'v']));
+    await setupApiMocks(page, {
+      storedFiles: [createStoredFile({ id: 'a', filename: 'a.cfg', tags })],
+    });
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.goto('/file-repositories');
+    await waitForFileRepositoriesPage(page);
+
+    await page
+      .locator('tr')
+      .filter({ hasText: 'a.cfg' })
+      .getByRole('button', { name: 'Open menu' })
+      .click();
+    await page.getByRole('menuitem', { name: 'Edit tags…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Edit tags of a.cfg' });
+    await expect(dialog.getByRole('button', { name: 'Save' })).toBeInViewport();
+    await expect(dialog.getByLabel('Add or change')).toBeInViewport();
   });
 
   test('file repository info remains available through the repository selector', async ({

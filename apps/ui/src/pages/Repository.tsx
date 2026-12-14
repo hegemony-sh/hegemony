@@ -84,7 +84,7 @@ import {
 } from '@/components/files/FileRepositoryBrowser';
 import { MoveFilesDialog } from '@/components/files/MoveFilesDialog';
 import { useFileRepositoryBrowser } from '@/hooks/useFileRepositoryBrowser';
-import { fileRefFromStoredFile, formatFileRef } from '@/lib/fileRefs';
+import { fileRefFromStoredFile } from '@/lib/fileRefs';
 import {
   formatBytes,
   joinFolderPath,
@@ -511,7 +511,8 @@ export default function FileRepositoriesPage() {
         label: 'Copy file reference',
         icon: <Copy className="h-4 w-4" />,
         onClick: () =>
-          void copyText(formatFileRef(fileRefFromStoredFile(file, repoName)), 'File reference'),
+          // The JSON form, which a flow field and the API accept as it is.
+          void copyText(JSON.stringify(fileRefFromStoredFile(file, repoName)), 'File reference'),
       },
       {
         label: 'Copy file ID',

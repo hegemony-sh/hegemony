@@ -42,8 +42,9 @@ Each file row has a **…** menu, which also opens when you right-click the
 row:
 
 - **Download** - open the file's download link.
-- **Copy file reference** - copy `repository: folder/file`, the form a flow
-  field takes (see [Use repository files in flows](#use-repository-files-in-flows)).
+- **Copy file reference** - copy `{"repository": "…", "path": "folder/file"}`,
+  the form a flow takes (see
+  [Use repository files in flows](#use-repository-files-in-flows)).
 - **Copy file ID** - copy the file's ID.
 - **Edit tags…** - remove tags or add and change them.
 - **Move…** - pick the destination in a folder tree.

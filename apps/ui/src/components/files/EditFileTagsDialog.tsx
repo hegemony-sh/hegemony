@@ -64,7 +64,8 @@ export function EditFileTagsDialog({ open, onOpenChange, files, onSave }: EditFi
 
   const tags = chipsToTags(added);
   // A key set here replaces its old value; removing it as well would be refused.
-  const removeKeys = [...removed].filter((key) => !(key in tags));
+  // Own keys only: `constructor` or `toString` are valid tag keys too.
+  const removeKeys = [...removed].filter((key) => !Object.prototype.hasOwnProperty.call(tags, key));
   const nothingToDo = Object.keys(tags).length === 0 && removeKeys.length === 0;
 
   const toggleRemoved = (key: string, remove: boolean) =>
@@ -80,7 +81,7 @@ export function EditFileTagsDialog({ open, onOpenChange, files, onSave }: EditFi
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>
@@ -91,7 +92,8 @@ export function EditFileTagsDialog({ open, onOpenChange, files, onSave }: EditFi
           {existing.length > 0 && (
             <fieldset className="space-y-2">
               <legend className="text-sm font-medium">Remove</legend>
-              <div className="space-y-1.5">
+              {/* A file may carry 64 tags, a bulk choice more: the list scrolls. */}
+              <div className="max-h-60 space-y-1.5 overflow-y-auto pr-1">
                 {existing.map(([key, { values, count }]) => {
                   const id = `remove-tag-${key}`;
                   return (
