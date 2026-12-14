@@ -128,6 +128,11 @@ tasks:
     cmds:
       - npm --prefix apps/ui run shots
 
+  docs:screenshots:drop-noise:
+    desc: Restore regenerated screenshots that differ from HEAD by fewer than 500 pixels (anti-aliasing noise)
+    cmds:
+      - python3 scripts/screenshot_drift.py --min-pixels 500
+
   docs:generate:
     desc: Regenerate the docs index, docs/reference/ pages, and the UI help-content module
     cmds:

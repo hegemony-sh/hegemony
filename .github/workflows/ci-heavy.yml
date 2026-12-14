@@ -1048,6 +1048,17 @@ jobs:
       - name: Regenerate screenshots
         run: npm --prefix apps/ui run shots
 
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      # Anti-aliasing moves a few dozen pixels between runs. Restore each
+      # screenshot that differs from main by fewer than 500 pixels, so the
+      # next step only proposes images a reader would see change.
+      - name: Drop screenshots that changed only by noise
+        run: python3 scripts/screenshot_drift.py --min-pixels 500
+
       - name: Open a refresh PR if screenshots changed
         env:
           GH_TOKEN: ${{ github.token }}
