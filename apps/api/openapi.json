@@ -18796,7 +18796,7 @@
                     "files"
                 ],
                 "summary": "Update File",
-                "description": "Rename a file, or edit its tags and attributes field by field.\n\nOnly the keys the request names change: ``remove_tags`` and\n``remove_attributes`` drop keys (a key the file lacks is ignored), then\n``tags`` and ``attributes`` add or overwrite keys. Two people editing\ndifferent keys at the same time both keep their change.\n\n``filename`` renames the file in its folder. It is refused (409) when\nanother file in the folder has that name, or when a flow names the file\nby its path, as a move is.\n\nThe stored object is not touched: the name, tags and attributes live only\nin the catalog. The folder changes with ``POST /files/{file_id}/move``.\nStrict own-org lookup: shared-org files are read-only for tenants.",
+                "description": "Rename a file, or edit its tags and attributes field by field.\n\nOnly the keys the request names change: ``remove_tags`` and\n``remove_attributes`` drop keys (a key the file lacks is ignored), then\n``tags`` and ``attributes`` add or overwrite keys. Two people editing\ndifferent keys at the same time both keep their change.\n\n``filename`` renames the file in its folder. It is refused (409) when\nanother file in the folder has that name, when a flow names the file by\nits path (as a move is), or while a running step holds a download link to\nit (the link carries the name).\n\nThe stored object is not touched: the name, tags and attributes live only\nin the catalog. The folder changes with ``POST /files/{file_id}/move``.\nStrict own-org lookup: shared-org files are read-only for tenants.",
                 "operationId": "update_file_files__file_id__patch",
                 "security": [
                     {
@@ -18884,7 +18884,7 @@
                         }
                     },
                     "409": {
-                        "description": "Conflict - a file with the new name already exists in the folder, or a flow names the file by its path",
+                        "description": "Conflict - a file with the new name already exists in the folder, a flow names the file by its path, or a running step is downloading it",
                         "content": {
                             "application/json": {
                                 "schema": {

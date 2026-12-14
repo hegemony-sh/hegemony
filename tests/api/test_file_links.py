@@ -641,3 +641,42 @@ async def test_a_file_name_outside_latin_1_downloads_with_an_encoded_header(
     assert disposition.startswith("attachment; filename=")
     assert "filename*=UTF-8''" in disposition
     disposition.encode("latin-1")
+
+
+@pytest.mark.asyncio
+async def test_a_file_a_running_step_downloads_cannot_be_renamed_until_its_link_ends(
+    api_client, db_session, default_org
+):
+    """The link carries the file's name: a rename would break the download."""
+    from apps.api.routers.repositories import update_file
+    from apps.api.schemas import StoredFileUpdate
+    from tests.tenancy_helpers import DEFAULT_ORG_CTX, org_context_vars
+
+    stored = await _file(db_session, default_org.id)
+    run, step_run = await _step(db_session, default_org.id)
+    body = (await _open(api_client, run, step_run, stored.id)).json()
+
+    async def _rename() -> None:
+        with org_context_vars(default_org.id):
+            await update_file(
+                file_id=stored.id,
+                request=StoredFileUpdate(filename="renamed.bin"),
+                principal=None,
+                org=DEFAULT_ORG_CTX,
+                db=db_session,
+            )
+
+    with pytest.raises(HTTPException) as exc:
+        await _rename()
+    assert exc.value.status_code == 409
+    assert str(run.id) in str(exc.value.detail)
+    assert (await api_client.get(body["path"])).status_code == 200
+
+    # Once the step closes its link, the file can be renamed.
+    revoked = await api_client.delete(
+        f"/internal/runs/{run.id}/file-links/{body['token_id']}", headers=HEADERS
+    )
+    assert revoked.status_code in (200, 204)
+    await _rename()
+    await db_session.refresh(stored)
+    assert stored.filename == "renamed.bin"

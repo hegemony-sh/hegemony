@@ -4550,8 +4550,9 @@ export interface paths {
      *     different keys at the same time both keep their change.
      *
      *     ``filename`` renames the file in its folder. It is refused (409) when
-     *     another file in the folder has that name, or when a flow names the file
-     *     by its path, as a move is.
+     *     another file in the folder has that name, when a flow names the file by
+     *     its path (as a move is), or while a running step holds a download link to
+     *     it (the link carries the name).
      *
      *     The stored object is not touched: the name, tags and attributes live only
      *     in the catalog. The folder changes with ``POST /files/{file_id}/move``.
@@ -33174,7 +33175,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorDetail'];
         };
       };
-      /** @description Conflict - a file with the new name already exists in the folder, or a flow names the file by its path */
+      /** @description Conflict - a file with the new name already exists in the folder, a flow names the file by its path, or a running step is downloading it */
       409: {
         headers: {
           [name: string]: unknown;

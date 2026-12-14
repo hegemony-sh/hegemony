@@ -52,7 +52,8 @@ row:
 - **Edit tags…** - remove tags or add and change them.
 - **Rename…** - give the file a new name in its folder. A name another
   file in the folder has is refused, and so is renaming a file a flow names
-  by its path (change the flow first).
+  by its path (change the flow first) or one a running step is downloading
+  (rename it after the run).
 - **Move…** - pick the destination in a folder tree.
 - **Delete** - asks first; this cannot be undone.
 
@@ -117,7 +118,8 @@ touched. The folder changes with **Move**, not here.
 Renaming works through the same edit: `{"filename": "new-name.bin"}`. The
 object in storage keeps its key; only the catalog name changes. The name
 must be one path segment (no `/` or `\`), and the API answers 409 when the
-folder already has a file of that name or a flow names the file by its path.
+folder already has a file of that name, a flow names the file by its path,
+or a running step holds a download link to it (the link carries the name).
 
 The file list's **Tags** column can be filtered by text. Through the API,
 `GET /files?tags[role]=firmware&tags[stage]=golden` lists the files that

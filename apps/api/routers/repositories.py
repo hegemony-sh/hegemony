@@ -1535,6 +1535,29 @@ async def _refuse_moving_files_flows_name(
     raise HTTPException(status_code=409, detail=detail)
 
 
+async def _refuse_renaming_a_file_runs_download(
+    db: AsyncSession, stored_file: StoredFileModel
+) -> None:
+    """Refuse (409) renaming a file a running step holds a download link to.
+
+    The link carries the file's name and opens the file only under it, so a
+    rename would break a transfer to a device in the middle of a run.
+    """
+    from ..services.file_links import runs_with_live_links
+
+    runs = await runs_with_live_links(db, stored_file.id)
+    if runs:
+        listed = ", ".join(str(run_id) for run_id in runs[:3])
+        more = f" (+{len(runs) - 3} more)" if len(runs) > 3 else ""
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"A running step is downloading {stored_file.filename} (run {listed}{more}); "
+                "renaming it would break the download. Rename it after the run ends."
+            ),
+        )
+
+
 async def _refuse_renaming_a_repository_flows_name(
     db: AsyncSession, file_repository: FileRepositoryModel, caller_org_id: UUID
 ) -> None:
@@ -3267,8 +3290,8 @@ async def get_file(
         404: {"description": "File not found", "model": ErrorDetail},
         409: {
             "description": (
-                "Conflict - a file with the new name already exists in the folder, or a "
-                "flow names the file by its path"
+                "Conflict - a file with the new name already exists in the folder, a "
+                "flow names the file by its path, or a running step is downloading it"
             ),
             "model": ConflictDetail,
         },
@@ -3293,8 +3316,9 @@ async def update_file(
     different keys at the same time both keep their change.
 
     ``filename`` renames the file in its folder. It is refused (409) when
-    another file in the folder has that name, or when a flow names the file
-    by its path, as a move is.
+    another file in the folder has that name, when a flow names the file by
+    its path (as a move is), or while a running step holds a download link to
+    it (the link carries the name).
 
     The stored object is not touched: the name, tags and attributes live only
     in the catalog. The folder changes with ``POST /files/{file_id}/move``.
@@ -3334,6 +3358,7 @@ async def update_file(
                 detail=f"A file named {new_filename} already exists in this folder",
             )
         await _refuse_moving_files_flows_name(db, [stored_file], org.org_id, action="renaming")
+        await _refuse_renaming_a_file_runs_download(db, stored_file)
 
     before_tags = dict(stored_file.tags or {})
     before_attributes = dict(stored_file.attributes or {})
