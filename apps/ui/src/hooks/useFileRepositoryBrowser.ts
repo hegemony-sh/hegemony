@@ -63,6 +63,8 @@ export interface FileRepositoryBrowserData {
   hasMore: boolean;
   loadMore: () => void;
   loadingMore: boolean;
+  /** Any fetch of the file list, a refresh included; Load more waits for it. */
+  busy: boolean;
   /** The first page (or the folder summary) is still loading. */
   loading: boolean;
   error: string | null;
@@ -152,7 +154,7 @@ export function useFileRepositoryBrowser({
 
   // A next page fetched during a refresh would cancel it and be appended to
   // the stale pages, so loading more waits until the list is not fetching.
-  const { fetchNextPage, hasNextPage, isFetching } = filesQuery;
+  const { fetchNextPage, hasNextPage, isFetching, isFetchingNextPage } = filesQuery;
 
   return {
     search,
@@ -169,7 +171,8 @@ export function useFileRepositoryBrowser({
     loadMore: () => {
       if (hasNextPage && !isFetching) void fetchNextPage();
     },
-    loadingMore: isFetching,
+    loadingMore: isFetchingNextPage,
+    busy: isFetching,
     loading: active && (foldersQuery.isPending || filesQuery.isPending),
     error: errorMessage(filesQuery.error) ?? errorMessage(foldersQuery.error),
     refresh: async () => {

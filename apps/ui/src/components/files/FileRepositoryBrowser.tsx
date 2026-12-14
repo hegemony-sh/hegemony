@@ -205,12 +205,7 @@ export function FileRepositoryBrowser({
             {browser.hasMore ? ', more on the server' : ''}
           </span>
           {browser.hasMore && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={browser.loadMore}
-              disabled={browser.loadingMore}
-            >
+            <Button variant="outline" size="sm" onClick={browser.loadMore} disabled={browser.busy}>
               {browser.loadingMore ? 'Loading…' : 'Load more files'}
             </Button>
           )}
