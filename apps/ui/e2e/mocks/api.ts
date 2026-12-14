@@ -4906,6 +4906,23 @@ export async function setupApiMocks(page: Page, options: MockApiOptions = {}): P
         return;
       }
       const body = route.request().postDataJSON() as StoredFileUpdate;
+      if (body.filename && body.filename !== file.filename) {
+        const taken = storedFiles.some(
+          (other) =>
+            other.id !== file.id &&
+            other.file_repository_id === file.file_repository_id &&
+            (other.folder_path || '') === (file.folder_path || '') &&
+            other.filename === body.filename,
+        );
+        if (taken) {
+          await route.fulfill({
+            status: 409,
+            json: { detail: `A file named ${body.filename} already exists in this folder` },
+          });
+          return;
+        }
+        file.filename = body.filename;
+      }
       const tags = { ...file.tags };
       for (const key of body.remove_tags ?? []) delete tags[key];
       const attributes: Record<string, unknown> = { ...file.attributes };

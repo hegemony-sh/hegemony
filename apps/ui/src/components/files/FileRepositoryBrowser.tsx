@@ -17,9 +17,14 @@
  * "Load more" while the server has more files than are loaded. The page also
  * turns on a folder tree beside the list, a "…" menu on each file (the same
  * menu opens on right-click) and checkboxes with a bulk action bar.
+ *
+ * With onDropFiles, files can be dragged onto a folder in the tree or in the
+ * list (".." too). Dragging a ticked file takes every ticked file along. Like
+ * FileTree (flow attachments) it uses native drag and drop and marks the drag
+ * with TREE_MOVE_MIME, so an upload drop zone ignores it.
  */
 
-import { useMemo } from 'react';
+import { cloneElement, useMemo, useState } from 'react';
 import { Search } from 'lucide-react';
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
 
@@ -28,7 +33,8 @@ import { BulkActionToolbar, type BulkActionToolbarAction } from '@/components/Bu
 import type { Column } from '@/components/DataTable';
 import { ResourceBrowser, type ResourceItem } from '@/components/ResourceBrowser';
 import { RowActions, RowContextMenu, type RowAction } from '@/components/RowActions';
-import { FolderTree } from '@/components/files/FolderTree';
+import { FolderTree, type FolderTreeDrop } from '@/components/files/FolderTree';
+import { TREE_MOVE_MIME } from '@/components/files/attachmentTree';
 import { Button } from '@/components/ui/button';
 import { ErrorBanner } from '@/components/ui/error-banner';
 import { Input } from '@/components/ui/input';
@@ -40,6 +46,7 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import type { FileRepositoryBrowserData, FileSearchScope } from '@/hooks/useFileRepositoryBrowser';
+import { cn } from '@/lib/utils';
 
 export type FileBrowserItem = ResourceItem<StoredFileSummary | null>;
 
@@ -70,6 +77,8 @@ export interface FileRepositoryBrowserProps {
   fileActions?: (file: StoredFileSummary) => RowAction[];
   /** The bar shown while files are ticked (selectionMode "bulk"). */
   bulkActions?: BulkActionToolbarAction[];
+  /** Moves files dragged onto a folder; without it, nothing can be dragged. */
+  onDropFiles?: (files: StoredFileSummary[], destination: string) => void;
 }
 
 const SCOPE_LABELS: Record<FileSearchScope, string> = {
@@ -117,6 +126,7 @@ export function FileRepositoryBrowser({
   showFolderTree = false,
   fileActions,
   bulkActions,
+  onDropFiles,
 }: FileRepositoryBrowserProps) {
   const { files, childFolders, searching, appliedSearch, scope } = browser;
   const repositoryWide = searching && scope === 'repository';
@@ -181,6 +191,73 @@ export function FileRepositoryBrowser({
     return files.filter((file) => wanted.has(file.id));
   }, [files, selectedIds]);
 
+  // Drag and drop: the files being dragged, and the folder row under them.
+  const [dragged, setDragged] = useState<StoredFileSummary[] | null>(null);
+  const [rowDropTarget, setRowDropTarget] = useState<string | null>(null);
+
+  const endDrag = () => {
+    setDragged(null);
+    setRowDropTarget(null);
+  };
+
+  /** The dragged files not already in *path*: the ones a drop there moves. */
+  const movingTo = (path: string) =>
+    (dragged ?? []).filter((file) => (file.folder_path || '') !== path);
+
+  const dropOn = (path: string) => {
+    const moving = movingTo(path);
+    endDrag();
+    if (moving.length > 0) onDropFiles?.(moving, path);
+  };
+
+  const treeDrop: FolderTreeDrop | undefined = onDropFiles
+    ? { canDrop: (path) => movingTo(path).length > 0, onDrop: dropOn }
+    : undefined;
+
+  const startDrag = (event: React.DragEvent, file: StoredFileSummary) => {
+    const ticked = selectedLoaded.some((selected) => selected.id === file.id);
+    const files = ticked ? selectedLoaded : [file];
+    setDragged(files);
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData(TREE_MOVE_MIME, '1');
+    event.dataTransfer.setData('text/plain', files.map((each) => each.filename).join('\n'));
+  };
+
+  const wrapRow = (item: FileBrowserItem, row: React.ReactElement): React.ReactNode => {
+    let element = row;
+    if (onDropFiles && item.type === 'file' && item.raw) {
+      const file = item.raw;
+      element = cloneElement(row, {
+        draggable: true,
+        onDragStart: (event: React.DragEvent) => startDrag(event, file),
+        onDragEnd: endDrag,
+      });
+    } else if (onDropFiles && item.type === 'folder') {
+      element = cloneElement(row, {
+        onDragOver: (event: React.DragEvent) => {
+          if (movingTo(item.path).length === 0) return;
+          event.preventDefault();
+          event.dataTransfer.dropEffect = 'move';
+          setRowDropTarget(item.id);
+        },
+        onDragLeave: () => setRowDropTarget((current) => (current === item.id ? null : current)),
+        onDrop: (event: React.DragEvent) => {
+          if (movingTo(item.path).length === 0) return;
+          event.preventDefault();
+          dropOn(item.path);
+        },
+        className: cn(
+          row.props.className,
+          rowDropTarget === item.id && 'bg-primary/10 outline outline-1 outline-primary',
+        ),
+      });
+    }
+    if (fileActions && item.type === 'file' && item.raw) {
+      return <RowContextMenu actions={fileActions(item.raw)}>{element}</RowContextMenu>;
+    }
+    return element;
+  };
+
   const noMatches = `No files match “${appliedSearch}”${
     repositoryWide ? ' in this repository' : ' in this folder'
   }.`;
@@ -205,16 +282,7 @@ export function FileRepositoryBrowser({
             }
           : undefined
       }
-      wrapRow={
-        fileActions
-          ? (item, row) =>
-              item.type === 'file' && item.raw ? (
-                <RowContextMenu actions={fileActions(item.raw)}>{row}</RowContextMenu>
-              ) : (
-                row
-              )
-          : undefined
-      }
+      wrapRow={fileActions || onDropFiles ? wrapRow : undefined}
       actions={actions}
       isLoading={browser.loading || loading}
       emptyTitle={searching ? 'No matches' : undefined}
@@ -306,6 +374,7 @@ export function FileRepositoryBrowser({
             folders={browser.folders}
             currentPath={folderPath}
             onNavigate={navigate}
+            drop={treeDrop}
           />
         </div>
       </Panel>

@@ -7182,15 +7182,25 @@ class StoredFileSummary(_StoredFileFields):
 
 
 class StoredFileUpdate(BaseModel):
-    """Field-by-field edit of a stored file's tags and attributes.
+    """Field-by-field edit of a stored file's name, tags and attributes.
 
     Only the keys named change. ``remove_tags`` and ``remove_attributes`` go
     first, then ``tags`` and ``attributes`` set their keys; every other key
     keeps its value. A key may not be both set and removed in one edit.
+    ``filename`` renames the file in its folder.
     """
 
     model_config = ConfigDict(extra="forbid")
 
+    filename: str | None = Field(
+        None,
+        min_length=1,
+        max_length=255,
+        description=(
+            "New name of the file in its folder; one path segment (no '/', '\\' or NUL). "
+            "The stored object keeps its key: the name lives in the catalog."
+        ),
+    )
     tags: FileTags | None = Field(None, description="Tags to add or change")
     remove_tags: list[str] = Field(
         default_factory=list, max_length=MAX_FILE_TAGS, description="Tag keys to remove"
@@ -7202,9 +7212,15 @@ class StoredFileUpdate(BaseModel):
 
     @model_validator(mode="after")
     def _one_change_per_key(self) -> "StoredFileUpdate":
-        if not (self.tags or self.remove_tags or self.attributes or self.remove_attributes):
+        if not (
+            self.filename
+            or self.tags
+            or self.remove_tags
+            or self.attributes
+            or self.remove_attributes
+        ):
             raise ValueError(
-                "Send at least one of tags, remove_tags, attributes or remove_attributes"
+                "Send at least one of filename, tags, remove_tags, attributes or remove_attributes"
             )
         for label, set_values, removed in (
             ("Tag", self.tags, self.remove_tags),

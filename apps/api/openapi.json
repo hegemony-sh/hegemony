@@ -18796,7 +18796,7 @@
                     "files"
                 ],
                 "summary": "Update File",
-                "description": "Edit a file's tags and attributes, field by field.\n\nOnly the keys the request names change: ``remove_tags`` and\n``remove_attributes`` drop keys (a key the file lacks is ignored), then\n``tags`` and ``attributes`` add or overwrite keys. Two people editing\ndifferent keys at the same time both keep their change.\n\nThe stored object is not touched: tags and attributes live only in the\ncatalog. The folder changes with ``POST /files/{file_id}/move``. Strict\nown-org lookup: shared-org files are read-only for tenants.",
+                "description": "Rename a file, or edit its tags and attributes field by field.\n\nOnly the keys the request names change: ``remove_tags`` and\n``remove_attributes`` drop keys (a key the file lacks is ignored), then\n``tags`` and ``attributes`` add or overwrite keys. Two people editing\ndifferent keys at the same time both keep their change.\n\n``filename`` renames the file in its folder. It is refused (409) when\nanother file in the folder has that name, or when a flow names the file\nby its path, as a move is.\n\nThe stored object is not touched: the name, tags and attributes live only\nin the catalog. The folder changes with ``POST /files/{file_id}/move``.\nStrict own-org lookup: shared-org files are read-only for tenants.",
                 "operationId": "update_file_files__file_id__patch",
                 "security": [
                     {
@@ -18863,12 +18863,32 @@
                             }
                         }
                     },
+                    "400": {
+                        "description": "The new filename is not one path segment",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
                     "404": {
                         "description": "File not found",
                         "content": {
                             "application/json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict - a file with the new name already exists in the folder, or a flow names the file by its path",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ConflictDetail"
                                 }
                             }
                         }
@@ -58491,6 +58511,20 @@
             },
             "StoredFileUpdate": {
                 "properties": {
+                    "filename": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "maxLength": 255,
+                                "minLength": 1
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Filename",
+                        "description": "New name of the file in its folder; one path segment (no '/', '\\' or NUL). The stored object keeps its key: the name lives in the catalog."
+                    },
                     "tags": {
                         "anyOf": [
                             {
@@ -58543,7 +58577,7 @@
                 "additionalProperties": false,
                 "type": "object",
                 "title": "StoredFileUpdate",
-                "description": "Field-by-field edit of a stored file's tags and attributes.\n\nOnly the keys named change. ``remove_tags`` and ``remove_attributes`` go\nfirst, then ``tags`` and ``attributes`` set their keys; every other key\nkeeps its value. A key may not be both set and removed in one edit."
+                "description": "Field-by-field edit of a stored file's name, tags and attributes.\n\nOnly the keys named change. ``remove_tags`` and ``remove_attributes`` go\nfirst, then ``tags`` and ``attributes`` set their keys; every other key\nkeeps its value. A key may not be both set and removed in one edit.\n``filename`` renames the file in its folder."
             },
             "SyncMode": {
                 "type": "string",

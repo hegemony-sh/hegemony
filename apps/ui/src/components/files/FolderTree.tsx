@@ -11,8 +11,10 @@
  * holds the current folder opens by itself; the chevrons open and close the
  * others.
  *
- * FileTree (flow attachments) lists files too and toggles a folder on click,
- * so it does not fit a browser where the table lists the files.
+ * With `drop`, every folder (the root too) takes files dragged from the
+ * list, as FileTree (flow attachments) takes its own nodes: native drag and
+ * drop, the same highlight. FileTree lists files too and toggles a folder on
+ * click, so it does not fit a browser where the table lists the files.
  */
 
 import { useEffect, useMemo, useState } from 'react';
@@ -26,6 +28,13 @@ export interface FolderTreeEntry {
   file_count: number;
 }
 
+/** Files dragged onto a folder; see FolderTree's `drop`. */
+export interface FolderTreeDrop {
+  /** Whether what is being dragged may be dropped on *path* (false when nothing is). */
+  canDrop: (path: string) => boolean;
+  onDrop: (path: string) => void;
+}
+
 export interface FolderTreeProps {
   /** Every folder, ancestors included, e.g. the folder summary. */
   folders: FolderTreeEntry[];
@@ -36,6 +45,8 @@ export interface FolderTreeProps {
   label: string;
   rootLabel?: string;
   className?: string;
+  /** Lets each folder take files dragged onto it. */
+  drop?: FolderTreeDrop;
 }
 
 interface FolderNode {
@@ -89,8 +100,27 @@ export function FolderTree({
   label,
   rootLabel = 'Root',
   className,
+  drop,
 }: FolderTreeProps) {
   const tree = useMemo(() => buildTree(folders), [folders]);
+  const [dropTargetPath, setDropTargetPath] = useState<string | null>(null);
+
+  const dropProps = (path: string): React.HTMLAttributes<HTMLElement> | undefined =>
+    drop && {
+      onDragOver: (event) => {
+        if (!drop.canDrop(path)) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+        setDropTargetPath(path);
+      },
+      onDragLeave: () => setDropTargetPath((current) => (current === path ? null : current)),
+      onDrop: (event) => {
+        setDropTargetPath(null);
+        if (!drop.canDrop(path)) return;
+        event.preventDefault();
+        drop.onDrop(path);
+      },
+    };
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(ancestorsOf(currentPath)));
 
   // Opening a deep folder elsewhere (breadcrumb, search result) shows it here.
@@ -139,6 +169,8 @@ export function FolderTree({
                 name={folder.name}
                 fileCount={folder.fileCount}
                 current={current}
+                dropTarget={dropTargetPath === folder.path}
+                dropProps={dropProps(folder.path)}
                 icon={
                   current || open ? (
                     <FolderOpen className="size-4 shrink-0 text-primary" />
@@ -161,6 +193,8 @@ export function FolderTree({
       <FolderButton
         name={rootLabel}
         current={currentPath === ''}
+        dropTarget={dropTargetPath === ''}
+        dropProps={dropProps('')}
         icon={<HardDrive className="size-4 shrink-0 text-muted-foreground" />}
         onClick={() => onNavigate('')}
       />
@@ -173,12 +207,16 @@ function FolderButton({
   name,
   fileCount,
   current,
+  dropTarget = false,
+  dropProps,
   icon,
   onClick,
 }: {
   name: string;
   fileCount?: number;
   current: boolean;
+  dropTarget?: boolean;
+  dropProps?: React.HTMLAttributes<HTMLElement>;
   icon: React.ReactNode;
   onClick: () => void;
 }) {
@@ -186,9 +224,11 @@ function FolderButton({
     <button
       type="button"
       aria-current={current ? 'true' : undefined}
+      {...dropProps}
       className={cn(
-        'flex min-w-0 flex-1 items-center gap-2 rounded-sm px-1.5 py-1 text-left',
+        'flex min-w-0 flex-1 items-center gap-2 rounded-sm border border-transparent px-1.5 py-1 text-left',
         current ? 'bg-muted font-medium text-foreground' : 'text-foreground hover:bg-muted/60',
+        dropTarget && 'border-primary bg-primary/10 text-foreground',
       )}
       onClick={onClick}
     >

@@ -1452,6 +1452,7 @@ async def _refuse_moving_files_flows_name(
     caller_org_id: UUID,
     *,
     whole_subtree: bool = False,
+    action: str = "moving",
 ) -> None:
     """Refuse (409) a move or rename that would change the path a flow names.
 
@@ -1461,7 +1462,8 @@ async def _refuse_moving_files_flows_name(
     moving an extra copy while another file keeps the path. The flows are
     scanned once per repository, however many files move.
     ``whole_subtree``: every file under the moved folder moves, so no copy of
-    one stays behind and the copy check is skipped.
+    one stays behind and the copy check is skipped. ``action`` names the
+    change in the refusal ("moving", "renaming").
     """
     from ..services.file_refs import file_path, iter_file_refs
 
@@ -1521,7 +1523,7 @@ async def _refuse_moving_files_flows_name(
             detail += f" (+{foreign_count} in other organizations)"
     else:
         detail = f"{foreign_count} flow(s) in other organizations name {files_text} by its path"
-    detail += "; moving it would break them. Change those flows first."
+    detail += f"; {action} it would break them. Change those flows first."
     raise HTTPException(status_code=409, detail=detail)
 
 
@@ -3253,7 +3255,15 @@ async def get_file(
     response_model=StoredFile,
     responses={
         **AUTH_ERROR_RESPONSES,
+        400: {"description": "The new filename is not one path segment", "model": ErrorDetail},
         404: {"description": "File not found", "model": ErrorDetail},
+        409: {
+            "description": (
+                "Conflict - a file with the new name already exists in the folder, or a "
+                "flow names the file by its path"
+            ),
+            "model": ConflictDetail,
+        },
         422: _validation_or_detail_422(
             "Invalid edit: FastAPI's validation errors for the request body, or a "
             "text detail when the merged tags or attributes break a limit"
@@ -3267,16 +3277,20 @@ async def update_file(
     org: CurrentOrg,
     db: AsyncSession = Depends(get_db),
 ) -> StoredFile:
-    """Edit a file's tags and attributes, field by field.
+    """Rename a file, or edit its tags and attributes field by field.
 
     Only the keys the request names change: ``remove_tags`` and
     ``remove_attributes`` drop keys (a key the file lacks is ignored), then
     ``tags`` and ``attributes`` add or overwrite keys. Two people editing
     different keys at the same time both keep their change.
 
-    The stored object is not touched: tags and attributes live only in the
-    catalog. The folder changes with ``POST /files/{file_id}/move``. Strict
-    own-org lookup: shared-org files are read-only for tenants.
+    ``filename`` renames the file in its folder. It is refused (409) when
+    another file in the folder has that name, or when a flow names the file
+    by its path, as a move is.
+
+    The stored object is not touched: the name, tags and attributes live only
+    in the catalog. The folder changes with ``POST /files/{file_id}/move``.
+    Strict own-org lookup: shared-org files are read-only for tenants.
     """
     result = await db.execute(
         select(StoredFileModel)
@@ -3290,6 +3304,25 @@ async def update_file(
     stored_file = result.scalar_one_or_none()
     if not stored_file:
         raise HTTPException(status_code=404, detail="File not found")
+
+    before_filename = stored_file.filename
+    new_filename = before_filename
+    if request.filename is not None and request.filename != before_filename:
+        new_filename = _validate_object_filename(request.filename)
+        folder = _file_folder_path(stored_file)
+        conflict = await _find_folder_conflict(
+            db,
+            file_repository_id=stored_file.file_repository_id,
+            filename=new_filename,
+            folder_path=folder,
+            exclude_file_id=stored_file.id,
+        )
+        if conflict is not None:
+            raise HTTPException(
+                status_code=409,
+                detail=f"A file named {new_filename} already exists in this folder",
+            )
+        await _refuse_moving_files_flows_name(db, [stored_file], org.org_id, action="renaming")
 
     before_tags = dict(stored_file.tags or {})
     before_attributes = dict(stored_file.attributes or {})
@@ -3305,9 +3338,15 @@ async def update_file(
 
     # Compared as JSON, not as Python values: True == 1 in Python, but
     # changing an attribute from 1 to true is a change.
-    if _same_json(new_tags, before_tags) and _same_json(new_attributes, before_attributes):
+    if (
+        new_filename == before_filename
+        and _same_json(new_tags, before_tags)
+        and _same_json(new_attributes, before_attributes)
+    ):
         return StoredFile.model_validate(stored_file)
 
+    before_fields = entity_to_dict(stored_file, STORED_FILE_AUDIT_FIELDS)
+    stored_file.filename = new_filename
     stored_file.tags = new_tags
     stored_file.attributes = new_attributes
     # A change only of a value's JSON type compares equal in Python too, so
@@ -3327,7 +3366,7 @@ async def update_file(
         actor_sub=actor_sub,
         actor_username=actor_username,
         before_state={
-            **entity_to_dict(stored_file, STORED_FILE_AUDIT_FIELDS),
+            **before_fields,
             "tags": before_tags,
             "attributes": before_attributes,
         },

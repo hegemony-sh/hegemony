@@ -22,6 +22,7 @@ import {
   HardDrive,
   Hash,
   Info,
+  PenLine,
   Tags,
   Trash2,
   FolderPlus,
@@ -83,6 +84,7 @@ import {
   type FileBrowserItem,
 } from '@/components/files/FileRepositoryBrowser';
 import { MoveFilesDialog } from '@/components/files/MoveFilesDialog';
+import { RenameFileDialog } from '@/components/files/RenameFileDialog';
 import { useFileRepositoryBrowser } from '@/hooks/useFileRepositoryBrowser';
 import { fileRefFromStoredFile } from '@/lib/fileRefs';
 import {
@@ -94,7 +96,7 @@ import {
 import { formatDateTime, formatShortDate } from '@/lib/formatters';
 
 /** An action on files picked from the row menu or the bulk bar. */
-type FileAction = { kind: 'move' | 'tags' | 'delete'; files: StoredFileSummary[] };
+type FileAction = { kind: 'rename' | 'move' | 'tags' | 'delete'; files: StoredFileSummary[] };
 
 /** Requests sent at once by a bulk action; the rest wait their turn. */
 const BULK_CONCURRENCY = 6;
@@ -433,6 +435,11 @@ export default function FileRepositoriesPage() {
       moveFile(file.id, { destination_folder_path: destination || undefined }),
     );
 
+  const handleRenameFile = (file: StoredFileSummary, filename: string) =>
+    runFileAction([file], { done: `renamed to ${filename}`, failed: 'rename' }, () =>
+      updateFile(file.id, { filename }),
+    );
+
   const handleEditTags = (files: StoredFileSummary[], update: StoredFileUpdate) =>
     runFileAction(files, { done: 'updated', failed: 'update' }, (file) =>
       updateFile(file.id, update),
@@ -534,6 +541,11 @@ export default function FileRepositoriesPage() {
     if (selectedIsShared) return actions;
     return [
       ...actions,
+      {
+        label: 'Rename…',
+        icon: <PenLine className="h-4 w-4" />,
+        onClick: () => setFileAction({ kind: 'rename', files: [file] }),
+      },
       {
         label: 'Edit tags…',
         icon: <Tags className="h-4 w-4" />,
@@ -688,6 +700,9 @@ export default function FileRepositoriesPage() {
           onSelectionChange={(ids) => setSelectedIds(ids)}
           fileActions={fileActions}
           bulkActions={bulkActions}
+          onDropFiles={
+            selectedIsShared ? undefined : (files, to) => void handleMoveFiles(files, to)
+          }
           // Until the default repository is picked there is nothing to list.
           loading={!browserRepositoryId}
           actions={
@@ -890,6 +905,13 @@ export default function FileRepositoriesPage() {
         confirmLabel="Delete"
         onConfirm={() => handleDeleteFiles(actionFiles)}
         variant="destructive"
+      />
+
+      <RenameFileDialog
+        open={fileAction?.kind === 'rename'}
+        onOpenChange={closeFileAction}
+        filename={actionFiles[0]?.filename ?? ''}
+        onRename={(filename) => handleRenameFile(actionFiles[0], filename)}
       />
 
       <MoveFilesDialog

@@ -286,6 +286,71 @@ async def test_an_edit_may_not_take_the_file_over_the_tag_limit(db_session, repo
     assert stored.tags == full
 
 
+# ── Rename ────────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_a_rename_changes_the_name_and_is_audited(db_session, repo, principal):
+    stored = await _file(db_session, repo, "cat9k.bin", tags={"role": "firmware"})
+    object_key = stored.object_key
+
+    with org_context_vars(repo.org_id):
+        updated = await update_file(
+            file_id=stored.id,
+            request=StoredFileUpdate(filename="cat9k-17.09.bin"),
+            principal=principal,
+            org=DEFAULT_ORG_CTX,
+            db=db_session,
+        )
+
+    assert updated.filename == "cat9k-17.09.bin"
+    assert updated.tags == {"role": "firmware"}
+    await db_session.refresh(stored)
+    assert stored.object_key == object_key
+    audit = (await db_session.execute(select(AuditLog))).scalar_one()
+    assert audit.details_json["before"]["filename"] == "cat9k.bin"
+    assert audit.details_json["after"]["filename"] == "cat9k-17.09.bin"
+
+
+@pytest.mark.asyncio
+async def test_a_rename_to_a_name_taken_in_the_folder_is_refused(db_session, repo, principal):
+    stored = await _file(db_session, repo, "a.bin")
+    await _file(db_session, repo, "b.bin")
+
+    with org_context_vars(repo.org_id), pytest.raises(HTTPException) as exc:
+        await update_file(
+            file_id=stored.id,
+            request=StoredFileUpdate(filename="b.bin"),
+            principal=principal,
+            org=DEFAULT_ORG_CTX,
+            db=db_session,
+        )
+
+    assert exc.value.status_code == 409
+    assert "already exists" in str(exc.value.detail)
+    await db_session.refresh(stored)
+    assert stored.filename == "a.bin"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["..", "sub/dir.bin", "back\\slash.bin"])
+async def test_a_rename_to_more_than_one_path_segment_is_refused(db_session, repo, principal, name):
+    stored = await _file(db_session, repo, "a.bin")
+
+    with org_context_vars(repo.org_id), pytest.raises(HTTPException) as exc:
+        await update_file(
+            file_id=stored.id,
+            request=StoredFileUpdate(filename=name),
+            principal=principal,
+            org=DEFAULT_ORG_CTX,
+            db=db_session,
+        )
+
+    assert exc.value.status_code == 400
+    await db_session.refresh(stored)
+    assert stored.filename == "a.bin"
+
+
 @pytest.mark.parametrize(
     ("body", "message"),
     [
@@ -295,6 +360,7 @@ async def test_an_edit_may_not_take_the_file_over_the_tag_limit(db_session, repo
         ({"tags": {"-bad": "x"}}, "must start with a letter or digit"),
         ({"tags": {"role": "line\nbreak"}}, "control characters"),
         ({"folder_path": "elsewhere"}, "Extra inputs are not permitted"),
+        ({"filename": ""}, "at least 1 character"),
     ],
 )
 def test_an_invalid_edit_is_refused_before_it_reaches_the_file(body, message) -> None:

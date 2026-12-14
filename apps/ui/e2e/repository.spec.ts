@@ -108,8 +108,9 @@ test.describe('File Repositories Page', () => {
     const row = page.locator('tr').filter({ hasText: 'golden.bin' });
     await expect(row).toBeVisible({ timeout: 30000 });
 
-    // No ticking files to change them, and only reading actions in the row menu.
+    // No ticking or dragging files to change them, and only reading actions in the row menu.
     await expect(page.getByRole('checkbox')).toHaveCount(0);
+    await expect(row).not.toHaveAttribute('draggable', 'true');
     await row.getByRole('button', { name: 'Open menu' }).click();
     await expect(page.getByRole('menuitem')).toHaveText([
       'Details',
@@ -255,6 +256,7 @@ test.describe('File Repositories Page', () => {
       'Download',
       'Copy file reference',
       'Copy file ID',
+      'Rename…',
       'Edit tags…',
       'Move…',
       'Delete',
@@ -386,6 +388,112 @@ test.describe('File Repositories Page', () => {
     await expect(page.getByText('2 files moved')).toBeVisible();
     await expect(page.getByRole('cell', { name: /cat9k_iosxe/ })).toHaveCount(0);
     await expect(bar).toBeHidden();
+  });
+
+  test('a file can be renamed from its row menu', async ({ page }) => {
+    await setupApiMocks(page, {
+      storedFiles: getAllStoredFiles().map((file) => ({ ...file })),
+    });
+    await page.goto('/file-repositories');
+    await waitForFileRepositoriesPage(page);
+
+    await page
+      .locator('tr')
+      .filter({ hasText: 'nxos64.10.2.3.M.bin' })
+      .getByRole('button', { name: 'Open menu' })
+      .click();
+    await page.getByRole('menuitem', { name: 'Rename…' }).click();
+
+    const dialog = page.getByRole('dialog', { name: 'Rename file' });
+    const name = dialog.getByLabel('New name');
+    await expect(name).toHaveValue('nxos64.10.2.3.M.bin');
+    await name.fill('archive/nxos.bin');
+    await expect(dialog.getByText('The name cannot contain "/" or "\\".')).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Rename' })).toBeDisabled();
+
+    const request = page.waitForRequest(
+      (req) => req.method() === 'PATCH' && /\/api\/files\/[\w-]+$/.test(req.url()),
+    );
+    await name.fill('nxos64-golden.bin');
+    await dialog.getByRole('button', { name: 'Rename' }).click();
+    expect((await request).postDataJSON()).toEqual({ filename: 'nxos64-golden.bin' });
+
+    await expect(page.getByText('nxos64.10.2.3.M.bin renamed to nxos64-golden.bin')).toBeVisible();
+    await expect(page.getByRole('cell', { name: 'nxos64-golden.bin', exact: true })).toBeVisible();
+  });
+
+  test('a rename to a name the folder has says why it failed', async ({ page }) => {
+    await setupApiMocks(page, {
+      storedFiles: getAllStoredFiles().map((file) => ({ ...file })),
+    });
+    await page.goto('/file-repositories');
+    await waitForFileRepositoriesPage(page);
+
+    await page
+      .locator('tr')
+      .filter({ hasText: 'nxos64.10.2.3.M.bin' })
+      .getByRole('button', { name: 'Open menu' })
+      .click();
+    await page.getByRole('menuitem', { name: 'Rename…' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Rename file' });
+    await dialog.getByLabel('New name').fill('cat9k_iosxe.17.09.04.SPA.bin');
+    await dialog.getByRole('button', { name: 'Rename' }).click();
+
+    await expect(page.getByRole('alert')).toContainText(
+      'A file named cat9k_iosxe.17.09.04.SPA.bin already exists in this folder',
+    );
+    await expect(
+      page.getByRole('cell', { name: 'nxos64.10.2.3.M.bin', exact: true }),
+    ).toBeVisible();
+  });
+
+  test('a file dragged onto a folder in the tree moves there', async ({ page }) => {
+    await setupApiMocks(page, {
+      storedFiles: [
+        ...getAllStoredFiles().map((file) => ({ ...file })),
+        createStoredFile({ id: 'cfg-1', filename: 'edge.cfg', folder_path: 'archive' }),
+      ],
+    });
+    await page.goto('/file-repositories');
+    await waitForFileRepositoriesPage(page);
+
+    const moves: string[] = [];
+    page.on('request', (req) => {
+      if (req.method() === 'POST' && req.url().endsWith('/move')) moves.push(req.url());
+    });
+    const tree = page.getByRole('navigation', { name: 'Folders' });
+    await page
+      .getByRole('row', { name: /nxos64\.10\.2\.3\.M\.bin/ })
+      .dragTo(tree.getByRole('button', { name: /^archive/ }));
+
+    await expect(page.getByText('nxos64.10.2.3.M.bin moved')).toBeVisible();
+    await expect(page.getByRole('cell', { name: 'nxos64.10.2.3.M.bin', exact: true })).toHaveCount(
+      0,
+    );
+    expect(moves).toHaveLength(1);
+  });
+
+  test('dragging a ticked file moves every ticked file onto a folder row', async ({ page }) => {
+    await setupApiMocks(page, {
+      storedFiles: [
+        ...getAllStoredFiles().map((file) => ({ ...file })),
+        createStoredFile({ id: 'cfg-1', filename: 'edge.cfg', folder_path: 'archive' }),
+      ],
+    });
+    await page.goto('/file-repositories');
+    await waitForFileRepositoriesPage(page);
+
+    await page.getByRole('checkbox', { name: 'Select cat9k_iosxe.17.09.04.SPA.bin' }).check();
+    await page.getByRole('checkbox', { name: 'Select cat9k_iosxe.17.06.01.SPA.bin' }).check();
+    await page
+      .getByRole('row', { name: /cat9k_iosxe\.17\.09\.04/ })
+      .dragTo(page.getByRole('row', { name: /^archive/ }));
+
+    await expect(page.getByText('2 files moved')).toBeVisible();
+    await expect(page.getByRole('cell', { name: /cat9k_iosxe/ })).toHaveCount(0);
+    await expect(
+      page.getByRole('cell', { name: 'nxos64.10.2.3.M.bin', exact: true }),
+    ).toBeVisible();
   });
 
   test('a bulk delete that fails for some files keeps those ticked and says which', async ({
