@@ -85,6 +85,7 @@ jobs:
       objectstore: ${{ steps.filter.outcome == 'failure' && 'true' || steps.filter.outputs.objectstore }}
       registry: ${{ steps.filter.outcome == 'failure' && 'true' || steps.filter.outputs.registry }}
       flow_e2e: ${{ steps.filter.outcome == 'failure' && 'true' || steps.filter.outputs.flow_e2e }}
+      prod_auth: ${{ steps.filter.outcome == 'failure' && 'true' || steps.filter.outputs.prod_auth }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -254,6 +255,20 @@ jobs:
               - 'scripts/perf/stack.sh'
               - 'scripts/e2e/**'
               - 'tests/e2e/**'
+            # What decides how the production stack starts Keycloak: the
+            # files `task compose:prod:up SERVICES=auth` renders, the Keycloak
+            # scripts, the example env file the check starts it with, and the
+            # check itself.
+            prod_auth:
+              - 'deploy/compose/docker-compose.prod.yml'
+              - 'deploy/compose/docker-compose.auth.yml'
+              - 'deploy/compose/docker-compose.dind.yml'
+              - 'deploy/compose/keycloak/**'
+              - 'deploy/compose/.env.prod.example'
+              - 'deploy/compose/with-env-file.sh'
+              - 'deploy/compose/check-prod-auth.sh'
+              - 'deploy/compose/Taskfile.yml'
+              - '.github/workflows/ci.yml'
             api_contract:
               - 'apps/api/**'
               - 'extensions/**'
@@ -1809,6 +1824,28 @@ jobs:
       - name: Renew, reload and verify
         run: python3 scripts/check-openbao-tls-lifecycle.py
 
+  prod-auth-stack:
+    name: Production Keycloak starts (auth overlay)
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    needs: [changes]
+    if: ${{ !cancelled() && (github.event_name == 'push' || needs.changes.outputs.prod_auth == 'true') }}
+    # Starts Keycloak as `task compose:prod:up SERVICES=auth` does, with
+    # .env.prod.example as shipped (only its empty secrets filled), and fails
+    # unless it becomes healthy, keycloak-init configures it, and its issuers
+    # are ones the API accepts. Keycloak in production mode will not start
+    # without a hostname when KC_HOSTNAME_STRICT is true, and no other job
+    # starts the production stack, so that went unnoticed.
+    # Same script as `task compose:prod:auth:check`.
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Start Keycloak with the production example and check it
+        run: bash deploy/compose/check-prod-auth.sh
+
   pq-tls-proxy:
     name: Post-quantum TLS (HTTPS overlay)
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
@@ -1957,6 +1994,7 @@ jobs:
         audit-ui,
         ui-image-headers,
         pq-tls-proxy,
+        prod-auth-stack,
         openbao-tls-lifecycle,
         e2e-ui,
         e2e-ui-coverage,

@@ -4749,6 +4749,37 @@ export async function setupApiMocks(page: Page, options: MockApiOptions = {}): P
     await route.fallback();
   });
 
+  // Folders created on their own plus those the files imply, ancestors included.
+  await page.route('**/api/file-repositories/*/folders/summary', async (route) => {
+    const fileRepositoryId = repoIdFromPath(route.request().url());
+    if (!fileRepositories.some((r) => r.id === fileRepositoryId)) {
+      await route.fulfill({ status: 404, json: { detail: 'File repository not found' } });
+      return;
+    }
+    const registered = new Set(repositoryFolders[fileRepositoryId] ?? []);
+    const counts = new Map<string, number>();
+    for (const file of storedFiles) {
+      const path = file.folder_path || '';
+      if (file.file_repository_id !== fileRepositoryId || !path) continue;
+      counts.set(path, (counts.get(path) ?? 0) + 1);
+    }
+    const paths = new Set<string>();
+    for (const path of [...registered, ...counts.keys()]) {
+      const parts = path.split('/');
+      for (let depth = 1; depth <= parts.length; depth += 1) {
+        paths.add(parts.slice(0, depth).join('/'));
+      }
+    }
+    await route.fulfill({
+      status: 200,
+      json: [...paths].sort().map((path) => ({
+        path,
+        file_count: counts.get(path) ?? 0,
+        registered: registered.has(path),
+      })),
+    });
+  });
+
   await page.route('**/api/file-repositories/*/folders/rename', async (route) => {
     if (route.request().method() !== 'POST') {
       await route.fallback();
@@ -4800,12 +4831,24 @@ export async function setupApiMocks(page: Page, options: MockApiOptions = {}): P
         const match = /^tags\[(.+)\]$/.exec(name);
         return match ? [[match[1], value] as const] : [];
       });
-      const files = storedFiles.filter(
-        (f) =>
-          (!repoFilter || f.file_repository_id === repoFilter) &&
-          tagFilters.every(([key, value]) => (f.tags ?? {})[key] === value),
-      );
-      await route.fulfill({ status: 200, json: files });
+      // Mirrors the API: an exact folder, a file-name substring, newest first, paged.
+      const folderFilter = params.get('folder_path');
+      const search = (params.get('search') ?? '').trim().toLowerCase();
+      const typeFilter = params.get('file_type');
+      const limit = Number(params.get('limit') ?? 200);
+      const offset = Number(params.get('offset') ?? 0);
+      const files = storedFiles
+        .filter(
+          (f) =>
+            (!repoFilter || f.file_repository_id === repoFilter) &&
+            (folderFilter === null ||
+              (f.folder_path || '') === folderFilter.replace(/^\/+|\/+$/g, '')) &&
+            (!search || f.filename.toLowerCase().includes(search)) &&
+            (!typeFilter || f.type === typeFilter) &&
+            tagFilters.every(([key, value]) => (f.tags ?? {})[key] === value),
+        )
+        .sort((a, b) => b.created_at.localeCompare(a.created_at));
+      await route.fulfill({ status: 200, json: files.slice(offset, offset + limit) });
     } else {
       await route.fallback();
     }

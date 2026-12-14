@@ -3,7 +3,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { HardDrive } from 'lucide-react';
 import {
   Dialog,
@@ -21,12 +21,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { ErrorBanner } from '@/components/ui/error-banner';
 import { Label } from '@/components/ui/label';
-import { ResourceBrowser, type ResourceItem } from './ResourceBrowser';
-import { listFileRepositories, listFilesQuery, listFileRepositoryFolders } from '@/api/client';
-import type { FileRepository, FileRepositoryFolder, StoredFileSummary } from '@/api/contract';
+import { getFile, listFileRepositories } from '@/api/client';
+import type { FileRepository, StoredFileSummary } from '@/api/contract';
 import type { Column } from './DataTable';
-import { formatBytes, joinFolderPath, listDirectChildFolders } from '@/lib/folder-utils';
+import { FileRepositoryBrowser, type FileBrowserItem } from './files/FileRepositoryBrowser';
+import { useFileRepositoryBrowser } from '@/hooks/useFileRepositoryBrowser';
+import { formatBytes } from '@/lib/folder-utils';
 import { normalizeFolderPath } from '@/lib/fileRefs';
 
 const NO_IDS: string[] = [];
@@ -68,15 +70,13 @@ export function FileRepositoryFileSelectDialog({
   const [fileRepositories, setFileRepositories] = useState<FileRepository[]>([]);
   const [repositoriesLoading, setRepositoriesLoading] = useState(true);
   const [selectedFileRepository, setSelectedFileRepository] = useState<string | null>(null);
-  const [files, setFiles] = useState<StoredFileSummary[]>([]);
-  const [allFileRepositoryFiles, setAllFileRepositoryFiles] = useState<StoredFileSummary[]>([]);
-  const [fileRepositoryFolders, setFileRepositoryFolders] = useState<FileRepositoryFolder[]>([]);
-  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [currentFolderPath, setCurrentFolderPath] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>(initialSelectedIds);
   const [selectedFilesMap, setSelectedFilesMap] = useState<Record<string, StoredFileSummary>>({});
-  const loadRequestIdRef = useRef(0);
+  // Earlier picks whose look-up failed, and a counter that retries them.
+  const [lookupFailedIds, setLookupFailedIds] = useState<string[]>([]);
+  const [lookupAttempt, setLookupAttempt] = useState(0);
   const previousFileRepositoryRef = useRef<string | null>(null);
 
   // Reset selection when dialog opens
@@ -138,204 +138,72 @@ export function FileRepositoryFileSelectDialog({
     };
   }, [wantedRepositoryName, hideShadowedShared]);
 
-  // Load files when repository, path, or search changes. The folder tree is
-  // loaded separately (see effect below) so navigating between folders does
-  // not refetch the entire repo's folder structure on every path change.
-  const loadData = useCallback(
-    async (path: string) => {
-      if (!selectedFileRepository) return;
+  const browser = useFileRepositoryBrowser({
+    repositoryId: selectedFileRepository,
+    folderPath: currentFolderPath,
+    fileType: fileTypeFilter,
+    enabled: open,
+  });
 
-      const currentRequest = ++loadRequestIdRef.current;
-      setLoading(true);
-      setError(null);
-      try {
-        const filesData = await listFilesQuery({
-          fileRepositoryId: selectedFileRepository,
-          folderPath: path,
-          type: fileTypeFilter,
-          limit: 500,
-          offset: 0,
-        });
-
-        if (loadRequestIdRef.current !== currentRequest) return;
-        setFiles(filesData);
-      } catch (err) {
-        if (loadRequestIdRef.current === currentRequest) {
-          setError(err instanceof Error ? err.message : 'Failed to load data');
-        }
-      } finally {
-        if (loadRequestIdRef.current === currentRequest) {
-          setLoading(false);
-        }
-      }
-    },
-    [selectedFileRepository, fileTypeFilter],
-  );
-
-  // Load the folder tree once per repository change.
-  useEffect(() => {
-    if (!selectedFileRepository) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const folderData = await listFileRepositoryFolders(selectedFileRepository);
-        if (!cancelled) setFileRepositoryFolders(folderData);
-      } catch {
-        // Non-critical: folder tree falls back to empty; navigation still works.
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedFileRepository]);
-
-  // Load the full repo file list once per repository/filter change (for cross-folder selection resolution)
   // When the selected repository changes, clear all repo-scoped state up
   // front so that `Confirm` can never return files from the previous
-  // repository and the UI doesn't briefly render stale folder paths while the
-  // new full-list fetch is still in flight.
+  // repository.
   //
   // Skip the reset on the initial bootstrap (null -> defaultRepoId) so that
   // `initialSelectedIds` passed in by the caller is preserved when the dialog
   // opens preselected. Leaving an established repository always resets, also
   // for none (a restriction naming a missing repository): otherwise a later
-  // null -> B would keep A's selection and cached rows.
+  // null -> B would keep A's selection.
   useEffect(() => {
     const previous = previousFileRepositoryRef.current;
     const current = selectedFileRepository;
     if (previous && previous !== current) {
-      // A file listing still in flight for the old repository is stale.
-      loadRequestIdRef.current += 1;
-      setLoading(false);
       setSelectedIds([]);
       setSelectedFilesMap({});
-      setAllFileRepositoryFiles([]);
-      setFileRepositoryFolders([]);
-      setFiles([]);
       setCurrentFolderPath('');
     }
     previousFileRepositoryRef.current = current;
   }, [selectedFileRepository]);
 
-  useEffect(() => {
-    if (!selectedFileRepository) return;
-    const repoId = selectedFileRepository;
-    let cancelled = false;
-    async function loadAllFiles() {
-      let allFilesData: StoredFileSummary[] = [];
-      let offset = 0;
-      const limit = 1000;
-      const MAX_PAGES = 50;
-      try {
-        for (let pageNum = 0; pageNum < MAX_PAGES; pageNum++) {
-          const page = await listFilesQuery({
-            fileRepositoryId: repoId,
-            type: fileTypeFilter,
-            limit,
-            offset,
-          });
-          if (cancelled) return;
-          allFilesData = allFilesData.concat(page);
-          if (page.length < limit) break;
-          offset += limit;
-        }
-        if (!cancelled) {
-          setAllFileRepositoryFiles(allFilesData);
-        }
-      } catch {
-        // Non-critical: selected-file resolution falls back to the current page
-      }
-    }
-    loadAllFiles();
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedFileRepository, fileTypeFilter]);
-
-  useEffect(() => {
-    if (selectedIds.length === 0 || allFileRepositoryFiles.length === 0) {
-      return;
-    }
-
-    const selectedSet = new Set(selectedIds);
-    setSelectedFilesMap((prev) => {
-      let changed = false;
-      const next = { ...prev };
-      for (const file of allFileRepositoryFiles) {
-        if (selectedSet.has(file.id) && prev[file.id] !== file) {
-          next[file.id] = file;
-          changed = true;
-        }
-      }
-      return changed ? next : prev;
-    });
-  }, [allFileRepositoryFiles, selectedIds]);
-
+  // Each opening starts in the folder the caller names.
   useEffect(() => {
     if (open && selectedFileRepository) {
       setCurrentFolderPath(startFolder);
-      loadData(startFolder);
     }
-  }, [open, selectedFileRepository, loadData, startFolder]);
+  }, [open, selectedFileRepository, startFolder]);
 
-  const allFolderPaths = useMemo(() => {
-    const paths = new Set<string>();
-
-    for (const folder of fileRepositoryFolders) {
-      if (folder.path) {
-        paths.add(folder.path);
-      }
+  // Files picked before the dialog opened may sit in folders this browser
+  // never lists; fetch those few by id so Confirm can return them.
+  const { setSearch } = browser;
+  useEffect(() => {
+    if (!open) {
+      setSearch('');
+      return;
     }
-
-    for (const file of allFileRepositoryFiles) {
-      const folderPath = file.folder_path || '';
-      if (!folderPath) continue;
-      const parts = folderPath.split('/').filter(Boolean);
-      let running = '';
-      for (const part of parts) {
-        running = joinFolderPath(running, part);
-        paths.add(running);
-      }
-    }
-
-    return Array.from(paths).sort((a, b) => a.localeCompare(b));
-  }, [allFileRepositoryFiles, fileRepositoryFolders]);
-
-  const directChildFolders = useMemo(
-    () => listDirectChildFolders(allFolderPaths, currentFolderPath),
-    [allFolderPaths, currentFolderPath],
-  );
-
-  const resourceItems = useMemo(() => {
-    const items: ResourceItem[] = [];
-
-    for (const folderPath of directChildFolders) {
-      const name = folderPath.split('/').pop() || folderPath;
-      items.push({
-        id: `folder:${folderPath}`,
-        name,
-        type: 'folder',
-        path: folderPath,
-        raw: null,
+    const unresolved = initialSelectedIds.filter((id) => !selectedFilesMap[id]);
+    setLookupFailedIds([]);
+    if (unresolved.length === 0) return;
+    let cancelled = false;
+    Promise.allSettled(unresolved.map((id) => getFile(id))).then((results) => {
+      if (cancelled) return;
+      const found = results.flatMap((result) =>
+        result.status === 'fulfilled' ? [result.value as StoredFileSummary] : [],
+      );
+      setLookupFailedIds(unresolved.filter((_, index) => results[index].status === 'rejected'));
+      if (found.length === 0) return;
+      setSelectedFilesMap((prev) => {
+        const next = { ...prev };
+        for (const file of found) next[file.id] = file;
+        return next;
       });
-    }
+    });
+    return () => {
+      cancelled = true;
+    };
+    // selectedFilesMap is read for what is already known, not as a trigger.
+  }, [open, initialSelectedIds, setSearch, lookupAttempt]);
 
-    for (const file of files) {
-      items.push({
-        id: file.id,
-        name: file.filename,
-        type: 'file',
-        path: file.folder_path || '',
-        size: file.size_bytes,
-        updatedAt: file.created_at,
-        raw: file,
-      });
-    }
-
-    return items;
-  }, [directChildFolders, files]);
-
-  const browserColumns: Column<ResourceItem>[] = [
+  const browserColumns: Column<FileBrowserItem>[] = [
     {
       header: 'Size',
       accessor: (item) => (
@@ -365,35 +233,31 @@ export function FileRepositoryFileSelectDialog({
     activeRepository !== undefined &&
     (!wantedRepositoryName || activeRepository.name === wantedRepositoryName);
 
+  // A selected file not looked up yet would be dropped on Confirm.
+  const unresolvedIds = selectedIds.filter((id) => !selectedFilesMap[id]);
+  const failedIds = unresolvedIds.filter((id) => lookupFailedIds.includes(id));
+
   const handleConfirm = () => {
-    if (!repositoryMatches) return;
-    const selectedFiles = selectedIds
-      .map((id) => selectedFilesMap[id] ?? allFileRepositoryFiles.find((f) => f.id === id))
-      .filter((file): file is StoredFileSummary => file !== undefined);
+    if (!repositoryMatches || unresolvedIds.length > 0) return;
+    const selectedFiles = selectedIds.map((id) => selectedFilesMap[id]);
     onConfirm(selectedFiles, activeRepository);
     onOpenChange(false);
   };
 
   const handleSelectionChange = useCallback(
-    (newSelectedIds: string[]) => {
+    (newSelectedIds: string[], loadedFiles: StoredFileSummary[]) => {
       setSelectedIds(newSelectedIds);
       setSelectedFilesMap((prev) => {
         const next: Record<string, StoredFileSummary> = {};
-
+        const loaded = new Map(loadedFiles.map((file) => [file.id, file]));
         for (const id of newSelectedIds) {
-          const fromCurrentPage = files.find((f) => f.id === id);
-          const fromRepositoryCache = allFileRepositoryFiles.find((f) => f.id === id);
-          const existing = prev[id];
-          const resolved = fromCurrentPage ?? fromRepositoryCache ?? existing;
-          if (resolved) {
-            next[id] = resolved;
-          }
+          const resolved = loaded.get(id) ?? prev[id];
+          if (resolved) next[id] = resolved;
         }
-
         return next;
       });
     },
-    [allFileRepositoryFiles, files],
+    [],
   );
 
   return (
@@ -404,7 +268,7 @@ export function FileRepositoryFileSelectDialog({
           <DialogDescription>Select files from a file repository.</DialogDescription>
         </DialogHeader>
 
-        <div className="flex-1 overflow-hidden flex flex-col gap-4 py-4">
+        <div className="flex-1 min-h-0 overflow-hidden flex flex-col gap-4 py-4">
           <div className="flex items-center gap-4">
             <div className="flex-1 space-y-1">
               <Label htmlFor="repo-select" className="text-xs">
@@ -429,25 +293,48 @@ export function FileRepositoryFileSelectDialog({
             </div>
           </div>
 
-          {error && (
-            <div className="bg-destructive/10 border border-destructive/20 rounded-lg p-3">
-              <p className="text-sm text-destructive">{error}</p>
+          {error && <ErrorBanner error={error} />}
+
+          {failedIds.length > 0 && (
+            <div className="space-y-2">
+              <ErrorBanner
+                error={
+                  failedIds.length === 1
+                    ? '1 file picked earlier could not be loaded.'
+                    : `${failedIds.length} files picked earlier could not be loaded.`
+                }
+              />
+              <div className="flex gap-2">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setLookupAttempt((attempt) => attempt + 1)}
+                >
+                  Try again
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    setSelectedIds((ids) => ids.filter((id) => !failedIds.includes(id)))
+                  }
+                >
+                  Remove from selection
+                </Button>
+              </div>
             </div>
           )}
 
-          <div className="flex-1 overflow-y-auto min-h-[300px]">
-            <ResourceBrowser
-              items={resourceItems}
-              currentPath={currentFolderPath}
-              onNavigate={(path) => {
-                setCurrentFolderPath(path);
-                loadData(path);
-              }}
+          <div className="flex-1 min-h-0 overflow-y-auto">
+            <FileRepositoryBrowser
+              browser={browser}
+              folderPath={currentFolderPath}
+              onNavigate={setCurrentFolderPath}
               columns={browserColumns}
               selectionMode={selectionMode}
               selectedIds={selectedIds}
               onSelectionChange={handleSelectionChange}
-              isLoading={loading || repositoriesLoading}
+              loading={repositoriesLoading}
               emptyMessage="No files or folders found."
               emptyIcon={<HardDrive className="h-12 w-12" />}
             />
@@ -465,7 +352,12 @@ export function FileRepositoryFileSelectDialog({
               </Button>
               <Button
                 onClick={handleConfirm}
-                disabled={selectedIds.length === 0 || !repositoryMatches || repositoriesLoading}
+                disabled={
+                  selectedIds.length === 0 ||
+                  unresolvedIds.length > 0 ||
+                  !repositoryMatches ||
+                  repositoriesLoading
+                }
               >
                 Confirm Selection
               </Button>

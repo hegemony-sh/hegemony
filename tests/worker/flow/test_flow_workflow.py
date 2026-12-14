@@ -176,6 +176,11 @@ def _pause_flow_input() -> FlowInput:
 class TestExecutePauseStep:
     """Tests for the pause step (control.pause) workflow method."""
 
+    @pytest.fixture(autouse=True)
+    def _new_runs_take_every_patch(self, monkeypatch):
+        """Outside a workflow there is no history: run the path a new run takes."""
+        monkeypatch.setattr(flow_workflow_module.workflow, "patched", lambda _id: True)
+
     def _setup(self, monkeypatch, wf):
         """Monkeypatch activity execution; return the recorded calls list."""
         calls: list[tuple[str, list]] = []
@@ -192,6 +197,18 @@ class TestExecutePauseStep:
         )
         monkeypatch.setattr(flow_workflow_module.workflow, "logger", logging.getLogger(__name__))
         return calls
+
+    def _activity_order(self, calls):
+        """Activity names in call order, with the pause_wait event and each
+        run status write named so their order can be compared."""
+        return [
+            "pause_wait"
+            if name == "emit_run_event" and (args[6] or {}).get("milestone") == "pause_wait"
+            else f"{name}:{args[1]}"
+            if name == "update_run_status"
+            else name
+            for name, args in calls
+        ]
 
     def _status_calls(self, calls, activity_name):
         return [args for name, args in calls if name == activity_name]
@@ -306,6 +323,43 @@ class TestExecutePauseStep:
         assert pause_events[0][6]["message"] == "Check the router LEDs"
         # Milestone marker lets the run page surface the banner
         assert pause_events[0][6]["milestone"] == "pause_wait"
+
+    @pytest.mark.asyncio
+    async def test_pause_wait_event_is_recorded_before_the_run_shows_paused(self, monkeypatch):
+        """The resume route reads the newest pause event to choose whether to
+        send run.resumed. A resume can come as soon as the run shows PAUSED,
+        so the pause_wait event must already exist then: otherwise an earlier
+        step-mode pause is still the newest and run.resumed is wrongly dropped."""
+        wf = flow_workflow_module.FlowExecutionWorkflow()
+        calls = self._setup(monkeypatch, wf)
+
+        async def fake_wait_condition(condition, timeout=None):
+            wf._is_paused = False
+
+        monkeypatch.setattr(flow_workflow_module.workflow, "wait_condition", fake_wait_condition)
+
+        await wf._execute_pause_step(_pause_step({}), _pause_flow_input())
+
+        names = self._activity_order(calls)
+        assert names.index("pause_wait") < names.index("update_run_status:PAUSED")
+
+    @pytest.mark.asyncio
+    async def test_run_paused_before_the_patch_replays_the_old_order(self, monkeypatch):
+        """A run that paused on the old code recorded the PAUSED status first;
+        replaying it must issue the activities in that order again."""
+        wf = flow_workflow_module.FlowExecutionWorkflow()
+        calls = self._setup(monkeypatch, wf)
+        monkeypatch.setattr(flow_workflow_module.workflow, "patched", lambda _id: False)
+
+        async def fake_wait_condition(condition, timeout=None):
+            wf._is_paused = False
+
+        monkeypatch.setattr(flow_workflow_module.workflow, "wait_condition", fake_wait_condition)
+
+        await wf._execute_pause_step(_pause_step({}), _pause_flow_input())
+
+        names = self._activity_order(calls)
+        assert names.index("update_run_status:PAUSED") < names.index("pause_wait")
 
     @pytest.mark.asyncio
     async def test_node_notification_templates_override_flow_templates(self, monkeypatch):

@@ -18169,6 +18169,96 @@
                 ]
             }
         },
+        "/file-repositories/{file_repository_id}/folders/summary": {
+            "get": {
+                "tags": [
+                    "file-repositories"
+                ],
+                "summary": "List File Repository Folder Summary",
+                "description": "List every folder of a repository once, with the number of files directly in it.\n\nCovers folders created on their own and folders implied by the files'\npaths, ancestors included, so a browser can draw the whole tree without\nlisting every file.",
+                "operationId": "list_file_repository_folder_summary_file_repositories__file_repository_id__folders_summary_get",
+                "parameters": [
+                    {
+                        "name": "file_repository_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid",
+                            "title": "File Repository Id"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/FileRepositoryFolderSummary"
+                                    },
+                                    "title": "Response List File Repository Folder Summary File Repositories  File Repository Id  Folders Summary Get"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found - file repository does not exist",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized - Missing or invalid authentication token",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden - Insufficient permissions for this operation",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    },
+                    {
+                        "OAuth2": [
+                            "openid",
+                            "profile",
+                            "email"
+                        ]
+                    }
+                ]
+            }
+        },
         "/file-repositories/{file_repository_id}/folders/rename": {
             "post": {
                 "tags": [
@@ -40153,6 +40243,34 @@
                 ],
                 "title": "FileRepositoryFolderRenameRequest",
                 "description": "Request schema for renaming/moving a logical file repository folder subtree."
+            },
+            "FileRepositoryFolderSummary": {
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "title": "Path",
+                        "description": "Folder path, without leading or trailing slashes."
+                    },
+                    "file_count": {
+                        "type": "integer",
+                        "minimum": 0.0,
+                        "title": "File Count",
+                        "description": "Stored files directly in this folder, not in folders below it."
+                    },
+                    "registered": {
+                        "type": "boolean",
+                        "title": "Registered",
+                        "description": "Whether the folder was created on its own, not only implied by files."
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "path",
+                    "file_count",
+                    "registered"
+                ],
+                "title": "FileRepositoryFolderSummary",
+                "description": "One folder of a file repository, as a file browser shows it.\n\nA folder exists when it was created on its own (``registered``) or when a\nstored file sits in it or below it. Most folders are the second kind: an\nupload or a flow names a folder path and no folder row is ever written."
             },
             "FileRepositoryKindInfo": {
                 "properties": {

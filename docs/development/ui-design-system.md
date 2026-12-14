@@ -706,6 +706,32 @@ This avoids silent failures and keeps action feedback consistent across detail v
    />;
    ```
 
+7. **FileRepositoryBrowser** (`@/components`) with **useFileRepositoryBrowser**
+   (`@/hooks/useFileRepositoryBrowser`)
+   - Browse one file repository: folders, server-side file-name search in
+     this folder or the whole repository, and "Load more files" past the
+     first 200
+   - The hook owns the data; the component draws it, so the File
+     Repositories page and the file picker dialog show the same browser
+   - Pass `selectionMode` for a picker, or `onFileClick` and `actions` for a
+     page; call `browser.refresh()` after an upload, move or delete
+
+   ```tsx
+   import { FileRepositoryBrowser } from '@/components';
+   import { useFileRepositoryBrowser } from '@/hooks/useFileRepositoryBrowser';
+
+   const browser = useFileRepositoryBrowser({ repositoryId, folderPath });
+   <FileRepositoryBrowser
+     browser={browser}
+     folderPath={folderPath}
+     onNavigate={setFolderPath}
+     columns={columns}
+     selectionMode="multiple"
+     selectedIds={selectedIds}
+     onSelectionChange={(ids) => setSelectedIds(ids)}
+   />;
+   ```
+
 ### When to Create a New Primitive
 
 Before creating a new component, check:

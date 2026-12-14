@@ -19,9 +19,9 @@ are left out before the check, each printed so the skip stays on the record:
 - a workflow or action whose only changed lines are ``uses:`` pins moved to
   another commit SHA of the same action (Renovate's digest updates);
 - a Dockerfile or compose file whose only changed text is image digests
-  (``sha256:...``, after an image's ``@`` or in an ``ARG``) moved to another
-  digest, the image names and tags unchanged (Renovate's digest updates of
-  base and service images);
+  (``sha256:...`` after the ``@`` of an image reference, or in an ``ARG`` such
+  a reference uses) moved to another digest, the image names and tags unchanged
+  (Renovate's digest updates of base and service images);
 - a lockfile (``uv.lock``, ``package-lock.json``) whose packages and dependency
   links are the same before and after, only versions, hashes and URLs moved
   (Dependabot's and Renovate's version bumps). The docs quote counts drawn
@@ -68,10 +68,35 @@ USES_PIN_RE = re.compile(
 # revision moves with a version bump; a local path does not.
 LOCAL_SOURCE_KEYS = frozenset({"editable", "virtual", "path", "directory"})
 WORKFLOW_GLOBS = (".github/workflows/*.yml", ".github/workflows/*.yaml", ".github/actions/**")
-# An image digest, after an image's `@` or held in an ARG (`ARG X_DIGEST=sha256:...`).
-# Only the digest is blanked: the image name and tag around it stay in the
-# compared text, so a new image or tag is still a change.
-IMAGE_DIGEST_RE = re.compile(r"\bsha256:[0-9a-f]{64}\b")
+# Where an image reference sits: the Dockerfile syntax directive, `FROM`,
+# `COPY`/`ADD --from=`, a `RUN --mount=...from=`, and a compose `image:` key.
+# Each pattern captures the reference alone (group `ref`), so the rest of the
+# line (a RUN command, a comment) never counts. A sha256 anywhere else (a
+# checksum in a RUN line, a compose environment value) stays in the compared
+# text, so changing it is not digest-only.
+IMAGE_REF_RES = (
+    re.compile(r"^(\s*#\s*syntax\s*=\s*)(?P<ref>\S+)", re.IGNORECASE),
+    re.compile(r"^(\s*FROM\s+(?:--\S+\s+)*)(?P<ref>\S+)", re.IGNORECASE),
+    re.compile(r"^(\s*(?:COPY|ADD)\s+(?:--\S+\s+)*?--from=)(?P<ref>[^\s,]+)", re.IGNORECASE),
+)
+# A YAML mapping key and its indent. A compose file's image is the `image:`
+# key of a service, at the key path services -> <service> -> image; an `image`
+# key anywhere else (an environment variable, a label) is not one.
+YAML_KEY_RE = re.compile(r"^(?P<indent>\s*)(?P<key>[A-Za-z0-9_.-]+)\s*:")
+COMPOSE_IMAGE_RE = re.compile(r"^(\s*image\s*:\s*)(?P<ref>\S+)")
+# A RUN instruction's options, the `--flag` words before its command: only a
+# `--mount=...from=` among them names an image, never text in the command.
+RUN_OPTIONS_RE = re.compile(r"^(?P<options>\s*RUN\s+(?:--\S+\s+)*)", re.IGNORECASE)
+MOUNT_FROM_RE = re.compile(r"(--mount=\S*?\bfrom=)(?P<ref>[^\s,]+)")
+# An image digest right after the image's `@`. Only the digest is blanked: the
+# image name and tag around it stay in the compared text, so a new image or tag
+# is still a change.
+IMAGE_DIGEST_RE = re.compile(r"(?<=@)sha256:[0-9a-f]{64}\b")
+# An ARG used as an image reference's digest (`FROM x@${NAME}`).
+ARG_USE_RE = re.compile(r"@\$\{?([A-Za-z_][A-Za-z0-9_]*)")
+# A digest held in an ARG (`ARG X_DIGEST=sha256:...`). It counts as an image
+# digest only when an image reference in the same file uses it.
+ARG_DIGEST_RE = re.compile(r"^(\s*ARG\s+([A-Za-z_][A-Za-z0-9_]*)=)sha256:[0-9a-f]{64}\b", re.M)
 
 
 @dataclass(frozen=True)
@@ -128,10 +153,45 @@ def is_digest_only_change(base_text: str, head_text: str) -> bool:
     blanked, so a changed image name, tag or any other line is not
     digest-only. Adding a digest to an image that had none is not either.
     """
-    blank = "sha256:<digest>"
-    return base_text != head_text and IMAGE_DIGEST_RE.sub(blank, base_text) == (
-        IMAGE_DIGEST_RE.sub(blank, head_text)
+    return base_text != head_text and _blank_image_digests(base_text) == (
+        _blank_image_digests(head_text)
     )
+
+
+def _blank_image_digests(text: str) -> str:
+    """Blank the digests of image references, and of the ARGs those references use."""
+    blank = "sha256:<digest>"
+    used_args: set[str] = set()
+
+    def blank_ref(match: re.Match[str]) -> str:
+        ref = match.group("ref")
+        used_args.update(ARG_USE_RE.findall(ref))
+        return match.group(1) + IMAGE_DIGEST_RE.sub(blank, ref)
+
+    lines = text.splitlines(keepends=True)
+    key_path: list[tuple[int, str]] = []
+    for i, line in enumerate(lines):
+        for pattern in IMAGE_REF_RES:
+            line = pattern.sub(blank_ref, line)
+        key = YAML_KEY_RE.match(line)
+        if key:
+            indent = len(key.group("indent"))
+            while key_path and key_path[-1][0] >= indent:
+                key_path.pop()
+            key_path.append((indent, key.group("key")))
+            names = [name for _, name in key_path]
+            if len(names) == 3 and names[0] == "services" and names[2] == "image":
+                line = COMPOSE_IMAGE_RE.sub(blank_ref, line)
+        run = RUN_OPTIONS_RE.match(line)
+        if run:
+            options = MOUNT_FROM_RE.sub(blank_ref, run.group("options"))
+            line = options + line[run.end() :]
+        lines[i] = line
+
+    def blank_arg(match: re.Match[str]) -> str:
+        return match.group(1) + blank if match.group(2) in used_args else match.group(0)
+
+    return ARG_DIGEST_RE.sub(blank_arg, "".join(lines))
 
 
 def _uv_source(package: dict[str, Any]) -> tuple[Any, ...]:

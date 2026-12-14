@@ -5,6 +5,7 @@
 
 import { test, expect } from './fixtures/base';
 import { setupApiMocks } from './mocks/api';
+import { createStoredFile, getAllStoredFiles } from './mocks/factories';
 
 async function waitForFileRepositoriesPage(page: import('@playwright/test').Page) {
   await page.waitForFunction(() => window.location.pathname === '/file-repositories');
@@ -306,5 +307,142 @@ test.describe('File Repositories Page', () => {
       .filter({ hasText: /Internal object storage/ })
       .click();
     await expect(page.getByRole('option', { name: /Internal object storage/ })).toBeVisible();
+  });
+
+  test('a search can look through the whole repository and opens the folder it found', async ({
+    page,
+  }) => {
+    await setupApiMocks(page, {
+      storedFiles: [
+        ...getAllStoredFiles(),
+        createStoredFile({
+          id: 'file-golden',
+          filename: 'core-switch.golden.cfg',
+          folder_path: 'configs/golden',
+          size_bytes: 4800,
+        }),
+      ],
+    });
+    await page.goto('/file-repositories');
+    await waitForFileRepositoriesPage(page);
+
+    // The folder exists only because a file sits in it, and still shows.
+    await expect(page.getByRole('cell', { name: 'configs' })).toBeVisible();
+
+    const search = page.getByRole('searchbox', { name: 'Search file names' });
+    await search.fill('golden');
+    // This folder (the root) holds no such file.
+    await expect(page.getByText(/No files match “golden” in this folder/)).toBeVisible();
+
+    await page.getByRole('combobox', { name: 'Search in' }).click();
+    await page.getByRole('option', { name: 'Whole repository' }).click();
+    await expect(page.getByText('core-switch.golden.cfg')).toBeVisible();
+    await expect(page.getByText('cat9k_iosxe.17.09.04.SPA.bin')).toBeHidden();
+
+    await page.getByRole('button', { name: 'configs/golden' }).click();
+    await expect(page).toHaveURL(/folder=configs%2Fgolden/);
+    await expect(search).toHaveValue('');
+    await expect(page.getByText('core-switch.golden.cfg')).toBeVisible();
+  });
+
+  test('a file deleted on its own page is gone from the list on return', async ({ page }) => {
+    await page.goto('/file-repositories');
+    await waitForFileRepositoriesPage(page);
+    await page.getByText('nxos64.10.2.3.M.bin').click();
+    await expect(page).toHaveURL(/\/file-repositories\/files\//);
+    // The list stays on screen until the detail page has loaded.
+    await expect(page.getByRole('heading', { name: 'File', exact: true })).toBeVisible();
+
+    await page.getByRole('button', { name: 'Delete', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click();
+
+    await expect(page).toHaveURL(/\/file-repositories$/);
+    await expect(page.getByText('cat9k_iosxe.17.09.04.SPA.bin')).toBeVisible();
+    await expect(page.getByText('nxos64.10.2.3.M.bin')).toBeHidden();
+  });
+
+  test('a folder with more files than one page offers to load the rest', async ({ page }) => {
+    const many = Array.from({ length: 205 }, (_, index) =>
+      createStoredFile({
+        id: `bulk-${index}`,
+        filename: `backup-${String(index).padStart(3, '0')}.cfg`,
+        folder_path: 'configs/backups',
+        // Newest first: backup-204 is the newest, backup-000 the oldest.
+        created_at: new Date(Date.UTC(2026, 0, 1, 0, index)).toISOString(),
+      }),
+    );
+    await setupApiMocks(page, { storedFiles: many });
+    await page.goto('/file-repositories?repo=repo-default&folder=configs%2Fbackups');
+    await expect(page.getByText('200 files loaded, more on the server')).toBeVisible({
+      timeout: 30000,
+    });
+
+    await page.getByRole('button', { name: 'Load more files' }).click();
+    await expect(page.getByText('205 files loaded')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Load more files' })).toHaveCount(0);
+
+    // The oldest file came with the second page.
+    await page.getByPlaceholder('Filter').first().fill('backup-000');
+    await expect(page.getByText('backup-000.cfg')).toBeVisible();
+  });
+
+  test('more files cannot be loaded while the list is refreshing', async ({ page }) => {
+    const many = Array.from({ length: 205 }, (_, index) =>
+      createStoredFile({
+        id: `bulk-${index}`,
+        filename: `backup-${String(index).padStart(3, '0')}.cfg`,
+        folder_path: 'configs/backups',
+        created_at: new Date(Date.UTC(2026, 0, 1, 0, index)).toISOString(),
+      }),
+    );
+    await setupApiMocks(page, { storedFiles: many });
+    // Once armed, the refresh of the first page waits until released.
+    let hold = false;
+    let release = () => {};
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(/\/api\/files\?/, async (route) => {
+      const offset = new URL(route.request().url()).searchParams.get('offset') ?? '0';
+      if (hold && route.request().method() === 'GET' && offset === '0') await released;
+      await route.fallback();
+    });
+    await page.goto('/file-repositories?repo=repo-default&folder=configs%2Fbackups');
+    const loadMore = page.getByRole('button', {
+      name: /Load more files|Loading/,
+    });
+    await expect(loadMore).toBeEnabled({ timeout: 30000 });
+
+    hold = true;
+    const row = page.locator('tr').filter({ hasText: 'backup-204.cfg' });
+    await row.locator('button[title="Delete"]').click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click();
+    // A next page now would cancel the refresh and keep the deleted file.
+    await expect(loadMore).toBeDisabled();
+
+    release();
+    await expect(loadMore).toBeEnabled();
+    await loadMore.click();
+    await expect(page.getByText('204 files loaded')).toBeVisible();
+    await expect(page.getByText('backup-204.cfg')).toHaveCount(0);
+  });
+
+  test('a search with no match inside a folder says so', async ({ page }) => {
+    await setupApiMocks(page, {
+      storedFiles: [
+        createStoredFile({
+          id: 'cfg-1',
+          filename: 'edge.cfg',
+          folder_path: 'configs/golden',
+        }),
+      ],
+    });
+    await page.goto('/file-repositories?repo=repo-default&folder=configs%2Fgolden');
+    await expect(page.getByText('edge.cfg')).toBeVisible();
+
+    await page.getByRole('searchbox', { name: 'Search file names' }).fill('core');
+    await expect(page.getByText(/No files match “core” in this folder/)).toBeVisible();
+    // The way up stays.
+    await expect(page.getByRole('cell', { name: '..' })).toBeVisible();
   });
 });

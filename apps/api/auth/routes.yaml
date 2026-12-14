@@ -468,6 +468,7 @@ file_repository:view:
   - GET /file-repositories/kinds
   - GET /file-repositories/{file_repository_id}
   - GET /file-repositories/{file_repository_id}/folders
+  - GET /file-repositories/{file_repository_id}/folders/summary
 file_repository:manage:
   - POST /file-repositories
   - PATCH /file-repositories/{file_repository_id}

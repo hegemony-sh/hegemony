@@ -90,6 +90,13 @@ On dispatch:
    (`releasedLabels` is off): the label is a `labeled` event, and `ci.yml`
    listens for those, so the label would re-run CI on every merged pull
    request.
+
+   On the GitHub Release page only (not in `CHANGELOG.md`), the notes end
+   with a short footer from `releaseBodyTemplate` in `.releaserc.json`. A
+   prerelease (`-rc.N`) says it is for testing only and that the demo
+   installer does not install it; a stable release points to the
+   compatibility policy, `hegemony-release.json`, the compatibility page on
+   hegemony.sh and the supported versions in `SECURITY.md`.
 5. **docker-publish** workflow publishes each of the 5 Docker images (api, ui,
    worker, scheduler, egress-nflog) in three steps, so that what Trivy clears
    is by construction what gets a release tag. The release tag's push starts
@@ -136,6 +143,10 @@ On dispatch:
    `hegemony-sh/hegemony-demo`, whose Adopt platform release workflow pins
    the new release and opens its adoption pull request. See
    [Dispatch to the demo](#dispatch-to-the-demo).
+7. **The website is told** (releases from `main` only). A `notify-website`
+   job sends the same event to `hegemony-sh/hegemony-sh.github.io`, which
+   rebuilds its documentation from the new stable tag. See
+   [Dispatch to the website](#dispatch-to-the-website).
 
 semantic-release pushes the release commit
 (`chore(release): X.Y.Z`, carrying `CHANGELOG.md` and the version
@@ -350,6 +361,20 @@ a fork, or a repository that has not created the secret, skips the dispatch
 with a notice rather than failing the release. The job has its own scope
 (`permissions: {}`, one step) so the cross-repository token is never present
 in the environment of `npm` or semantic-release.
+
+### Dispatch to the website
+
+The `notify-website` job does the same for the website,
+`hegemony-sh/hegemony-sh.github.io`, with its own secret,
+`WEBSITE_DISPATCH_TOKEN` (a token that may create dispatch events in that
+repository only). The website's deploy workflow listens for
+`platform-release` and rebuilds: its documentation, API reference and
+compatibility pages always follow the newest stable release, resolved from
+this repository's GitHub Releases and its `hegemony-release.json`, never the
+dispatch payload and never a prerelease. Without the secret the job skips with
+a notice and the website picks the release up on its daily run. Unlike
+`notify-demo`, it always runs on a GitHub-hosted runner, so its token never
+reaches a runner that earlier jobs have used.
 
 ### Renovate: pin bumps and version floors
 
@@ -1131,7 +1156,7 @@ repository, so leaving the variable unset costs nothing.
 | `stack-scan.yml` | `CI_RUNNER` |
 | `docker-publish.yml` | `CI_RUNNER` |
 | `release.yml`, `notify-demo` job | `CI_RUNNER` |
-| `release.yml`, `release` job | GitHub-hosted, always |
+| `release.yml`, `release` and `notify-website` jobs | GitHub-hosted, always |
 | `scorecard.yml` | GitHub-hosted, always |
 | `fuzz_nightly.yml` | GitHub-hosted, always |
 

@@ -84,6 +84,8 @@ Generated from the code on every change - environment variables, route permissio
 - [Legacy SSH Algorithms](reference/legacy-ssh-algorithms.md)
 - [Maintenance Jobs](reference/maintenance-jobs.md)
 - [Permissions (RBAC)](reference/rbac.md)
+- [Permissions (RBAC)](reference/rbac.md)
+- [Permissions (RBAC)](reference/rbac.md)
 - [Step Handler Catalog](reference/step-handlers.md)
 - [Vocabulary](reference/vocabulary.md)
 
@@ -107,15 +109,18 @@ Getting a real instance up, and what to change before it serves anyone.
 - [Log Shipping](deployment/log-shipping.md)
 - [Personal Data Inventory](deployment/personal-data.md)
 - [Production Hardening](deployment/production-hardening.md)
+- [Self-Hosted Evaluation](deployment/evaluation.md)
 
 ## Operations
 
 Runbooks and operational guidance for a running deployment.
 
+- [Backup and Restore](operations/backup-and-restore.md)
 - [Compatibility and Deprecation Policy](operations/compatibility-policy.md)
 - [IdP → Organization Mapping](operations/idp-org-mapping.md)
 - [Intended Use and Limitations](operations/intended-use.md)
 - [Product Information Template](operations/product-information-template.md)
+- [Removing Hegemony](operations/removal.md)
 - [Temporal Admin Access](operations/temporal-admin-access.md)
 - [Temporal Retention & History Limits](operations/temporal-history-limits.md)
 - [Upgrading Temporal](operations/temporal-upgrade.md)

@@ -31,6 +31,10 @@ export interface ResourceBrowserProps<T = any> {
   onSelectionChange?: (selectedIds: string[]) => void;
   actions?: React.ReactNode;
   emptyMessage?: string;
+  /** Title of the empty state at the root (default "Empty"). */
+  emptyTitle?: string;
+  /** Message for an empty folder below the root (default "This folder is empty."). */
+  folderEmptyMessage?: string;
   emptyIcon?: React.ReactNode;
   emptyAction?: React.ReactNode;
   isLoading?: boolean;
@@ -47,6 +51,8 @@ export function ResourceBrowser<T = any>({
   onSelectionChange,
   actions,
   emptyMessage = 'No items found.',
+  emptyTitle = 'Empty',
+  folderEmptyMessage = 'This folder is empty.',
   emptyIcon,
   emptyAction,
   isLoading = false,
@@ -213,7 +219,7 @@ export function ResourceBrowser<T = any>({
       ) : displayItems.length === 0 && currentPath === '' ? (
         <div className="border rounded-lg bg-card">
           <EmptyState
-            title="Empty"
+            title={emptyTitle}
             description={emptyMessage}
             icon={emptyIcon}
             action={emptyAction}
@@ -226,11 +232,17 @@ export function ResourceBrowser<T = any>({
             data={displayItems}
             keyAccessor="id"
             onRowClick={handleRowClick}
-            emptyMessage={currentPath ? 'This folder is empty.' : emptyMessage}
+            emptyMessage={currentPath ? folderEmptyMessage : emptyMessage}
             getRowClassName={(item) =>
               item.type === 'folder' ? 'cursor-pointer hover:bg-muted/50' : ''
             }
           />
+          {/* In a folder the ".." row keeps the table from being empty. */}
+          {currentPath && items.length === 0 && (
+            <p className="border-t px-4 py-6 text-center text-sm text-muted-foreground">
+              {folderEmptyMessage}
+            </p>
+          )}
         </div>
       )}
     </div>

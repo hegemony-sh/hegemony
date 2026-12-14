@@ -35,7 +35,7 @@ would rather write durable workflows in code (use Temporal directly).
 - **Maturity.** Lab-proven, not yet proven in production. Pilot it in a lab first, and read the [Production Hardening Guide](docs/deployment/production-hardening.md), which covers every development default that must change, before you expose an instance.
 - **Supported platforms.** No device software upgrade steps ship yet. Shell steps run over SSH; WinRM is not supported. See [Device Access](TODO.md#device-access).
 - **Single instance.** Running more than one API instance has caveats: the webhook rate limiter keeps its counters in memory per instance ([Webhooks](TODO.md#webhooks)), and the BFF session tickets that authenticate the UI's live event streams are in-process unless you switch to the Valkey store ([Multi-replica deployments](docs/deployment/production-hardening.md#multi-replica-deployments)).
-- **Versions and support.** Releases and their notes are on the [Releases page](https://github.com/hegemony-sh/hegemony/releases); read them before you upgrade. The security-fix and long-term-support policy is in [SECURITY.md](SECURITY.md#supported-versions).
+- **Versions and support.** Releases and their notes are on the [Releases page](https://github.com/hegemony-sh/hegemony/releases); read them before you upgrade. [hegemony.sh/docs/releases](https://hegemony.sh/docs/releases) names the current stable release and its matching demo, and [hegemony.sh/docs/compatibility](https://hegemony.sh/docs/compatibility) the plugin releases it was tested with. Prereleases (`-rc.N`) are for testing only. The security-fix and long-term-support policy is in [SECURITY.md](SECURITY.md#supported-versions).
 - **What is missing.** [TODO.md](TODO.md) is the backlog of unbuilt features and known limits.
 - **How it is built.** Hegemony is developed with AI agents under deterministic gates (linting, strict typing, tests, RBAC and audit coverage, committed OpenAPI sync, secret scanning, human review) described in [AI-Assisted Development](docs/development/ai-assisted-development.md).
 
@@ -49,6 +49,21 @@ which has the requirements, the users and the walkthrough:
 ```bash
 curl -fsSL https://hegemony.sh/install.sh | sh
 ```
+
+It needs an x86-64 host: Linux, an Intel Mac with Docker Desktop, or Windows
+through WSL 2 with Docker Desktop's WSL integration. ARM64 hosts and Apple
+Silicon Macs are not supported: the images are built for x86-64 only. It also
+needs Docker Compose 2.24 or newer, 6 GiB of memory for Docker (8 GiB
+recommended), 15 GiB of free disk (25 GiB recommended), and `git`, `curl` and
+`bash`. To check a machine first, or to read the installer before running it,
+see [the demo's install section](https://github.com/hegemony-sh/hegemony-demo#install):
+
+```bash
+curl -fsSL https://hegemony.sh/install.sh | sh -s -- --preflight
+```
+
+The demo is for one machine. For a self-hosted evaluation or production, start
+from [Choose your path](https://hegemony.sh/docs/getting-started).
 
 <!-- claims-ignore: up:local A task of the hegemony-demo repository, not of this one. -->
 To run the demo on your own build of this repository, use `task up:local` in
@@ -108,11 +123,15 @@ ways in:
 
 | If you want to | Read |
 |---|---|
+| Choose between the demo, an evaluation and production | [Choose your path](https://hegemony.sh/docs/getting-started) |
 | Try it on one machine | [Demo Environment](docs/demo.md) |
+| Check which plugin releases a release was tested with | [Compatibility](https://hegemony.sh/docs/compatibility) |
 | Run flows and read results | [Using Hegemony](docs/index.md#using-hegemony) |
 | Understand how it is built | [Architecture Overview](docs/architecture/overview.md) |
 | Look up a setting, permission, or step handler | [Reference](docs/index.md#reference) |
+| Evaluate it against your own lab devices | [Self-Hosted Evaluation](docs/deployment/evaluation.md) |
 | Deploy it for real | [Production Hardening](docs/deployment/production-hardening.md) |
+| Back it up, restore it or remove it | [Backup and Restore](docs/operations/backup-and-restore.md), [Removing Hegemony](docs/operations/removal.md) |
 | Contribute code | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | Look up a term | [Glossary](docs/glossary.md) |
 

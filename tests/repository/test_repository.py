@@ -877,6 +877,55 @@ class TestFileRepositoryApiFolderEndpoints:
         assert "already exists" in str(exc.value.detail).lower()
 
     @pytest.mark.asyncio
+    async def test_folder_summary_lists_registered_and_implied_folders(self, db_session):
+        """The summary joins created folders with the folders files imply, ancestors included."""
+        from apps.api.routers.repositories import (
+            create_file_repository_folder,
+            list_file_repository_folder_summary,
+        )
+        from apps.api.schemas import FileRepositoryFolderCreate
+
+        file_repository = await self._create_file_repository(db_session)
+        other_repository = await self._create_file_repository(db_session)
+        await create_file_repository_folder(
+            file_repository_id=file_repository.id,
+            request=FileRepositoryFolderCreate(path="empty/created"),
+            org=DEFAULT_ORG_CTX,
+            db=db_session,
+        )
+        for name in ("a.bin", "b.bin"):
+            await self._create_file(db_session, file_repository.id, name, "images/ios-xe")
+        await self._create_file(db_session, file_repository.id, "root.txt", "")
+        deleted = await self._create_file(db_session, file_repository.id, "gone.bin", "old")
+        deleted.deleted_at = datetime.now(UTC).replace(tzinfo=None)
+        await db_session.commit()
+        await self._create_file(db_session, other_repository.id, "x.bin", "elsewhere")
+
+        summary = await list_file_repository_folder_summary(
+            file_repository_id=file_repository.id, org=DEFAULT_ORG_CTX, db=db_session
+        )
+
+        assert [(f.path, f.file_count, f.registered) for f in summary] == [
+            ("empty", 0, False),
+            ("empty/created", 0, True),
+            ("images", 0, False),
+            ("images/ios-xe", 2, False),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_folder_summary_unknown_repository_is_404(self, db_session):
+        """The summary of a repository that does not exist answers 404."""
+        from fastapi import HTTPException
+
+        from apps.api.routers.repositories import list_file_repository_folder_summary
+
+        with pytest.raises(HTTPException) as exc:
+            await list_file_repository_folder_summary(
+                file_repository_id=uuid4(), org=DEFAULT_ORG_CTX, db=db_session
+            )
+        assert exc.value.status_code == 404
+
+    @pytest.mark.asyncio
     async def test_delete_folder_rejects_non_empty_folder(self, db_session, monkeypatch):
         """delete_file_repository_folder returns 409 when folder contains files."""
         from fastapi import HTTPException
