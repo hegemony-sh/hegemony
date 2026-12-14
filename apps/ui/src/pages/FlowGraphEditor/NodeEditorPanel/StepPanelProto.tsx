@@ -1,0 +1,406 @@
+// SPDX-FileCopyrightText: 2026 Rexonix s.r.o.
+// SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+//
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+/** UX prototype only: section card, nav chips and hints for the step panel. */
+import { useState, type ReactNode } from "react";
+import {
+  ChevronDown,
+  CircleAlert,
+  RotateCcw,
+  type LucideIcon,
+} from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
+import { cn } from "@/lib/utils";
+
+export function protoVariant(): string {
+  try {
+    return window.localStorage.getItem("__stepPanelProto") ?? "current";
+  } catch {
+    return "current";
+  }
+}
+
+export interface SectionStatus {
+  missing?: number;
+  changed?: number;
+}
+
+function StatusBadges({ missing, changed }: SectionStatus) {
+  return (
+    <>
+      {missing ? (
+        <Badge
+          variant="destructive"
+          className="gap-1 px-1.5 py-0 text-[11px] font-medium"
+        >
+          <CircleAlert className="h-3 w-3" aria-hidden />
+          {missing} missing
+        </Badge>
+      ) : null}
+      {changed ? (
+        <Badge
+          variant="secondary"
+          className="px-1.5 py-0 text-[11px] font-medium"
+        >
+          {changed} changed
+        </Badge>
+      ) : null}
+    </>
+  );
+}
+
+export function ProtoSection({
+  id,
+  icon: Icon,
+  title,
+  summary,
+  status = {},
+  defaultOpen = true,
+  children,
+}: {
+  id: string;
+  icon: LucideIcon;
+  title: string;
+  summary?: ReactNode;
+  status?: SectionStatus;
+  defaultOpen?: boolean;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <Card
+      id={`proto-section-${id}`}
+      className={cn(
+        "scroll-mt-24 shadow-none",
+        status.missing ? "border-destructive/60" : "",
+      )}
+    >
+      <Collapsible open={open} onOpenChange={setOpen}>
+        <CollapsibleTrigger asChild>
+          <button
+            type="button"
+            className={cn(
+              "flex w-full items-start gap-2.5 px-3 py-2.5 text-left",
+              open && "border-b border-border bg-muted/30",
+            )}
+          >
+            <Icon
+              className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground"
+              aria-hidden
+            />
+            <span className="min-w-0 flex-1">
+              <span className="flex items-center gap-1.5">
+                <span className="text-sm font-semibold">{title}</span>
+                <StatusBadges {...status} />
+              </span>
+              {!open && summary && (
+                <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                  {summary}
+                </span>
+              )}
+            </span>
+            <ChevronDown
+              className={cn(
+                "mt-0.5 h-4 w-4 shrink-0 text-muted-foreground transition-transform",
+                !open && "-rotate-90",
+              )}
+              aria-hidden
+            />
+          </button>
+        </CollapsibleTrigger>
+        <CollapsibleContent>
+          <div className="space-y-3 p-3">{children}</div>
+        </CollapsibleContent>
+      </Collapsible>
+    </Card>
+  );
+}
+
+/** A labelled group inside a section: a quieter boundary than a card. */
+export function ProtoGroup({
+  title,
+  children,
+  collapsible = false,
+  summary,
+}: {
+  title: string;
+  children: ReactNode;
+  collapsible?: boolean;
+  summary?: ReactNode;
+}) {
+  const [open, setOpen] = useState(!collapsible);
+  return (
+    <div className="space-y-2.5 border-l-2 border-border pl-3">
+      {collapsible ? (
+        <button
+          type="button"
+          onClick={() => setOpen(!open)}
+          className="flex w-full items-center gap-1 text-left"
+        >
+          <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+            {title}
+          </span>
+          {!open && summary && (
+            <span className="ml-1 truncate text-xs text-muted-foreground">
+              · {summary}
+            </span>
+          )}
+          <ChevronDown
+            className={cn(
+              "ml-auto h-3.5 w-3.5 text-muted-foreground transition-transform",
+              !open && "-rotate-90",
+            )}
+            aria-hidden
+          />
+        </button>
+      ) : (
+        <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+          {title}
+        </p>
+      )}
+      {open && children}
+    </div>
+  );
+}
+
+export interface NavItem {
+  id: string;
+  label: string;
+  status?: SectionStatus;
+}
+
+export function ProtoNav({ items }: { items: NavItem[] }) {
+  return (
+    <nav aria-label="Step sections" className="flex flex-wrap gap-1">
+      {items.map((item) => (
+        <button
+          key={item.id}
+          type="button"
+          onClick={() =>
+            document
+              .getElementById(`proto-section-${item.id}`)
+              ?.scrollIntoView({ behavior: "smooth", block: "start" })
+          }
+          className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs hover:bg-muted"
+        >
+          {item.label}
+          {item.status?.missing ? (
+            <span
+              className="h-1.5 w-1.5 rounded-full bg-destructive"
+              aria-label="has problems"
+            />
+          ) : item.status?.changed ? (
+            <span
+              className="h-1.5 w-1.5 rounded-full bg-primary"
+              aria-label="changed"
+            />
+          ) : null}
+        </button>
+      ))}
+    </nav>
+  );
+}
+
+/** One way to show "inherited vs overridden" for every inheritable field. */
+export function InheritHint({
+  overridden,
+  inheritedLabel,
+  onReset,
+}: {
+  overridden: boolean;
+  inheritedLabel: string;
+  onReset?: () => void;
+}) {
+  return overridden ? (
+    <span className="inline-flex items-center gap-1.5">
+      <Badge variant="default" className="px-1.5 py-0 text-[11px] font-medium">
+        Overridden
+      </Badge>
+      {onReset && (
+        <Button
+          type="button"
+          variant="link"
+          size="sm"
+          className="h-auto gap-1 p-0 text-xs"
+          onClick={onReset}
+        >
+          <RotateCcw className="h-3 w-3" aria-hidden />
+          Reset to {inheritedLabel}
+        </Button>
+      )}
+    </span>
+  ) : (
+    <Badge
+      variant="outline"
+      className="px-1.5 py-0 text-[11px] font-normal text-muted-foreground"
+    >
+      Inherited · {inheritedLabel}
+    </Badge>
+  );
+}
+
+/**
+ * Field frame: tight label/input/help, a quiet divider between fields,
+ * one-line help with "More", a changed marker with reset, and a clear
+ * "required" state. The {} picker shows on hover or focus only.
+ */
+export function ProtoField({
+  changed,
+  missing,
+  longHelp,
+  onReset,
+  children,
+}: {
+  changed?: boolean;
+  missing?: boolean;
+  longHelp?: boolean;
+  onReset?: () => void;
+  children: ReactNode;
+}) {
+  const [more, setMore] = useState(false);
+  return (
+    <div
+      className={cn(
+        "group/field relative py-2.5 pl-3 pr-1",
+        "[&_[aria-label^=Insert]]:opacity-0 group-hover/field:[&_[aria-label^=Insert]]:opacity-100 focus-within:[&_[aria-label^=Insert]]:opacity-100",
+        "[&_input::placeholder]:italic [&_textarea::placeholder]:italic [&_input::placeholder]:opacity-50 [&_textarea::placeholder]:opacity-50",
+        !more && "[&_p.text-xs.text-muted-foreground]:line-clamp-1",
+        missing && "bg-destructive/5",
+      )}
+    >
+      <span
+        aria-hidden
+        className={cn(
+          "absolute inset-y-2 left-0 w-0.5 rounded-full",
+          missing
+            ? "bg-destructive"
+            : changed
+              ? "bg-primary"
+              : "bg-transparent",
+        )}
+      />
+      {children}
+      <div className="mt-1 flex items-center gap-3 text-xs">
+        {missing && (
+          <span className="font-medium text-destructive">
+            Required — enter a value
+          </span>
+        )}
+        {longHelp && (
+          <button
+            type="button"
+            className="text-muted-foreground underline-offset-2 hover:underline"
+            onClick={() => setMore(!more)}
+          >
+            {more ? "Less" : "More help"}
+          </button>
+        )}
+        {changed && onReset && (
+          <button
+            type="button"
+            className="ml-auto inline-flex items-center gap-1 text-muted-foreground opacity-0 transition-opacity hover:text-foreground group-hover/field:opacity-100 focus:opacity-100"
+            onClick={onReset}
+          >
+            <RotateCcw className="h-3 w-3" aria-hidden />
+            Reset
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** A group as a small panel: header strip, fields split by thin lines. */
+export function ProtoPanelGroup({
+  title,
+  hint,
+  changed,
+  children,
+  columns = 1,
+}: {
+  title: string;
+  hint?: string;
+  changed?: number;
+  children: ReactNode;
+  columns?: 1 | 2;
+}) {
+  return (
+    <div className="overflow-hidden rounded-md border border-border">
+      <div className="flex items-baseline gap-2 border-b border-border bg-muted/40 px-3 py-1.5">
+        <span className="text-[13px] font-semibold">{title}</span>
+        {hint && (
+          <span className="truncate text-xs text-muted-foreground">{hint}</span>
+        )}
+        {changed ? (
+          <span className="ml-auto text-[11px] text-muted-foreground">
+            {changed} changed
+          </span>
+        ) : null}
+      </div>
+      <div
+        className={cn(
+          "px-2",
+          columns === 2
+            ? "grid grid-cols-2 gap-x-3"
+            : "divide-y divide-border/60",
+        )}
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/** "All / Changed only" switch for a long list of fields. */
+export function ProtoFieldFilter<T>({
+  items,
+  isChanged,
+  render,
+}: {
+  items: T[];
+  isChanged: (item: T) => boolean;
+  render: (items: T[]) => ReactNode;
+}) {
+  const [onlyChanged, setOnlyChanged] = useState(false);
+  const changedCount = items.filter(isChanged).length;
+  return (
+    <>
+      <div
+        className="flex items-center gap-1 text-xs"
+        role="group"
+        aria-label="Show fields"
+      >
+        <span className="mr-1 text-muted-foreground">Show</span>
+        {[
+          ["All", false],
+          [`Changed (${changedCount})`, true],
+        ].map(([label, value]) => (
+          <button
+            key={String(label)}
+            type="button"
+            aria-pressed={onlyChanged === value}
+            onClick={() => setOnlyChanged(value as boolean)}
+            className={cn(
+              "rounded-full border px-2 py-0.5",
+              onlyChanged === value
+                ? "border-foreground/40 bg-muted text-foreground"
+                : "border-border text-muted-foreground hover:bg-muted",
+            )}
+          >
+            {label as string}
+          </button>
+        ))}
+      </div>
+      {render(onlyChanged ? items.filter(isChanged) : items)}
+    </>
+  );
+}
