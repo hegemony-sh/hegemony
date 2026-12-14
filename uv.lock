@@ -1076,10 +1076,10 @@ requires-dist = [
     { name = "google-re2", marker = "extra == 'api'", specifier = ">=1.1" },
     { name = "google-re2", marker = "extra == 'worker'", specifier = ">=1.1" },
     { name = "hegemony-inventory-git", marker = "extra == 'api'", specifier = ">=0.6.3,<0.7.0" },
-    { name = "hegemony-inventory-netbox", marker = "extra == 'api'", specifier = ">=0.7.0,<0.8.0" },
+    { name = "hegemony-inventory-netbox", marker = "extra == 'api'", specifier = ">=0.11.0,<0.12.0" },
     { name = "hegemony-inventory-sdk", specifier = ">=0.6.3,<0.7.0" },
-    { name = "hegemony-notification-core-transports", marker = "extra == 'api'", specifier = ">=0.3.5,<0.4.0" },
-    { name = "hegemony-notification-core-transports", marker = "extra == 'worker'", specifier = ">=0.3.5,<0.4.0" },
+    { name = "hegemony-notification-core-transports", marker = "extra == 'api'", specifier = ">=0.4.0,<0.5.0" },
+    { name = "hegemony-notification-core-transports", marker = "extra == 'worker'", specifier = ">=0.4.0,<0.5.0" },
     { name = "hegemony-notification-sdk", marker = "extra == 'api'", specifier = ">=0.3.5,<0.4.0" },
     { name = "hegemony-notification-sdk", marker = "extra == 'worker'", specifier = ">=0.3.5,<0.4.0" },
     { name = "hegemony-notification-shoutrrr-presets", marker = "extra == 'api'", specifier = ">=0.3.5,<0.4.0" },
@@ -1185,7 +1185,7 @@ dev = [
     { name = "dnspython", specifier = ">=2.9.2" },
     { name = "fastapi", specifier = ">=0.121.0" },
     { name = "google-re2", specifier = ">=1.1" },
-    { name = "hegemony-inventory-netbox", specifier = ">=0.7.0,<0.8.0" },
+    { name = "hegemony-inventory-netbox", specifier = ">=0.11.0,<0.12.0" },
     { name = "hegemony-transport-asyncssh", specifier = ">=0.66.0,<0.67.0" },
     { name = "hegemony-transport-scrapli", specifier = ">=0.66.0,<0.67.0" },
     { name = "hegemony-transport-support", specifier = ">=0.66.0,<0.67.0" },
@@ -1231,15 +1231,15 @@ wheels = [
 
 [[package]]
 name = "hegemony-inventory-netbox"
-version = "0.7.0"
+version = "0.11.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "hegemony-inventory-sdk" },
     { name = "httpx" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/31/6c/8bc2c53174e413ea997c05e9b9077500c25055351e2ce6f688e48c744259/hegemony_inventory_netbox-0.7.0.tar.gz", hash = "sha256:14423b098daf9ed8023299d43259a132ca53225a708fd4a477c5cadf45a51b11", size = 120997, upload-time = "2026-12-11T17:28:28.635Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/30/6e/7b6753fe5dd10ff7f5e2a2f12345f748a577807a3e01b137ff485b407267/hegemony_inventory_netbox-0.11.0.tar.gz", hash = "sha256:7e6498f2c328f30503bb107605dad3a502317841f3f9d0b9d8139f915ff089f4", size = 123035, upload-time = "2026-12-13T11:22:39.528Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/36/60/de2ec0dd701428a9ccc80c9a730c7d55fb02411a022b45b6a322ab4062a4/hegemony_inventory_netbox-0.7.0-py3-none-any.whl", hash = "sha256:4cbf14fce029d3ebd4e10b5cd1aeacfd7712e5b096b1bf24f0342485ce5c0db1", size = 112836, upload-time = "2026-12-11T17:28:26.487Z" },
+    { url = "https://files.pythonhosted.org/packages/05/4f/1b046d35dde25008c5782fa13d7d7f0313b129a0a76a5f4fa75b5903abf9/hegemony_inventory_netbox-0.11.0-py3-none-any.whl", hash = "sha256:d8b2efabef2cf07b163be072554c78481efae39e67c17b6a0e917c608170197e", size = 114623, upload-time = "2026-12-13T11:22:32.113Z" },
 ]
 
 [[package]]
@@ -1256,16 +1256,16 @@ wheels = [
 
 [[package]]
 name = "hegemony-notification-core-transports"
-version = "0.3.5"
+version = "0.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiosmtplib" },
     { name = "hegemony-notification-sdk" },
     { name = "httpx" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/53/59/a04d170e698cf64dda4253c681c8f29ea30cd391eea2c2915c22d585ccdf/hegemony_notification_core_transports-0.3.5.tar.gz", hash = "sha256:c836c5b202a3c1476b6a9306f5622a369fe9fa3ac42451f9bfd8cf451609cf48", size = 23115, upload-time = "2026-12-03T03:14:59.171Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f9/cc/17d4f12b184e0eaf1a2db302d728f7634ab2eb1b0ce37c9f6596a7f51a95/hegemony_notification_core_transports-0.4.0.tar.gz", hash = "sha256:80bb29750b1d5a7470ea8481b8a1c2126b005e564dca3d4a10ff57839af4237b", size = 28503, upload-time = "2026-12-13T23:07:01.589Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/13/62/589bb65a375efad289b5e8d1fa510580e73efa95db6fda54f0bda8b3d010/hegemony_notification_core_transports-0.3.5-py3-none-any.whl", hash = "sha256:07e1b645107f0271aca14c838b0cd4189e1d61cd62ac10260fd61336ef1b7a19", size = 25299, upload-time = "2026-12-03T03:14:54.183Z" },
+    { url = "https://files.pythonhosted.org/packages/d8/28/98f2c806ed9b37e0addc48f8a706a1a661455694bcd6ca6c5bb25f378a40/hegemony_notification_core_transports-0.4.0-py3-none-any.whl", hash = "sha256:2ff70330a53e9e6a8d90ed0f40da362905c0a315b1c4ed483e02a0f490ce5f38", size = 30357, upload-time = "2026-12-13T23:07:00.525Z" },
 ]
 
 [[package]]

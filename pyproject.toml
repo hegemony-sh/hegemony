@@ -51,12 +51,12 @@ api = [
     # needs them for destination-type metadata/validation; actual dispatch is
     # worker-side. Auto-installed (the host ships no in-tree transport code).
     "hegemony-notification-sdk>=0.3.5,<0.4.0",
-    "hegemony-notification-core-transports>=0.3.5,<0.4.0",
+    "hegemony-notification-core-transports>=0.4.0,<0.5.0",
     "hegemony-notification-shoutrrr-presets>=0.3.5,<0.4.0",
     "hegemony-notification-webhook-presets>=0.3.5,<0.4.0",
     # Inventory providers. Only the API discovers and runs them; the SDK is a
     # base dependency. Each stays unused until an admin adds a provider of its type.
-    "hegemony-inventory-netbox>=0.7.0,<0.8.0",
+    "hegemony-inventory-netbox>=0.11.0,<0.12.0",
     "hegemony-inventory-git>=0.6.3,<0.7.0",
     # Jinja2 template resolution (secrets backend config)
     "jinja2>=3.1.6",
@@ -147,7 +147,7 @@ worker = [
     # Notification SDK + core transports (email/shoutrrr/outgoing_webhook dispatch).
     # aiosmtplib/httpx are pulled transitively by the core transports wheel.
     "hegemony-notification-sdk>=0.3.5,<0.4.0",
-    "hegemony-notification-core-transports>=0.3.5,<0.4.0",
+    "hegemony-notification-core-transports>=0.4.0,<0.5.0",
     "hegemony-notification-shoutrrr-presets>=0.3.5,<0.4.0",
     "hegemony-notification-webhook-presets>=0.3.5,<0.4.0",
     # Secret-backend SDK + the backends the API ships (just-in-time template resolution).
@@ -222,7 +222,7 @@ dev = [
     "httpx>=0.27.0",
     "cronsim>=2.7,<3.0.0",
     # Exercise NetBox discovery and projection across the host/plugin boundary.
-    "hegemony-inventory-netbox>=0.7.0,<0.8.0",
+    "hegemony-inventory-netbox>=0.11.0,<0.12.0",
     # Include API deps for type checking and tests
     "sqlalchemy[asyncio]>=2.0.25",
     "asyncpg>=0.29.0",

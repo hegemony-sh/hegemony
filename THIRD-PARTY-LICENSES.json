@@ -157,7 +157,7 @@
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-inventory-netbox==0.7.0": {
+    "hegemony-inventory-netbox==0.11.0": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
@@ -165,7 +165,7 @@
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-notification-core-transports==0.3.5": {
+    "hegemony-notification-core-transports==0.4.0": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
