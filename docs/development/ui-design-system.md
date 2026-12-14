@@ -741,6 +741,10 @@ This avoids silent failures and keeps action feedback consistent across detail v
      list), `fileActions` (the row menu, also on right-click) and
      `selectionMode="bulk"` with `bulkActions` (checkboxes and a
      `BulkActionToolbar`)
+   - `onDropFiles(files, destination)` lets files be dragged onto a folder
+     in the tree or the list. It uses native drag and drop and marks the
+     drag with `TREE_MOVE_MIME`, as **FileTree** (flow attachments) does, so
+     an `UploadDropzone` ignores it
 
    ```tsx
    import { FileRepositoryBrowser } from '@/components';
@@ -763,6 +767,8 @@ This avoids silent failures and keeps action feedback consistent across detail v
      marked with `aria-current` and its parents are expanded
    - Used beside the file list and in the move dialog of the File
      Repositories page
+   - `drop={{ canDrop, onDrop }}` lets each folder, the root too, take a
+     drag; the folder under the drag gets the same highlight as FileTree
 
    ```tsx
    import { FolderTree } from '@/components';

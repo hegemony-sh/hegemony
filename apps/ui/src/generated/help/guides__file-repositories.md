@@ -52,6 +52,10 @@ row:
   [Use repository files in flows](#use-repository-files-in-flows)).
 - **Copy file ID** - copy the file's ID.
 - **Edit tags…** - remove tags or add and change them.
+- **Rename…** - give the file a new name in its folder. A name another
+  file in the folder has is refused, and so is renaming a file a flow names
+  by its path (change the flow first) or one a running step is downloading
+  (rename it after the run).
 - **Move…** - pick the destination in a folder tree.
 - **Delete** - asks first; this cannot be undone.
 
@@ -61,7 +65,11 @@ the header ticks every file shown. If some files fail, the page names them
 and the reason, and keeps just those ticked so you can try again. The
 ticks clear when you open another folder, repository or search.
 
-Bulk download, and renaming a file, are not offered yet.
+You can also drag a file onto a folder, in the tree or in the list (**..**
+too), to move it there. Dragging a ticked file moves every ticked file. A
+shared repository is read-only, so its files cannot be dragged.
+
+Bulk download is not offered yet.
 
 The search box above the list finds files by name. **This folder** searches
 the folder you are in; **Whole repository** searches every folder and adds a
@@ -108,6 +116,12 @@ changes them: add, change or remove one tag or attribute at a time. Saving
 sends only the keys you changed, so someone editing other keys of the same
 file at the same time keeps their change. The stored file itself is not
 touched. The folder changes with **Move**, not here.
+
+Renaming works through the same edit: `{"filename": "new-name.bin"}`. The
+object in storage keeps its key; only the catalog name changes. The name
+must be one path segment (no `/` or `\`), and the API answers 409 when the
+folder already has a file of that name, a flow names the file by its path,
+or a running step holds a download link to it (the link carries the name).
 
 The file list's **Tags** column can be filtered by text. Through the API,
 `GET /files?tags[role]=firmware&tags[stage]=golden` lists the files that

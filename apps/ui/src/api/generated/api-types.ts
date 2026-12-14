@@ -4542,16 +4542,21 @@ export interface paths {
     head?: never;
     /**
      * Update File
-     * @description Edit a file's tags and attributes, field by field.
+     * @description Rename a file, or edit its tags and attributes field by field.
      *
      *     Only the keys the request names change: ``remove_tags`` and
      *     ``remove_attributes`` drop keys (a key the file lacks is ignored), then
      *     ``tags`` and ``attributes`` add or overwrite keys. Two people editing
      *     different keys at the same time both keep their change.
      *
-     *     The stored object is not touched: tags and attributes live only in the
-     *     catalog. The folder changes with ``POST /files/{file_id}/move``. Strict
-     *     own-org lookup: shared-org files are read-only for tenants.
+     *     ``filename`` renames the file in its folder. It is refused (409) when
+     *     another file in the folder has that name, when a flow names the file by
+     *     its path (as a move is), or while a running step holds a download link to
+     *     it (the link carries the name).
+     *
+     *     The stored object is not touched: the name, tags and attributes live only
+     *     in the catalog. The folder changes with ``POST /files/{file_id}/move``.
+     *     Strict own-org lookup: shared-org files are read-only for tenants.
      */
     patch: operations['update_file_files__file_id__patch'];
     trace?: never;
@@ -20419,13 +20424,19 @@ export interface components {
     };
     /**
      * StoredFileUpdate
-     * @description Field-by-field edit of a stored file's tags and attributes.
+     * @description Field-by-field edit of a stored file's name, tags and attributes.
      *
      *     Only the keys named change. ``remove_tags`` and ``remove_attributes`` go
      *     first, then ``tags`` and ``attributes`` set their keys; every other key
      *     keeps its value. A key may not be both set and removed in one edit.
+     *     ``filename`` renames the file in its folder.
      */
     StoredFileUpdate: {
+      /**
+       * Filename
+       * @description New name of the file in its folder; one path segment (no '/', '\' or NUL). The stored object keeps its key: the name lives in the catalog.
+       */
+      filename?: string | null;
       /**
        * Tags
        * @description Tags to add or change
@@ -33128,6 +33139,15 @@ export interface operations {
           'application/json': components['schemas']['StoredFile'];
         };
       };
+      /** @description The new filename is not one path segment */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
       /** @description Unauthorized - Missing or invalid authentication token */
       401: {
         headers: {
@@ -33153,6 +33173,15 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Conflict - a file with the new name already exists in the folder, a flow names the file by its path, or a running step is downloading it */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ConflictDetail'];
         };
       };
       /** @description Invalid edit: FastAPI's validation errors for the request body, or a text detail when the merged tags or attributes break a limit */

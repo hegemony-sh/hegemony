@@ -44,20 +44,21 @@ from datetime import UTC, datetime
 from urllib.parse import quote
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core.enums import AuditAction, AuditOutcome, AuditResourceType, StepStatus
 from packages.core.settings import get_settings
 
 from ..audit import emit_audit_log
-from ..models import FileRepository, RunAccessToken, StepRun, StoredFile
+from ..models import FileRepository, Run, RunAccessToken, StepRun, StoredFile
 from .file_refs import FileRef, FileRefError, file_path, resolve_file_ref
 from .run_tokens import (
     RunTokenPrincipal,
     lock_run_for_token,
     mint_run_token,
     run_step_ref,
+    run_token_refusal,
     validate_run_token,
 )
 from .shared_org import resolve_shared_org_id
@@ -140,6 +141,36 @@ def file_scope(file_id: UUID, sha256: str = "") -> str:
     """
     scope = f"{FILE_SCOPE_PREFIX}{file_id}"
     return f"{scope}{FILE_SCOPE_SHA_SEPARATOR}{sha256}" if sha256 else scope
+
+
+async def runs_with_live_links(db: AsyncSession, file_id: UUID) -> list[UUID]:
+    """Runs holding a download link to ``file_id`` that still works.
+
+    A link names the file (``/dl/<token>/<filename>``) and opens it only under
+    that name, so a rename would break a transfer a step has started: the
+    rename is refused while this is not empty.
+    """
+    scope = file_scope(file_id)
+    rows = await db.execute(
+        select(RunAccessToken, Run.status, Run.finished_at)
+        .join(Run, Run.id == RunAccessToken.run_id)
+        .where(
+            or_(
+                RunAccessToken.scope == scope,
+                RunAccessToken.scope.startswith(
+                    f"{scope}{FILE_SCOPE_SHA_SEPARATOR}", autoescape=True
+                ),
+            ),
+            RunAccessToken.revoked_at.is_(None),
+        )
+    )
+    grace = get_settings().run_token_end_grace_seconds
+    runs: set[UUID] = {
+        token.run_id
+        for token, status, finished_at in rows.all()
+        if run_token_refusal(token, status, finished_at, grace) is None
+    }
+    return sorted(runs)
 
 
 def _parse_file_scope(scope: str) -> tuple[UUID, str] | None:
