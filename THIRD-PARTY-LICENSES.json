@@ -153,11 +153,11 @@
       "license": "MIT",
       "source": "declared"
     },
-    "hegemony-inventory-git==0.6.3": {
+    "hegemony-inventory-git==0.11.1": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-inventory-netbox==0.7.0": {
+    "hegemony-inventory-netbox==0.11.0": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
@@ -165,7 +165,7 @@
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-notification-core-transports==0.3.5": {
+    "hegemony-notification-core-transports==0.4.0": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
@@ -209,11 +209,11 @@
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-steps-ansible==0.67.0": {
+    "hegemony-steps-ansible==0.68.0": {
       "license": "AGPL-3.0-or-later AND MIT",
       "source": "expression"
     },
-    "hegemony-steps-container==0.67.0": {
+    "hegemony-steps-container==0.68.0": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
@@ -229,7 +229,7 @@
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-steps-git==0.67.0": {
+    "hegemony-steps-git==0.68.0": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
@@ -281,7 +281,7 @@
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-steps-tf==0.67.0": {
+    "hegemony-steps-tf==0.68.0": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },

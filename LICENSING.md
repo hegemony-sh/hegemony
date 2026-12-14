@@ -116,7 +116,7 @@ The platform's licence process covers the plugin repositories in three places:
 | What | Checked by | How |
 | --- | --- | --- |
 | Their Python dependencies | `task py:licenses:check` | The platform installs every pinned plugin, so the gate scans their dependencies with its own, against `.licenses-allowed.txt`. |
-| Their own code's licences | `task licenses:plugins` | Code license texts must be `AGPL-3.0-or-later` or `MIT`. `CC-BY-4.0` is permitted only for the attributed `CODE_OF_CONDUCT.md`; the gate rejects its use in code headers, package metadata or broader REUSE annotations. |
+| Their own code's licences | `task licenses:plugins` | Code license texts must be `AGPL-3.0-or-later` or `MIT`. `CC-BY-4.0` is permitted only for the attributed `CODE_OF_CONDUCT.md`; the gate rejects its use in code headers, package metadata or broader REUSE annotations. A third-party file under the repository's top-level `tests/` may keep its upstream `Apache-2.0` licence, because no wheel ships `tests/`; the gate fails if that licence's text is unused or covers any file, package metadata or REUSE annotation outside `tests/`. |
 | The container images their steps use | `task licenses:plugins`, running each repository's own gate | A plugin repository that builds images under `images/` carries `scripts/check_image_licenses.py` and allowlists in this repository's format. It reviews every image its steps build on, publish or pull by default, and every OS package, Python package and Ansible collection those images install. `task licenses:plugins` runs it against the pinned checkout, so a pin can only move to a release whose images pass. |
 
 `task licenses:plugins` runs in the licence job of CI, which checks the siblings
