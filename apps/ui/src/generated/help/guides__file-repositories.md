@@ -35,6 +35,13 @@ content type, folder, storage location, tags and attributes.
 Folder tools sit in the browser toolbar: create a folder, rename the
 current one, or delete it once it is empty.
 
+The search box above the list finds files by name. **This folder** searches
+the folder you are in; **Whole repository** searches every folder and adds a
+**Folder** column, whose link opens the folder a file is in. A folder lists
+its newest 200 files first; **Load more files** fetches the next 200. The
+file picker that flow steps and run forms open (**Browse File
+Repositories...**) is the same browser, with the same search and paging.
+
 ## Add files
 
 - **Upload** - pick a local file, optionally with tags (`role=firmware`)

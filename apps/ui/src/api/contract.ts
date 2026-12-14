@@ -493,6 +493,7 @@ export type FileRepositoryTestConnectionResult =
   components['schemas']['FileRepositoryTestConnectionResult'];
 export type FileRepositoryFolder = components['schemas']['FileRepositoryFolder'];
 export type FileRepositoryFolderCreate = components['schemas']['FileRepositoryFolderCreate'];
+export type FileRepositoryFolderSummary = components['schemas']['FileRepositoryFolderSummary'];
 export type FileRepositoryFolderRenameRequest =
   components['schemas']['FileRepositoryFolderRenameRequest'];
 export type FileUsageResponse = components['schemas']['FileUsageResponse'];

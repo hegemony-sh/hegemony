@@ -18,6 +18,11 @@ export {
   type TableFilterValue,
 } from './DataTable';
 export { EmptyState } from './EmptyState';
+export {
+  FileRepositoryBrowser,
+  type FileBrowserItem,
+  type FileRepositoryBrowserProps,
+} from './files/FileRepositoryBrowser';
 export { RowActions, type RowAction } from './RowActions';
 export { StatusBadge } from './StatusBadge';
 export { ToggleButtonGroup, type ToggleButtonOption } from './ToggleButtonGroup';
