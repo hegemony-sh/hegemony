@@ -332,7 +332,19 @@ interface DataTableProps<T> {
   onSelectedRowIdsChange?: (next: Set<string>) => void;
   isRowSelectable?: (row: T) => boolean;
   getSelectionLabel?: (row: T) => string;
+  /** How a row that cannot be selected shows: a disabled checkbox, or none. */
+  unselectableRows?: 'disabled' | 'hidden';
+  /**
+   * False shows every row with no page controls, for a caller that loads
+   * rows in batches and shows its own count (e.g. "Load more").
+   */
+  paged?: boolean;
   selectAllLabel?: string;
+  /**
+   * Wraps each body row, e.g. in a RowContextMenu for right-click actions.
+   * The row element takes a ref, so a Radix `asChild` trigger can wrap it.
+   */
+  wrapRow?: (row: T, rowElement: React.ReactElement) => React.ReactNode;
 }
 
 /**
@@ -384,7 +396,10 @@ export function DataTable<T>({
   onSelectedRowIdsChange,
   isRowSelectable,
   getSelectionLabel,
+  unselectableRows = 'disabled',
+  paged = true,
   selectAllLabel = 'Select all visible rows',
+  wrapRow,
 }: DataTableProps<T>) {
   const [localPage, setLocalPage] = React.useState(1);
   const [localPageSize, setLocalPageSize] = React.useState(10);
@@ -620,10 +635,10 @@ export function DataTable<T>({
   }, [activeFilters, activeSortBy, activeSortDirection, sortedData.length, pagination]);
 
   const pagedData = React.useMemo(() => {
-    if (pagination) return sortedData;
+    if (pagination || !paged) return sortedData;
     const startIndex = (clampedPage - 1) * safePageSize;
     return sortedData.slice(startIndex, startIndex + safePageSize);
-  }, [clampedPage, safePageSize, pagination, sortedData]);
+  }, [clampedPage, safePageSize, pagination, paged, sortedData]);
 
   // Groups are built from the sorted rows, so the column sort still decides
   // the order inside every group. Null when the table is not grouped.
@@ -726,7 +741,13 @@ export function DataTable<T>({
   const leadingCells = (selectionEnabled ? 1 : 0) + (expansion ? 1 : 0);
   const fullRowColSpan = columns.length + leadingCells;
 
-  const renderRow = (row: T, expanded = false) => (
+  const renderRow = (row: T, expanded = false) => {
+    const rowElement = renderRowElement(row, expanded);
+    if (!wrapRow) return rowElement;
+    return <React.Fragment key={getKey(row)}>{wrapRow(row, rowElement)}</React.Fragment>;
+  };
+
+  const renderRowElement = (row: T, expanded: boolean) => (
     <TableRow
       key={getKey(row)}
       onClick={onRowClick ? () => onRowClick(row) : undefined}
@@ -756,12 +777,14 @@ export function DataTable<T>({
       )}
       {selectionEnabled && (
         <TableCell className="w-10" onClick={(event) => event.stopPropagation()}>
-          <Checkbox
-            aria-label={`Select ${getSelectionLabel?.(row) ?? getKey(row)}`}
-            checked={selectedRowIds?.has(getKey(row)) ?? false}
-            disabled={!isSelectable(row)}
-            onCheckedChange={(checked) => setRowSelected(row, checked === true)}
-          />
+          {(unselectableRows === 'disabled' || isSelectable(row)) && (
+            <Checkbox
+              aria-label={`Select ${getSelectionLabel?.(row) ?? getKey(row)}`}
+              checked={selectedRowIds?.has(getKey(row)) ?? false}
+              disabled={!isSelectable(row)}
+              onCheckedChange={(checked) => setRowSelected(row, checked === true)}
+            />
+          )}
         </TableCell>
       )}
       {columns.map((column, colIdx) => (
@@ -856,61 +879,68 @@ export function DataTable<T>({
               </TableHead>
             ))}
           </TableRow>
-          <TableRow>
-            {expansion && <TableHead className="w-8 pr-0" />}
-            {selectionEnabled && (
-              <TableHead className="w-10">
-                <div className="h-8" />
-              </TableHead>
-            )}
-            {columns.map((column, colIdx) => {
-              const columnKey = getColumnKey(column, colIdx);
-              const applyFilters = (next: TableFilterState) => {
-                if (useRemoteFilter) {
-                  onFilterStateChange(next);
-                } else {
-                  setFilters(next);
-                }
-              };
-              const filterValue = activeFilters[columnKey];
-              return (
-                <TableHead key={`${columnKey}-filter`} className={column.className}>
-                  {!isFilterable(column) ? (
-                    <div className="h-8" />
-                  ) : column.filterType === 'select' ? (
-                    <TableSelectFilter
-                      columnLabel={column.header}
-                      options={selectFilterOptions.get(columnKey) ?? []}
-                      selected={
-                        Array.isArray(filterValue) ? filterValue : filterValue ? [filterValue] : []
-                      }
-                      onChange={(nextChecked) => {
-                        const next = { ...activeFilters };
-                        if (nextChecked.length === 0) {
-                          delete next[columnKey];
-                        } else {
-                          next[columnKey] = nextChecked;
-                        }
-                        applyFilters(next);
-                      }}
-                    />
-                  ) : (
-                    <Input
-                      value={typeof filterValue === 'string' ? filterValue : ''}
-                      onChange={(e) => {
-                        applyFilters({
-                          ...activeFilters,
-                          [columnKey]: e.target.value,
-                        });
-                      }}
-                      placeholder="Filter"
-                      className="h-8 text-xs"
-                    />
-                  )}
+          {/* No filter row when no column can be filtered. */}
+          {columns.some(isFilterable) && (
+            <TableRow>
+              {expansion && <TableHead className="w-8 pr-0" />}
+              {selectionEnabled && (
+                <TableHead className="w-10">
+                  <div className="h-8" />
                 </TableHead>
-              );
-            })}
-          </TableRow>
+              )}
+              {columns.map((column, colIdx) => {
+                const columnKey = getColumnKey(column, colIdx);
+                const applyFilters = (next: TableFilterState) => {
+                  if (useRemoteFilter) {
+                    onFilterStateChange(next);
+                  } else {
+                    setFilters(next);
+                  }
+                };
+                const filterValue = activeFilters[columnKey];
+                return (
+                  <TableHead key={`${columnKey}-filter`} className={column.className}>
+                    {!isFilterable(column) ? (
+                      <div className="h-8" />
+                    ) : column.filterType === 'select' ? (
+                      <TableSelectFilter
+                        columnLabel={column.header}
+                        options={selectFilterOptions.get(columnKey) ?? []}
+                        selected={
+                          Array.isArray(filterValue)
+                            ? filterValue
+                            : filterValue
+                              ? [filterValue]
+                              : []
+                        }
+                        onChange={(nextChecked) => {
+                          const next = { ...activeFilters };
+                          if (nextChecked.length === 0) {
+                            delete next[columnKey];
+                          } else {
+                            next[columnKey] = nextChecked;
+                          }
+                          applyFilters(next);
+                        }}
+                      />
+                    ) : (
+                      <Input
+                        value={typeof filterValue === 'string' ? filterValue : ''}
+                        onChange={(e) => {
+                          applyFilters({
+                            ...activeFilters,
+                            [columnKey]: e.target.value,
+                          });
+                        }}
+                        placeholder="Filter"
+                        className="h-8 text-xs"
+                      />
+                    )}
+                  </TableHead>
+                );
+              })}
+            </TableRow>
+          )}
         </TableHeader>
         {expansion && !groups && pagedData.length > 0 ? (
           renderExpandableBodies(expansion)
@@ -989,7 +1019,7 @@ export function DataTable<T>({
             </Button>
           )}
         </div>
-      ) : (
+      ) : !paged && !pagination ? null : (
         <div className="flex items-center justify-between px-2 py-4 text-sm text-muted-foreground">
           <div className="flex items-center gap-4">
             <span>

@@ -3943,10 +3943,7 @@ export async function deleteFile(fileId: string): Promise<void> {
     method: 'DELETE',
     headers: createHeaders(),
   });
-  if (!response.ok) {
-    const error = await response.text();
-    throw new Error(`API Error: ${response.status} - ${error}`);
-  }
+  await ensureResponseOk(response);
 }
 
 export async function listFileRepositoryFolders(

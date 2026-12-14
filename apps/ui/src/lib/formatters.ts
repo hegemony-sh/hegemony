@@ -20,6 +20,17 @@ export function formatTime(dateStr: string): string {
 }
 
 /**
+ * A short local date for tables, e.g. "14 Dec 2026"; the time goes in a tooltip.
+ */
+export function formatShortDate(dateStr: string): string {
+  return new Date(dateStr).toLocaleDateString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  });
+}
+
+/**
  * Format a date string to full locale datetime
  */
 export function formatDateTime(dateStr: string): string {
