@@ -203,6 +203,37 @@ curl -X POST "https://hegemony.example.com/api/tf-states/network-core/import" \
   --data-binary @network-core.tfstate
 ```
 
+### From Workspaces
+
+Hegemony has no workspaces: each environment is a state of its own. To move a
+configuration that uses `terraform workspace`, import each workspace as
+`<base>-<workspace>`. Run this script from the configuration's folder, with
+its old backend still set up:
+
+```sh
+#!/bin/sh
+set -eu  # stop at the first failed import
+base=network-core
+for ws in $(tofu workspace list | tr -d ' *'); do
+  tofu workspace select "$ws"
+  tofu state pull > "$base-$ws.tfstate"
+  curl --fail-with-body -X POST \
+    "https://hegemony.example.com/api/tf-states/$base-$ws/import" \
+    -H "Authorization: Bearer $HEGEMONY_TOKEN" \
+    -H "Content-Type: application/json" \
+    --data-binary @"$base-$ws.tfstate"
+  rm "$base-$ws.tfstate"
+done
+```
+
+Use `terraform` in place of `tofu` if that is the tool. Workspace names must
+fit the state name rules (letters, digits, `.`, `_` and `-`). A state file can
+hold secrets, so the loop deletes each one after its import; if an import
+fails, the script stops and leaves that file for you to delete. Then one flow
+serves every environment: give `tf.plan` a templated State such as
+`network-core-{{ inputs.environment }}`. A configuration that reads
+`terraform.workspace` needs that value as a variable instead.
+
 ## Browse, Roll Back, Unlock
 
 **Artifacts → Terraform States** in the sidebar lists the organization's

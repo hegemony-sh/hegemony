@@ -163,6 +163,13 @@
             "title": "Show differences",
             "type": "boolean"
           },
+          "syntax_check": {
+            "default": false,
+            "description": "Run with --syntax-check: parse the playbook, its roles and included files without connecting to any host, as a cheap gate before a real run. The step fails when the playbook does not parse.",
+            "title": "Syntax check only",
+            "type": "boolean",
+            "x_advanced": true
+          },
           "tags": {
             "description": "Only run tasks with these tags (--tags), one per line.",
             "items": {
@@ -196,6 +203,18 @@
             "x_placeholder": "service_name={{ inputs.service_name }}",
             "x_rows": 3,
             "x_widget": "env-vars"
+          },
+          "extra_vars_files": {
+            "description": "YAML or JSON files of variables, one per line, passed as -e @file: attachment paths, or absolute paths inside a Git source. Extra variables above win over them.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Extra variables files",
+            "type": "array",
+            "x_advanced": true,
+            "x_placeholder": "vars/prod.yml",
+            "x_rows": 2,
+            "x_widget": "commands"
           },
           "secrets": {
             "additionalProperties": {
@@ -287,6 +306,13 @@
             "type": "boolean",
             "x_advanced": true
           },
+          "become_with_login_password": {
+            "default": false,
+            "description": "Give Ansible each device's login password as its become (sudo) password, for servers where the login user may sudo with its own password. The playbook still decides where to become. Network devices keep their enable password.",
+            "title": "Use the login password for sudo",
+            "type": "boolean",
+            "x_advanced": true
+          },
           "host_key_checking": {
             "default": "accept_new",
             "description": "accept_new trusts a host's key on first contact within the run and rejects a change; strict needs the keys in the image's known_hosts; off disables checking.",
@@ -306,6 +332,32 @@
             "type": "string",
             "x_advanced": true,
             "x_placeholder": "requirements.yml"
+          },
+          "galaxy_servers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "NAME=https URL, one per line, of the Galaxy or Automation Hub servers the requirements file installs from, tried in this order instead of the configured ones, e.g. hub=https://hub.example.com/api/galaxy/.",
+            "title": "Galaxy servers",
+            "type": "object",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_placeholder": "hub=https://hub.example.com/api/galaxy/",
+            "x_rows": 2,
+            "x_widget": "env-vars"
+          },
+          "galaxy_tokens": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "NAME=secret reference, one per line: the API token for the Galaxy server of that name. Kept out of the play's environment: ansible-galaxy reads it from a file, and it is redacted from output.",
+            "title": "Galaxy tokens",
+            "type": "object",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_placeholder": "hub=vault://orgs/acme/secrets/ansible/hub-token",
+            "x_rows": 2,
+            "x_widget": "env-vars"
           },
           "forks": {
             "anyOf": [
@@ -346,7 +398,7 @@
             "x_advanced": true
           },
           "image": {
-            "default": "ghcr.io/hegemony-sh/ansible-runner:0.66",
+            "default": "ghcr.io/hegemony-sh/ansible-runner:0.67",
             "description": "Container image with ansible-playbook and the collections the playbook needs. The default has ansible-core 2.19, or the series ansible-core version names; an image of your own replaces that setting, so set only one. The step output names the version that ran (ansible_version). Any Ansible execution environment image works.",
             "minLength": 1,
             "title": "Execution image",
@@ -1705,7 +1757,7 @@
             "x_advanced": true
           },
           "image": {
-            "default": "ghcr.io/hegemony-sh/git-runner:0.66",
+            "default": "ghcr.io/hegemony-sh/git-runner:0.67",
             "description": "Container image with git and /bin/sh. Change it only to pull the default image from a mirror.",
             "minLength": 1,
             "title": "Execution image",
@@ -7503,6 +7555,14 @@
             "x_rows": 2,
             "x_widget": "env-vars"
           },
+          "trusted_cas": {
+            "default": false,
+            "description": "Let the tool and its providers trust the organization's CAs (Settings, Trusted CAs) next to the worker's system trust store, for a private module or provider registry, a provider mirror or a provider API behind an internal CA. The combined bundle is a read-only file, /hegemony/ca/ca-bundle.pem, and SSL_CERT_FILE points at it; it replaces the image's own trust store, so it is off by default. A variable set in Environment Variables wins. No effect when the organization trusts no extra CA.",
+            "title": "Trust the organization's CAs",
+            "type": "boolean",
+            "x_advanced": true,
+            "x_col_span": 2
+          },
           "plan_step": {
             "description": "The tf.plan step whose saved plan to apply. It must have run in this run.",
             "minLength": 1,
@@ -7701,6 +7761,14 @@
             "x_rows": 2,
             "x_widget": "env-vars"
           },
+          "trusted_cas": {
+            "default": false,
+            "description": "Let the tool and its providers trust the organization's CAs (Settings, Trusted CAs) next to the worker's system trust store, for a private module or provider registry, a provider mirror or a provider API behind an internal CA. The combined bundle is a read-only file, /hegemony/ca/ca-bundle.pem, and SSL_CERT_FILE points at it; it replaces the image's own trust store, so it is off by default. A variable set in Environment Variables wins. No effect when the organization trusts no extra CA.",
+            "title": "Trust the organization's CAs",
+            "type": "boolean",
+            "x_advanced": true,
+            "x_col_span": 2
+          },
           "engine": {
             "default": "opentofu",
             "description": "opentofu (default) or terraform. The apply step uses the same one.",
@@ -7731,7 +7799,7 @@
           },
           "state_name": {
             "default": "",
-            "description": "Name of the managed state in this organization, e.g. network-core. Every flow and laptop using the same name shares one state (and its lock).",
+            "description": "Name of the managed state in this organization, e.g. network-core. Every flow and laptop using the same name shares one state (and its lock). May use a template, such as network-{{ inputs.site }}, to keep one state per site or environment; the rendered name must follow the same rules. Anyone who can start the run can then pick any state the template can render to, so prefer a choice input over free text.",
             "title": "State name",
             "type": "string",
             "x_placeholder": "network-core",
@@ -7835,6 +7903,19 @@
             "x_rows": 2,
             "x_widget": "commands"
           },
+          "git_credentials": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "HOST=secret reference, one per line, for modules from private Git repositories over HTTPS, such as git::https://git.example.com/net/mod.git. The secret is a token; the user name is x-access-token unless the entry names one, as in deploy@git.example.com. Used only while init fetches modules, and redacted from output.",
+            "title": "Git HTTPS credentials",
+            "type": "object",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_placeholder": "git.example.com=vault://orgs/acme/secrets/git/token",
+            "x_rows": 2,
+            "x_widget": "env-vars"
+          },
           "lock_timeout": {
             "default": "300s",
             "description": "How long to wait for the state lock (-lock-timeout), e.g. 300s or 5m.",
@@ -7867,11 +7948,11 @@
           },
           "image": {
             "default": "",
-            "description": "Container image with the tool, run as root with a POSIX sh. Leave empty for the engine's default: ghcr.io/hegemony-sh/opentofu-runner:0.66 (OpenTofu 1.12, or the series OpenTofu version names) for OpenTofu, hashicorp/terraform (Terraform 1.16) for Terraform. An image replaces OpenTofu version, so set only one. The step output names the version that ran (tool_version).",
+            "description": "Container image with the tool, run as root with a POSIX sh. Leave empty for the engine's default: ghcr.io/hegemony-sh/opentofu-runner:0.67 (OpenTofu 1.12, or the series OpenTofu version names) for OpenTofu, hashicorp/terraform (Terraform 1.16) for Terraform. An image replaces OpenTofu version, so set only one. The step output names the version that ran (tool_version).",
             "title": "Image",
             "type": "string",
             "x_advanced": true,
-            "x_placeholder": "ghcr.io/hegemony-sh/opentofu-runner:0.66"
+            "x_placeholder": "ghcr.io/hegemony-sh/opentofu-runner:0.67"
           },
           "cache_image": {
             "default": true,
