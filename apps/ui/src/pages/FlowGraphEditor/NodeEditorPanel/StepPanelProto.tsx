@@ -4,28 +4,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 /** UX prototype only: section card, nav chips and hints for the step panel. */
-import { useState, type ReactNode } from "react";
-import {
-  ChevronDown,
-  CircleAlert,
-  RotateCcw,
-  type LucideIcon,
-} from "lucide-react";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible";
-import { cn } from "@/lib/utils";
+import { useState, type ReactNode } from 'react';
+import { ChevronDown, CircleAlert, RotateCcw, type LucideIcon } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import { cn } from '@/lib/utils';
 
 export function protoVariant(): string {
   try {
-    return window.localStorage.getItem("__stepPanelProto") ?? "current";
+    return window.localStorage.getItem('__stepPanelProto') ?? 'current';
   } catch {
-    return "current";
+    return 'current';
   }
 }
 
@@ -38,19 +29,13 @@ function StatusBadges({ missing, changed }: SectionStatus) {
   return (
     <>
       {missing ? (
-        <Badge
-          variant="destructive"
-          className="gap-1 px-1.5 py-0 text-[11px] font-medium"
-        >
+        <Badge variant="destructive" className="gap-1 px-1.5 py-0 text-[11px] font-medium">
           <CircleAlert className="h-3 w-3" aria-hidden />
           {missing} missing
         </Badge>
       ) : null}
       {changed ? (
-        <Badge
-          variant="secondary"
-          className="px-1.5 py-0 text-[11px] font-medium"
-        >
+        <Badge variant="secondary" className="px-1.5 py-0 text-[11px] font-medium">
           {changed} changed
         </Badge>
       ) : null}
@@ -79,24 +64,18 @@ export function ProtoSection({
   return (
     <Card
       id={`proto-section-${id}`}
-      className={cn(
-        "scroll-mt-24 shadow-none",
-        status.missing ? "border-destructive/60" : "",
-      )}
+      className={cn('scroll-mt-24 shadow-none', status.missing ? 'border-destructive/60' : '')}
     >
       <Collapsible open={open} onOpenChange={setOpen}>
         <CollapsibleTrigger asChild>
           <button
             type="button"
             className={cn(
-              "flex w-full items-start gap-2.5 px-3 py-2.5 text-left",
-              open && "border-b border-border bg-muted/30",
+              'flex w-full items-start gap-2.5 px-3 py-2.5 text-left',
+              open && 'border-b border-border bg-muted/30',
             )}
           >
-            <Icon
-              className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground"
-              aria-hidden
-            />
+            <Icon className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
             <span className="min-w-0 flex-1">
               <span className="flex items-center gap-1.5">
                 <span className="text-sm font-semibold">{title}</span>
@@ -110,8 +89,8 @@ export function ProtoSection({
             </span>
             <ChevronDown
               className={cn(
-                "mt-0.5 h-4 w-4 shrink-0 text-muted-foreground transition-transform",
-                !open && "-rotate-90",
+                'mt-0.5 h-4 w-4 shrink-0 text-muted-foreground transition-transform',
+                !open && '-rotate-90',
               )}
               aria-hidden
             />
@@ -150,14 +129,12 @@ export function ProtoGroup({
             {title}
           </span>
           {!open && summary && (
-            <span className="ml-1 truncate text-xs text-muted-foreground">
-              · {summary}
-            </span>
+            <span className="ml-1 truncate text-xs text-muted-foreground">· {summary}</span>
           )}
           <ChevronDown
             className={cn(
-              "ml-auto h-3.5 w-3.5 text-muted-foreground transition-transform",
-              !open && "-rotate-90",
+              'ml-auto h-3.5 w-3.5 text-muted-foreground transition-transform',
+              !open && '-rotate-90',
             )}
             aria-hidden
           />
@@ -188,21 +165,15 @@ export function ProtoNav({ items }: { items: NavItem[] }) {
           onClick={() =>
             document
               .getElementById(`proto-section-${item.id}`)
-              ?.scrollIntoView({ behavior: "smooth", block: "start" })
+              ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
           }
           className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-xs hover:bg-muted"
         >
           {item.label}
           {item.status?.missing ? (
-            <span
-              className="h-1.5 w-1.5 rounded-full bg-destructive"
-              aria-label="has problems"
-            />
+            <span className="h-1.5 w-1.5 rounded-full bg-destructive" aria-label="has problems" />
           ) : item.status?.changed ? (
-            <span
-              className="h-1.5 w-1.5 rounded-full bg-primary"
-              aria-label="changed"
-            />
+            <span className="h-1.5 w-1.5 rounded-full bg-primary" aria-label="changed" />
           ) : null}
         </button>
       ))}
@@ -239,10 +210,7 @@ export function InheritHint({
       )}
     </span>
   ) : (
-    <Badge
-      variant="outline"
-      className="px-1.5 py-0 text-[11px] font-normal text-muted-foreground"
-    >
+    <Badge variant="outline" className="px-1.5 py-0 text-[11px] font-normal text-muted-foreground">
       Inherited · {inheritedLabel}
     </Badge>
   );
@@ -270,38 +238,30 @@ export function ProtoField({
   return (
     <div
       className={cn(
-        "group/field relative py-2.5 pl-3 pr-1",
-        "[&_[aria-label^=Insert]]:opacity-0 group-hover/field:[&_[aria-label^=Insert]]:opacity-100 focus-within:[&_[aria-label^=Insert]]:opacity-100",
-        "[&_input::placeholder]:italic [&_textarea::placeholder]:italic [&_input::placeholder]:opacity-50 [&_textarea::placeholder]:opacity-50",
-        !more && "[&_p.text-xs.text-muted-foreground]:line-clamp-1",
-        missing && "bg-destructive/5",
+        'group/field relative py-2.5 pl-3 pr-1',
+        '[&_[aria-label^=Insert]]:opacity-0 group-hover/field:[&_[aria-label^=Insert]]:opacity-100 focus-within:[&_[aria-label^=Insert]]:opacity-100',
+        '[&_input::placeholder]:italic [&_textarea::placeholder]:italic [&_input::placeholder]:opacity-50 [&_textarea::placeholder]:opacity-50',
+        !more && '[&_p.text-xs.text-muted-foreground]:line-clamp-1',
+        missing && 'bg-destructive/5',
       )}
     >
       <span
         aria-hidden
         className={cn(
-          "absolute inset-y-2 left-0 w-0.5 rounded-full",
-          missing
-            ? "bg-destructive"
-            : changed
-              ? "bg-primary"
-              : "bg-transparent",
+          'absolute inset-y-2 left-0 w-0.5 rounded-full',
+          missing ? 'bg-destructive' : changed ? 'bg-primary' : 'bg-transparent',
         )}
       />
       {children}
       <div className="mt-1 flex items-center gap-3 text-xs">
-        {missing && (
-          <span className="font-medium text-destructive">
-            Required — enter a value
-          </span>
-        )}
+        {missing && <span className="font-medium text-destructive">Required — enter a value</span>}
         {longHelp && (
           <button
             type="button"
             className="text-muted-foreground underline-offset-2 hover:underline"
             onClick={() => setMore(!more)}
           >
-            {more ? "Less" : "More help"}
+            {more ? 'Less' : 'More help'}
           </button>
         )}
         {changed && onReset && (
@@ -337,21 +297,15 @@ export function ProtoPanelGroup({
     <div className="overflow-hidden rounded-md border border-border">
       <div className="flex items-baseline gap-2 border-b border-border bg-muted/40 px-3 py-1.5">
         <span className="text-[13px] font-semibold">{title}</span>
-        {hint && (
-          <span className="truncate text-xs text-muted-foreground">{hint}</span>
-        )}
+        {hint && <span className="truncate text-xs text-muted-foreground">{hint}</span>}
         {changed ? (
-          <span className="ml-auto text-[11px] text-muted-foreground">
-            {changed} changed
-          </span>
+          <span className="ml-auto text-[11px] text-muted-foreground">{changed} changed</span>
         ) : null}
       </div>
       <div
         className={cn(
-          "px-2",
-          columns === 2
-            ? "grid grid-cols-2 gap-x-3"
-            : "divide-y divide-border/60",
+          'px-2',
+          columns === 2 ? 'grid grid-cols-2 gap-x-3' : 'divide-y divide-border/60',
         )}
       >
         {children}
@@ -374,14 +328,10 @@ export function ProtoFieldFilter<T>({
   const changedCount = items.filter(isChanged).length;
   return (
     <>
-      <div
-        className="flex items-center gap-1 text-xs"
-        role="group"
-        aria-label="Show fields"
-      >
+      <div className="flex items-center gap-1 text-xs" role="group" aria-label="Show fields">
         <span className="mr-1 text-muted-foreground">Show</span>
         {[
-          ["All", false],
+          ['All', false],
           [`Changed (${changedCount})`, true],
         ].map(([label, value]) => (
           <button
@@ -390,10 +340,10 @@ export function ProtoFieldFilter<T>({
             aria-pressed={onlyChanged === value}
             onClick={() => setOnlyChanged(value as boolean)}
             className={cn(
-              "rounded-full border px-2 py-0.5",
+              'rounded-full border px-2 py-0.5',
               onlyChanged === value
-                ? "border-foreground/40 bg-muted text-foreground"
-                : "border-border text-muted-foreground hover:bg-muted",
+                ? 'border-foreground/40 bg-muted text-foreground'
+                : 'border-border text-muted-foreground hover:bg-muted',
             )}
           >
             {label as string}

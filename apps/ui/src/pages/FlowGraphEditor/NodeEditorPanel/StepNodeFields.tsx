@@ -7,53 +7,36 @@
  * Step node editor: handler selection, schema-driven params, targeting,
  * execution affinity, timeout policy, and container file mounts.
  */
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { BookOpen, ChevronDown, ChevronRight, LayoutGrid } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { BookOpen, ChevronDown, ChevronRight, LayoutGrid } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "@/components/ui/select";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import type {
-  FlowGraphNodeData,
-  StepNodeData,
-  TargetRoleHint,
-  ExecutionAffinity,
-} from "../types";
-import { StepTagsField } from "./StepTagsField";
-import { HandlerDocsLink } from "./HandlerDocsLink";
-import { HandlerBrowserDialog } from "./HandlerBrowserDialog";
-import { openHelp } from "@/components/help/helpBus";
-import { rememberRecentHandler } from "@/lib/recentHandlers";
-import {
-  dropLegacyKeys,
-  ownTimeLimitStepTimeout,
-  useHandlerTypeCatalog,
-} from "../handlerTypes";
-import {
-  selectorsForTargeting,
-  withStrandedTargetFields,
-} from "../targetSelectors";
-import { GraphSchemaField } from "../GraphSchemaField";
-import { EgressPolicyEditor } from "@/components/flow/EgressPolicyEditor";
-import { WorkerCombobox } from "@/components/WorkerCombobox";
-import { useAuth } from "@/auth";
-import { getFlowNotificationDefaults } from "@/api/client";
-import { ContainerStepFilesTab } from "../ContainerStepFilesTab";
-import { NotificationTemplateFields } from "./NotificationTemplateFields";
-import {
-  NodeIdOverrideField,
-  NodeNameField,
-  useAutoNodeIdState,
-  type NodeSummary,
-} from "./shared";
+} from '@/components/ui/select';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import type { FlowGraphNodeData, StepNodeData, TargetRoleHint, ExecutionAffinity } from '../types';
+import { StepTagsField } from './StepTagsField';
+import { HandlerDocsLink } from './HandlerDocsLink';
+import { HandlerBrowserDialog } from './HandlerBrowserDialog';
+import { openHelp } from '@/components/help/helpBus';
+import { rememberRecentHandler } from '@/lib/recentHandlers';
+import { dropLegacyKeys, ownTimeLimitStepTimeout, useHandlerTypeCatalog } from '../handlerTypes';
+import { selectorsForTargeting, withStrandedTargetFields } from '../targetSelectors';
+import { GraphSchemaField } from '../GraphSchemaField';
+import { EgressPolicyEditor } from '@/components/flow/EgressPolicyEditor';
+import { WorkerCombobox } from '@/components/WorkerCombobox';
+import { useAuth } from '@/auth';
+import { getFlowNotificationDefaults } from '@/api/client';
+import { ContainerStepFilesTab } from '../ContainerStepFilesTab';
+import { NotificationTemplateFields } from './NotificationTemplateFields';
+import { NodeIdOverrideField, NodeNameField, useAutoNodeIdState, type NodeSummary } from './shared';
 import {
   EmptyValue,
   FieldLabel,
@@ -61,8 +44,8 @@ import {
   ReadOnlyList,
   ReadOnlySelectValue,
   useReadOnlyMode,
-} from "./readOnly";
-import { TagList } from "@/components/TagBadge";
+} from './readOnly';
+import { TagList } from '@/components/TagBadge';
 import {
   InheritHint,
   ProtoField,
@@ -72,78 +55,68 @@ import {
   ProtoPanelGroup,
   ProtoSection,
   protoVariant,
-} from "./StepPanelProto";
-import { FolderOpen, Gauge, Puzzle, Shield, Tag } from "lucide-react";
+} from './StepPanelProto';
+import { FolderOpen, Gauge, Puzzle, Shield, Tag } from 'lucide-react';
 
 // Labelled once so the editor's dropdown and the read-only badge agree.
 const EXECUTION_AFFINITY_LABELS = [
-  { value: "inherit", label: "Inherit flow default" },
-  { value: "distributed", label: "Distributed (any worker)" },
-  { value: "shared", label: "Shared (run's pinned worker)" },
-  { value: "explicit", label: "Explicit (named worker)" },
+  { value: 'inherit', label: 'Inherit flow default' },
+  { value: 'distributed', label: 'Distributed (any worker)' },
+  { value: 'shared', label: "Shared (run's pinned worker)" },
+  { value: 'explicit', label: 'Explicit (named worker)' },
 ] as const;
 
 const CONTAINER_FILE_FIELD_KEYS = new Set([
-  "working_dir",
-  "mounted_files",
-  "mounted_artifacts",
-  "mounted_step_outputs",
-  "artifacts_path",
-  "new_artifacts_path",
-  "attachments_path",
-  "step_outputs_path",
-  "shared_path",
+  'working_dir',
+  'mounted_files',
+  'mounted_artifacts',
+  'mounted_step_outputs',
+  'artifacts_path',
+  'new_artifacts_path',
+  'attachments_path',
+  'step_outputs_path',
+  'shared_path',
 ]);
 
 const PREDECESSOR_SCOPED_CONTAINER_FIELD_KEYS = new Set([
-  "mounted_artifacts",
-  "mounted_step_outputs",
+  'mounted_artifacts',
+  'mounted_step_outputs',
 ]);
 const EMPTY_STATE_PANEL_CLASS_NAME = [
-  "rounded-md border border-dashed border-border bg-muted/20",
-  "px-3 py-4 text-sm text-muted-foreground",
-].join(" ");
+  'rounded-md border border-dashed border-border bg-muted/20',
+  'px-3 py-4 text-sm text-muted-foreground',
+].join(' ');
 
 // File and mount fields live in the Files tab for every container-backed
 // handler: the tool handlers (tf.*, ansible.playbook) carry mounted_files too.
-function isContainerFileField(
-  containerBacked: boolean,
-  fieldKey: string,
-): boolean {
+function isContainerFileField(containerBacked: boolean, fieldKey: string): boolean {
   return containerBacked && CONTAINER_FILE_FIELD_KEYS.has(fieldKey);
 }
 
 // Options that give a container host access. Only handlers whose schema
 // carries one of them can conflict with an egress policy.
 const CONTAINER_HOST_ACCESS_FIELD_KEYS = new Set([
-  "network_mode",
-  "attach_docker_socket",
-  "privileged",
-  "pid_mode",
-  "extra_mounts",
-  "network_disabled",
+  'network_mode',
+  'attach_docker_socket',
+  'privileged',
+  'pid_mode',
+  'extra_mounts',
+  'network_disabled',
 ]);
 
 // Egress params get the shared EgressPolicyEditor (same control as the flow
 // settings panel) instead of generic schema widgets, so flow- and step-level
 // policy editing look and validate identically. Every container-backed handler
 // (container.run and the tool handlers built on its runner) carries them.
-const CONTAINER_EGRESS_FIELD_KEYS = new Set([
-  "egress_mode",
-  "egress_allow",
-  "egress_deny",
-]);
+const CONTAINER_EGRESS_FIELD_KEYS = new Set(['egress_mode', 'egress_allow', 'egress_deny']);
 
-function isContainerEgressField(
-  containerBacked: boolean,
-  fieldKey: string,
-): boolean {
+function isContainerEgressField(containerBacked: boolean, fieldKey: string): boolean {
   return containerBacked && CONTAINER_EGRESS_FIELD_KEYS.has(fieldKey);
 }
 
 function paramStringList(value: unknown): string[] {
   return Array.isArray(value)
-    ? value.filter((item): item is string => typeof item === "string")
+    ? value.filter((item): item is string => typeof item === 'string')
     : [];
 }
 
@@ -153,36 +126,31 @@ interface ArtifactSourceNodePreview extends NodeSummary {
   target_selectors?: Array<Record<string, unknown>>;
 }
 
-function getGraphArray(
-  definitionOverride: Record<string, unknown> | undefined,
-  key: string,
-) {
+function getGraphArray(definitionOverride: Record<string, unknown> | undefined, key: string) {
   const graph = definitionOverride?.graph;
-  if (!graph || typeof graph !== "object") return [];
+  if (!graph || typeof graph !== 'object') return [];
   const value = (graph as Record<string, unknown>)[key];
   return Array.isArray(value) ? value : [];
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function getPredecessorNodeIds(
   definitionOverride: Record<string, unknown> | undefined,
   nodeId: string,
 ): Set<string> {
-  const edges = getGraphArray(definitionOverride, "edges");
+  const edges = getGraphArray(definitionOverride, 'edges');
   const reverseEdges = new Map<string, string[]>();
 
   for (const edge of edges) {
-    if (!edge || typeof edge !== "object") continue;
+    if (!edge || typeof edge !== 'object') continue;
     const record = edge as Record<string, unknown>;
-    const edgeType = String(
-      record.type ?? record.edge_type ?? "execution",
-    ).toLowerCase();
-    if (edgeType.includes("termination")) continue;
-    const source = typeof record.source === "string" ? record.source : null;
-    const target = typeof record.target === "string" ? record.target : null;
+    const edgeType = String(record.type ?? record.edge_type ?? 'execution').toLowerCase();
+    if (edgeType.includes('termination')) continue;
+    const source = typeof record.source === 'string' ? record.source : null;
+    const target = typeof record.target === 'string' ? record.target : null;
     if (!source || !target) continue;
     reverseEdges.set(target, [...(reverseEdges.get(target) ?? []), source]);
   }
@@ -200,12 +168,12 @@ function getPredecessorNodeIds(
 }
 
 function buildStepPolicyWithTimeoutOverride(
-  policy: StepNodeData["policy"],
+  policy: StepNodeData['policy'],
   timeoutSeconds: number | undefined,
-): StepNodeData["policy"] | undefined {
+): StepNodeData['policy'] | undefined {
   const hasCustomNonTimeoutFields =
     (policy?.retries ?? 0) !== 0 ||
-    (policy?.on_failure ?? "FAIL_RUN") !== "FAIL_RUN" ||
+    (policy?.on_failure ?? 'FAIL_RUN') !== 'FAIL_RUN' ||
     (policy?.evidence_required ?? true) !== true ||
     (policy?.required_artifacts?.length ?? 0) > 0;
 
@@ -221,7 +189,7 @@ function buildStepPolicyWithTimeoutOverride(
       ? { timeout_sec: timeoutSeconds }
       : {}),
     retries: policy?.retries ?? 0,
-    on_failure: policy?.on_failure ?? "FAIL_RUN",
+    on_failure: policy?.on_failure ?? 'FAIL_RUN',
     evidence_required: policy?.evidence_required ?? true,
     ...((policy?.required_artifacts?.length ?? 0) > 0
       ? { required_artifacts: policy?.required_artifacts }
@@ -253,28 +221,20 @@ export function StepNodeFields({
   flowStepTimeoutSeconds?: number;
   flowTargetRoles: TargetRoleHint[];
   definitionOverride?: Record<string, unknown>;
-  onRenameNode: (
-    nodeId: string,
-    newNodeId: string,
-    updates?: Partial<FlowGraphNodeData>,
-  ) => void;
+  onRenameNode: (nodeId: string, newNodeId: string, updates?: Partial<FlowGraphNodeData>) => void;
 }) {
-  const [activeTab, setActiveTab] = useState<"general" | "handler" | "files">(
-    "general",
-  );
+  const [activeTab, setActiveTab] = useState<'general' | 'handler' | 'files'>('general');
   const readOnlyMode = useReadOnlyMode();
   // A step without a handler cannot do anything yet, so its editor opens
   // straight into the handler browser (a newly added step lands here). The
   // panel is reused when the editor moves to another step, so this is
   // decided per step, not per mount.
   const [handlerOpen, setHandlerOpen] = useState(false);
-  const [handlerPromptedFor, setHandlerPromptedFor] = useState<string | null>(
-    null,
-  );
+  const [handlerPromptedFor, setHandlerPromptedFor] = useState<string | null>(null);
   if (handlerPromptedFor !== nodeId) {
     setHandlerPromptedFor(nodeId);
     setHandlerOpen(!readOnlyMode && !data.handler);
-    if (!data.handler) setActiveTab("general");
+    if (!data.handler) setActiveTab('general');
   }
   // Naming a step can change its automatic ID; that is the same step, so
   // carry the prompt over instead of opening the browser again.
@@ -288,7 +248,7 @@ export function StepNodeFields({
   const [generalAdvancedExpanded, setGeneralAdvancedExpanded] = useState(false);
   const [handlerAdvancedExpanded, setHandlerAdvancedExpanded] = useState(false);
   const { hasRole } = useAuth();
-  const isAdmin = hasRole("admin");
+  const isAdmin = hasRole('admin');
   const readOnly = readOnlyMode;
 
   const isFieldVisible = useCallback(
@@ -297,19 +257,13 @@ export function StepNodeFields({
   );
 
   const predecessorNodeIds = useMemo(
-    () =>
-      definitionOverride
-        ? getPredecessorNodeIds(definitionOverride, nodeId)
-        : null,
+    () => (definitionOverride ? getPredecessorNodeIds(definitionOverride, nodeId) : null),
     [definitionOverride, nodeId],
   );
 
   const stepNodesForField = useCallback(
     (fieldKey: string) => {
-      if (
-        !PREDECESSOR_SCOPED_CONTAINER_FIELD_KEYS.has(fieldKey) ||
-        predecessorNodeIds === null
-      ) {
+      if (!PREDECESSOR_SCOPED_CONTAINER_FIELD_KEYS.has(fieldKey) || predecessorNodeIds === null) {
         return stepNodes;
       }
       return stepNodes.filter((n) => predecessorNodeIds.has(n.id));
@@ -318,7 +272,7 @@ export function StepNodeFields({
   );
 
   const artifactSourceNodeSummaries = useMemo(
-    () => stepNodesForField("mounted_artifacts"),
+    () => stepNodesForField('mounted_artifacts'),
     [stepNodesForField],
   );
   const artifactSourceNodes = useMemo<ArtifactSourceNodePreview[]>(() => {
@@ -326,30 +280,27 @@ export function StepNodeFields({
       return [];
     }
 
-    const sourceIds = new Set(
-      artifactSourceNodeSummaries.map((node) => node.id),
-    );
+    const sourceIds = new Set(artifactSourceNodeSummaries.map((node) => node.id));
     const detailedById = new Map<string, ArtifactSourceNodePreview>();
 
-    for (const entry of getGraphArray(definitionOverride, "nodes")) {
+    for (const entry of getGraphArray(definitionOverride, 'nodes')) {
       if (!isRecord(entry)) {
         continue;
       }
 
-      const id = typeof entry.id === "string" ? entry.id : null;
+      const id = typeof entry.id === 'string' ? entry.id : null;
       if (!id || !sourceIds.has(id)) {
         continue;
       }
 
-      const type = typeof entry.type === "string" ? entry.type : "step";
-      const name =
-        typeof entry.name === "string" && entry.name.trim() ? entry.name : id;
+      const type = typeof entry.type === 'string' ? entry.type : 'step';
+      const name = typeof entry.name === 'string' && entry.name.trim() ? entry.name : id;
 
       detailedById.set(id, {
         id,
         name,
         type,
-        handler: typeof entry.handler === "string" ? entry.handler : undefined,
+        handler: typeof entry.handler === 'string' ? entry.handler : undefined,
         params: isRecord(entry.params) ? entry.params : undefined,
         target_selectors: Array.isArray(entry.target_selectors)
           ? entry.target_selectors.filter(isRecord)
@@ -357,9 +308,7 @@ export function StepNodeFields({
       });
     }
 
-    return artifactSourceNodeSummaries.map(
-      (node) => detailedById.get(node.id) ?? node,
-    );
+    return artifactSourceNodeSummaries.map((node) => detailedById.get(node.id) ?? node);
   }, [artifactSourceNodeSummaries, definitionOverride]);
   const {
     autoNodeIdPreview,
@@ -370,7 +319,7 @@ export function StepNodeFields({
     autoRenameForName,
   } = useAutoNodeIdState({
     nodeId,
-    nodeType: "step",
+    nodeType: 'step',
     name: data.name,
     allNodeIds,
     onRenameNode: renameNode,
@@ -388,9 +337,7 @@ export function StepNodeFields({
   const handlerSchema = useMemo(() => {
     if (!data.handler) return null;
     const schema = handlerCatalog.getHandlerSchema(data.handler);
-    return schema
-      ? withStrandedTargetFields(schema, data.target_selectors)
-      : null;
+    return schema ? withStrandedTargetFields(schema, data.target_selectors) : null;
   }, [data.handler, data.target_selectors, handlerCatalog]);
 
   // The params every write starts from. data.params is this render's copy and
@@ -427,13 +374,9 @@ export function StepNodeFields({
         }
       }
 
-      const allowedParamKeys = new Set(
-        schema?.fields.map((field) => field.key) ?? [],
-      );
+      const allowedParamKeys = new Set(schema?.fields.map((field) => field.key) ?? []);
       const preservedParams = Object.fromEntries(
-        Object.entries(latestParamsRef.current ?? {}).filter(([key]) =>
-          allowedParamKeys.has(key),
-        ),
+        Object.entries(latestParamsRef.current ?? {}).filter(([key]) => allowedParamKeys.has(key)),
       );
       const mergedParams = { ...defaultParams, ...preservedParams };
 
@@ -443,10 +386,7 @@ export function StepNodeFields({
         // the rest, and saving refuses them. An unknown handler keeps them all.
         ...(schema
           ? {
-              target_selectors: selectorsForTargeting(
-                data.target_selectors,
-                schema.targeting,
-              ),
+              target_selectors: selectorsForTargeting(data.target_selectors, schema.targeting),
             }
           : {}),
       });
@@ -460,13 +400,13 @@ export function StepNodeFields({
   const handleParamChange = useCallback(
     (fieldName: string, value: unknown) => {
       const newParams = { ...latestParamsRef.current, [fieldName]: value };
-      if (fieldName === "mounted_artifacts" || fieldName === "artifacts_path") {
+      if (fieldName === 'mounted_artifacts' || fieldName === 'artifacts_path') {
         delete newParams.mount_step_artifacts;
       }
       // A renamed setting keeps only its current name once edited.
       dropLegacyKeys(newParams, handlerSchema?.fields, [fieldName]);
       // Remove undefined/null values
-      if (value === undefined || value === null || value === "") {
+      if (value === undefined || value === null || value === '') {
         delete newParams[fieldName];
       }
       writeParams(newParams);
@@ -476,7 +416,7 @@ export function StepNodeFields({
 
   const handleStepDataChange = useCallback(
     (updates: Partial<StepNodeData>) => {
-      if ("params" in updates) {
+      if ('params' in updates) {
         latestParamsRef.current = updates.params;
       }
       onUpdate(nodeId, updates);
@@ -486,27 +426,26 @@ export function StepNodeFields({
 
   // flow.notify renders its title/body via the notification template editor
   // (default prefilled + override + reset); fetch the backend defaults for that.
-  const isNotificationHandler = data.handler === "flow.notify";
+  const isNotificationHandler = data.handler === 'flow.notify';
   const {
     data: notifDefaults,
     isLoading: notifDefaultsLoading,
     isError: notifDefaultsError,
   } = useQuery({
-    queryKey: ["flow-notification-defaults"],
+    queryKey: ['flow-notification-defaults'],
     queryFn: getFlowNotificationDefaults,
     staleTime: Number.POSITIVE_INFINITY,
     enabled: isNotificationHandler && !readOnly,
   });
-  const defaultNotifTitle = notifDefaults?.notification_templates?.title ?? "";
-  const defaultNotifBody = notifDefaults?.notification_templates?.body ?? "";
+  const defaultNotifTitle = notifDefaults?.notification_templates?.title ?? '';
+  const defaultNotifBody = notifDefaults?.notification_templates?.body ?? '';
 
   const handleNotificationTemplateChange = useCallback(
-    (field: "title" | "body", value: string) => {
-      const key = field === "title" ? "title" : "message";
-      const defaultValue =
-        field === "title" ? defaultNotifTitle : defaultNotifBody;
+    (field: 'title' | 'body', value: string) => {
+      const key = field === 'title' ? 'title' : 'message';
+      const defaultValue = field === 'title' ? defaultNotifTitle : defaultNotifBody;
       // Pass '' to clear the override when the value matches the default or is empty.
-      handleParamChange(key, !value || value === defaultValue ? "" : value);
+      handleParamChange(key, !value || value === defaultValue ? '' : value);
     },
     [handleParamChange, defaultNotifTitle, defaultNotifBody],
   );
@@ -533,13 +472,12 @@ export function StepNodeFields({
 
   // Get selected handler display label
   const selectedHandler = useMemo(
-    () =>
-      handlerCatalog.availableHandlers.find((h) => h.value === data.handler),
+    () => handlerCatalog.availableHandlers.find((h) => h.value === data.handler),
     [data.handler, handlerCatalog],
   );
   const selectedHandlerLabel = selectedHandler
     ? selectedHandler.label
-    : data.handler || "Choose a handler…";
+    : data.handler || 'Choose a handler…';
   // Handlers the flow's other steps run, for the browser's "Used in this flow".
   const usedInFlow = useMemo(
     () =>
@@ -554,7 +492,7 @@ export function StepNodeFields({
     [handlerSchema, isFieldVisible],
   );
   const containerBacked =
-    handlerSchema?.containerBacked === true || data.handler === "container.run";
+    handlerSchema?.containerBacked === true || data.handler === 'container.run';
 
   const primaryHandlerFields = useMemo(
     () =>
@@ -581,10 +519,7 @@ export function StepNodeFields({
   // Render the shared egress editor only when the handler schema actually
   // carries the egress params (an older plugin wheel may not).
   const hasEgressFields = useMemo(
-    () =>
-      visibleHandlerFields.some((field) =>
-        isContainerEgressField(containerBacked, field.key),
-      ),
+    () => visibleHandlerFields.some((field) => isContainerEgressField(containerBacked, field.key)),
     [containerBacked, visibleHandlerFields],
   );
   const hasHostAccessFields = useMemo(
@@ -600,16 +535,13 @@ export function StepNodeFields({
   // (schema defaults cover absent keys).
   const handleParamsPatch = useCallback(
     (patch: Record<string, unknown>) => {
-      const newParams = { ...latestParamsRef.current } as Record<
-        string,
-        unknown
-      >;
+      const newParams = { ...latestParamsRef.current } as Record<string, unknown>;
       dropLegacyKeys(newParams, handlerSchema?.fields, Object.keys(patch));
       for (const [key, value] of Object.entries(patch)) {
         if (
           value === undefined ||
           value === null ||
-          value === "" ||
+          value === '' ||
           (Array.isArray(value) && value.length === 0)
         ) {
           delete newParams[key];
@@ -623,10 +555,7 @@ export function StepNodeFields({
   );
 
   const fileTabFields = useMemo(
-    () =>
-      visibleHandlerFields.filter((field) =>
-        isContainerFileField(containerBacked, field.key),
-      ),
+    () => visibleHandlerFields.filter((field) => isContainerFileField(containerBacked, field.key)),
     [containerBacked, visibleHandlerFields],
   );
 
@@ -684,15 +613,10 @@ export function StepNodeFields({
           onClick={() => setHandlerOpen(true)}
         >
           <span className="truncate">{selectedHandlerLabel}</span>
-          <LayoutGrid
-            className="ml-2 h-4 w-4 shrink-0 opacity-50"
-            aria-hidden
-          />
+          <LayoutGrid className="ml-2 h-4 w-4 shrink-0 opacity-50" aria-hidden />
         </Button>
         {selectedHandler?.description && (
-          <p className="text-xs text-muted-foreground">
-            {selectedHandler.description}
-          </p>
+          <p className="text-xs text-muted-foreground">{selectedHandler.description}</p>
         )}
         {data.handler && handlerCatalog.docsAvailable.has(data.handler) && (
           <Button
@@ -700,9 +624,7 @@ export function StepNodeFields({
             variant="link"
             size="sm"
             className="h-auto gap-1 p-0 text-xs"
-            onClick={() =>
-              data.handler && openHelp({ handlerId: data.handler })
-            }
+            onClick={() => data.handler && openHelp({ handlerId: data.handler })}
           >
             <BookOpen className="h-3.5 w-3.5" aria-hidden />
             Handler documentation
@@ -715,28 +637,24 @@ export function StepNodeFields({
   // The full filesystem view (upstream artifact and step-output mounts) is
   // container.run's; the tool handlers mount none of those, so their Files
   // tab shows the attachment picker and a layout note instead.
-  const hasContainerFilesystem = data.handler === "container.run";
+  const hasContainerFilesystem = data.handler === 'container.run';
   const hasSharedWorkspace =
-    (data.execution_affinity ?? flowExecutionAffinity) === "shared" ||
-    (data.execution_affinity ?? flowExecutionAffinity) === "explicit";
+    (data.execution_affinity ?? flowExecutionAffinity) === 'shared' ||
+    (data.execution_affinity ?? flowExecutionAffinity) === 'explicit';
   const inheritedTimeoutLabel =
     flowStepTimeoutSeconds != null
       ? `Inherits the flow default (${flowStepTimeoutSeconds}s)`
-      : "Inherits the flow default";
+      : 'Inherits the flow default';
   const handlerDefaultTimeout = handlerSchema?.defaultTimeoutSeconds;
   const stepTimeoutHelperText =
     flowStepTimeoutSeconds != null
       ? `Leave empty to inherit the flow default (${flowStepTimeoutSeconds}s).`
       : handlerDefaultTimeout != null
         ? `Leave empty to use the flow default. When the flow default is empty, this handler's default applies (${handlerDefaultTimeout}s).`
-        : "Leave empty to use the flow default. When the flow default is empty, built-in handler defaults apply.";
+        : 'Leave empty to use the flow default. When the flow default is empty, built-in handler defaults apply.';
   // The worker raises the step timeout to the handler's own time limit plus a
   // margin, so a shorter override or flow default does not cut the step short.
-  const ownTimeLimitTimeout = ownTimeLimitStepTimeout(
-    handlerSchema,
-    data.params,
-    data.config,
-  );
+  const ownTimeLimitTimeout = ownTimeLimitStepTimeout(handlerSchema, data.params, data.config);
   const ownTimeLimitNote =
     ownTimeLimitTimeout != null && handlerSchema?.runTimeout
       ? `This step's own time limit (${handlerSchema.runTimeout.field}) gives it at least ${ownTimeLimitTimeout}s.`
@@ -746,15 +664,9 @@ export function StepNodeFields({
     <>
       <div className="space-y-1.5">
         <div className="space-y-0.5">
-          <FieldLabel htmlFor="step-timeout-override">
-            Timeout Override (seconds)
-          </FieldLabel>
-          <p className="text-xs text-muted-foreground">
-            {stepTimeoutHelperText}
-          </p>
-          {ownTimeLimitNote && (
-            <p className="text-xs text-muted-foreground">{ownTimeLimitNote}</p>
-          )}
+          <FieldLabel htmlFor="step-timeout-override">Timeout Override (seconds)</FieldLabel>
+          <p className="text-xs text-muted-foreground">{stepTimeoutHelperText}</p>
+          {ownTimeLimitNote && <p className="text-xs text-muted-foreground">{ownTimeLimitNote}</p>}
         </div>
         {readOnly ? (
           <p className="text-sm">
@@ -768,25 +680,20 @@ export function StepNodeFields({
             type="number"
             min={1}
             step={1}
-            value={data.policy?.timeout_sec ?? ""}
+            value={data.policy?.timeout_sec ?? ''}
             onChange={(e) => {
-              const timeout =
-                e.target.value === "" ? undefined : e.target.valueAsNumber;
+              const timeout = e.target.value === '' ? undefined : e.target.valueAsNumber;
               onUpdate(nodeId, {
                 policy: buildStepPolicyWithTimeoutOverride(
                   data.policy,
-                  timeout !== undefined &&
-                    Number.isInteger(timeout) &&
-                    timeout > 0
+                  timeout !== undefined && Number.isInteger(timeout) && timeout > 0
                     ? timeout
                     : undefined,
                 ),
               });
             }}
             placeholder={
-              flowStepTimeoutSeconds != null
-                ? String(flowStepTimeoutSeconds)
-                : "Use flow/default"
+              flowStepTimeoutSeconds != null ? String(flowStepTimeoutSeconds) : 'Use flow/default'
             }
           />
         )}
@@ -804,24 +711,19 @@ export function StepNodeFields({
         </div>
         {readOnly ? (
           <p className="text-sm">
-            {data.trigger_limit === 0
-              ? "Unlimited"
-              : (data.trigger_limit ?? "1 (default)")}
+            {data.trigger_limit === 0 ? 'Unlimited' : (data.trigger_limit ?? '1 (default)')}
           </p>
         ) : (
           <Input
             type="number"
             min={0}
             step={1}
-            value={data.trigger_limit ?? ""}
+            value={data.trigger_limit ?? ''}
             onChange={(e) => {
-              const parsed =
-                e.target.value === "" ? undefined : e.target.valueAsNumber;
+              const parsed = e.target.value === '' ? undefined : e.target.valueAsNumber;
               onUpdate(nodeId, {
                 trigger_limit:
-                  parsed !== undefined &&
-                  Number.isInteger(parsed) &&
-                  parsed >= 0
+                  parsed !== undefined && Number.isInteger(parsed) && parsed >= 0
                     ? parsed
                     : undefined,
               });
@@ -831,9 +733,8 @@ export function StepNodeFields({
         )}
         {!readOnly && (data.trigger_limit ?? 1) === 1 && (
           <p className="text-xs text-muted-foreground">
-            Default: only the first arriving token triggers execution.
-            Subsequent tokens are absorbed. Set higher for count-bounded cycles,
-            or 0 for unlimited.
+            Default: only the first arriving token triggers execution. Subsequent tokens are
+            absorbed. Set higher for count-bounded cycles, or 0 for unlimited.
           </p>
         )}
       </div>
@@ -843,10 +744,7 @@ export function StepNodeFields({
     <>
       <div className="space-y-1.5">
         <div className="space-y-0.5">
-          <FieldLabel
-            id="step-execution-affinity-label"
-            htmlFor="step-execution-affinity"
-          >
+          <FieldLabel id="step-execution-affinity-label" htmlFor="step-execution-affinity">
             Execution Affinity
           </FieldLabel>
           <p className="text-xs text-muted-foreground">
@@ -855,25 +753,22 @@ export function StepNodeFields({
         </div>
         {readOnly ? (
           <ReadOnlySelectValue
-            value={data.execution_affinity ?? "inherit"}
+            value={data.execution_affinity ?? 'inherit'}
             options={EXECUTION_AFFINITY_LABELS}
           />
         ) : (
           <Select
-            value={data.execution_affinity ?? "inherit"}
+            value={data.execution_affinity ?? 'inherit'}
             onValueChange={(value) => {
-              if (value === "inherit") {
+              if (value === 'inherit') {
                 onUpdate(nodeId, {
                   execution_affinity: undefined,
                   execution_worker: undefined,
                 });
               } else {
                 onUpdate(nodeId, {
-                  execution_affinity: value as
-                    | "distributed"
-                    | "shared"
-                    | "explicit",
-                  ...(value !== "explicit" && { execution_worker: undefined }),
+                  execution_affinity: value as 'distributed' | 'shared' | 'explicit',
+                  ...(value !== 'explicit' && { execution_worker: undefined }),
                 });
               }
             }}
@@ -893,12 +788,9 @@ export function StepNodeFields({
             </SelectContent>
           </Select>
         )}
-        {data.execution_affinity === "explicit" && (
+        {data.execution_affinity === 'explicit' && (
           <div className="space-y-1.5">
-            <FieldLabel
-              id="step-execution-worker-label"
-              htmlFor="step-execution-worker"
-            >
+            <FieldLabel id="step-execution-worker-label" htmlFor="step-execution-worker">
               Explicit Worker
             </FieldLabel>
             {readOnly ? (
@@ -907,10 +799,8 @@ export function StepNodeFields({
               </p>
             ) : (
               <WorkerCombobox
-                value={data.execution_worker ?? ""}
-                onChange={(worker) =>
-                  onUpdate(nodeId, { execution_worker: worker || undefined })
-                }
+                value={data.execution_worker ?? ''}
+                onChange={(worker) => onUpdate(nodeId, { execution_worker: worker || undefined })}
                 triggerId="step-execution-worker"
                 triggerAriaLabelledBy="step-execution-worker-label"
               />
@@ -927,9 +817,8 @@ export function StepNodeFields({
       </FieldLabel>
       {!readOnly && (
         <p className="text-xs text-muted-foreground">
-          Override the default title/body. Variables: run.*, event, ui_base_url,
-          target_lines, preceding step outputs
-          (steps[&apos;node&apos;].summary), plus vars / secret().
+          Override the default title/body. Variables: run.*, event, ui_base_url, target_lines,
+          preceding step outputs (steps[&apos;node&apos;].summary), plus vars / secret().
         </p>
       )}
       {!readOnly && notifDefaultsError && (
@@ -960,22 +849,19 @@ export function StepNodeFields({
       <div className="space-y-0.5">
         <FieldLabel className="text-xs">Container Egress Policy</FieldLabel>
         <p className="text-xs text-muted-foreground">
-          Narrows the flow's egress policy for this step's container; widening
-          beyond the flow policy needs the admin role.
+          Narrows the flow's egress policy for this step's container; widening beyond the flow
+          policy needs the admin role.
           {hasHostAccessFields &&
-            " Cannot be combined with host-access options or disabled networking."}
+            ' Cannot be combined with host-access options or disabled networking.'}
         </p>
       </div>
       {readOnly ? (
         <>
           <ReadOnlyField label="Mode">
-            {typeof data.params?.egress_mode === "string" &&
-            data.params.egress_mode ? (
+            {typeof data.params?.egress_mode === 'string' && data.params.egress_mode ? (
               data.params.egress_mode
             ) : (
-              <span className="text-muted-foreground italic">
-                Inherit flow policy
-              </span>
+              <span className="text-muted-foreground italic">Inherit flow policy</span>
             )}
           </ReadOnlyField>
           <ReadOnlyField label="Allow">
@@ -988,19 +874,14 @@ export function StepNodeFields({
       ) : (
         <EgressPolicyEditor
           value={{
-            mode:
-              typeof data.params?.egress_mode === "string"
-                ? data.params.egress_mode
-                : "",
+            mode: typeof data.params?.egress_mode === 'string' ? data.params.egress_mode : '',
             allow: paramStringList(data.params?.egress_allow),
             deny: paramStringList(data.params?.egress_deny),
           }}
           onChange={(patch) =>
             handleParamsPatch({
               ...(patch.mode !== undefined ? { egress_mode: patch.mode } : {}),
-              ...(patch.allow !== undefined
-                ? { egress_allow: patch.allow }
-                : {}),
+              ...(patch.allow !== undefined ? { egress_allow: patch.allow } : {}),
               ...(patch.deny !== undefined ? { egress_deny: patch.deny } : {}),
             })
           }
@@ -1038,21 +919,20 @@ export function StepNodeFields({
             data-testid="tool-step-file-layout"
           >
             <p>
-              Selected flow attachments are copied into the container under{" "}
+              Selected flow attachments are copied into the container under{' '}
               <code>/attachments</code>.
             </p>
             {hasSharedWorkspace ? (
               <p>
                 The run's shared workspace is at <code>/shared</code>
-                {data.handler === "tf.plan" && (
+                {data.handler === 'tf.plan' && (
                   <>
-                    ; this plan's working directory is{" "}
-                    <code>/shared/tf/{nodeId}</code>
+                    ; this plan's working directory is <code>/shared/tf/{nodeId}</code>
                   </>
                 )}
-                {data.handler === "tf.apply" && (
+                {data.handler === 'tf.apply' && (
                   <>
-                    ; the apply runs in its plan's working directory,{" "}
+                    ; the apply runs in its plan's working directory,{' '}
                     <code>/shared/tf/&lt;plan step id&gt;</code>
                   </>
                 )}
@@ -1060,8 +940,8 @@ export function StepNodeFields({
               </p>
             ) : (
               <p>
-                With shared or explicit execution affinity, the run's shared
-                workspace is mounted at <code>/shared</code>.
+                With shared or explicit execution affinity, the run's shared workspace is mounted at{' '}
+                <code>/shared</code>.
               </p>
             )}
           </div>
@@ -1082,8 +962,8 @@ export function StepNodeFields({
       ) : (
         <div className={EMPTY_STATE_PANEL_CLASS_NAME}>
           {readOnly
-            ? "This step has no handler set, so it has no runtime file layout."
-            : "Select a handler in General to view the runtime file layout for this step."}
+            ? 'This step has no handler set, so it has no runtime file layout.'
+            : 'Select a handler in General to view the runtime file layout for this step.'}
         </div>
       )}
     </>
@@ -1092,73 +972,56 @@ export function StepNodeFields({
   const variant = protoVariant();
   // ---- UX prototype layouts -------------------------------------------
   const PROTO_GROUPS: Record<string, string> = {
-    image: "Image",
-    cache_image: "Image",
-    command: "Command",
-    entrypoint: "Command",
-    timeout_seconds: "Command",
-    env: "Environment & secrets",
-    secrets: "Environment & secrets",
-    trusted_cas: "Environment & secrets",
-    memory: "Resources",
-    cpus: "Resources",
+    image: 'Image',
+    cache_image: 'Image',
+    command: 'Command',
+    entrypoint: 'Command',
+    timeout_seconds: 'Command',
+    env: 'Environment & secrets',
+    secrets: 'Environment & secrets',
+    trusted_cas: 'Environment & secrets',
+    memory: 'Resources',
+    cpus: 'Resources',
   };
   const isEmptyParam = (v: unknown) =>
-    v === undefined ||
-    v === null ||
-    v === "" ||
-    (Array.isArray(v) && v.length === 0);
-  const protoHandlerFields = [
-    ...primaryHandlerFields,
-    ...advancedHandlerFields,
-  ];
+    v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0);
+  const protoHandlerFields = [...primaryHandlerFields, ...advancedHandlerFields];
   const missingHandler =
-    protoHandlerFields.filter(
-      (f) => f.required && isEmptyParam(data.params?.[f.key]),
-    ).length + (data.handler ? 0 : 1);
+    protoHandlerFields.filter((f) => f.required && isEmptyParam(data.params?.[f.key])).length +
+    (data.handler ? 0 : 1);
   const changedAdvanced = advancedHandlerFields.filter(
     (f) => !isEmptyParam(data.params?.[f.key]),
   ).length;
-  const egressMode =
-    typeof data.params?.egress_mode === "string" ? data.params.egress_mode : "";
+  const egressMode = typeof data.params?.egress_mode === 'string' ? data.params.egress_mode : '';
   const egressRules =
     paramStringList(data.params?.egress_allow).length +
     paramStringList(data.params?.egress_deny).length;
-  const fileCount = fileTabFields.filter(
-    (f) => !isEmptyParam(data.params?.[f.key]),
-  ).length;
+  const fileCount = fileTabFields.filter((f) => !isEmptyParam(data.params?.[f.key])).length;
   const timeoutOverridden = data.policy?.timeout_sec != null;
   const inheritedTimeout =
     flowStepTimeoutSeconds != null
       ? `flow ${flowStepTimeoutSeconds}s`
       : handlerDefaultTimeout != null
         ? `handler ${handlerDefaultTimeout}s`
-        : "flow default";
+        : 'flow default';
   const execChanged =
     (timeoutOverridden ? 1 : 0) +
     (data.trigger_limit != null ? 1 : 0) +
     (data.execution_affinity ? 1 : 0);
   const tagCount = Object.keys(data.tags ?? {}).length;
   const affinityLabel =
-    EXECUTION_AFFINITY_LABELS.find(
-      (o) => o.value === (data.execution_affinity ?? "inherit"),
-    )?.label ?? "Inherit";
+    EXECUTION_AFFINITY_LABELS.find((o) => o.value === (data.execution_affinity ?? 'inherit'))
+      ?.label ?? 'Inherit';
   const execSummary = [
-    timeoutOverridden
-      ? `Timeout ${data.policy?.timeout_sec}s`
-      : `Timeout: ${inheritedTimeout}`,
-    data.trigger_limit === 0
-      ? "Fires unlimited"
-      : `Fires ${data.trigger_limit ?? 1}×`,
+    timeoutOverridden ? `Timeout ${data.policy?.timeout_sec}s` : `Timeout: ${inheritedTimeout}`,
+    data.trigger_limit === 0 ? 'Fires unlimited' : `Fires ${data.trigger_limit ?? 1}×`,
     affinityLabel,
-  ].join(" · ");
+  ].join(' · ');
 
-  const fieldMode = variant.includes("+f");
+  const fieldMode = variant.includes('+f');
   const isChangedField = (f: (typeof protoHandlerFields)[number]) => {
     const v = data.params?.[f.key];
-    return (
-      !isEmptyParam(v) && JSON.stringify(v) !== JSON.stringify(f.defaultValue)
-    );
+    return !isEmptyParam(v) && JSON.stringify(v) !== JSON.stringify(f.defaultValue);
   };
   const handlerChanged = fieldMode
     ? protoHandlerFields.filter(isChangedField).length
@@ -1178,10 +1041,10 @@ export function StepNodeFields({
         ))
       : renderSchemaFields(fields);
   const GROUP_HINTS: Record<string, string> = {
-    Image: "what runs",
-    Command: "how it starts",
-    "Environment & secrets": "what it can read",
-    Resources: "limits",
+    Image: 'what runs',
+    Command: 'how it starts',
+    'Environment & secrets': 'what it can read',
+    Resources: 'limits',
   };
   const groupedHandlerFields = () => {
     const build = (list: typeof protoHandlerFields) => {
@@ -1190,8 +1053,7 @@ export function StepNodeFields({
       for (const f of list) {
         const g = containerBacked ? PROTO_GROUPS[f.key] : undefined;
         if (g) groups.set(g, [...(groups.get(g) ?? []), f]);
-        else if (!f.advanced)
-          groups.set("Settings", [...(groups.get("Settings") ?? []), f]);
+        else if (!f.advanced) groups.set('Settings', [...(groups.get('Settings') ?? []), f]);
         else rest.push(f);
       }
       return { groups, rest };
@@ -1199,11 +1061,7 @@ export function StepNodeFields({
     const body = (list: typeof protoHandlerFields) => {
       const { groups, rest } = build(list);
       if (list.length === 0)
-        return (
-          <p className="text-xs text-muted-foreground">
-            No changed fields in this card.
-          </p>
-        );
+        return <p className="text-xs text-muted-foreground">No changed fields in this card.</p>;
       return (
         <>
           {[...groups.entries()].map(([title, fields]) =>
@@ -1213,7 +1071,7 @@ export function StepNodeFields({
                 title={title}
                 hint={GROUP_HINTS[title]}
                 changed={fields.filter(isChangedField).length}
-                columns={title === "Resources" ? 2 : 1}
+                columns={title === 'Resources' ? 2 : 1}
               >
                 {protoFields(fields)}
               </ProtoPanelGroup>
@@ -1227,12 +1085,10 @@ export function StepNodeFields({
             <ProtoGroup
               title="More handler options"
               collapsible
-              summary={`${rest.length} options${changedAdvanced ? `, ${changedAdvanced} changed` : ""}`}
+              summary={`${rest.length} options${changedAdvanced ? `, ${changedAdvanced} changed` : ''}`}
             >
               {fieldMode ? (
-                <div className="divide-y divide-border/60">
-                  {protoFields(rest)}
-                </div>
+                <div className="divide-y divide-border/60">{protoFields(rest)}</div>
               ) : (
                 renderSchemaFields(rest)
               )}
@@ -1242,11 +1098,7 @@ export function StepNodeFields({
       );
     };
     return fieldMode ? (
-      <ProtoFieldFilter
-        items={protoHandlerFields}
-        isChanged={isChangedField}
-        render={body}
-      />
+      <ProtoFieldFilter items={protoHandlerFields} isChanged={isChangedField} render={body} />
     ) : (
       body(protoHandlerFields)
     );
@@ -1257,9 +1109,7 @@ export function StepNodeFields({
       <div className="min-w-0 flex-1 space-y-0.5">
         <p className="truncate text-sm font-medium">{selectedHandlerLabel}</p>
         {data.handler && (
-          <code className="font-mono text-xs text-muted-foreground">
-            {data.handler}
-          </code>
+          <code className="font-mono text-xs text-muted-foreground">{data.handler}</code>
         )}
         {selectedHandler?.description && (
           <p className="line-clamp-2 text-xs text-muted-foreground">
@@ -1268,13 +1118,8 @@ export function StepNodeFields({
         )}
       </div>
       <div className="flex shrink-0 flex-col items-end gap-1">
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          onClick={() => setHandlerOpen(true)}
-        >
-          {data.handler ? "Change" : "Choose handler"}
+        <Button type="button" size="sm" variant="outline" onClick={() => setHandlerOpen(true)}>
+          {data.handler ? 'Change' : 'Choose handler'}
         </Button>
         {data.handler && handlerCatalog.docsAvailable.has(data.handler) && (
           <Button
@@ -1282,9 +1127,7 @@ export function StepNodeFields({
             variant="link"
             size="sm"
             className="h-auto gap-1 p-0 text-xs"
-            onClick={() =>
-              data.handler && openHelp({ handlerId: data.handler })
-            }
+            onClick={() => data.handler && openHelp({ handlerId: data.handler })}
           >
             <BookOpen className="h-3.5 w-3.5" aria-hidden />
             Docs
@@ -1299,8 +1142,8 @@ export function StepNodeFields({
       id="step"
       icon={Tag}
       title="Step"
-      summary={`${data.name || "Unnamed"} · ${tagCount} tags · id ${nodeId}`}
-      defaultOpen={variant.startsWith("B")}
+      summary={`${data.name || 'Unnamed'} · ${tagCount} tags · id ${nodeId}`}
+      defaultOpen={variant.startsWith('B')}
     >
       <NodeNameField
         id="node-name"
@@ -1345,13 +1188,9 @@ export function StepNodeFields({
       id="network"
       icon={Shield}
       title="Network access"
-      summary={
-        egressMode
-          ? `${egressMode} · ${egressRules} rules`
-          : "Inherits the flow policy"
-      }
+      summary={egressMode ? `${egressMode} · ${egressRules} rules` : 'Inherits the flow policy'}
       status={{ changed: egressMode ? 1 : 0 }}
-      defaultOpen={variant.startsWith("B")}
+      defaultOpen={variant.startsWith('B')}
     >
       <div className="[&>div]:border-t-0 [&>div]:pt-0">{egressBlock}</div>
     </ProtoSection>
@@ -1362,12 +1201,8 @@ export function StepNodeFields({
         id="files"
         icon={FolderOpen}
         title="Files & mounts"
-        summary={
-          fileCount
-            ? `${fileCount} mounts set`
-            : "Defaults: /attachments, /artifacts"
-        }
-        defaultOpen={variant.startsWith("B")}
+        summary={fileCount ? `${fileCount} mounts set` : 'Defaults: /attachments, /artifacts'}
+        defaultOpen={variant.startsWith('B')}
       >
         {filesContent}
       </ProtoSection>
@@ -1379,7 +1214,7 @@ export function StepNodeFields({
       title="Execution"
       summary={execSummary}
       status={{ changed: execChanged }}
-      defaultOpen={variant.startsWith("B")}
+      defaultOpen={variant.startsWith('B')}
     >
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs text-muted-foreground">Step timeout</span>
@@ -1388,10 +1223,7 @@ export function StepNodeFields({
           inheritedLabel={inheritedTimeout}
           onReset={() =>
             onUpdate(nodeId, {
-              policy: buildStepPolicyWithTimeoutOverride(
-                data.policy,
-                undefined,
-              ),
+              policy: buildStepPolicyWithTimeoutOverride(data.policy, undefined),
             })
           }
         />
@@ -1405,22 +1237,22 @@ export function StepNodeFields({
   const renderProto = (v: string) => {
     const nav = [
       {
-        id: "handler",
-        label: "Handler",
+        id: 'handler',
+        label: 'Handler',
         status: { missing: missingHandler, changed: handlerChanged },
       },
-      ...(filesSection ? [{ id: "files", label: "Files" }] : []),
+      ...(filesSection ? [{ id: 'files', label: 'Files' }] : []),
       ...(networkSection
         ? [
             {
-              id: "network",
-              label: "Network",
+              id: 'network',
+              label: 'Network',
               status: { changed: egressMode ? 1 : 0 },
             },
           ]
         : []),
-      { id: "execution", label: "Execution", status: { changed: execChanged } },
-      { id: "step", label: "Step" },
+      { id: 'execution', label: 'Execution', status: { changed: execChanged } },
+      { id: 'step', label: 'Step' },
     ];
     const dialog = !readOnly && (
       <HandlerBrowserDialog
@@ -1436,11 +1268,8 @@ export function StepNodeFields({
         onSelect={handleHandlerChange}
       />
     );
-    if (v.startsWith("B")) {
-      const tabLabel = (
-        label: string,
-        s?: { missing?: number; changed?: number },
-      ) => (
+    if (v.startsWith('B')) {
+      const tabLabel = (label: string, s?: { missing?: number; changed?: number }) => (
         <span className="inline-flex items-center gap-1">
           {label}
           {s?.missing ? (
@@ -1453,25 +1282,22 @@ export function StepNodeFields({
         </span>
       );
       return (
-        <Tabs defaultValue={v === "B-exec" ? "execution" : "handler"}>
+        <Tabs defaultValue={v === 'B-exec' ? 'execution' : 'handler'}>
           {dialog}
           <TabsList className="grid w-full grid-cols-4">
             <TabsTrigger value="handler">
-              {tabLabel("Handler", {
+              {tabLabel('Handler', {
                 missing: missingHandler,
                 changed: handlerChanged,
               })}
             </TabsTrigger>
-            <TabsTrigger
-              value="files"
-              disabled={!filesSection && !networkSection}
-            >
-              {tabLabel("Container", { changed: egressMode ? 1 : 0 })}
+            <TabsTrigger value="files" disabled={!filesSection && !networkSection}>
+              {tabLabel('Container', { changed: egressMode ? 1 : 0 })}
             </TabsTrigger>
             <TabsTrigger value="execution">
-              {tabLabel("Execution", { changed: execChanged })}
+              {tabLabel('Execution', { changed: execChanged })}
             </TabsTrigger>
-            <TabsTrigger value="step">{tabLabel("Step")}</TabsTrigger>
+            <TabsTrigger value="step">{tabLabel('Step')}</TabsTrigger>
           </TabsList>
           <TabsContent value="handler" className="mt-3 space-y-3">
             {handlerHeader}
@@ -1496,9 +1322,7 @@ export function StepNodeFields({
         {dialog}
         <div className="sticky -top-3 z-10 -mx-3 -mt-3 space-y-1.5 border-b border-border bg-background/95 px-3 py-2 backdrop-blur">
           <div className="flex items-center gap-2">
-            <span className="truncate text-sm font-semibold">
-              {data.name || "Unnamed step"}
-            </span>
+            <span className="truncate text-sm font-semibold">{data.name || 'Unnamed step'}</span>
             {data.handler && (
               <code className="truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
                 {data.handler}
@@ -1516,13 +1340,10 @@ export function StepNodeFields({
     );
   };
 
-  if (variant !== "current") return renderProto(variant);
+  if (variant !== 'current') return renderProto(variant);
 
   return (
-    <Tabs
-      value={activeTab}
-      onValueChange={(value) => setActiveTab(value as typeof activeTab)}
-    >
+    <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as typeof activeTab)}>
       {/* Outside the tab contents, which unmount when inactive: a step without a
         handler must open the browser whichever tab the reused panel was on. */}
       {!readOnly && (
@@ -1636,9 +1457,7 @@ export function StepNodeFields({
                 <button
                   type="button"
                   className="flex items-center gap-1 text-sm font-medium w-full"
-                  onClick={() =>
-                    setHandlerAdvancedExpanded(!handlerAdvancedExpanded)
-                  }
+                  onClick={() => setHandlerAdvancedExpanded(!handlerAdvancedExpanded)}
                   aria-expanded={handlerAdvancedExpanded}
                 >
                   {handlerAdvancedExpanded ? (
@@ -1670,27 +1489,25 @@ export function StepNodeFields({
           <div className="space-y-3">
             <div className={EMPTY_STATE_PANEL_CLASS_NAME}>
               {handlerCatalogLoading
-                ? "Loading the handler catalog…"
+                ? 'Loading the handler catalog…'
                 : `No schema is available for ${data.handler}. Its plugin may not be installed on this instance.`}
             </div>
-            {!handlerCatalogLoading &&
-              data.params &&
-              Object.keys(data.params).length > 0 && (
-                <div className="space-y-2">
-                  <FieldLabel className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                    Stored Parameters
-                  </FieldLabel>
-                  <pre className="overflow-x-auto whitespace-pre-wrap rounded bg-muted px-2 py-1 font-mono text-xs">
-                    {JSON.stringify(data.params, null, 2)}
-                  </pre>
-                </div>
-              )}
+            {!handlerCatalogLoading && data.params && Object.keys(data.params).length > 0 && (
+              <div className="space-y-2">
+                <FieldLabel className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Stored Parameters
+                </FieldLabel>
+                <pre className="overflow-x-auto whitespace-pre-wrap rounded bg-muted px-2 py-1 font-mono text-xs">
+                  {JSON.stringify(data.params, null, 2)}
+                </pre>
+              </div>
+            )}
           </div>
         ) : (
           <div className={EMPTY_STATE_PANEL_CLASS_NAME}>
             {readOnly
-              ? "This step has no handler set."
-              : "Select a handler in General to configure step behavior."}
+              ? 'This step has no handler set.'
+              : 'Select a handler in General to configure step behavior.'}
           </div>
         )}
       </TabsContent>
