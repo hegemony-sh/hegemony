@@ -69,8 +69,30 @@ TESTS_DIR = "tests"
 GATE = Path("scripts") / "check_image_licenses.py"
 
 # REUSE-IgnoreStart
-SPDX_HEADER = re.compile(r"^\s*(?:(?:#|//|/\*|\*)\s*)?SPDX-License-Identifier:\s*(.+)$", re.M)
+SPDX_HEADER = re.compile(
+    r"^\s*(?:(?:#|//|/\*|\*|<!--)\s*)?SPDX-License-Identifier:\s*(.+?)\s*(?:\*/|-->)?\s*$", re.M
+)
 # REUSE-IgnoreEnd
+
+
+def reuse_glob(pattern: str) -> re.Pattern[str]:
+    """Compile a REUSE.toml ``path`` pattern: ``*`` stops at ``/``, ``**`` crosses it."""
+    out = []
+    i = 0
+    while i < len(pattern):
+        if pattern.startswith("\\*", i):
+            out.append(re.escape("*"))
+            i += 2
+        elif pattern.startswith("**", i):
+            out.append(".*")
+            i += 2
+        elif pattern[i] == "*":
+            out.append("[^/]*")
+            i += 1
+        else:
+            out.append(re.escape(pattern[i]))
+            i += 1
+    return re.compile("".join(out) + r"\Z")
 
 
 def listed_files(checkout: Path) -> list[Path]:
@@ -106,7 +128,13 @@ def check_test_only_licence(checkout: Path, licence: str) -> list[str]:
     """Allow ``licence`` only for third-party files under ``tests/``, never for shipped code."""
     failures = []
     used = False
-    for path in listed_files(checkout):
+    files = listed_files(checkout)
+    test_files = [
+        path.relative_to(checkout).as_posix()
+        for path in files
+        if path.relative_to(checkout).parts[0] == TESTS_DIR
+    ]
+    for path in files:
         relative = path.relative_to(checkout)
         in_tests = relative.parts[0] == TESTS_DIR
         try:
@@ -125,21 +153,24 @@ def check_test_only_licence(checkout: Path, licence: str) -> list[str]:
             if licence in str(declared):
                 failures.append(f"{relative}: {licence} is not a plugin package licence")
         if path.name == "REUSE.toml":
+            # Annotation paths are relative to the REUSE.toml that holds them.
+            base = relative.parent.as_posix()
+            prefix = "" if base == "." else f"{base}/"
             for annotation in tomllib.loads(text).get("annotations", []):
                 if licence not in str(annotation.get("SPDX-License-Identifier", "")):
                     continue
                 annotated = annotation.get("path", [])
                 annotated = [annotated] if isinstance(annotated, str) else annotated
-                if (
-                    path.parent != checkout
-                    or not annotated
-                    or not all(str(pattern).startswith(f"{TESTS_DIR}/") for pattern in annotated)
+                resolved = [f"{prefix}{pattern}" for pattern in map(str, annotated)]
+                if not resolved or not all(
+                    full.startswith(f"{TESTS_DIR}/") and ".." not in full.split("/")
+                    for full in resolved
                 ):
                     failures.append(
                         f"{relative}: an annotation for {licence} must cover only paths under "
                         f"{TESTS_DIR}/"
                     )
-                else:
+                elif any(reuse_glob(full).match(name) for full in resolved for name in test_files):
                     used = True
     if not used and not failures:
         failures.append(f"LICENSES/{licence}.txt is used by no third-party file under {TESTS_DIR}/")
