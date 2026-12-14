@@ -16,35 +16,47 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Copy,
-  Check,
   Download,
   Upload,
   Link,
   HardDrive,
+  Hash,
+  Tags,
   Trash2,
   FolderPlus,
   FolderPen,
   FolderMinus,
   FolderInput,
 } from 'lucide-react';
+import { toast } from 'sonner';
 import {
+  apiErrorDetail,
   createFileRepositoryFolder,
   deleteFileRepositoryFolder,
   listFileRepositories,
   moveFile,
   renameFileRepositoryFolder,
+  updateFile,
   uploadFile,
   importFile,
   getFileDownloadUrl,
   deleteFile,
 } from '../api/client';
-import type { FileImportRequest, FileRepository, StoredFileSummary } from '../api/contract';
+import type {
+  FileImportRequest,
+  FileRepository,
+  StoredFileSummary,
+  StoredFileUpdate,
+} from '../api/contract';
 import { useAuth } from '@/auth';
+import type { BulkActionToolbarAction } from '../components/BulkActionToolbar';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { Column } from '../components/DataTable';
+import type { RowAction } from '../components/RowActions';
 import { EmptyState } from '../components/EmptyState';
 import { PageHeader } from '../layout/PageHeader';
 import { Button } from '@/components/ui/button';
+import { ErrorBanner } from '@/components/ui/error-banner';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { TagChipInput, chipsToTags, tagsToChips } from '@/components/TagChipInput';
@@ -65,27 +77,48 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { EditFileTagsDialog } from '@/components/files/EditFileTagsDialog';
 import {
   FileRepositoryBrowser,
   type FileBrowserItem,
 } from '@/components/files/FileRepositoryBrowser';
+import { MoveFilesDialog } from '@/components/files/MoveFilesDialog';
 import { useFileRepositoryBrowser } from '@/hooks/useFileRepositoryBrowser';
+import { fileRefFromStoredFile, formatFileRef } from '@/lib/fileRefs';
 import {
   formatBytes,
   joinFolderPath,
   listDirectChildFolders,
   parentFolderPath,
 } from '@/lib/folder-utils';
+import { formatDateTime, formatShortDate } from '@/lib/formatters';
 
-function formatDate(dateStr: string): string {
-  return new Date(dateStr).toLocaleString();
+/** An action on files picked from the row menu or the bulk bar. */
+type FileAction = { kind: 'move' | 'tags' | 'delete'; files: StoredFileSummary[] };
+
+/** Requests sent at once by a bulk action; the rest wait their turn. */
+const BULK_CONCURRENCY = 6;
+
+/** Runs *action* on every file, a few at a time; returns the files it failed on. */
+async function forEachFile(
+  files: StoredFileSummary[],
+  action: (file: StoredFileSummary) => Promise<unknown>,
+): Promise<{ file: StoredFileSummary; reason: string }[]> {
+  const failed: { file: StoredFileSummary; reason: string }[] = [];
+  for (let start = 0; start < files.length; start += BULK_CONCURRENCY) {
+    const batch = files.slice(start, start + BULK_CONCURRENCY);
+    const results = await Promise.allSettled(batch.map(action));
+    results.forEach((result, index) => {
+      if (result.status === 'rejected') {
+        const reason =
+          apiErrorDetail(result.reason) ??
+          (result.reason instanceof Error ? result.reason.message : 'Request failed');
+        failed.push({ file: batch[index], reason });
+      }
+    });
+  }
+  return failed;
 }
-
-function truncateSha256(sha256: string): string {
-  return sha256.substring(0, 12) + '...';
-}
-
-const ROOT_FOLDER_VALUE = '__root__';
 
 /** The attributes typed as JSON in the upload and import dialogs; undefined when empty. */
 function parseAttributesJson(text: string): Record<string, unknown> | undefined {
@@ -109,7 +142,6 @@ export default function FileRepositoriesPage() {
   const [repositories, setRepositories] = useState<FileRepository[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
 
   // ?repo=&folder= are the selection, not a copy of it: deep links, the
   // picker, folder navigation and browser back/forward all read and write the
@@ -166,9 +198,9 @@ export default function FileRepositoriesPage() {
   // Modal states
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
-  const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
-  const [moveFileId, setMoveFileId] = useState<string | null>(null);
-  const [moveDestinationPath, setMoveDestinationPath] = useState('');
+  const [fileAction, setFileAction] = useState<FileAction | null>(null);
+  // Ticked files, for the bulk bar. Cleared when the list shows something else.
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
   // Upload form
   const [uploadFile_, setUploadFile] = useState<File | null>(null);
@@ -215,6 +247,16 @@ export default function FileRepositoriesPage() {
     folderPath: currentFolderPath,
   });
   const refreshFiles = browser.refresh;
+
+  useEffect(() => {
+    setSelectedIds([]);
+  }, [browserRepositoryId, currentFolderPath, browser.appliedSearch, browser.scope]);
+
+  // Only files still listed count: a refresh can drop a ticked file.
+  const selectedFiles = useMemo(() => {
+    const wanted = new Set(selectedIds);
+    return browser.files.filter((file) => wanted.has(file.id));
+  }, [browser.files, selectedIds]);
 
   // Auto-select the caller org's default repository. Shared-org rows can also
   // carry a default flag (it is per-org), so prefer own-org rows. A ?repo= deep
@@ -335,50 +377,60 @@ export default function FileRepositoriesPage() {
     }
   };
 
-  const handleCopyId = async (fileId: string) => {
+  const copyText = async (text: string, what: string) => {
     if (!window.isSecureContext || !navigator.clipboard?.writeText) {
       setError('Copy unavailable in this context. Use HTTPS/localhost and copy manually.');
       return;
     }
-
     try {
-      await navigator.clipboard.writeText(fileId);
-      setCopiedId(fileId);
-      setTimeout(() => {
-        setCopiedId((current) => (current === fileId ? null : current));
-      }, 2000);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Unknown clipboard error';
-      setError(`Failed to copy file ID: ${message}`);
-    }
-  };
-
-  const handleDelete = async () => {
-    if (!deleteConfirmId) return;
-
-    try {
-      await deleteFile(deleteConfirmId);
-      setDeleteConfirmId(null);
-      await refreshFiles();
+      await navigator.clipboard.writeText(text);
+      toast.success(`${what} copied`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Delete failed');
+      const message = err instanceof Error ? err.message : 'Unknown clipboard error';
+      setError(`Failed to copy ${what.toLowerCase()}: ${message}`);
     }
   };
 
-  const handleMoveFile = async () => {
-    if (!moveFileId) return;
-
-    try {
-      await moveFile(moveFileId, {
-        destination_folder_path: moveDestinationPath || undefined,
-      });
-      setMoveFileId(null);
-      setMoveDestinationPath('');
-      await refreshFiles();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Move failed');
+  /** Runs a row or bulk action on its files and reports the ones that failed. */
+  const runFileAction = async (
+    files: StoredFileSummary[],
+    verb: { done: string; failed: string },
+    action: (file: StoredFileSummary) => Promise<unknown>,
+  ) => {
+    const failed = await forEachFile(files, action);
+    // Files that failed stay ticked, so the action can be tried again.
+    setSelectedIds(failed.map(({ file }) => file.id));
+    setFileAction(null);
+    if (failed.length === 0) {
+      setError(null);
+      toast.success(
+        files.length === 1
+          ? `${files[0].filename} ${verb.done}`
+          : `${files.length} files ${verb.done}`,
+      );
+    } else {
+      const names = failed.map(({ file }) => file.filename).join(', ');
+      setError(
+        `Could not ${verb.failed} ${failed.length} of ${files.length} ${
+          files.length === 1 ? 'file' : 'files'
+        } (${names}): ${failed[0].reason}`,
+      );
     }
+    await refreshFiles();
   };
+
+  const handleDeleteFiles = (files: StoredFileSummary[]) =>
+    runFileAction(files, { done: 'deleted', failed: 'delete' }, (file) => deleteFile(file.id));
+
+  const handleMoveFiles = (files: StoredFileSummary[], destination: string) =>
+    runFileAction(files, { done: 'moved', failed: 'move' }, (file) =>
+      moveFile(file.id, { destination_folder_path: destination || undefined }),
+    );
+
+  const handleEditTags = (files: StoredFileSummary[], update: StoredFileUpdate) =>
+    runFileAction(files, { done: 'updated', failed: 'update' }, (file) =>
+      updateFile(file.id, update),
+    );
 
   const handleCreateFolder = async () => {
     if (!selectedRepository || !newFolderName.trim()) return;
@@ -447,11 +499,79 @@ export default function FileRepositoriesPage() {
   const selectedIsShared =
     repositories.find((repo) => repo.id === selectedRepository)?.shared ?? false;
 
+  const fileActions = (file: StoredFileSummary): RowAction[] => {
+    const repoName = repositories.find((repo) => repo.id === file.file_repository_id)?.name ?? '';
+    const actions: RowAction[] = [
+      {
+        label: 'Download',
+        icon: <Download className="h-4 w-4" />,
+        onClick: () => void handleDownload(file.id),
+      },
+      {
+        label: 'Copy file reference',
+        icon: <Copy className="h-4 w-4" />,
+        onClick: () =>
+          void copyText(formatFileRef(fileRefFromStoredFile(file, repoName)), 'File reference'),
+      },
+      {
+        label: 'Copy file ID',
+        icon: <Hash className="h-4 w-4" />,
+        onClick: () => void copyText(file.id, 'File ID'),
+      },
+    ];
+    if (selectedIsShared) return actions;
+    return [
+      ...actions,
+      {
+        label: 'Edit tags…',
+        icon: <Tags className="h-4 w-4" />,
+        onClick: () => setFileAction({ kind: 'tags', files: [file] }),
+      },
+      {
+        label: 'Move…',
+        icon: <FolderInput className="h-4 w-4" />,
+        onClick: () => setFileAction({ kind: 'move', files: [file] }),
+      },
+      {
+        label: 'Delete',
+        icon: <Trash2 className="h-4 w-4" />,
+        variant: 'destructive',
+        onClick: () => setFileAction({ kind: 'delete', files: [file] }),
+      },
+    ];
+  };
+
+  const bulkActions: BulkActionToolbarAction[] = [
+    {
+      label: 'Move…',
+      icon: <FolderInput className="h-4 w-4" />,
+      variant: 'outline',
+      onClick: () => setFileAction({ kind: 'move', files: selectedFiles }),
+    },
+    {
+      label: 'Edit tags…',
+      icon: <Tags className="h-4 w-4" />,
+      variant: 'outline',
+      onClick: () => setFileAction({ kind: 'tags', files: selectedFiles }),
+    },
+    {
+      label: 'Delete',
+      icon: <Trash2 className="h-4 w-4" />,
+      variant: 'destructive',
+      onClick: () => setFileAction({ kind: 'delete', files: selectedFiles }),
+    },
+  ];
+
+  const actionFiles = fileAction?.files ?? [];
+  const closeFileAction = (open: boolean) => {
+    if (!open) setFileAction(null);
+  };
+
   const browserColumns: Column<FileBrowserItem>[] = [
     {
       header: 'Size',
       accessor: (item) => (
-        <span className="text-muted-foreground">
+        <span className="text-muted-foreground whitespace-nowrap">
           {item.type === 'file' && item.size !== undefined ? formatBytes(item.size) : '--'}
         </span>
       ),
@@ -471,109 +591,20 @@ export default function FileRepositoriesPage() {
         item.type === 'file' ? tagsToChips((item.raw as StoredFileSummary).tags).join(' ') : '',
     },
     {
-      header: 'SHA-256',
-      accessor: (item) => {
-        if (item.type === 'folder') return <span className="text-muted-foreground">--</span>;
-        const file = item.raw as StoredFileSummary;
-        return (
-          <code className="text-xs bg-muted px-1.5 py-0.5 rounded font-mono">
-            {truncateSha256(file.sha256)}
-          </code>
-        );
-      },
-      sortValue: (item) => (item.type === 'file' ? (item.raw as StoredFileSummary).sha256 : ''),
-      filterValue: (item) => (item.type === 'file' ? (item.raw as StoredFileSummary).sha256 : ''),
-    },
-    {
-      header: 'Source',
-      accessor: (item) => {
-        if (item.type === 'folder') return <span className="text-muted-foreground">--</span>;
-        const file = item.raw as StoredFileSummary;
-        return <span className="text-muted-foreground capitalize">{file.source}</span>;
-      },
-      sortValue: (item) => (item.type === 'file' ? (item.raw as StoredFileSummary).source : ''),
-      filterValue: (item) => (item.type === 'file' ? (item.raw as StoredFileSummary).source : ''),
-      filterType: 'select',
-    },
-    {
       header: 'Created',
-      accessor: (item) => (
-        <span className="text-muted-foreground text-sm">
-          {item.updatedAt ? formatDate(item.updatedAt) : '--'}
-        </span>
-      ),
+      accessor: (item) =>
+        item.updatedAt ? (
+          <span
+            className="text-muted-foreground text-sm whitespace-nowrap"
+            title={formatDateTime(item.updatedAt)}
+          >
+            {formatShortDate(item.updatedAt)}
+          </span>
+        ) : (
+          <span className="text-muted-foreground">--</span>
+        ),
       sortValue: (item) => item.updatedAt || '',
       filterValue: (item) => item.updatedAt || '',
-    },
-    {
-      header: 'Actions',
-      accessor: (item) => {
-        if (item.type === 'folder') return null;
-        const file = item.raw as StoredFileSummary;
-        return (
-          <div className="flex items-center gap-1 justify-end">
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={(e) => {
-                e.stopPropagation();
-                handleCopyId(file.id);
-              }}
-              title={copiedId === file.id ? 'Copied' : 'Copy File ID'}
-            >
-              {copiedId === file.id ? (
-                <>
-                  <Check className="h-4 w-4" />
-                  <span className="ml-1 text-xs">Copied</span>
-                </>
-              ) : (
-                <Copy className="h-4 w-4" />
-              )}
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={(e) => {
-                e.stopPropagation();
-                handleDownload(file.id);
-              }}
-              title="Download"
-            >
-              <Download className="h-4 w-4" />
-            </Button>
-            {!selectedIsShared && (
-              <>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setMoveFileId(file.id);
-                    setMoveDestinationPath('');
-                  }}
-                  title="Move"
-                >
-                  <FolderInput className="h-4 w-4" />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setDeleteConfirmId(file.id);
-                  }}
-                  title="Delete"
-                  className="text-destructive hover:text-destructive"
-                >
-                  <Trash2 className="h-4 w-4" />
-                </Button>
-              </>
-            )}
-          </div>
-        );
-      },
-      sortable: false,
-      filterable: false,
     },
   ];
 
@@ -609,11 +640,7 @@ export default function FileRepositoriesPage() {
         </div>
       </PageHeader>
 
-      {error && (
-        <div className="bg-destructive/10 border border-destructive/20 rounded-lg p-4">
-          <p className="text-sm text-destructive">{error}</p>
-        </div>
-      )}
+      {error && <ErrorBanner error={error} />}
 
       {repositories.length === 0 ? (
         <EmptyState
@@ -660,6 +687,12 @@ export default function FileRepositoriesPage() {
               onNavigate={setCurrentFolderPath}
               onFileClick={(file) => navigate(`/file-repositories/files/${file.id}`)}
               columns={browserColumns}
+              showFolderTree
+              selectionMode={selectedIsShared ? 'none' : 'bulk'}
+              selectedIds={selectedIds}
+              onSelectionChange={(ids) => setSelectedIds(ids)}
+              fileActions={fileActions}
+              bulkActions={bulkActions}
               // Until the default repository is picked there is nothing to list.
               loading={!browserRepositoryId}
               actions={
@@ -672,9 +705,9 @@ export default function FileRepositoriesPage() {
                         setCreateParentPath(currentFolderPath);
                         setShowCreateFolderModal(true);
                       }}
-                      title="Create Folder"
                     >
-                      <FolderPlus className="h-4 w-4" />
+                      <FolderPlus className="h-4 w-4 mr-2" />
+                      New folder
                     </Button>
                     <Button
                       variant="outline"
@@ -683,10 +716,10 @@ export default function FileRepositoriesPage() {
                         setRenameFromPath(currentFolderPath);
                         setShowRenameFolderModal(true);
                       }}
-                      title="Rename Folder"
                       disabled={!currentFolderPath}
                     >
-                      <FolderPen className="h-4 w-4" />
+                      <FolderPen className="h-4 w-4 mr-2" />
+                      Rename folder
                     </Button>
                     <Button
                       variant="outline"
@@ -695,14 +728,15 @@ export default function FileRepositoriesPage() {
                         setDeleteFolderPath(currentFolderPath);
                         setShowDeleteFolderModal(true);
                       }}
-                      title="Delete Empty Folder"
+                      title="Only an empty folder can be deleted"
                       disabled={
                         !currentFolderPath ||
                         currentFolderFileCount > 0 ||
                         directChildFolders.length > 0
                       }
                     >
-                      <FolderMinus className="h-4 w-4" />
+                      <FolderMinus className="h-4 w-4 mr-2" />
+                      Delete folder
                     </Button>
                   </div>
                 )
@@ -842,55 +876,36 @@ export default function FileRepositoriesPage() {
         </DialogContent>
       </Dialog>
 
-      {/* Delete Confirmation */}
+      {/* File actions, from a row menu or the bulk bar */}
       <ConfirmDialog
-        open={!!deleteConfirmId}
-        onOpenChange={() => setDeleteConfirmId(null)}
-        title="Delete File"
-        description="Are you sure you want to delete this file? This action cannot be undone."
+        open={fileAction?.kind === 'delete'}
+        onOpenChange={closeFileAction}
+        title={actionFiles.length === 1 ? 'Delete file' : `Delete ${actionFiles.length} files`}
+        description={
+          actionFiles.length === 1
+            ? `Delete ${actionFiles[0].filename}? This cannot be undone.`
+            : `Delete ${actionFiles.length} files? This cannot be undone.`
+        }
         confirmLabel="Delete"
-        onConfirm={handleDelete}
+        onConfirm={() => handleDeleteFiles(actionFiles)}
         variant="destructive"
       />
 
-      {/* Move File Dialog */}
-      <Dialog open={!!moveFileId} onOpenChange={() => setMoveFileId(null)}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Move File</DialogTitle>
-            <DialogDescription>
-              Move file to another logical folder (leave blank to move to root).
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-2 py-4">
-            <Label htmlFor="move-destination">Destination folder</Label>
-            <Select
-              value={moveDestinationPath || ROOT_FOLDER_VALUE}
-              onValueChange={(value) =>
-                setMoveDestinationPath(value === ROOT_FOLDER_VALUE ? '' : value)
-              }
-            >
-              <SelectTrigger id="move-destination">
-                <SelectValue placeholder="Select destination" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={ROOT_FOLDER_VALUE}>root</SelectItem>
-                {allFolderPaths.map((path) => (
-                  <SelectItem key={path} value={path}>
-                    {path}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setMoveFileId(null)}>
-              Cancel
-            </Button>
-            <Button onClick={handleMoveFile}>Move</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <MoveFilesDialog
+        open={fileAction?.kind === 'move'}
+        onOpenChange={closeFileAction}
+        fileCount={actionFiles.length}
+        folders={browser.folders}
+        initialPath={currentFolderPath}
+        onMove={(destination) => handleMoveFiles(actionFiles, destination)}
+      />
+
+      <EditFileTagsDialog
+        open={fileAction?.kind === 'tags'}
+        onOpenChange={closeFileAction}
+        files={actionFiles}
+        onSave={(update) => handleEditTags(actionFiles, update)}
+      />
 
       {/* Create Folder Dialog */}
       <Dialog open={showCreateFolderModal} onOpenChange={setShowCreateFolderModal}>

@@ -8,6 +8,13 @@ import * as React from 'react';
 
 import { Button } from '@/components/ui/button';
 import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from '@/components/ui/context-menu';
+import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -78,5 +85,43 @@ export function RowActions({ actions, className }: RowActionsProps) {
         </DropdownMenuContent>
       </DropdownMenu>
     </div>
+  );
+}
+
+interface RowContextMenuProps {
+  actions: RowAction[];
+  /** The element right-clicked, usually a table row; it must take a ref. */
+  children: React.ReactElement;
+}
+
+/**
+ * RowContextMenu - The same actions as RowActions, on right-click.
+ *
+ * Wrap a row in it to offer its "…" menu where the pointer is. With no
+ * actions the row is returned as it is, so the browser's own menu shows.
+ */
+export function RowContextMenu({ actions, children }: RowContextMenuProps) {
+  if (actions.length === 0) return children;
+  return (
+    <ContextMenu modal={false}>
+      <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
+      <ContextMenuContent>
+        {actions.map((action, index) => (
+          <React.Fragment key={action.label}>
+            {index > 0 && action.variant === 'destructive' && <ContextMenuSeparator />}
+            <ContextMenuItem
+              onSelect={action.onClick}
+              disabled={action.disabled}
+              className={cn(
+                action.variant === 'destructive' && 'text-destructive focus:text-destructive',
+              )}
+            >
+              {action.icon && <span className="mr-2">{action.icon}</span>}
+              {action.label}
+            </ContextMenuItem>
+          </React.Fragment>
+        ))}
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }

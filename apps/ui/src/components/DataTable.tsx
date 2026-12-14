@@ -332,7 +332,14 @@ interface DataTableProps<T> {
   onSelectedRowIdsChange?: (next: Set<string>) => void;
   isRowSelectable?: (row: T) => boolean;
   getSelectionLabel?: (row: T) => string;
+  /** How a row that cannot be selected shows: a disabled checkbox, or none. */
+  unselectableRows?: 'disabled' | 'hidden';
   selectAllLabel?: string;
+  /**
+   * Wraps each body row, e.g. in a RowContextMenu for right-click actions.
+   * The row element takes a ref, so a Radix `asChild` trigger can wrap it.
+   */
+  wrapRow?: (row: T, rowElement: React.ReactElement) => React.ReactNode;
 }
 
 /**
@@ -384,7 +391,9 @@ export function DataTable<T>({
   onSelectedRowIdsChange,
   isRowSelectable,
   getSelectionLabel,
+  unselectableRows = 'disabled',
   selectAllLabel = 'Select all visible rows',
+  wrapRow,
 }: DataTableProps<T>) {
   const [localPage, setLocalPage] = React.useState(1);
   const [localPageSize, setLocalPageSize] = React.useState(10);
@@ -726,7 +735,13 @@ export function DataTable<T>({
   const leadingCells = (selectionEnabled ? 1 : 0) + (expansion ? 1 : 0);
   const fullRowColSpan = columns.length + leadingCells;
 
-  const renderRow = (row: T, expanded = false) => (
+  const renderRow = (row: T, expanded = false) => {
+    const rowElement = renderRowElement(row, expanded);
+    if (!wrapRow) return rowElement;
+    return <React.Fragment key={getKey(row)}>{wrapRow(row, rowElement)}</React.Fragment>;
+  };
+
+  const renderRowElement = (row: T, expanded: boolean) => (
     <TableRow
       key={getKey(row)}
       onClick={onRowClick ? () => onRowClick(row) : undefined}
@@ -756,12 +771,14 @@ export function DataTable<T>({
       )}
       {selectionEnabled && (
         <TableCell className="w-10" onClick={(event) => event.stopPropagation()}>
-          <Checkbox
-            aria-label={`Select ${getSelectionLabel?.(row) ?? getKey(row)}`}
-            checked={selectedRowIds?.has(getKey(row)) ?? false}
-            disabled={!isSelectable(row)}
-            onCheckedChange={(checked) => setRowSelected(row, checked === true)}
-          />
+          {(unselectableRows === 'disabled' || isSelectable(row)) && (
+            <Checkbox
+              aria-label={`Select ${getSelectionLabel?.(row) ?? getKey(row)}`}
+              checked={selectedRowIds?.has(getKey(row)) ?? false}
+              disabled={!isSelectable(row)}
+              onCheckedChange={(checked) => setRowSelected(row, checked === true)}
+            />
+          )}
         </TableCell>
       )}
       {columns.map((column, colIdx) => (

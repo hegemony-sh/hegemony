@@ -14,15 +14,21 @@
  *
  * It adds to ResourceBrowser a search box that asks the server (this folder,
  * or the whole repository), a Folder column for repository-wide results, and
- * "Load more" while the server has more files than are loaded.
+ * "Load more" while the server has more files than are loaded. The page also
+ * turns on a folder tree beside the list, a "…" menu on each file (the same
+ * menu opens on right-click) and checkboxes with a bulk action bar.
  */
 
 import { useMemo } from 'react';
 import { Search } from 'lucide-react';
+import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
 
 import type { StoredFileSummary } from '@/api/contract';
+import { BulkActionToolbar, type BulkActionToolbarAction } from '@/components/BulkActionToolbar';
 import type { Column } from '@/components/DataTable';
 import { ResourceBrowser, type ResourceItem } from '@/components/ResourceBrowser';
+import { RowActions, RowContextMenu, type RowAction } from '@/components/RowActions';
+import { FolderTree } from '@/components/files/FolderTree';
 import { Button } from '@/components/ui/button';
 import { ErrorBanner } from '@/components/ui/error-banner';
 import { Input } from '@/components/ui/input';
@@ -43,7 +49,8 @@ export interface FileRepositoryBrowserProps {
   onNavigate: (path: string) => void;
   /** Columns after Name; the browser adds Folder itself for repository-wide results. */
   columns: Column<FileBrowserItem>[];
-  selectionMode?: 'none' | 'single' | 'multiple';
+  /** single / multiple pick on click; bulk adds checkboxes and the bulk bar. */
+  selectionMode?: 'none' | 'single' | 'multiple' | 'bulk';
   selectedIds?: string[];
   /** The new selection, and the files of it this browser has loaded. */
   onSelectionChange?: (ids: string[], loadedFiles: StoredFileSummary[]) => void;
@@ -53,8 +60,16 @@ export interface FileRepositoryBrowserProps {
   emptyMessage?: string;
   emptyIcon?: React.ReactNode;
   emptyAction?: React.ReactNode;
+  /** Shown in an empty folder below the root. */
+  folderEmptyMessage?: string;
   /** Extra loading state of the caller, e.g. its repository list. */
   loading?: boolean;
+  /** A resizable folder tree beside the list. */
+  showFolderTree?: boolean;
+  /** The file's "…" menu, also opened by right-clicking its row. */
+  fileActions?: (file: StoredFileSummary) => RowAction[];
+  /** The bar shown while files are ticked (selectionMode "bulk"). */
+  bulkActions?: BulkActionToolbarAction[];
 }
 
 const SCOPE_LABELS: Record<FileSearchScope, string> = {
@@ -97,10 +112,20 @@ export function FileRepositoryBrowser({
   emptyMessage = 'No files or folders found.',
   emptyIcon,
   emptyAction,
+  folderEmptyMessage,
   loading = false,
+  showFolderTree = false,
+  fileActions,
+  bulkActions,
 }: FileRepositoryBrowserProps) {
   const { files, childFolders, searching, appliedSearch, scope } = browser;
   const repositoryWide = searching && scope === 'repository';
+
+  // Leaving a folder from repository-wide results ends that search.
+  const navigate = (path: string) => {
+    if (repositoryWide) browser.setSearch('');
+    onNavigate(path);
+  };
 
   const items = useMemo(
     () => [...childFolders.map(folderItem), ...files.map(fileItem)],
@@ -108,7 +133,25 @@ export function FileRepositoryBrowser({
   );
 
   const allColumns = useMemo<Column<FileBrowserItem>[]>(() => {
-    if (!repositoryWide) return columns;
+    const withMenu: Column<FileBrowserItem>[] = fileActions
+      ? [
+          ...columns,
+          {
+            id: 'actions',
+            header: 'Actions',
+            accessor: (item) =>
+              item.type === 'file' && item.raw ? (
+                <div className="flex justify-end">
+                  <RowActions actions={fileActions(item.raw)} />
+                </div>
+              ) : null,
+            className: 'w-12',
+            sortable: false,
+            filterable: false,
+          },
+        ]
+      : columns;
+    if (!repositoryWide) return withMenu;
     const folderColumn: Column<FileBrowserItem> = {
       id: 'folder',
       header: 'Folder',
@@ -129,12 +172,58 @@ export function FileRepositoryBrowser({
       sortValue: (item) => item.path,
       filterValue: (item) => item.path,
     };
-    return [folderColumn, ...columns];
-  }, [browser, columns, onNavigate, repositoryWide]);
+    return [folderColumn, ...withMenu];
+  }, [browser, columns, fileActions, onNavigate, repositoryWide]);
+
+  // A refresh can drop a ticked file: count only the ones still listed.
+  const selectedLoaded = useMemo(() => {
+    const wanted = new Set(selectedIds ?? []);
+    return files.filter((file) => wanted.has(file.id));
+  }, [files, selectedIds]);
 
   const noMatches = `No files match “${appliedSearch}”${
     repositoryWide ? ' in this repository' : ' in this folder'
   }.`;
+
+  const list = (
+    <ResourceBrowser<StoredFileSummary | null>
+      items={items}
+      currentPath={folderPath}
+      onNavigate={navigate}
+      onFileClick={onFileClick ? (item) => item.raw && onFileClick(item.raw) : undefined}
+      columns={allColumns}
+      selectionMode={selectionMode}
+      selectedIds={selectedIds}
+      onSelectionChange={
+        onSelectionChange
+          ? (ids) => {
+              const wanted = new Set(ids);
+              onSelectionChange(
+                ids,
+                files.filter((file) => wanted.has(file.id)),
+              );
+            }
+          : undefined
+      }
+      wrapRow={
+        fileActions
+          ? (item, row) =>
+              item.type === 'file' && item.raw ? (
+                <RowContextMenu actions={fileActions(item.raw)}>{row}</RowContextMenu>
+              ) : (
+                row
+              )
+          : undefined
+      }
+      actions={actions}
+      isLoading={browser.loading || loading}
+      emptyTitle={searching ? 'No matches' : undefined}
+      emptyMessage={searching ? noMatches : emptyMessage}
+      folderEmptyMessage={searching ? noMatches : folderEmptyMessage}
+      emptyIcon={emptyIcon}
+      emptyAction={searching ? undefined : emptyAction}
+    />
+  );
 
   return (
     <div className="space-y-3">
@@ -166,37 +255,37 @@ export function FileRepositoryBrowser({
 
       {browser.error && <ErrorBanner error={browser.error} />}
 
-      <ResourceBrowser<StoredFileSummary | null>
-        items={items}
-        currentPath={folderPath}
-        onNavigate={(path) => {
-          // Leaving a folder from repository-wide results ends that search.
-          if (repositoryWide) browser.setSearch('');
-          onNavigate(path);
-        }}
-        onFileClick={onFileClick ? (item) => item.raw && onFileClick(item.raw) : undefined}
-        columns={allColumns}
-        selectionMode={selectionMode}
-        selectedIds={selectedIds}
-        onSelectionChange={
-          onSelectionChange
-            ? (ids) => {
-                const wanted = new Set(ids);
-                onSelectionChange(
-                  ids,
-                  files.filter((file) => wanted.has(file.id)),
-                );
-              }
-            : undefined
-        }
-        actions={actions}
-        isLoading={browser.loading || loading}
-        emptyTitle={searching ? 'No matches' : undefined}
-        emptyMessage={searching ? noMatches : emptyMessage}
-        folderEmptyMessage={searching ? noMatches : undefined}
-        emptyIcon={emptyIcon}
-        emptyAction={searching ? undefined : emptyAction}
-      />
+      {selectionMode === 'bulk' && bulkActions && onSelectionChange && (
+        <BulkActionToolbar
+          className="mb-0"
+          selectedCount={selectedLoaded.length}
+          onClearSelection={() => onSelectionChange([], [])}
+          actions={bulkActions}
+          itemLabel="file"
+        />
+      )}
+
+      {showFolderTree ? (
+        <PanelGroup direction="horizontal" autoSaveId="file-repository-browser">
+          <Panel defaultSize={24} minSize={12} maxSize={45}>
+            <div className="h-full overflow-y-auto rounded-lg border bg-card p-2">
+              <FolderTree
+                label="Folders"
+                folders={browser.folders}
+                currentPath={folderPath}
+                onNavigate={navigate}
+              />
+            </div>
+          </Panel>
+          <PanelResizeHandle
+            className="mx-1 w-1 rounded-full bg-border transition-colors hover:bg-primary/30"
+            aria-label="Resize the folder tree"
+          />
+          <Panel minSize={40}>{list}</Panel>
+        </PanelGroup>
+      ) : (
+        list
+      )}
 
       {(browser.hasMore || files.length > 0) && (
         <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">

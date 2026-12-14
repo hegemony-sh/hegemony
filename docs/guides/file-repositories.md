@@ -25,13 +25,37 @@ Repository names follow the platform's
 ## Browse and organize
 
 Pick a repository from the **File Repository** selector (the default one
-is preselected) and navigate folders through the breadcrumb bar. Each file
-row shows its size, tags, truncated SHA-256, source (upload or URL import),
-and creation time. Click a file to open its detail page with full checksums,
-content type, folder, storage location, tags and attributes.
+is preselected). The folder tree on the left shows every folder and how many
+files it holds; click one to open it, or use the breadcrumb bar above the
+list. Drag the edge between the tree and the list to resize them. Each file
+row shows its size, tags and creation date (hover the date for the exact
+time). Click a file to open its detail page with its SHA-256 checksum,
+source (upload or URL import), content type, folder, storage location, tags
+and attributes.
 
-Folder tools sit in the browser toolbar: create a folder, rename the
-current one, or delete it once it is empty.
+Folder tools sit in the browser toolbar: **New folder**, **Rename folder**
+for the current one, and **Delete folder** once it is empty.
+
+### Work with files
+
+Each file row has a **…** menu, which also opens when you right-click the
+row:
+
+- **Download** - open the file's download link.
+- **Copy file reference** - copy `repository: folder/file`, the form a flow
+  field takes (see [Use repository files in flows](#use-repository-files-in-flows)).
+- **Copy file ID** - copy the file's ID.
+- **Edit tags…** - remove tags or add and change them.
+- **Move…** - pick the destination in a folder tree.
+- **Delete** - asks first; this cannot be undone.
+
+Tick files to change several at once. The bar above the list offers
+**Move…**, **Edit tags…** and **Delete** for all ticked files; the box in
+the header ticks every file shown. If some files fail, the page names them
+and the reason, and keeps just those ticked so you can try again. The
+ticks clear when you open another folder, repository or search.
+
+Bulk download, and renaming a file, are not offered yet.
 
 The search box above the list finds files by name. **This folder** searches
 the folder you are in; **Whole repository** searches every folder and adds a
@@ -49,8 +73,9 @@ Repositories...**) is the same browser, with the same search and paging.
   SHA-256 (the import fails if the downloaded content does not match), and
   add tags and attributes as for an upload.
 
-New files land in the repository root - use the row's **Move** action to
-file them into a folder afterwards.
+New files land in the repository root - use **Move…** in the row menu, or
+tick several files and move them together, to file them into a folder
+afterwards.
 
 A file can be up to 4 GiB (`HEGEMONY_IMAGE_REPO_MAX_IMAGE_SIZE_BYTES`). The
 UI's web server passes uploads of up to 8 GiB straight to the API, so an

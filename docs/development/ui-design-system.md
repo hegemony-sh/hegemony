@@ -397,6 +397,7 @@ For table pages that support multi-record mutations:
 - Keep destructive bulk actions behind `ConfirmDialog` and describe whether the action is restorable or permanent.
 - Preserve partial-success feedback in the page error area and keep failed row IDs selected so users can retry or inspect them.
 - Exclude provider-backed/read-only records from selection with disabled checkboxes and continue to expose row-level read-only affordances.
+- Rows that are never selectable by kind (the folders and `..` of a file list) show no checkbox at all: pass `unselectableRows="hidden"`.
 
 Inventory list pages that mix local and provider-backed records should expose compact source filter buttons (`All Sources`, `local`, provider ID) above the active table, matching the Devices and Sites pages.
 
@@ -501,6 +502,24 @@ Use these primitives for all UI development:
        { label: 'Edit', onClick: () => handleEdit(item) },
        { label: 'Delete', onClick: () => handleDelete(item), variant: 'destructive' },
      ]}
+   />;
+   ```
+
+   - **RowContextMenu** opens the same actions on a right-click of the row.
+     Pass it to `DataTable` through `wrapRow`, so the "…" button and the
+     right-click menu never drift apart. It is built on the shadcn
+     `ContextMenu` primitive (`@/components/ui/context-menu`).
+
+   ```tsx
+   import { RowContextMenu } from '@/components';
+
+   <DataTable
+     columns={columns}
+     data={rows}
+     keyAccessor="id"
+     wrapRow={(row, rowElement) => (
+       <RowContextMenu actions={actionsFor(row)}>{rowElement}</RowContextMenu>
+     )}
    />;
    ```
 
@@ -715,6 +734,10 @@ This avoids silent failures and keeps action feedback consistent across detail v
      Repositories page and the file picker dialog show the same browser
    - Pass `selectionMode` for a picker, or `onFileClick` and `actions` for a
      page; call `browser.refresh()` after an upload, move or delete
+   - A page adds `showFolderTree` (a resizable **FolderTree** beside the
+     list), `fileActions` (the row menu, also on right-click) and
+     `selectionMode="bulk"` with `bulkActions` (checkboxes and a
+     `BulkActionToolbar`)
 
    ```tsx
    import { FileRepositoryBrowser } from '@/components';
@@ -729,6 +752,23 @@ This avoids silent failures and keeps action feedback consistent across detail v
      selectionMode="multiple"
      selectedIds={selectedIds}
      onSelectionChange={(ids) => setSelectedIds(ids)}
+   />;
+   ```
+
+8. **FolderTree** (`@/components`)
+   - A collapsible tree of folder paths with file counts; the open folder is
+     marked with `aria-current` and its parents are expanded
+   - Used beside the file list and in the move dialog of the File
+     Repositories page
+
+   ```tsx
+   import { FolderTree } from '@/components';
+
+   <FolderTree
+     label="Folders"
+     folders={browser.folders}
+     currentPath={folderPath}
+     onNavigate={setFolderPath}
    />;
    ```
 
