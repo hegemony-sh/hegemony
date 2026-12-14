@@ -21,6 +21,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { ErrorBanner } from '@/components/ui/error-banner';
 import { Label } from '@/components/ui/label';
 import { getFile, listFileRepositories } from '@/api/client';
 import type { FileRepository, StoredFileSummary } from '@/api/contract';
@@ -292,22 +293,17 @@ export function FileRepositoryFileSelectDialog({
             </div>
           </div>
 
-          {error && (
-            <div className="bg-destructive/10 border border-destructive/20 rounded-lg p-3">
-              <p className="text-sm text-destructive">{error}</p>
-            </div>
-          )}
+          {error && <ErrorBanner error={error} />}
 
           {failedIds.length > 0 && (
-            <div
-              role="alert"
-              className="flex flex-wrap items-center justify-between gap-2 bg-destructive/10 border border-destructive/20 rounded-lg p-3"
-            >
-              <p className="text-sm text-destructive">
-                {failedIds.length === 1
-                  ? '1 file picked earlier could not be loaded.'
-                  : `${failedIds.length} files picked earlier could not be loaded.`}
-              </p>
+            <div className="space-y-2">
+              <ErrorBanner
+                error={
+                  failedIds.length === 1
+                    ? '1 file picked earlier could not be loaded.'
+                    : `${failedIds.length} files picked earlier could not be loaded.`
+                }
+              />
               <div className="flex gap-2">
                 <Button
                   size="sm"

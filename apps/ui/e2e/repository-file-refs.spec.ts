@@ -497,7 +497,7 @@ test.describe('Download step File setting', () => {
     const confirm = dialog.getByRole('button', { name: 'Confirm Selection' });
     await expect(confirm).toBeDisabled();
 
-    await alert.getByRole('button', { name: 'Remove from selection' }).click();
+    await dialog.getByRole('button', { name: 'Remove from selection' }).click();
     await expect(dialog.getByText('2 files selected')).toBeVisible();
     await confirm.click();
 
