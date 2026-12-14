@@ -1,3 +1,10 @@
+# [1.1.0-rc.3](https://github.com/hegemony-sh/hegemony/compare/v1.1.0-rc.2...v1.1.0-rc.3) (2026-12-14)
+
+
+### Bug Fixes
+
+* **deploy:** raise go-openapi yamlutils in the worker's buildx build ([03b6e1e](https://github.com/hegemony-sh/hegemony/commit/03b6e1ebf33a2f323dd2e7d55a8cd0aa58f3d6a7))
+
 # [1.1.0-rc.2](https://github.com/hegemony-sh/hegemony/compare/v1.1.0-rc.1...v1.1.0-rc.2) (2026-12-14)
 
 
