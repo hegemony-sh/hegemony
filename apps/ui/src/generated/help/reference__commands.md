@@ -34,6 +34,7 @@ Hegemony uses [Task](https://taskfile.dev/) as the canonical command runner: if 
 | `task md:lint:fix` | Lint+fix Markdown (markdownlint-cli2) |
 | `task docs:check-links` | Verify local doc links and docs/*.md references from code resolve |
 | `task docs:screenshots` | Regenerate documentation screenshots (docs/assets/screenshots/) from the docs-shots manifest |
+| `task docs:screenshots:drop-noise` | Restore regenerated screenshots that differ from HEAD by fewer than 500 pixels (anti-aliasing noise) |
 | `task docs:generate` | Regenerate the docs index, docs/reference/ pages, and the UI help-content module |
 | `task docs:verify-sync` | Verify generated reference docs are in sync (fails if out of date) |
 | `task docs:verify-claims` | Verify factual claims in Markdown docs against sources of truth |
