@@ -1034,6 +1034,11 @@ Before going to production, confirm:
 - [ ] `HEGEMONY_UI_PUBLIC_URL` is the address users open the UI at. Links in
       notifications use it too, unless `HEGEMONY_UI_BASE_URL` names another
       address; with neither set they point at `http://localhost:5173`
+- [ ] `HEGEMONY_KEYCLOAK_PUBLIC_ISSUER` is the address browsers reach Keycloak
+      at, port included, and `KC_HOSTNAME_STRICT=true`: Keycloak takes its
+      fixed hostname from that issuer (or from `KC_HOSTNAME`, when set) and
+      will not start in production mode without one. See
+      [Dual issuer configuration](../architecture/auth.md#dual-issuer-configuration-docker-environments)
 - [ ] [Security response headers](#security-response-headers) reviewed:
       HSTS set once browsers trust the certificate, and the Content Security
       Policy enforced once the browser console shows no reports

@@ -51,20 +51,27 @@ says what it holds and how to generate it:
 | `HEGEMONY_TF_STATE_ENCRYPTION_KEY` | A random value too, if flows will keep Terraform or OpenTofu state ([Managed state](../features/terraform-state.md)) |
 | `HEGEMONY_API_EXTERNAL_URL` | The address devices use to download staged files |
 
-`KEYCLOAK_IMPORTED_USERS` stays empty. Set `KC_HOSTNAME_STRICT=false`: the
-example sets it to `true`, but the stack does not pass Keycloak a fixed
-hostname, and Keycloak in production mode will not start with strict
-hostname checks and no hostname. Behind the `https` overlay the proxy only
-answers for its own host name. Set `HEGEMONY_UI_PUBLIC_URL` to the
+`KEYCLOAK_IMPORTED_USERS` stays empty. Set `HEGEMONY_UI_PUBLIC_URL` to the
 address you open the UI at, with its port unless it is the default for the
 scheme: Keycloak accepts sign-ins only from that address, and without it the
-address is `http://localhost:5173`. Set `HEGEMONY_KEYCLOAK_PUBLIC_ISSUER` to an
-address your browser can reach. Sign-in needs HTTPS, or a browser on the
-host itself at `localhost`: the UI refuses to start a sign-in from any other
-plain HTTP address. To use a browser on another machine, use the `https`
-overlay (`HEGEMONY_HTTPS_HOST`), which also serves the UI and Keycloak under
-one host name, or forward the ports to that machine's `localhost` with an SSH
-tunnel. Read the [credentials](production-hardening.md#credentials)
+address is `http://localhost:5173`. Set `HEGEMONY_KEYCLOAK_PUBLIC_ISSUER` to
+the address your browser reaches Keycloak at, port included. Keycloak takes
+its own hostname from it (the part before `/realms/`), because the example
+keeps `KC_HOSTNAME_STRICT=true`, and Keycloak in production mode does not
+start without one. Sign-in needs HTTPS, or a browser on the host itself at
+`localhost`: the UI refuses to start a sign-in from any other plain HTTP
+address. To use a browser on another machine, either:
+
+- use the `https` overlay (`HEGEMONY_HTTPS_HOST`), which serves the UI and
+  Keycloak under one host name, and set the issuer to
+  `https://<HEGEMONY_HTTPS_KEYCLOAK_HOST>:5444/realms/hegemony` (the proxy's
+  Keycloak port, `HTTPS_KEYCLOAK_PORT`); or
+- forward the UI's port and Keycloak's port `8081` to that machine's
+  `localhost` with an SSH tunnel, and set the issuer to
+  `http://localhost:8081/realms/hegemony`.
+
+The issuer names one address, so pick one of the two; changing it later
+means restarting Keycloak (`task compose:prod:up` again). Read the [credentials](production-hardening.md#credentials)
 section before the first start, even for a lab: values that leave the host
 are hard to take back.
 

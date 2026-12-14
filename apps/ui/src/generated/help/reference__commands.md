@@ -153,6 +153,7 @@ Compose tasks live in `deploy/compose/Taskfile.yml` and are invoked through the 
 | `task compose:dev:reset` | DANGER: Stop dev stack and remove volumes (wipes DBs; a bind-mounted HEGEMONY_S3_DATA_HOST_DIR is left in place) |
 | `task compose:dev:config` | Show resolved dev compose config (useful for debugging overlays) |
 | `task compose:prod:up` | Run migrations and start prod stack. Use SERVICES=core\|auth,s3,otel,https,openbao-internal\|...,prod-local |
+| `task compose:prod:auth:check` | Start Keycloak with the .env.prod.example settings in a throwaway stack and check it comes up (CI runs this) |
 | `task compose:prod:down` | Stop prod stack |
 | `task compose:prod:ps` | Show prod stack status |
 | `task compose:prod:logs` | Follow prod logs (all or specific service) |
