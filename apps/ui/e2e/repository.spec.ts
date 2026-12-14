@@ -12,15 +12,11 @@ async function waitForFileRepositoriesPage(page: import('@playwright/test').Page
   await expect(page.getByRole('heading', { name: 'File Repositories', exact: true })).toBeVisible({
     timeout: 30000,
   });
-  await expect(page.getByText('File Repository:')).toBeVisible({
-    timeout: 30000,
-  });
+  await expect(page.getByText('File Repository:')).toBeVisible({ timeout: 30000 });
   await expect(page.getByRole('button', { name: 'Import from URL' })).toBeVisible({
     timeout: 30000,
   });
-  await expect(page.getByRole('button', { name: 'Upload' })).toBeVisible({
-    timeout: 30000,
-  });
+  await expect(page.getByRole('button', { name: 'Upload' })).toBeVisible({ timeout: 30000 });
 }
 
 test.describe('File Repositories Page', () => {
