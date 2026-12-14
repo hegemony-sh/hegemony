@@ -403,6 +403,29 @@ test.describe('File Repositories Page', () => {
     ).toBeChecked();
   });
 
+  test('a row action on another file keeps the ticked files ticked', async ({ page }) => {
+    await page.goto('/file-repositories');
+    await waitForFileRepositoriesPage(page);
+
+    await page.getByRole('checkbox', { name: 'Select cat9k_iosxe.17.09.04.SPA.bin' }).check();
+    await page.getByRole('checkbox', { name: 'Select cat9k_iosxe.17.06.01.SPA.bin' }).check();
+    await page
+      .locator('tr')
+      .filter({ hasText: 'nxos64.10.2.3.M.bin' })
+      .getByRole('button', { name: 'Open menu' })
+      .click();
+    await page.getByRole('menuitem', { name: 'Delete' }).click();
+    await page
+      .getByRole('dialog', { name: 'Delete file' })
+      .getByRole('button', { name: 'Delete', exact: true })
+      .click();
+
+    await expect(page.getByText('nxos64.10.2.3.M.bin deleted')).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Bulk actions' })).toContainText(
+      '2 files selected',
+    );
+  });
+
   test('tags can be added to and removed from several files at once', async ({ page }) => {
     await setupApiMocks(page, {
       storedFiles: [

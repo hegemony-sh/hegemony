@@ -398,8 +398,14 @@ export default function FileRepositoriesPage() {
     action: (file: StoredFileSummary) => Promise<unknown>,
   ) => {
     const failed = await forEachFile(files, action);
-    // Files that failed stay ticked, so the action can be tried again.
-    setSelectedIds(failed.map(({ file }) => file.id));
+    // Files that failed stay ticked, so the action can be tried again. Ticks
+    // on files outside the action (a row menu used while others are ticked)
+    // stay, and so do ticks changed while the requests ran.
+    const failedIds = new Set(failed.map(({ file }) => file.id));
+    const processedIds = new Set(files.map((file) => file.id));
+    setSelectedIds((previous) =>
+      previous.filter((id) => !processedIds.has(id) || failedIds.has(id)),
+    );
     setFileAction(null);
     if (failed.length === 0) {
       setError(null);
