@@ -84,8 +84,6 @@ Generated from the code on every change - environment variables, route permissio
 - [Legacy SSH Algorithms](reference/legacy-ssh-algorithms.md)
 - [Maintenance Jobs](reference/maintenance-jobs.md)
 - [Permissions (RBAC)](reference/rbac.md)
-- [Permissions (RBAC)](reference/rbac.md)
-- [Permissions (RBAC)](reference/rbac.md)
 - [Step Handler Catalog](reference/step-handlers.md)
 - [Vocabulary](reference/vocabulary.md)
 
