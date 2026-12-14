@@ -230,6 +230,7 @@ def generate_presigned_get_url(
     use_external_url: bool = False,
     *,
     conn: S3Connection | None = None,
+    content_disposition: str | None = None,
 ) -> str:
     """Generate presigned URL for downloading an object.
 
@@ -240,6 +241,9 @@ def generate_presigned_get_url(
         use_external_url: If True, sign against the connection's external URL
             so the result is usable from a browser or device
         conn: Optional per-repository connection (platform if omitted)
+        content_disposition: Signed ``Content-Disposition`` the store answers
+            with, so a browser saves the object under this name and not the
+            last segment of its key
 
     Returns:
         Presigned URL string
@@ -264,9 +268,12 @@ def generate_presigned_get_url(
     if expiry_seconds is None:
         expiry_seconds = settings.s3_presign_expiry_seconds
 
+    params = {"Bucket": bucket, "Key": key}
+    if content_disposition:
+        params["ResponseContentDisposition"] = content_disposition
     return client.generate_presigned_url(
         "get_object",
-        Params={"Bucket": bucket, "Key": key},
+        Params=params,
         ExpiresIn=expiry_seconds,
     )
 

@@ -389,6 +389,21 @@ def _file_fields_or_422(
         raise HTTPException(status_code=422, detail=str(exc)) from None
 
 
+async def _lock_file_repository(db: AsyncSession, file_repository_id: UUID) -> None:
+    """Lock the repository's row until the caller commits.
+
+    Two changes that check the repository's files and then write must not both
+    pass the check: the second waits here and then sees what the first did.
+    FOR NO KEY UPDATE: uploads into the repository (whose rows take a key
+    share on it) are not held up.
+    """
+    await db.execute(
+        select(FileRepositoryModel.id)
+        .where(FileRepositoryModel.id == file_repository_id)
+        .with_for_update(key_share=True)
+    )
+
+
 async def _find_folder_conflict(
     db: AsyncSession,
     file_repository_id: UUID,
@@ -1362,15 +1377,8 @@ async def _another_copy_remains(
     from ..services.file_refs import file_path
 
     # Two moves or deletes of the copies at one path must not each count the
-    # other as the copy that remains: the repository's row is locked until
-    # the caller commits, so the second one sees what the first one did.
-    # FOR NO KEY UPDATE: uploads into the repository (whose rows take a key
-    # share on it) are not held up.
-    await db.execute(
-        select(FileRepositoryModel.id)
-        .where(FileRepositoryModel.id == stored_file.file_repository_id)
-        .with_for_update(key_share=True)
-    )
+    # other as the copy that remains.
+    await _lock_file_repository(db, stored_file.file_repository_id)
     # The folder as a reference's path finds it: stored text, not decoded.
     folder = file_path(stored_file).rpartition("/")[0]
     folder_expr = _folder_expr()
@@ -3309,6 +3317,9 @@ async def update_file(
     new_filename = before_filename
     if request.filename is not None and request.filename != before_filename:
         new_filename = _validate_object_filename(request.filename)
+        # Locked before the name is checked: two renames of different files
+        # to one free name must not both pass the check.
+        await _lock_file_repository(db, stored_file.file_repository_id)
         folder = _file_folder_path(stored_file)
         conflict = await _find_folder_conflict(
             db,
@@ -3426,6 +3437,9 @@ async def get_file_download_url(
         expiry_seconds=settings.s3_presign_expiry_seconds,
         use_external_url=True,
         conn=conn,
+        # The catalog name, not the key's last segment: a renamed file keeps
+        # its key, and a browser would otherwise save it under the old name.
+        content_disposition=attachment_content_disposition(stored_file.filename),
     )
 
     expires_at = datetime.now(UTC) + timedelta(seconds=settings.s3_presign_expiry_seconds)

@@ -333,6 +333,39 @@ async def test_a_rename_to_a_name_taken_in_the_folder_is_refused(db_session, rep
 
 
 @pytest.mark.asyncio
+async def test_a_rename_locks_the_repository_before_it_checks_the_name(
+    db_session, repo, principal, monkeypatch
+):
+    """Two renames to one free name must not both pass the name check."""
+    from apps.api.routers import repositories
+
+    stored = await _file(db_session, repo, "a.bin")
+    calls: list[str] = []
+    lock, conflict = repositories._lock_file_repository, repositories._find_folder_conflict
+
+    async def _lock(*args, **kwargs):
+        calls.append("lock")
+        return await lock(*args, **kwargs)
+
+    async def _conflict(*args, **kwargs):
+        calls.append("check name")
+        return await conflict(*args, **kwargs)
+
+    monkeypatch.setattr(repositories, "_lock_file_repository", _lock)
+    monkeypatch.setattr(repositories, "_find_folder_conflict", _conflict)
+    with org_context_vars(repo.org_id):
+        await update_file(
+            file_id=stored.id,
+            request=StoredFileUpdate(filename="b.bin"),
+            principal=principal,
+            org=DEFAULT_ORG_CTX,
+            db=db_session,
+        )
+
+    assert calls[:2] == ["lock", "check name"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("name", ["..", "sub/dir.bin", "back\\slash.bin"])
 async def test_a_rename_to_more_than_one_path_segment_is_refused(db_session, repo, principal, name):
     stored = await _file(db_session, repo, "a.bin")
