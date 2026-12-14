@@ -160,6 +160,8 @@ export const queryKeys = {
   flowAttachments: (flowId: string) => ['flowInterface', 'attachments', flowId] as const,
   interfaceGraph: (flowId: string, version?: number | null) =>
     ['flowInterface', 'graph', flowId, { version: version ?? null }] as const,
+  /** Every file repository browser; invalidate it after a change to any file. */
+  fileRepositoryBrowsers: ['file-repository-browser'] as const,
   /** Everything one file repository browser shows; invalidate it after a change. */
   fileRepositoryBrowser: (repositoryId: string) =>
     ['file-repository-browser', repositoryId] as const,

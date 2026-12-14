@@ -345,6 +345,22 @@ test.describe('File Repositories Page', () => {
     await expect(page.getByText('core-switch.golden.cfg')).toBeVisible();
   });
 
+  test('a file deleted on its own page is gone from the list on return', async ({ page }) => {
+    await page.goto('/file-repositories');
+    await waitForFileRepositoriesPage(page);
+    await page.getByText('nxos64.10.2.3.M.bin').click();
+    await expect(page).toHaveURL(/\/file-repositories\/files\//);
+    // The list stays on screen until the detail page has loaded.
+    await expect(page.getByRole('heading', { name: 'File', exact: true })).toBeVisible();
+
+    await page.getByRole('button', { name: 'Delete', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click();
+
+    await expect(page).toHaveURL(/\/file-repositories$/);
+    await expect(page.getByText('cat9k_iosxe.17.09.04.SPA.bin')).toBeVisible();
+    await expect(page.getByText('nxos64.10.2.3.M.bin')).toBeHidden();
+  });
+
   test('a folder with more files than one page offers to load the rest', async ({ page }) => {
     const many = Array.from({ length: 205 }, (_, index) =>
       createStoredFile({
