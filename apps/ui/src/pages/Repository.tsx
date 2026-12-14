@@ -30,8 +30,6 @@ import {
 import {
   createFileRepositoryFolder,
   deleteFileRepositoryFolder,
-  listFilesQuery,
-  listFileRepositoryFolders,
   listFileRepositories,
   moveFile,
   renameFileRepositoryFolder,
@@ -40,12 +38,7 @@ import {
   getFileDownloadUrl,
   deleteFile,
 } from '../api/client';
-import type {
-  FileImportRequest,
-  FileRepository,
-  FileRepositoryFolder,
-  StoredFileSummary,
-} from '../api/contract';
+import type { FileImportRequest, FileRepository, StoredFileSummary } from '../api/contract';
 import { useAuth } from '@/auth';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { Column } from '../components/DataTable';
@@ -72,7 +65,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { ResourceBrowser, type ResourceItem } from '../components/ResourceBrowser';
+import {
+  FileRepositoryBrowser,
+  type FileBrowserItem,
+} from '@/components/files/FileRepositoryBrowser';
+import { useFileRepositoryBrowser } from '@/hooks/useFileRepositoryBrowser';
 import {
   formatBytes,
   joinFolderPath,
@@ -109,9 +106,6 @@ export default function FileRepositoriesPage() {
   const { hasRole } = useAuth();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [files, setFiles] = useState<StoredFileSummary[]>([]);
-  const [allRepositoryFiles, setAllRepositoryFiles] = useState<StoredFileSummary[]>([]);
-  const [folders, setFolders] = useState<FileRepositoryFolder[]>([]);
   const [repositories, setRepositories] = useState<FileRepository[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -200,51 +194,27 @@ export default function FileRepositoriesPage() {
   const [renameToName, setRenameToName] = useState('');
   const [deleteFolderPath, setDeleteFolderPath] = useState('');
 
-  const loadData = useCallback(async () => {
+  const loadRepositories = useCallback(async () => {
     try {
-      const [reposData, filesData] = await Promise.all([
-        listFileRepositories(),
-        listFilesQuery({
-          fileRepositoryId: selectedRepository || undefined,
-          folderPath: currentFolderPath,
-          limit: 500,
-          offset: 0,
-        }),
-      ]);
-      setRepositories(reposData);
-      setFiles(filesData);
-
-      // Fetch all files with pagination to ensure complete folder discovery
-      let allFilesData: StoredFileSummary[] = [];
-      let offset = 0;
-      const limit = 1000;
-      const maxPages = 50;
-      for (let pageNum = 0; pageNum < maxPages; pageNum++) {
-        const page = await listFilesQuery({
-          fileRepositoryId: selectedRepository || undefined,
-          limit,
-          offset,
-        });
-        allFilesData = allFilesData.concat(page);
-        if (page.length < limit) break;
-        offset += limit;
-      }
-      setAllRepositoryFiles(allFilesData);
-
-      if (selectedRepository) {
-        const folderData = await listFileRepositoryFolders(selectedRepository);
-        setFolders(folderData);
-      } else {
-        setFolders([]);
-      }
-
+      setRepositories(await listFileRepositories());
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load data');
     } finally {
       setLoading(false);
     }
-  }, [currentFolderPath, selectedRepository]);
+  }, []);
+
+  // A ?repo= the list does not hold yet must not fetch: it is replaced below.
+  const browserRepositoryId =
+    selectedRepository && repositories.some((repo) => repo.id === selectedRepository)
+      ? selectedRepository
+      : null;
+  const browser = useFileRepositoryBrowser({
+    repositoryId: browserRepositoryId,
+    folderPath: currentFolderPath,
+  });
+  const refreshFiles = browser.refresh;
 
   // Auto-select the caller org's default repository. Shared-org rows can also
   // carry a default flag (it is per-org), so prefer own-org rows. A ?repo= deep
@@ -263,33 +233,15 @@ export default function FileRepositoriesPage() {
     setSelectedRepository(fallback.id);
   }, [repositories, selectedRepository, setSelectedRepository]);
 
-  const allFolderPaths = useMemo(() => {
-    const paths = new Set<string>();
+  const allFolderPaths = browser.folderPaths;
 
-    for (const folder of folders) {
-      if (folder.path) {
-        paths.add(folder.path);
-      }
-    }
-
-    for (const file of allRepositoryFiles) {
-      const folderPath = file.folder_path || '';
-      if (!folderPath) continue;
-      const parts = folderPath.split('/').filter(Boolean);
-      let running = '';
-      for (const part of parts) {
-        running = joinFolderPath(running, part);
-        paths.add(running);
-      }
-    }
-
-    return Array.from(paths).sort((a, b) => a.localeCompare(b));
-  }, [allRepositoryFiles, folders]);
-
+  // The folder's own contents, whatever a search currently lists.
   const directChildFolders = useMemo(
     () => listDirectChildFolders(allFolderPaths, currentFolderPath),
     [allFolderPaths, currentFolderPath],
   );
+  const currentFolderFileCount =
+    browser.folders.find((folder) => folder.path === currentFolderPath)?.file_count ?? 0;
 
   useEffect(() => {
     if (createParentPath && !allFolderPaths.includes(createParentPath)) {
@@ -318,8 +270,8 @@ export default function FileRepositoriesPage() {
   }, [selectedRepository]);
 
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    loadRepositories();
+  }, [loadRepositories]);
 
   const handleUpload = async () => {
     if (!uploadFile_ || !selectedRepository) return;
@@ -336,7 +288,7 @@ export default function FileRepositoriesPage() {
       setUploadFile(null);
       setUploadTags([]);
       setUploadAttributes('');
-      await loadData();
+      await refreshFiles();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Upload failed');
     } finally {
@@ -366,7 +318,7 @@ export default function FileRepositoriesPage() {
       setImportSha256('');
       setImportTags([]);
       setImportAttributes('');
-      await loadData();
+      await refreshFiles();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Import failed');
     } finally {
@@ -407,7 +359,7 @@ export default function FileRepositoriesPage() {
     try {
       await deleteFile(deleteConfirmId);
       setDeleteConfirmId(null);
-      await loadData();
+      await refreshFiles();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Delete failed');
     }
@@ -422,7 +374,7 @@ export default function FileRepositoriesPage() {
       });
       setMoveFileId(null);
       setMoveDestinationPath('');
-      await loadData();
+      await refreshFiles();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Move failed');
     }
@@ -439,7 +391,7 @@ export default function FileRepositoriesPage() {
       setNewFolderName('');
       setShowCreateFolderModal(false);
       setCurrentFolderPath(fullPath);
-      await loadData();
+      await refreshFiles();
     } catch (err) {
       setShowCreateFolderModal(false);
       setError(err instanceof Error ? err.message : 'Create folder failed');
@@ -467,7 +419,7 @@ export default function FileRepositoriesPage() {
           `${destinationPath}/${currentFolderPath.slice(renameFromPath.length + 1)}`,
         );
       }
-      await loadData();
+      await refreshFiles();
     } catch (err) {
       setShowRenameFolderModal(false);
       setError(err instanceof Error ? err.message : 'Rename folder failed');
@@ -483,48 +435,19 @@ export default function FileRepositoriesPage() {
       setDeleteFolderPath('');
       setShowDeleteFolderModal(false);
       setCurrentFolderPath(parentPath);
-      await loadData();
+      await refreshFiles();
     } catch (err) {
       setShowDeleteFolderModal(false);
       setError(err instanceof Error ? err.message : 'Delete folder failed');
     }
   };
 
-  const resourceItems = useMemo(() => {
-    const items: ResourceItem[] = [];
-
-    for (const folderPath of directChildFolders) {
-      const name = folderPath.split('/').pop() || folderPath;
-      items.push({
-        id: `folder:${folderPath}`,
-        name,
-        type: 'folder',
-        path: folderPath,
-        raw: null,
-      });
-    }
-
-    for (const file of files) {
-      items.push({
-        id: file.id,
-        name: file.filename,
-        type: 'file',
-        path: file.folder_path || '',
-        size: file.size_bytes,
-        updatedAt: file.created_at,
-        raw: file,
-      });
-    }
-
-    return items;
-  }, [directChildFolders, files]);
-
   // Shared-org repositories are read-only for this org: hide every mutating
   // affordance (the API 404s them anyway).
   const selectedIsShared =
     repositories.find((repo) => repo.id === selectedRepository)?.shared ?? false;
 
-  const browserColumns: Column<ResourceItem>[] = [
+  const browserColumns: Column<FileBrowserItem>[] = [
     {
       header: 'Size',
       accessor: (item) => (
@@ -731,12 +654,14 @@ export default function FileRepositoriesPage() {
               </Select>
             </div>
 
-            <ResourceBrowser
-              items={resourceItems}
-              currentPath={currentFolderPath}
+            <FileRepositoryBrowser
+              browser={browser}
+              folderPath={currentFolderPath}
               onNavigate={setCurrentFolderPath}
-              onFileClick={(item) => navigate(`/file-repositories/files/${item.id}`)}
+              onFileClick={(file) => navigate(`/file-repositories/files/${file.id}`)}
               columns={browserColumns}
+              // Until the default repository is picked there is nothing to list.
+              loading={!browserRepositoryId}
               actions={
                 selectedIsShared ? undefined : (
                   <div className="flex gap-2">
@@ -772,7 +697,9 @@ export default function FileRepositoriesPage() {
                       }}
                       title="Delete Empty Folder"
                       disabled={
-                        !currentFolderPath || files.length > 0 || directChildFolders.length > 0
+                        !currentFolderPath ||
+                        currentFolderFileCount > 0 ||
+                        directChildFolders.length > 0
                       }
                     >
                       <FolderMinus className="h-4 w-4" />

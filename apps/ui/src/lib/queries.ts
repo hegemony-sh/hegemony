@@ -160,6 +160,15 @@ export const queryKeys = {
   flowAttachments: (flowId: string) => ['flowInterface', 'attachments', flowId] as const,
   interfaceGraph: (flowId: string, version?: number | null) =>
     ['flowInterface', 'graph', flowId, { version: version ?? null }] as const,
+  /** Everything one file repository browser shows; invalidate it after a change. */
+  fileRepositoryBrowser: (repositoryId: string) =>
+    ['file-repository-browser', repositoryId] as const,
+  fileRepositoryFolderSummary: (repositoryId: string) =>
+    ['file-repository-browser', repositoryId, 'folders'] as const,
+  fileRepositoryFiles: (
+    repositoryId: string,
+    params: { folderPath: string | null; search: string; fileType: string | null },
+  ) => ['file-repository-browser', repositoryId, 'files', params] as const,
   maintenanceJobs: ['settings', 'maintenance-jobs'] as const,
   platformSyncProfiles: ['settings', 'platform-sync', 'profiles'] as const,
   platformSyncProfile: (profileId: string) =>

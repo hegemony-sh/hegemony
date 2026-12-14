@@ -311,7 +311,7 @@ test.describe('file field limits, rules and conditions', () => {
 type SavedFlowRequest = FlowCreate;
 
 /** The handler catalog with shell.file_download's `file` setting as the platform declares it. */
-function handlerTypesWithFileSetting() {
+function handlerTypesWithFileSetting(widget = 'repository-file-ref') {
   const catalog = structuredClone(stepHandlerTypesFixture) as {
     items: Array<{ handler_id: string; config_schema: Record<string, unknown> }>;
   };
@@ -323,8 +323,9 @@ function handlerTypesWithFileSetting() {
     description: 'Pick a file from a file repository, or reference a run-form field.',
     anyOf: [{ type: 'object' }, { type: 'array' }, { type: 'string' }, { type: 'null' }],
     default: null,
-    x_widget: 'repository-file-ref',
+    x_widget: widget,
     x_col_span: 2,
+    ...(widget === 'repository-file-select' ? { x_multiple: true } : {}),
   };
   return catalog;
 }
@@ -333,6 +334,7 @@ async function openDownloadStep(
   page: Page,
   params: Record<string, unknown>,
   onSave: (request: SavedFlowRequest) => void,
+  { widget, extraFiles = [] }: { widget?: string; extraFiles?: StoredFileSummary[] } = {},
 ) {
   const flow = {
     ...mockData.flows.preChangeChecks,
@@ -365,10 +367,11 @@ async function openDownloadStep(
         filename: 'cat9k.bin',
         folder_path: 'firmware',
       }),
+      ...extraFiles,
     ],
   });
   await page.route('**/api/flows/step-handler-types', async (route) => {
-    await route.fulfill({ status: 200, json: handlerTypesWithFileSetting() });
+    await route.fulfill({ status: 200, json: handlerTypesWithFileSetting(widget) });
   });
   await page.route('**/api/flows/*/versioning-info', async (route) => {
     await route.fulfill({
@@ -433,6 +436,8 @@ test.describe('Download step File setting', () => {
     );
     await fileField.getByRole('button', { name: 'Browse File Repositories...' }).click();
     const dialog = page.getByRole('dialog', { name: 'Browse File Repositories' });
+    // The file sits in a folder: the root lists the folder, not the file.
+    await dialog.getByRole('cell', { name: 'firmware' }).click();
     await dialog.getByRole('checkbox', { name: 'Select cat9k.bin' }).click();
     await dialog.getByRole('button', { name: 'Confirm Selection' }).click();
     await expect(fileField.getByText('Internal object storage: firmware/cat9k.bin')).toBeVisible();
@@ -442,6 +447,29 @@ test.describe('Download step File setting', () => {
       repository: 'Internal object storage',
       path: 'firmware/cat9k.bin',
     });
+  });
+
+  test('a file picked earlier in another folder is kept when more are picked', async ({ page }) => {
+    let saved: SavedFlowRequest | null = null;
+    const panel = await openDownloadStep(
+      page,
+      { file: ['file-fw'] },
+      (request) => {
+        saved = request;
+      },
+      {
+        widget: 'repository-file-select',
+        extraFiles: [createStoredFile({ id: 'file-root', filename: 'notes.txt' })],
+      },
+    );
+    await panel.getByRole('button', { name: 'Browse File Repositories...' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Browse File Repositories' });
+    // The root lists notes.txt; cat9k.bin, picked before, sits in firmware/.
+    await dialog.getByRole('checkbox', { name: 'Select notes.txt' }).click();
+    await expect(dialog.getByText('2 files selected')).toBeVisible();
+    await dialog.getByRole('button', { name: 'Confirm Selection' }).click();
+
+    expect((await savedParams(page, () => saved))?.file).toEqual(['file-fw', 'file-root']);
   });
 
   test('a stored template opens in template mode and is saved as typed', async ({ page }) => {
