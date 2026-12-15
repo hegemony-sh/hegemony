@@ -84,8 +84,12 @@ settings above.
 - **CA Certificate Ref** - the PEM certificate of the CA that signed the
   listener's certificate, when the worker's own trust store does not have it.
 
-The account needs to be allowed to use WinRM, for example as a member of the
-**Remote Management Users** group. Output arrives as UTF-8.
+The account must be allowed to open a remote shell. Members of
+**Administrators** are. Membership of **Remote Management Users** alone is
+not enough: it lets the account log in, and opening a shell is then refused
+with "Access is denied". For an account that is not an administrator, grant
+it Read and Execute in WinRM's root security descriptor, for example with
+`winrm configSDDL default` on the server. Output arrives as UTF-8.
 
 Not yet supported:
 

@@ -6,8 +6,10 @@
 # Turn a throwaway Windows CI runner into a WinRM (Windows Remote Management)
 # target for tests/integration/test_winrm_roundtrip.py:
 #   - an HTTPS listener on 5986 with a fresh self-signed certificate,
-#   - a local user that is a member of "Remote Management Users" only
-#     (not an administrator), with a random password,
+#   - a local user that is not an administrator, with a random password,
+#     allowed to log in ("Remote Management Users") and granted Read and
+#     Execute in WinRM's root security descriptor, which opening a remote
+#     shell needs (the group alone gets "Access is denied"),
 #   - the certificate as PEM, so the test checks it like a real CA.
 # Writes HEGEMONY_TEST_WINRM_* to $GITHUB_ENV. Only for disposable runners:
 # it changes the machine's WinRM configuration.
@@ -38,6 +40,14 @@ $user = 'hegemony-ci'
 $secure = ConvertTo-SecureString $password -AsPlainText -Force
 New-LocalUser -Name $user -Password $secure -PasswordNeverExpires -AccountNeverExpires | Out-Null
 Add-LocalGroupMember -Group 'Remote Management Users' -Member $user
+
+# Read and Execute for the user alone, added to the DACL ahead of the SACL.
+$sid = (Get-LocalUser -Name $user).SID.Value
+$sddl = (Get-Item -Path WSMan:\localhost\Service\RootSDDL).Value
+$ace = "(A;;GXGR;;;$sid)"
+$at = $sddl.IndexOf(')S:')
+$granted = if ($at -ge 0) { $sddl.Insert($at + 1, $ace) } else { $sddl + $ace }
+Set-Item -Path WSMan:\localhost\Service\RootSDDL -Value $granted -Force
 
 Restart-Service WinRM
 

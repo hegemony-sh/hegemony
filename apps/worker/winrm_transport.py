@@ -61,6 +61,9 @@ _READ_TIMEOUT_SECONDS = 30
 #: How long ending a command or closing the shell may take before it is left.
 _STOP_WAIT_SECONDS = 5.0
 
+#: The fault code WinRM answers with when the account may not open a shell.
+_ACCESS_DENIED = 5
+
 #: The fault the host answers a receive with when nothing came out in time.
 _RECEIVE_TIMED_OUT = 2150858793
 
@@ -325,8 +328,17 @@ def _write_ca_bundle(pem: str) -> str:
 
 def _describe_open_failure(exc: BaseException, host: str, port: int) -> str:
     """A plain reason for a failed WinRM login or connection, without secrets."""
-    from pypsrp.exceptions import AuthenticationError, WinRMTransportError
+    from pypsrp.exceptions import AuthenticationError, WinRMTransportError, WSManFaultError
 
+    if isinstance(exc, WSManFaultError):
+        if exc.code == _ACCESS_DENIED:
+            # The login worked; the account may not open a remote shell.
+            return (
+                f"WinRM on {host}:{port} accepted the login but refused to open a shell: "
+                "the account needs Execute permission on WinRM (an administrator, or "
+                "an account granted it in WinRM's RootSDDL)"
+            )
+        return f"WinRM host {host}:{port} refused to open a shell: {exc.reason or exc}"
     if isinstance(exc, AuthenticationError):
         return f"WinRM login to {host}:{port} was refused: check the username and password"
     if isinstance(exc, WinRMTransportError):
@@ -359,7 +371,7 @@ async def open_winrm_transport(
         ConnectionError: the host could not be reached.
         TimeoutError: the login took longer than ``connect_timeout``.
     """
-    from pypsrp.exceptions import AuthenticationError, WinRMTransportError
+    from pypsrp.exceptions import AuthenticationError, WinRMTransportError, WSManFaultError
     from pypsrp.shell import WinRS
     from pypsrp.wsman import WSMan
 
@@ -440,7 +452,7 @@ async def open_winrm_transport(
     except TimeoutError as exc:
         _discard()
         raise TimeoutError(f"WinRM login to {host}:{port} took longer than {timeout:.1f}s") from exc
-    except (AuthenticationError, WinRMTransportError) as exc:
+    except (AuthenticationError, WinRMTransportError, WSManFaultError) as exc:
         _discard()
         raise ValueError(_describe_open_failure(exc, host, port)) from exc
     except OSError as exc:

@@ -19,7 +19,7 @@ from typing import Any
 import pypsrp.shell
 import pypsrp.wsman
 import pytest
-from pypsrp.exceptions import AuthenticationError
+from pypsrp.exceptions import AuthenticationError, WSManFaultError
 from pypsrp.shell import CommandState, SignalCode
 
 from apps.worker import winrm_transport as wt
@@ -298,6 +298,15 @@ async def test_refused_login_names_the_cause_without_the_password(calls):
         await open_winrm_transport(DEVICE, settings)
     assert "username and password" in str(caught.value)
     assert PASSWORD not in str(caught.value)
+
+
+async def test_a_login_without_shell_rights_says_what_permission_is_missing(calls):
+    # What Windows answers an account that logged in but may not open a shell.
+    FakeWinRS.open_error = WSManFaultError(5, "localhost", "Access is denied.", None, None, None)
+    settings = winrm_settings(DEVICE)
+    assert settings is not None
+    with pytest.raises(ValueError, match="accepted the login but refused to open a shell"):
+        await open_winrm_transport(DEVICE, settings)
 
 
 async def test_unreachable_host_is_a_connection_error(calls):
