@@ -685,6 +685,6 @@ async def test_a_name_taken_while_the_bytes_were_sent_is_refused(db_session, rep
     with pytest.raises(HTTPException) as exc:
         await _upload_named(db_session, repo, monkeypatch, "race.bin", b"mine")
     assert exc.value.status_code == 409
-    # The bytes this upload wrote belong to no file, so they are removed again.
-    assert len(removed) == 1
-    assert removed[0].endswith("/race.bin")
+    # The bytes this upload wrote are kept: another upload of the same bytes
+    # and name into another folder may share the key and still save its row.
+    assert removed == []

@@ -465,8 +465,8 @@ async def _claim_new_file(
     The lock is held until the caller commits.
 
     *written* is the object this request already put (bucket, key,
-    connection): when no row is saved for it, it is removed again unless a
-    row already points at that key.
+    connection): when no row is saved for it, it is logged and kept (see
+    ``_note_unclaimed_object``).
     """
     await _lock_file_repository(db, file_repository_id)
     same = await db.execute(
@@ -481,33 +481,43 @@ async def _claim_new_file(
         if existing is None:
             await _refuse_a_taken_name(db, file_repository_id, filename, folder_path)
     except HTTPException:
-        await _drop_unclaimed_object(db, file_repository_id, written)
+        await _note_unclaimed_object(db, file_repository_id, written)
         raise
     if existing is not None:
-        await _drop_unclaimed_object(db, file_repository_id, written)
+        await _note_unclaimed_object(db, file_repository_id, written)
     return existing
 
 
-async def _drop_unclaimed_object(
+async def _note_unclaimed_object(
     db: AsyncSession, file_repository_id: UUID, written: tuple[str, str, Any] | None
 ) -> None:
-    """Remove an object this request put that no row points at, best effort."""
+    """Log an object this request put that no row points at; it is kept.
+
+    The key is derived from the content and the name, so another upload of
+    the same bytes under the same name, into another folder, may have written
+    it too and still be about to save its row. Deleting it here could leave
+    that row pointing at nothing; an unused object is the lesser harm, and a
+    later upload of the same file reuses it.
+    """
     if written is None:
         return
-    bucket, key, conn = written
+    _bucket, key, _conn = written
     used = await db.execute(
         select(StoredFileModel.id).where(
             StoredFileModel.file_repository_id == file_repository_id,
             StoredFileModel.object_key == key,
         )
     )
-    if used.first() is not None:
-        return
-    try:
-        if not delete_object(bucket, key, conn=conn):
-            logger.warning(f"delete_object returned False for unclaimed {key}")
-    except Exception as exc:  # noqa: BLE001 - the request's own answer matters more
-        logger.warning(f"Could not remove unclaimed object {key}: {exc}")
+    if used.first() is None:
+        logger.warning(
+            json.dumps(
+                {
+                    "action": "upload_object_unclaimed",
+                    "file_repository_id": str(file_repository_id),
+                    "object_key": key,
+                }
+            )
+        )
 
 
 def _replace_folder_prefix(path: str, source_prefix: str, destination_prefix: str) -> str:
