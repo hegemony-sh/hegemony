@@ -963,14 +963,14 @@ Wait until a ServiceNow change request reaches a state or an approval, such as a
 
 **Execute Shell** · category: Actions · kinds: `ACTION`, `EXECUTE`
 
-Run shell commands on Linux/Unix hosts (exit codes, stdout/stderr).
+Run shell commands on Linux, Unix and Windows hosts (exit codes, stdout/stderr).
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `allow_legacy_ssh` | boolean | `false` | Allow legacy SSH algorithms — Enable weak SSH algorithms and small host or login keys for older devices, including the jump host, for every device this step connects to. To allow them for one old device only, set allow_legacy_ssh in that device's SSH access configuration instead. Host-key verification remains enabled. Use only on trusted networks while upgrading the device. |
-| `commands` | array of string |  | Commands (one per line) — Each line runs as its own exec-channel command with its own exit code. A &#123;&#123; }} value must end with \| quote and stand outside quotes, e.g. systemctl restart &#123;&#123; inputs.service \| quote }}, or come in through Environment Variables. With pwsh, values only come in through Environment Variables. |
-| `shell` | enum: default, sh, bash, pwsh | `"default"` | Interpreter — How commands are wrapped on the remote host |
-| `env` | object |  | Environment Variables — KEY=VALUE per line, quoted and set for every command, which reads them as "$KEY" ($env:KEY with pwsh). The safe way to pass run inputs or step results. Names are letters, digits and _ (not starting with a digit). Values appear on the remote command line, so use secrets elsewhere. |
+| `commands` | array of string |  | Commands (one per line) — Each line runs as its own exec-channel command with its own exit code. A &#123;&#123; }} value must end with \| quote and stand outside quotes, e.g. systemctl restart &#123;&#123; inputs.service \| quote }}, or come in through Environment Variables. With pwsh or powershell, values only come in through Environment Variables. |
+| `shell` | enum: default, sh, bash, pwsh, powershell | `"default"` | Interpreter — How commands are wrapped on the remote host. On Windows (WinRM) use default for cmd.exe lines or powershell; sh and bash are refused there |
+| `env` | object |  | Environment Variables — KEY=VALUE per line, quoted and set for every command, which reads them as "$KEY" ($env:KEY with pwsh or powershell). The safe way to pass run inputs or step results. Names are letters, digits and _ (not starting with a digit). Values appear on the remote command line, so use secrets elsewhere. |
 | `fail_fast` | boolean | `true` | Stop on first failure — Skip remaining commands on a device after a non-zero exit code |
 | `command_timeout_seconds` | integer | `60` | Per-command timeout (sec) — Maximum time in seconds each command may run. The limit applies to every command individually, not to the step as a whole; a command that exceeds it fails the device and its remaining commands are skipped. A command also stops when the step's own timeout is about to run out. Defaults to 60 seconds. |
 | `max_parallel_devices` | integer | `1` | Max Parallel Devices — Hosts processed concurrently (1 = sequential) |
@@ -1001,7 +1001,7 @@ Run a shell command until its output matches a pattern (after a reboot).
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `command` | string | `""` | Command — One command run on every poll, such as 'systemctl is-active nginx'. Its standard output is checked against Pattern; a non-zero exit code never counts as met. A &#123;&#123; }} value must end with \| quote and stand outside quotes, as in shell.execute. |
-| `shell` | enum: default, sh, bash, pwsh | `"default"` | Interpreter — How the command is wrapped on the remote host, as in shell.execute |
+| `shell` | enum: default, sh, bash, pwsh, powershell | `"default"` | Interpreter — How the command is wrapped on the remote host, as in shell.execute |
 | `pattern` | string | `""` | Pattern (regex) — Regular expression (Python syntax) searched for in the command's output. It may match anywhere; anchor it with ^ and $ for a whole line with Scope 'Any line'. Start it with (?i) to ignore case. |
 | `until` | enum: matches, not_matches | `"matches"` | Wait Until — Wait until the output matches the pattern, or until it no longer does (a process gone from a list, an alarm cleared). A command that fails never counts, in either mode. Defaults to Matches. |
 | `match_scope` | enum: output, lines | `"output"` | Match Scope — 'Whole output' searches the whole output at once, so a pattern can span lines. 'Any line' searches each line on its own and counts a match in any of them. Defaults to Whole output. |

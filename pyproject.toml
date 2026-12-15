@@ -22,7 +22,7 @@ dependencies = [
     # Step-handler SDK. Owns the canonical StepKind enum (packages.core re-exports
     # it), so it is a base dependency of every component. The editable source lives
     # in the sibling hegemony-step-plugins checkout.
-    "hegemony-step-sdk>=1.5.0,<1.6.0",
+    "hegemony-step-sdk>=1.5.1,<1.6.0",
     # OpenTelemetry
     "opentelemetry-api>=1.26.0",
     "opentelemetry-sdk>=1.26.0",
@@ -108,7 +108,7 @@ api = [
     # provider, which lets a change request decide an approval.
     "hegemony-steps-servicenow>=0.66.0,<0.67.0",
     # Remote shell commands on Linux/Unix hosts over SSH (shell.execute).
-    "hegemony-steps-shell>=0.66.0,<0.67.0",
+    "hegemony-steps-shell>=0.69.0,<0.70.0",
     "hegemony-steps-netconf>=0.66.0,<0.67.0",
     # NAPALM getters and configuration changes (napalm.*); sessions open
     # through the napalm device transport below (services.open_napalm).
@@ -123,12 +123,12 @@ api = [
     # built-in default transport. The API needs it registered for transport-type
     # metadata (the installed-plugins page); connections only ever open
     # worker-side. asyncssh and scrapli ship beside it, for flows that pick them.
-    "hegemony-transport-netmiko>=0.66.0,<0.67.0",
+    "hegemony-transport-netmiko>=0.69.0,<0.70.0",
     # The netmiko transport plus NAPALM sessions (services.open_napalm), built
     # on its hardened login; it brings NAPALM and its drivers' libraries.
-    "hegemony-transport-napalm>=0.66.1,<0.67.0",
-    "hegemony-transport-asyncssh>=0.66.0,<0.67.0",
-    "hegemony-transport-scrapli>=0.66.0,<0.67.0",
+    "hegemony-transport-napalm>=0.69.0,<0.70.0",
+    "hegemony-transport-asyncssh>=0.69.0,<0.70.0",
+    "hegemony-transport-scrapli>=0.69.0,<0.70.0",
     # Shared BFF session-ticket store for multi-replica deployments
     "valkey>=6.1",
 ]
@@ -185,7 +185,7 @@ worker = [
     # provider, which lets a change request decide an approval.
     "hegemony-steps-servicenow>=0.66.0,<0.67.0",
     # Remote shell commands on Linux/Unix hosts over SSH (shell.execute).
-    "hegemony-steps-shell>=0.66.0,<0.67.0",
+    "hegemony-steps-shell>=0.69.0,<0.70.0",
     "hegemony-steps-netconf>=0.66.0,<0.67.0",
     # NAPALM getters and configuration changes (napalm.*); sessions open
     # through the napalm device transport below (services.open_napalm).
@@ -199,12 +199,12 @@ worker = [
     # Device-transport wheels (hegemony.device_transports): the concrete
     # connection library behind services.connect (brings netmiko transitively),
     # with the asyncssh and scrapli transports beside it.
-    "hegemony-transport-netmiko>=0.66.0,<0.67.0",
+    "hegemony-transport-netmiko>=0.69.0,<0.70.0",
     # The netmiko transport plus NAPALM sessions (services.open_napalm), built
     # on its hardened login; it brings NAPALM and its drivers' libraries.
-    "hegemony-transport-napalm>=0.66.1,<0.67.0",
-    "hegemony-transport-asyncssh>=0.66.0,<0.67.0",
-    "hegemony-transport-scrapli>=0.66.0,<0.67.0",
+    "hegemony-transport-napalm>=0.69.0,<0.70.0",
+    "hegemony-transport-asyncssh>=0.69.0,<0.70.0",
+    "hegemony-transport-scrapli>=0.69.0,<0.70.0",
 ]
 scheduler = [
     "temporalio>=1.27.2",
@@ -251,12 +251,12 @@ dev = [
     # the notification plugins. Type checking and tests reach them via `uv sync --all-extras`.
     # The device transports are api/worker extras; host tests exercise them, so the
     # scrapli and asyncssh ones are named here as well.
-    "hegemony-transport-scrapli>=0.66.0,<0.67.0",
-    "hegemony-transport-asyncssh>=0.66.0,<0.67.0",
+    "hegemony-transport-scrapli>=0.69.0,<0.70.0",
+    "hegemony-transport-asyncssh>=0.69.0,<0.70.0",
     # Internal to the device transports; the platform must not import it. Only
     # tests/worker/test_ssh_policy.py does, to compare it with the worker's own
     # copy of the asyncssh mapping (apps/worker/ssh_policy.py).
-    "hegemony-transport-support>=0.66.0,<0.67.0",
+    "hegemony-transport-support>=0.69.0,<0.70.0",
     # Shared BFF session-ticket store (same constraint as the api group)
     "valkey>=6.1",
     # Security scanning

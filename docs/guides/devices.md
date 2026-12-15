@@ -105,16 +105,28 @@ for it, so log in once as the account before its first run (for example with
 `winrs` or Remote Desktop). `shell.wait_for` can wait longer: raise its
 **Connect Timeout (sec)**.
 
+Shell steps know the host runs Windows. In `shell.execute` and
+`shell.wait_for`:
+
+- The `default` shell runs each line as-is in `cmd.exe`, so write `cmd.exe`
+  lines. It takes no environment variables there, as `cmd.exe` would read
+  `%`, `&`, `|`, `^`, `<` and `>` in a value as syntax.
+- The `powershell` shell runs Windows PowerShell, and `pwsh` PowerShell 7 if
+  the host has it. The line and its environment variables are sent encoded
+  (`-EncodedCommand`), so nothing in them reaches `cmd.exe` as syntax. Use
+  one of these to pass values to a Windows host. An encoded line must fit a
+  Windows command line: about 3000 characters of script.
+- `sh` and `bash` are refused.
+- Do not put `{{ }}` values in a `default` line meant for a Windows host:
+  they are quoted for POSIX shells, which `cmd.exe` does not understand.
+
 Not yet supported:
 
 - Kerberos login.
 - WinRM through a jump host. A device with both is refused, never dialled directly.
 - Devices from inventory providers (NetBox, ServiceNow, Git) cannot carry a
   `winrm` section yet. Add Windows servers as local devices.
-- The `shell.execute` **Shell** choices `sh`, `bash` and `pwsh`, and
-  environment variables with the default shell, write POSIX command lines.
-  Leave the shell on `default` and write `cmd.exe` lines, or call
-  `powershell -NoProfile -Command "..."` yourself.
+- `shell.file_download` on a Windows host.
 
 In the API (Application Programming Interface) and in configuration exchange
 files, the section is `access_config.winrm` with the keys `username_ref`,
