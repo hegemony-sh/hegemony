@@ -116,7 +116,10 @@ here, not in the docs.
 
 ## Device Access
 
-- [ ] **WinRM shell transport** - Support devices whose access_config declares WinRM; open_shell_transport raises NotImplementedError for it today
+- [ ] **WinRM: Kerberos login** - The WinRM shell transport (`apps/worker/winrm_transport.py`) logs in with NTLM only. Add `auth: kerberos` with realm settings for the worker (`HEGEMONY_*`), and a CI target that has a KDC
+- [ ] **WinRM through a jump host** - A device with `access_config.winrm` and `access_config.jump_host` is refused today. Tunnel the WinRM connection through the bastion as the SSH transport does
+- [ ] **WinRM for inventory-provider devices** - The inventory SDK's `AccessConfigModel` has no `winrm` scope, so only local devices can use WinRM. Add the scope in `hegemony-inventory-sdk` and to `_ACCESS_CONFIG_FIELDS` in `apps/api/services/inventory/validation.py`
+- [ ] **Windows command lines in shell steps** - `shell.execute`'s `sh`/`bash`/`pwsh` choices and its environment variables write POSIX lines; add a `powershell` choice (`-EncodedCommand`) and `cmd.exe`-safe variables, and a Windows `shell.file_download` (hegemony-step-plugins)
 - [ ] **SSH host-key trust** - The shell transport and the netmiko, asyncssh and scrapli transports check both hops against the organization's trusted keys (`ssh_host_keys`, `accept_new` by default, `strict` and an audited `off`; [SSH Host Keys](docs/features/ssh-host-keys.md)). Remaining: CA-signed host certificates; keys supplied by an inventory provider
 - [ ] **SSH CA certificates for bastions and Linux hosts** - An ephemeral key signed by the Vault/OpenBao SSH CA per step; the shell transport takes (key, certificate) pairs in-tree, the bastion hop needs a `JumpHostSpec.certificate` field in the step SDK and three wheel call sites
 - [ ] **Per-call SSH re-authentication in the device transports** - The netmiko, asyncssh and scrapli wheels open a fresh session inside every transport method, so a one-time password dies on the second call; one-time passwords for network devices need a session-lifecycle redesign first

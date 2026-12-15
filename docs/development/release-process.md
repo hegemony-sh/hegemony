@@ -1148,9 +1148,10 @@ repository, so leaving the variable unset costs nothing.
 
 | Workflow | Runner |
 | --- | --- |
-| `ci.yml` (all jobs but `flow-e2e`) | `CI_RUNNER` |
+| `ci.yml` (all jobs but `flow-e2e` and `winrm-roundtrip`) | `CI_RUNNER` |
 | `ci-heavy.yml` (all jobs but `flow-e2e`, docs-screenshots included) | `CI_RUNNER` |
 | `ci.yml` and `ci-heavy.yml`, `flow-e2e` job | GitHub-hosted, always |
+| `ci.yml`, `winrm-roundtrip` job | GitHub-hosted `windows-2025`, always: the target is the runner's own WinRM listener |
 | `semgrep.yml` | `CI_RUNNER` |
 | `ruleset-drift.yml` | `CI_RUNNER` |
 | `stack-scan.yml` | `CI_RUNNER` |
