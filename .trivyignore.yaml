@@ -49,6 +49,8 @@ vulnerabilities:
       finding for a broken npm install. Remove these entries, and raise
       NPM_VERSION in Dockerfile.ui, once an npm release vendors tar 8.0.2 or
       later; expired_at brings them back to the gate if that has not happened.
+  - {id: CVE-2026-140118, paths: *npm-tar, expired_at: 2027-03-07, statement: *npm-tar-statement}
+  - {id: CVE-2026-140119, paths: *npm-tar, expired_at: 2027-03-07, statement: *npm-tar-statement}
   - {id: CVE-2026-140230, paths: *npm-tar, expired_at: 2027-03-07, statement: *npm-tar-statement}
   - {id: CVE-2026-140231, paths: *npm-tar, expired_at: 2027-03-07, statement: *npm-tar-statement}
   - {id: CVE-2026-140234, paths: *npm-tar, expired_at: 2027-03-07, statement: *npm-tar-statement}
