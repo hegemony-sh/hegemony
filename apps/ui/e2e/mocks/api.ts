@@ -4645,14 +4645,19 @@ export async function setupApiMocks(page: Page, options: MockApiOptions = {}): P
     const filePart = body.match(/name="file"; filename="([^"]*)"[^]*?\r\n\r\n([^]*?)\r\n--/);
     const filename = filePart?.[1] || 'uploaded-file.bin';
     const folderPath = field('folder_path') ?? '';
-    if (
-      storedFiles.some(
-        (f) =>
-          f.file_repository_id === repo.id &&
-          f.filename === filename &&
-          (f.folder_path || '') === folderPath,
-      )
-    ) {
+    const sameName = storedFiles.find(
+      (f) =>
+        f.file_repository_id === repo.id &&
+        f.filename === filename &&
+        (f.folder_path || '') === folderPath,
+    );
+    // The same bytes again come back as the stored file (the API dedups by
+    // content; here the size stands in for it).
+    if (sameName && filePart && sameName.size_bytes === filePart[2].length) {
+      await route.fulfill({ status: 201, json: sameName });
+      return;
+    }
+    if (sameName) {
       const where = folderPath ? `folder ${folderPath}` : 'the repository root';
       await route.fulfill({
         status: 409,

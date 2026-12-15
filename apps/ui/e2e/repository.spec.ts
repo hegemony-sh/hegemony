@@ -1204,4 +1204,51 @@ test.describe('File Repositories Page', () => {
     ).toBeVisible();
     expect(uploads).toBe(0);
   });
+
+  test('tag saves on a file uploaded again after closing the panel keep their order', async ({
+    page,
+  }) => {
+    await page.goto('/file-repositories');
+    await waitForFileRepositoriesPage(page);
+    await expect(
+      page.getByRole('cell', { name: 'nxos64.10.2.3.M.bin', exact: true }),
+    ).toBeVisible();
+
+    const saved: unknown[] = [];
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let first = true;
+    await page.route(/\/api\/files\/[\w-]+$/, async (route) => {
+      if (route.request().method() !== 'PATCH') return route.fallback();
+      const body = route.request().postDataJSON();
+      if (first) {
+        first = false;
+        await held;
+      }
+      saved.push(body.tags);
+      await route.fallback();
+    });
+
+    const zone = page.getByRole('region', { name: 'File upload drop zone' });
+    const panel = page.getByRole('region', { name: 'Uploads' });
+    const tagBatch = async (tag: string) => {
+      const tags = panel.getByLabel('Tags for this batch');
+      await tags.fill(tag);
+      await tags.press('Enter');
+    };
+
+    await dropFromComputer(zone, [{ name: 'a.bin', content: 'same' }]);
+    await expect(panel.getByRole('heading', { name: 'Uploaded 1 of 1 file' })).toBeVisible();
+    await tagBatch('role=one');
+    await panel.getByRole('button', { name: 'Close uploads' }).click();
+
+    // The same file again: the API returns the stored file.
+    await dropFromComputer(zone, [{ name: 'a.bin', content: 'same' }]);
+    await expect(panel.getByRole('heading', { name: 'Uploaded 1 of 1 file' })).toBeVisible();
+    await tagBatch('role=two');
+    await page.waitForTimeout(300);
+    release();
+
+    await expect.poll(() => saved).toEqual([{ role: 'one' }, { role: 'two' }]);
+  });
 });

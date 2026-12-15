@@ -99,7 +99,8 @@ export function useFileUploads(
   batchTagsRef.current = batchTags;
   const attributesRef = useRef(new Map<string, Record<string, unknown>>());
   const controllers = useRef(new Map<string, AbortController>());
-  // The batch tags each uploaded file has, and the queue of saves per file:
+  // The batch tags each stored file has, and the queue of saves per stored
+  // file (kept across batches: the same file can come back in a later one):
   // one save at a time, each from what the file has to the batch tags then.
   const appliedTags = useRef(new Map<string, Record<string, string>>());
   const tagSaves = useRef(new Map<string, Promise<void>>());
@@ -115,16 +116,17 @@ export function useFileUploads(
 
   // Bring an uploaded file's tags to the batch tags; a failure shows on it.
   const syncTags = useCallback(
-    (id: string, fileId: string) => {
-      const previous = tagSaves.current.get(id) ?? Promise.resolve();
+    (id: string, fileId: string, uploadedWith?: Record<string, string>) => {
+      const previous = tagSaves.current.get(fileId) ?? Promise.resolve();
       const next = previous.then(async () => {
-        const have = appliedTags.current.get(id) ?? {};
+        if (uploadedWith) appliedTags.current.set(fileId, uploadedWith);
+        const have = appliedTags.current.get(fileId) ?? {};
         const want = batchTagsRef.current;
         const { removed, set } = tagsDiff(have, want);
         if (removed.length === 0 && Object.keys(set).length === 0) return;
         try {
           await updateFile(fileId, { tags: set, remove_tags: removed });
-          appliedTags.current.set(id, want);
+          appliedTags.current.set(fileId, want);
           patch(id, { tagsError: undefined });
         } catch (error) {
           patch(id, {
@@ -132,7 +134,7 @@ export function useFileUploads(
           });
         }
       });
-      tagSaves.current.set(id, next);
+      tagSaves.current.set(fileId, next);
     },
     [patch],
   );
@@ -171,8 +173,7 @@ export function useFileUploads(
         // Tags changed while this file was on its way are saved on it too.
         // A file stored before keeps its own tags.
         if (!elsewhere) {
-          appliedTags.current.set(item.id, tags);
-          syncTags(item.id, stored.id);
+          syncTags(item.id, stored.id, tags);
         }
         onUploadedRef.current?.(stored);
       } catch (error) {
