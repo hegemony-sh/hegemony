@@ -86,6 +86,7 @@ jobs:
       registry: ${{ steps.filter.outcome == 'failure' && 'true' || steps.filter.outputs.registry }}
       flow_e2e: ${{ steps.filter.outcome == 'failure' && 'true' || steps.filter.outputs.flow_e2e }}
       prod_auth: ${{ steps.filter.outcome == 'failure' && 'true' || steps.filter.outputs.prod_auth }}
+      winrm: ${{ steps.filter.outcome == 'failure' && 'true' || steps.filter.outputs.winrm }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -255,6 +256,16 @@ jobs:
               - 'scripts/perf/stack.sh'
               - 'scripts/e2e/**'
               - 'tests/e2e/**'
+            # The WinRM transport, the shell entry point that picks it, the
+            # live test, the runner setup and the client library's pin.
+            winrm:
+              - 'apps/worker/winrm_transport.py'
+              - 'apps/worker/shell_transport.py'
+              - 'tests/integration/test_winrm_roundtrip.py'
+              - 'scripts/ci/enable-winrm.ps1'
+              - '.github/workflows/ci.yml'
+              - 'pyproject.toml'
+              - 'uv.lock'
             # What decides how the production stack starts Keycloak: the
             # files `task compose:prod:up SERVICES=auth` renders, the Keycloak
             # scripts, the example env file the check starts it with, and the
@@ -1418,6 +1429,60 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  winrm-roundtrip:
+    name: WinRM Round-Trip (Windows runner)
+    # A GitHub-hosted Windows runner whatever CI_RUNNER says: the target is
+    # the runner's own WinRM listener.
+    runs-on: windows-2025
+    timeout-minutes: 25
+    needs: [changes]
+    if: ${{ !cancelled() && (github.event_name == 'push' || needs.changes.outputs.winrm == 'true') }}
+    permissions:
+      contents: read
+    # Every other WinRM test fakes pypsrp. This is the one place the transport
+    # meets a real Windows host: NTLM login over HTTPS with the listener's
+    # certificate checked, exit codes, stdout and stderr apart, UTF-8 output,
+    # and a timeout or a stop that ends the command. Kerberos is not covered.
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          version: "0.13.15"
+
+      - name: Install dependencies
+        run: uv sync --frozen --extra worker
+
+      - name: Enable the WinRM HTTPS listener
+        run: ./scripts/ci/enable-winrm.ps1
+
+      # The same run as `task test:winrm` (Task is not installed on this
+      # runner). --noconftest: the shared conftest files set up the API database.
+      - name: WinRM round-trip tests
+        env:
+          HEGEMONY_TEST_WINRM_REQUIRED: "1"
+        run: >-
+          uv run --no-sync pytest tests/integration/test_winrm_roundtrip.py
+          -v --tb=short -p no:randomly --noconftest -rs
+
+      - name: WinRM event log (on failure)
+        if: failure()
+        run: >-
+          Get-WinEvent -LogName Microsoft-Windows-WinRM/Operational -MaxEvents 80 |
+          Format-List TimeCreated, Id, LevelDisplayName, Message
+
   postgres-tests:
     name: PostgreSQL-only Tests (advisory locks, bulk upserts)
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
@@ -2001,6 +2066,7 @@ jobs:
         e2e-ui,
         e2e-ui-coverage,
         flow-e2e,
+        winrm-roundtrip,
       ]
     if: always()
     permissions: {}
