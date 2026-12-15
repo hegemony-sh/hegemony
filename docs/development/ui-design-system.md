@@ -745,6 +745,11 @@ This avoids silent failures and keeps action feedback consistent across detail v
      in the tree or the list. It uses native drag and drop and marks the
      drag with `TREE_MOVE_MIME`, as **FileTree** (flow attachments) does, so
      an `UploadDropzone` ignores it
+   - `onUploadFiles(files, destination)` takes files dragged in from the
+     computer: on the list they go to the open folder, on a tree folder to
+     that folder. Each `DroppedFile` keeps its path inside a dropped folder.
+     The list is wrapped in an `UploadDropzone` in file mode (`onFiles`),
+     which shows the drop overlay
 
    ```tsx
    import { FileRepositoryBrowser } from '@/components';
@@ -767,8 +772,11 @@ This avoids silent failures and keeps action feedback consistent across detail v
      marked with `aria-current` and its parents are expanded
    - Used beside the file list and in the move dialog of the File
      Repositories page
+   - Clicking a folder opens it and unfolds it; clicking the open folder
+     again folds it
    - `drop={{ canDrop, onDrop }}` lets each folder, the root too, take a
-     drag; the folder under the drag gets the same highlight as FileTree
+     drag: `canDrop(path, event)` answers `'move'`, `'copy'` or `false`, and
+     the folder under the drag gets the same highlight as FileTree
 
    ```tsx
    import { FolderTree } from '@/components';
@@ -779,6 +787,24 @@ This avoids silent failures and keeps action feedback consistent across detail v
      currentPath={folderPath}
      onNavigate={setFolderPath}
    />;
+   ```
+
+9. **UploadProgressPanel** (`@/components`) with **useFileUploads**
+   (`@/hooks/useFileUploads`)
+   - A queue of uploads into a file repository: two at a time, each with
+     progress, cancel and retry, and the API's reason when one fails
+   - The panel sits at the bottom right with **Cancel all** and **Tags for
+     this batch**; it closes once its files are done and dismissed
+   - Every upload on a page goes through one queue, dropped files and the
+     Upload dialog alike; `uploads.active` says whether to guard leaving
+
+   ```tsx
+   import { UploadProgressPanel } from '@/components';
+   import { useFileUploads } from '@/hooks/useFileUploads';
+
+   const uploads = useFileUploads(repositoryId, () => browser.refresh());
+   uploads.add(files.map((file) => ({ file, folder: folderPath })));
+   <UploadProgressPanel uploads={uploads} />;
    ```
 
 ### When to Create a New Primitive

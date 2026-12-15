@@ -4637,23 +4637,50 @@ export async function setupApiMocks(page: Page, options: MockApiOptions = {}): P
       await route.fulfill({ status: 404, json: { detail: 'File repository not found' } });
       return;
     }
-    // Mock file upload
+    // Reads the multipart form like the API: the file's name and size, the
+    // folder, and the tags; a name the folder already has is refused.
+    const body = route.request().postDataBuffer()?.toString('latin1') ?? '';
+    const field = (name: string) =>
+      body.match(new RegExp(`name="${name}"\\r\\n\\r\\n([^\\r]*)\\r\\n`))?.[1];
+    const filePart = body.match(/name="file"; filename="([^"]*)"[^]*?\r\n\r\n([^]*?)\r\n--/);
+    const filename = filePart?.[1] || 'uploaded-file.bin';
+    const folderPath = field('folder_path') ?? '';
+    const sameName = storedFiles.find(
+      (f) =>
+        f.file_repository_id === repo.id &&
+        f.filename === filename &&
+        (f.folder_path || '') === folderPath,
+    );
+    // The same bytes again come back as the stored file (the API dedups by
+    // content; here the size stands in for it).
+    if (sameName && filePart && sameName.size_bytes === filePart[2].length) {
+      await route.fulfill({ status: 201, json: sameName });
+      return;
+    }
+    if (sameName) {
+      const where = folderPath ? `folder ${folderPath}` : 'the repository root';
+      await route.fulfill({
+        status: 409,
+        json: { detail: `A file named ${filename} already exists in ${where}` },
+      });
+      return;
+    }
     const newFile = {
-      id: `file-${Date.now()}`,
+      id: `file-${Date.now()}-${storedFiles.length}`,
       file_repository_id: repo.id,
       type: 'file',
-      filename: 'uploaded-file.bin',
+      filename,
       content_type: 'application/octet-stream',
-      size_bytes: 1024,
+      size_bytes: filePart ? filePart[2].length : 1024,
       sha256: 'x'.repeat(64),
       sha512: null,
       md5: null,
-      object_key: `files/uploaded-file-${Date.now()}.bin`,
+      object_key: `files/${filename}`,
       source: 'upload',
       source_url: null,
-      folder_path: '',
-      tags: {},
-      attributes: {},
+      folder_path: folderPath,
+      tags: JSON.parse(field('tags') || '{}'),
+      attributes: JSON.parse(field('attributes') || '{}'),
       created_at: new Date().toISOString(),
       updated_at: null,
       deleted_at: null,

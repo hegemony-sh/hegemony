@@ -80,16 +80,30 @@ Repositories...**) is the same browser, with the same search and paging.
 
 ## Add files
 
-- **Upload** - pick a local file, optionally with tags (`role=firmware`)
-  and attributes as JSON (`{"platform": "iosxe", "version": "17.09.01"}`).
+Files go into the folder that is open.
+
+- **Drag files from your computer** onto the list to upload them into the
+  open folder, or onto a folder in the tree to upload them there. A dropped
+  folder keeps its structure: its subfolders are created under the target.
+- **Upload** - pick one or more local files, optionally with tags
+  (`role=firmware`) and attributes as JSON
+  (`{"platform": "iosxe", "version": "17.09.01"}`).
 - **Import from URL** - have the platform download the file from an
   HTTP(S) URL. You can override the filename, supply an expected
   SHA-256 (the import fails if the downloaded content does not match), and
   add tags and attributes as for an upload.
 
-New files land in the repository root - use **Move…** in the row menu, or
-tick several files and move them together, to file them into a folder
-afterwards.
+Uploads show in a panel at the bottom right: each file with its progress,
+two at a time while the rest wait. **Cancel all** stops the batch; each file
+can be cancelled on its own, and a failed one shows the reason and can be
+retried. **Tags for this batch** sets tags on every file of the batch,
+including the ones already uploaded; if saving them fails, the file says
+so and can save them again. Leaving the page stops the uploads, so
+the page asks first; changing folder or repository does not stop them.
+
+A file whose content is already stored is not stored again: the panel says
+where it already is. A different file under a name the folder already has is
+refused (`409 Conflict`); rename one of them or pick another folder.
 
 A file can be up to 4 GiB (`HEGEMONY_IMAGE_REPO_MAX_IMAGE_SIZE_BYTES`). The
 UI's web server passes uploads of up to 8 GiB straight to the API, so an

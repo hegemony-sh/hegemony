@@ -12,8 +12,14 @@
  * the default one.
  */
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import {
+  type BlockerFunction,
+  useBeforeUnload,
+  useBlocker,
+  useNavigate,
+  useSearchParams,
+} from 'react-router-dom';
 import {
   Copy,
   Download,
@@ -30,6 +36,7 @@ import {
   FolderMinus,
   FolderInput,
 } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
   apiErrorDetail,
@@ -39,7 +46,6 @@ import {
   moveFile,
   renameFileRepositoryFolder,
   updateFile,
-  uploadFile,
   importFile,
   getFileDownloadUrl,
   deleteFile,
@@ -47,6 +53,7 @@ import {
 import type {
   FileImportRequest,
   FileRepository,
+  StoredFile,
   StoredFileSummary,
   StoredFileUpdate,
 } from '../api/contract';
@@ -84,9 +91,13 @@ import {
   type FileBrowserItem,
 } from '@/components/files/FileRepositoryBrowser';
 import { MoveFilesDialog } from '@/components/files/MoveFilesDialog';
+import type { DroppedFile } from '@/components/files/UploadDropzone';
+import { UploadProgressPanel } from '@/components';
 import { RenameFileDialog } from '@/components/files/RenameFileDialog';
 import { useFileRepositoryBrowser } from '@/hooks/useFileRepositoryBrowser';
+import { useFileUploads } from '@/hooks/useFileUploads';
 import { fileRefFromStoredFile } from '@/lib/fileRefs';
+import { queryKeys } from '@/lib/queries';
 import {
   formatBytes,
   joinFolderPath,
@@ -205,10 +216,9 @@ export default function FileRepositoriesPage() {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
   // Upload form
-  const [uploadFile_, setUploadFile] = useState<File | null>(null);
+  const [uploadFiles, setUploadFiles] = useState<File[]>([]);
   const [uploadTags, setUploadTags] = useState<string[]>([]);
   const [uploadAttributes, setUploadAttributes] = useState('');
-  const [uploading, setUploading] = useState(false);
 
   // Import form
   const [importUrl, setImportUrl] = useState('');
@@ -249,6 +259,50 @@ export default function FileRepositoriesPage() {
     folderPath: currentFolderPath,
   });
   const refreshFiles = browser.refresh;
+
+  // Each stored file refreshes the repository it went into (not the one on
+  // screen, which may have changed meanwhile), at most once every half second.
+  const queryClient = useQueryClient();
+  const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const repositoriesToRefresh = useRef(new Set<string>());
+  useEffect(() => () => clearTimeout(refreshTimer.current ?? undefined), []);
+  const refreshSoon = useCallback(
+    (stored: StoredFile) => {
+      repositoriesToRefresh.current.add(stored.file_repository_id);
+      if (refreshTimer.current) return;
+      refreshTimer.current = setTimeout(() => {
+        refreshTimer.current = null;
+        const ids = [...repositoriesToRefresh.current];
+        repositoriesToRefresh.current.clear();
+        for (const id of ids) {
+          void queryClient.invalidateQueries({ queryKey: queryKeys.fileRepositoryBrowser(id) });
+        }
+      }, 500);
+    },
+    [queryClient],
+  );
+  const uploads = useFileUploads(browserRepositoryId ?? '', refreshSoon);
+
+  // Leaving the page stops the uploads, so ask first. Changing the folder or
+  // repository only changes the search, and the uploads carry on.
+  const uploading = uploads.active > 0;
+  const leaveBlocker = useBlocker(
+    useCallback<BlockerFunction>(
+      ({ currentLocation, nextLocation }) =>
+        uploading && currentLocation.pathname !== nextLocation.pathname,
+      [uploading],
+    ),
+  );
+  useBeforeUnload(
+    useCallback(
+      (event: BeforeUnloadEvent) => {
+        if (!uploading) return;
+        event.preventDefault();
+        event.returnValue = '';
+      },
+      [uploading],
+    ),
+  );
 
   useEffect(() => {
     setSelectedIds([]);
@@ -317,27 +371,36 @@ export default function FileRepositoriesPage() {
     loadRepositories();
   }, [loadRepositories]);
 
-  const handleUpload = async () => {
-    if (!uploadFile_ || !selectedRepository) return;
-
-    setUploading(true);
-    setError(null);
-
+  // The dialog queues its files into the open folder; the panel shows progress.
+  const handleUpload = () => {
+    if (uploadFiles.length === 0 || !browserRepositoryId) return;
+    let attributes: Record<string, unknown> | undefined;
     try {
-      await uploadFile(selectedRepository, uploadFile_, 'file', undefined, {
-        tags: chipsToTags(uploadTags),
-        attributes: parseAttributesJson(uploadAttributes),
-      });
-      setShowUploadModal(false);
-      setUploadFile(null);
-      setUploadTags([]);
-      setUploadAttributes('');
-      await refreshFiles();
+      attributes = parseAttributesJson(uploadAttributes);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Upload failed');
-    } finally {
-      setUploading(false);
+      setError(err instanceof Error ? err.message : 'Invalid attributes');
+      return;
     }
+    const tags = chipsToTags(uploadTags);
+    uploads.add(
+      uploadFiles.map((file) => ({ file, folder: currentFolderPath })),
+      { tags: Object.keys(tags).length > 0 ? tags : undefined, attributes },
+    );
+    setShowUploadModal(false);
+    setUploadFiles([]);
+    setUploadTags([]);
+    setUploadAttributes('');
+  };
+
+  // Dropped files go into the folder they were dropped on, keeping the
+  // folders they were dragged in with.
+  const handleDroppedFiles = (files: DroppedFile[], destination: string) => {
+    uploads.add(
+      files.map(({ file, path }) => {
+        const subfolders = path.split('/').filter(Boolean).slice(0, -1).join('/');
+        return { file, folder: subfolders ? joinFolderPath(destination, subfolders) : destination };
+      }),
+    );
   };
 
   const handleImport = async () => {
@@ -354,6 +417,7 @@ export default function FileRepositoriesPage() {
         filename: importFilename || undefined,
         tags: chipsToTags(importTags),
         attributes: parseAttributesJson(importAttributes),
+        folder_path: currentFolderPath || undefined,
       };
       await importFile(selectedRepository, request);
       setShowImportModal(false);
@@ -703,6 +767,7 @@ export default function FileRepositoriesPage() {
           onDropFiles={
             selectedIsShared ? undefined : (files, to) => void handleMoveFiles(files, to)
           }
+          onUploadFiles={selectedIsShared || !browserRepositoryId ? undefined : handleDroppedFiles}
           // Until the default repository is picked there is nothing to list.
           loading={!browserRepositoryId}
           actions={
@@ -778,20 +843,39 @@ export default function FileRepositoriesPage() {
         />
       )}
 
+      <UploadProgressPanel uploads={uploads} />
+
+      <ConfirmDialog
+        open={leaveBlocker.state === 'blocked'}
+        onOpenChange={(open) => {
+          if (!open && leaveBlocker.state === 'blocked') leaveBlocker.reset();
+        }}
+        title="Stop the uploads?"
+        description={`${uploads.active} ${uploads.active === 1 ? 'file is' : 'files are'} still uploading. Leaving this page stops ${uploads.active === 1 ? 'it' : 'them'}; files already uploaded stay.`}
+        confirmLabel="Stop and leave"
+        cancelLabel="Stay on page"
+        variant="destructive"
+        onConfirm={() => leaveBlocker.proceed?.()}
+      />
+
       {/* Upload Modal */}
       <Dialog open={showUploadModal} onOpenChange={setShowUploadModal}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Upload File</DialogTitle>
-            <DialogDescription>Upload a file to the file repository</DialogDescription>
+            <DialogTitle>Upload files</DialogTitle>
+            <DialogDescription>
+              Files upload into {currentFolderPath ? `folder ${currentFolderPath}` : 'the root'}.
+              You can also drop files on the list or on a folder.
+            </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-4">
             <div className="space-y-2">
-              <Label htmlFor="file">File</Label>
+              <Label htmlFor="file">Files</Label>
               <Input
                 id="file"
                 type="file"
-                onChange={(e) => setUploadFile(e.target.files?.[0] || null)}
+                multiple
+                onChange={(e) => setUploadFiles(Array.from(e.target.files ?? []))}
               />
             </div>
             <div className="space-y-2">
@@ -817,8 +901,8 @@ export default function FileRepositoriesPage() {
             <Button variant="outline" onClick={() => setShowUploadModal(false)}>
               Cancel
             </Button>
-            <Button onClick={handleUpload} disabled={!uploadFile_ || uploading}>
-              {uploading ? 'Uploading...' : 'Upload'}
+            <Button onClick={handleUpload} disabled={uploadFiles.length === 0}>
+              {uploadFiles.length > 1 ? `Upload ${uploadFiles.length} files` : 'Upload'}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -829,7 +913,10 @@ export default function FileRepositoriesPage() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Import from URL</DialogTitle>
-            <DialogDescription>Download a file from an HTTP(S) URL</DialogDescription>
+            <DialogDescription>
+              Download a file from an HTTP(S) URL into{' '}
+              {currentFolderPath ? `folder ${currentFolderPath}` : 'the root'}.
+            </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-4">
             <div className="space-y-2">

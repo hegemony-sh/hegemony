@@ -1536,6 +1536,7 @@ jobs:
             tests/db/test_internal_idempotency_postgresql.py \
             tests/api/test_approval_decision_race.py \
             tests/db/test_flow_yaml_apply_race_postgresql.py \
+            tests/db/test_file_upload_claim_race_postgresql.py \
             tests/db/test_run_tree_postgresql.py \
             tests/db/test_inventory_references_postgresql.py \
             tests/db/test_migration_baseline_postgresql.py \

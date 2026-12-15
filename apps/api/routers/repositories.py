@@ -431,6 +431,95 @@ async def _find_folder_conflict(
     return result.scalar_one_or_none()
 
 
+async def _refuse_a_taken_name(
+    db: AsyncSession, file_repository_id: UUID, filename: str, folder_path: str
+) -> None:
+    """Refuse (409) a new file whose name another live file in the folder has.
+
+    Two files under one path make a reference to it ambiguous. The same
+    content is not a conflict: callers return the existing file before this.
+    """
+    if await _find_folder_conflict(db, file_repository_id, filename, folder_path) is not None:
+        where = f"folder {folder_path}" if folder_path else "the repository root"
+        raise HTTPException(
+            status_code=409,
+            detail=f"A file named {filename} already exists in {where}",
+        )
+
+
+async def _claim_new_file(
+    db: AsyncSession,
+    file_repository_id: UUID,
+    sha256: str,
+    filename: str,
+    folder_path: str,
+    *,
+    written: tuple[str, str, Any] | None = None,
+) -> StoredFileModel | None:
+    """Check again, under the repository lock, just before a new file is saved.
+
+    The checks before the object store write run unlocked, so that uploads do
+    not wait on each other while bytes are sent. Two of them can both pass:
+    here the second waits for the first to commit and then sees its file. The
+    same content returns that file; another file under the name is refused.
+    The lock is held until the caller commits.
+
+    *written* is the object this request already put (bucket, key,
+    connection): when no row is saved for it, it is logged and kept (see
+    ``_note_unclaimed_object``).
+    """
+    await _lock_file_repository(db, file_repository_id)
+    same = await db.execute(
+        select(StoredFileModel).where(
+            StoredFileModel.file_repository_id == file_repository_id,
+            StoredFileModel.sha256 == sha256,
+            StoredFileModel.deleted_at.is_(None),
+        )
+    )
+    existing = same.scalar_one_or_none()
+    try:
+        if existing is None:
+            await _refuse_a_taken_name(db, file_repository_id, filename, folder_path)
+    except HTTPException:
+        await _note_unclaimed_object(db, file_repository_id, written)
+        raise
+    if existing is not None:
+        await _note_unclaimed_object(db, file_repository_id, written)
+    return existing
+
+
+async def _note_unclaimed_object(
+    db: AsyncSession, file_repository_id: UUID, written: tuple[str, str, Any] | None
+) -> None:
+    """Log an object this request put that no row points at; it is kept.
+
+    The key is derived from the content and the name, so another upload of
+    the same bytes under the same name, into another folder, may have written
+    it too and still be about to save its row. Deleting it here could leave
+    that row pointing at nothing; an unused object is the lesser harm, and a
+    later upload of the same file reuses it.
+    """
+    if written is None:
+        return
+    _bucket, key, _conn = written
+    used = await db.execute(
+        select(StoredFileModel.id).where(
+            StoredFileModel.file_repository_id == file_repository_id,
+            StoredFileModel.object_key == key,
+        )
+    )
+    if used.first() is None:
+        logger.warning(
+            json.dumps(
+                {
+                    "action": "upload_object_unclaimed",
+                    "file_repository_id": str(file_repository_id),
+                    "object_key": key,
+                }
+            )
+        )
+
+
 def _replace_folder_prefix(path: str, source_prefix: str, destination_prefix: str) -> str:
     """Replace a folder prefix preserving child suffixes."""
     if path == source_prefix:
@@ -2725,7 +2814,13 @@ async def delete_file_repository_folder(
     "/{file_repository_id}/files/upload",
     response_model=StoredFile,
     status_code=201,
-    responses=AUTH_ERROR_RESPONSES,
+    responses={
+        **AUTH_ERROR_RESPONSES,
+        409: {
+            "description": "Conflict - another file in the folder has this name",
+            "model": ConflictDetail,
+        },
+    },
 )
 async def upload_file(
     file_repository_id: UUID,
@@ -2819,6 +2914,7 @@ async def upload_file(
 
         # Build object key: {prefix}/{type}/{sha256[:2]}/{sha256}/{filename}
         filename = _validate_object_filename(file.filename or "upload.bin")
+        await _refuse_a_taken_name(db, file_repository_id, filename, file_folder or "")
         object_key = _object_key_or_400(
             file_repository.prefix, file_type, computed_sha256, filename
         )
@@ -2835,6 +2931,18 @@ async def upload_file(
         if existing_key_file:
             # File with this object_key exists (possibly soft-deleted)
             # Restore it and update metadata
+            claimed = await _claim_new_file(
+                db, file_repository_id, computed_sha256, filename, file_folder or ""
+            )
+            if claimed is not None:
+                return StoredFile.model_validate(claimed)
+            # Read the row again under the lock: it was loaded before, and a
+            # restore, rename and delete since then would leave a stale copy.
+            await db.refresh(existing_key_file)
+            before_state = entity_to_dict(existing_key_file, STORED_FILE_AUDIT_FIELDS)
+            # It comes back under the name just checked: a rename since it was
+            # stored may have given it another name, which may now be taken.
+            existing_key_file.filename = filename
             existing_key_file.deleted_at = None
             existing_key_file.updated_at = datetime.now(UTC).replace(tzinfo=None)
             existing_key_file.folder_path = file_folder
@@ -2854,6 +2962,7 @@ async def upload_file(
                 resource_id=str(existing_key_file.id),
                 actor_sub=actor_sub,
                 actor_username=actor_username,
+                before_state=before_state,
                 after_state=entity_to_dict(existing_key_file, STORED_FILE_AUDIT_FIELDS),
                 extra_details={
                     "file_repository_id": str(file_repository_id),
@@ -2879,6 +2988,17 @@ async def upload_file(
             content_type=file.content_type,
             conn=conn,
         )
+
+    claimed = await _claim_new_file(
+        db,
+        file_repository_id,
+        computed_sha256,
+        filename,
+        file_folder or "",
+        written=(file_repository.bucket, object_key, conn),
+    )
+    if claimed is not None:
+        return StoredFile.model_validate(claimed)
 
     # Create StoredFile record
     stored_file = StoredFileModel(
@@ -2940,7 +3060,13 @@ async def upload_file(
     "/{file_repository_id}/files/import",
     response_model=StoredFile,
     status_code=201,
-    responses=AUTH_ERROR_RESPONSES,
+    responses={
+        **AUTH_ERROR_RESPONSES,
+        409: {
+            "description": "Conflict - another file in the folder has this name",
+            "model": ConflictDetail,
+        },
+    },
 )
 async def import_file(
     file_repository_id: UUID,
@@ -3091,6 +3217,9 @@ async def import_file(
                         if existing_file:
                             logger.info(f"File with SHA-256 {computed_sha256} already exists")
                             return StoredFile.model_validate(existing_file)
+                        await _refuse_a_taken_name(
+                            db, file_repository_id, filename, file_folder or ""
+                        )
 
                         # Build object key
                         object_key = _object_key_or_400(
@@ -3112,6 +3241,17 @@ async def import_file(
 
     except httpx.HTTPError as e:
         raise HTTPException(status_code=400, detail=f"Failed to download file: {e}") from e
+
+    claimed = await _claim_new_file(
+        db,
+        file_repository_id,
+        computed_sha256,
+        filename,
+        file_folder or "",
+        written=(file_repository.bucket, object_key, conn),
+    )
+    if claimed is not None:
+        return StoredFile.model_validate(claimed)
 
     # Store source URL without query string for privacy
     source_url = request.url.split("?")[0]
