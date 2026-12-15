@@ -3,6 +3,8 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { writeFile } from 'node:fs/promises';
+
 import { test, expect } from './fixtures/base';
 import { setupApiMocks } from './mocks/api';
 import {
@@ -11,6 +13,23 @@ import {
   getAllFileRepositories,
   getAllStoredFiles,
 } from './mocks/factories';
+
+/** Whether *req* starts a resumable upload (tus creation). */
+function isUploadStart(req: import('@playwright/test').Request): boolean {
+  return req.method() === 'POST' && /\/api\/file-repositories\/[^/]+\/uploads$/.test(req.url());
+}
+
+/** The fields a resumable upload was started with (its Upload-Metadata). */
+function uploadMetadata(req: import('@playwright/test').Request): Record<string, string> {
+  const metadata: Record<string, string> = {};
+  for (const pair of (req.headers()['upload-metadata'] ?? '').split(',')) {
+    const [key, value = ''] = pair.trim().split(' ');
+    if (key) metadata[key] = Buffer.from(value, 'base64').toString('utf-8');
+  }
+  return metadata;
+}
+
+const UPLOAD_START = '**/api/file-repositories/*/uploads';
 
 async function waitForFileRepositoriesPage(page: import('@playwright/test').Page) {
   await page.waitForFunction(() => window.location.pathname === '/file-repositories');
@@ -810,10 +829,7 @@ test.describe('File Repositories Page', () => {
 
     const folders: string[] = [];
     page.on('request', (req) => {
-      if (req.url().endsWith('/files/upload')) {
-        const body = req.postDataBuffer()?.toString('latin1') ?? '';
-        folders.push(body.match(/name="folder_path"\r\n\r\n([^\r]*)/)?.[1] ?? '(none)');
-      }
+      if (isUploadStart(req)) folders.push(uploadMetadata(req).folder_path ?? '(none)');
     });
     await dropFromComputer(page.getByRole('region', { name: 'File upload drop zone' }), [
       { name: 'core.cfg', content: 'hostname core' },
@@ -841,12 +857,11 @@ test.describe('File Repositories Page', () => {
     await waitForFileRepositoriesPage(page);
 
     const tree = page.getByRole('navigation', { name: 'Folders' });
-    const upload = page.waitForRequest((req) => req.url().endsWith('/files/upload'));
+    const upload = page.waitForRequest(isUploadStart);
     await dropFromComputer(tree.getByRole('button', { name: /^archive/ }), [
       { name: 'old.bin', content: 'old' },
     ]);
-    const body = (await upload).postDataBuffer()?.toString('latin1') ?? '';
-    expect(body).toMatch(/name="folder_path"\r\n\r\narchive\r\n/);
+    expect(uploadMetadata(await upload).folder_path).toBe('archive');
     await expect(
       page
         .getByRole('region', { name: 'Uploads' })
@@ -865,7 +880,7 @@ test.describe('File Repositories Page', () => {
     let calls = 0;
     let release: () => void = () => {};
     const held = new Promise<void>((resolve) => (release = resolve));
-    await page.route('**/api/file-repositories/*/files/upload', async (route) => {
+    await page.route(UPLOAD_START, async (route) => {
       calls += 1;
       if (calls === 1) {
         await route.fulfill({ status: 507, json: { detail: 'The bucket is full' } });
@@ -899,6 +914,124 @@ test.describe('File Repositories Page', () => {
     await expect(page.getByRole('cell', { name: 'a.bin', exact: true })).toBeVisible();
   });
 
+  test('a chunk lost on the way is sent again and the upload finishes', async ({ page }) => {
+    await page.goto('/file-repositories');
+    await waitForFileRepositoriesPage(page);
+    await expect(
+      page.getByRole('cell', { name: 'nxos64.10.2.3.M.bin', exact: true }),
+    ).toBeVisible();
+
+    // The connection drops on the first chunk; the client asks where the
+    // upload is and sends it again.
+    const chunks: string[] = [];
+    let dropped = false;
+    await page.route('**/api/file-repositories/*/uploads/*', async (route) => {
+      const request = route.request();
+      if (request.method() === 'PATCH') {
+        chunks.push(request.headers()['upload-offset']);
+        if (!dropped) {
+          dropped = true;
+          await route.abort('connectionreset');
+          return;
+        }
+      }
+      await route.fallback();
+    });
+    const statusChecks: string[] = [];
+    page.on('request', (req) => {
+      if (req.method() === 'GET' && /\/uploads\/[^/]+$/.test(req.url())) {
+        statusChecks.push(req.url());
+      }
+    });
+
+    await dropFromComputer(page.getByRole('region', { name: 'File upload drop zone' }), [
+      { name: 'flaky.bin', content: 'flaky bytes' },
+    ]);
+    const panel = page.getByRole('region', { name: 'Uploads' });
+    await expect(panel.getByRole('heading', { name: 'Uploaded 1 of 1 file' })).toBeVisible();
+    expect(chunks).toEqual(['0', '0']);
+    expect(statusChecks.length).toBeGreaterThanOrEqual(1);
+    await expect(page.getByRole('cell', { name: 'flaky.bin', exact: true })).toBeVisible();
+  });
+
+  test('the same file with other attributes starts a new upload after a reload', async ({
+    page,
+  }, testInfo) => {
+    // These two attribute sets once shared a short digest in the resume key.
+    const first = '{"x":"SGuqhDCIjW"}';
+    const second = '{"x":"uvrLQlIIml"}';
+    const started: { attributes?: unknown }[] = [];
+    page.on('request', (req) => {
+      if (isUploadStart(req)) started.push(req.postDataJSON());
+    });
+    // The first upload's chunk never gets an answer, so its upload stays
+    // remembered; the server still holds it, with nothing arrived yet.
+    let firstUpload = '';
+    await page.route('**/api/file-repositories/*/uploads/*', async (route) => {
+      const request = route.request();
+      const id = request.url().split('/').pop() ?? '';
+      firstUpload ||= id;
+      if (id !== firstUpload) {
+        await route.fallback();
+      } else if (request.method() === 'GET') {
+        await route.fulfill({ json: { id, received: 0, length: 9, completed_at: null } });
+      } else {
+        // Left hanging, or (resumed by mistake) refused.
+        if (request.method() === 'PATCH' && started.length > 1)
+          await route.fulfill({ status: 410 });
+      }
+    });
+
+    // One file on disk, picked twice: the browser sees the same modification time.
+    const sameFile = testInfo.outputPath('same.bin');
+    await writeFile(sameFile, 'same data');
+    const upload = async (attributes: string) => {
+      await page.getByRole('button', { name: 'Upload', exact: true }).click();
+      const dialog = page.getByRole('dialog', { name: 'Upload files' });
+      await dialog.getByLabel('Files').setInputFiles(sameFile);
+      await dialog.getByLabel('Attributes (JSON, optional)').fill(attributes);
+      await dialog.getByRole('button', { name: 'Upload', exact: true }).click();
+    };
+
+    await page.goto('/file-repositories');
+    await waitForFileRepositoriesPage(page);
+    const firstPatch = page.waitForRequest((req) => req.method() === 'PATCH');
+    await upload(first);
+    await firstPatch;
+    expect(started).toHaveLength(1);
+
+    page.removeAllListeners('beforeunload');
+    page.on('dialog', (dialog) => void dialog.accept());
+    await page.reload();
+    await waitForFileRepositoriesPage(page);
+    await upload(second);
+    await expect(
+      page.getByRole('region', { name: 'Uploads' }).getByRole('heading', {
+        name: 'Uploaded 1 of 1 file',
+      }),
+    ).toBeVisible();
+    expect(started).toHaveLength(2);
+    expect(started[1].attributes).toEqual({ x: 'uvrLQlIIml' });
+  });
+
+  test('an empty file is sent in one request', async ({ page }) => {
+    await page.goto('/file-repositories');
+    await waitForFileRepositoriesPage(page);
+    await expect(
+      page.getByRole('cell', { name: 'nxos64.10.2.3.M.bin', exact: true }),
+    ).toBeVisible();
+    const upload = page.waitForRequest((req) => req.url().endsWith('/files/upload'));
+    await dropFromComputer(page.getByRole('region', { name: 'File upload drop zone' }), [
+      { name: 'empty.txt', content: '' },
+    ]);
+    await upload;
+    await expect(
+      page.getByRole('region', { name: 'Uploads' }).getByRole('heading', {
+        name: 'Uploaded 1 of 1 file',
+      }),
+    ).toBeVisible();
+  });
+
   test('a name the folder already has is refused with the reason', async ({ page }) => {
     await page.goto('/file-repositories');
     await waitForFileRepositoriesPage(page);
@@ -927,10 +1060,10 @@ test.describe('File Repositories Page', () => {
     await page.goto('/file-repositories?repo=repo-default&folder=configs');
     await expect(page.getByRole('cell', { name: 'edge.cfg', exact: true })).toBeVisible();
 
-    const bodies: string[] = [];
+    const started: { metadata: Record<string, string>; body: { tags?: unknown } }[] = [];
     page.on('request', (req) => {
-      if (req.url().endsWith('/files/upload')) {
-        bodies.push(req.postDataBuffer()?.toString('latin1') ?? '');
+      if (isUploadStart(req)) {
+        started.push({ metadata: uploadMetadata(req), body: req.postDataJSON() });
       }
     });
     await page.getByRole('button', { name: 'Upload', exact: true }).click();
@@ -951,10 +1084,10 @@ test.describe('File Repositories Page', () => {
         name: 'Uploaded 2 of 2 files',
       }),
     ).toBeVisible();
-    expect(bodies).toHaveLength(2);
-    for (const body of bodies) {
-      expect(body).toMatch(/name="folder_path"\r\n\r\nconfigs\r\n/);
-      expect(body).toContain('{"role":"golden"}');
+    expect(started).toHaveLength(2);
+    for (const { metadata, body } of started) {
+      expect(metadata.folder_path).toBe('configs');
+      expect(body.tags).toEqual({ role: 'golden' });
     }
     await expect(page.getByRole('cell', { name: 'two.cfg', exact: true })).toBeVisible();
   });
@@ -965,7 +1098,7 @@ test.describe('File Repositories Page', () => {
     await expect(
       page.getByRole('cell', { name: 'nxos64.10.2.3.M.bin', exact: true }),
     ).toBeVisible();
-    await page.route('**/api/file-repositories/*/files/upload', () => {
+    await page.route(UPLOAD_START, () => {
       // Never answers: the upload stays in progress.
     });
 
@@ -1142,7 +1275,7 @@ test.describe('File Repositories Page', () => {
 
     let release: () => void = () => {};
     const held = new Promise<void>((resolve) => (release = resolve));
-    await page.route('**/api/file-repositories/*/files/upload', async (route) => {
+    await page.route(UPLOAD_START, async (route) => {
       await held;
       await route.fallback();
     });
@@ -1171,7 +1304,7 @@ test.describe('File Repositories Page', () => {
     ).toBeVisible();
     let uploads = 0;
     page.on('request', (req) => {
-      if (req.url().endsWith('/files/upload')) uploads += 1;
+      if (isUploadStart(req) || req.url().endsWith('/files/upload')) uploads += 1;
     });
 
     await page.getByRole('region', { name: 'File upload drop zone' }).evaluate((element) => {

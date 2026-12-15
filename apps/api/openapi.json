@@ -18559,6 +18559,359 @@
                 }
             }
         },
+        "/file-repositories/{file_repository_id}/uploads": {
+            "post": {
+                "tags": [
+                    "file-repositories"
+                ],
+                "summary": "Create File Upload",
+                "description": "Start a resumable upload (tus creation).\n\n``Upload-Length`` is the file's size in bytes. ``Upload-Metadata`` carries\n``filename`` (required), ``folder_path``, ``tags`` and ``attributes``\n(JSON objects), ``file_type`` and ``content_type``. Tags and attributes too\nlarge for a request header may instead come as a JSON body\n(``Content-Type: application/json``, ``{\"tags\": {...}, \"attributes\": {...}}``),\nwhich wins over the header's. A name another file in\nthe folder has is refused at once unless that file is the same size (it\nmay be the same content, which the finished upload returns as it is).",
+                "operationId": "create_file_upload_file_repositories__file_repository_id__uploads_post",
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    },
+                    {
+                        "OAuth2": [
+                            "openid",
+                            "profile",
+                            "email"
+                        ]
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "file_repository_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid",
+                            "title": "File Repository Id"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/FileUploadStatus"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized - Missing or invalid authentication token",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden - Insufficient permissions for this operation",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict - another file in the folder has this name",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ConflictDetail"
+                                }
+                            }
+                        }
+                    },
+                    "412": {
+                        "description": "Tus-Resumable 1.0.0 is required"
+                    },
+                    "413": {
+                        "description": "The file is larger than the repository allows"
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/file-repositories/{file_repository_id}/uploads/{upload_id}": {
+            "get": {
+                "tags": [
+                    "file-repositories"
+                ],
+                "summary": "Get File Upload",
+                "description": "How much of an upload arrived; the stored file once it is finished.",
+                "operationId": "get_file_upload_file_repositories__file_repository_id__uploads__upload_id__get",
+                "parameters": [
+                    {
+                        "name": "file_repository_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid",
+                            "title": "File Repository Id"
+                        }
+                    },
+                    {
+                        "name": "upload_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid",
+                            "title": "Upload Id"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/FileUploadStatus"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized - Missing or invalid authentication token",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden - Insufficient permissions for this operation",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    },
+                    {
+                        "OAuth2": [
+                            "openid",
+                            "profile",
+                            "email"
+                        ]
+                    }
+                ]
+            },
+            "patch": {
+                "tags": [
+                    "file-repositories"
+                ],
+                "summary": "Append File Upload",
+                "description": "Send the next chunk (tus core). The last one stores the file.\n\n``Upload-Offset`` must be the offset the upload is at (``HEAD``). Every\nchunk but the last must be at least 5 MiB. The answer carries the new\n``Upload-Offset``; after the last chunk also ``Hegemony-Stored-File-Id``.\nAn empty chunk at the end of an upload whose file was not stored yet (the\nAPI stopped, or the store was unreachable, after the last chunk arrived)\nstores it now.",
+                "operationId": "append_file_upload_file_repositories__file_repository_id__uploads__upload_id__patch",
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    },
+                    {
+                        "OAuth2": [
+                            "openid",
+                            "profile",
+                            "email"
+                        ]
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "file_repository_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid",
+                            "title": "File Repository Id"
+                        }
+                    },
+                    {
+                        "name": "upload_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid",
+                            "title": "Upload Id"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "Successful Response"
+                    },
+                    "401": {
+                        "description": "Unauthorized - Missing or invalid authentication token",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden - Insufficient permissions for this operation",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Upload-Offset is not where the upload is, or the name is taken"
+                    },
+                    "412": {
+                        "description": "Tus-Resumable 1.0.0 is required"
+                    },
+                    "413": {
+                        "description": "The chunk goes past Upload-Length"
+                    },
+                    "415": {
+                        "description": "The chunk must be sent as application/offset+octet-stream"
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "tags": [
+                    "file-repositories"
+                ],
+                "summary": "Delete File Upload",
+                "description": "Cancel an upload (tus termination): its parts are discarded.\n\nA finished upload's file stays; only the record of the upload goes. Once\nevery byte arrived the upload cannot be cancelled (409): its file is being\nstored.",
+                "operationId": "delete_file_upload_file_repositories__file_repository_id__uploads__upload_id__delete",
+                "parameters": [
+                    {
+                        "name": "file_repository_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid",
+                            "title": "File Repository Id"
+                        }
+                    },
+                    {
+                        "name": "upload_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid",
+                            "title": "Upload Id"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "Successful Response"
+                    },
+                    "401": {
+                        "description": "Unauthorized - Missing or invalid authentication token",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden - Insufficient permissions for this operation",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Every byte arrived: the file is being stored"
+                    },
+                    "412": {
+                        "description": "Tus-Resumable 1.0.0 is required"
+                    },
+                    "503": {
+                        "description": "The store did not discard the parts; try again later"
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    },
+                    {
+                        "OAuth2": [
+                            "openid",
+                            "profile",
+                            "email"
+                        ]
+                    }
+                ]
+            }
+        },
         "/files": {
             "get": {
                 "tags": [
@@ -40479,6 +40832,79 @@
                 "type": "object",
                 "title": "FileRepositoryUpdate",
                 "description": "Request schema for updating a file repository.\n\n``kind`` is immutable and the default flag is switched exclusively via\nthe set-default endpoint, so neither is accepted here."
+            },
+            "FileUploadStatus": {
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "title": "Id"
+                    },
+                    "file_repository_id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "title": "File Repository Id"
+                    },
+                    "filename": {
+                        "type": "string",
+                        "title": "Filename"
+                    },
+                    "folder_path": {
+                        "type": "string",
+                        "title": "Folder Path",
+                        "description": "Logical folder the file is listed under; empty for the repository root",
+                        "default": ""
+                    },
+                    "length": {
+                        "type": "integer",
+                        "title": "Length",
+                        "description": "The file's size in bytes (Upload-Length)"
+                    },
+                    "received": {
+                        "type": "integer",
+                        "title": "Received",
+                        "description": "Bytes stored so far (Upload-Offset)"
+                    },
+                    "expires_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "title": "Expires At",
+                        "description": "When the upload is discarded if no chunk arrives before"
+                    },
+                    "completed_at": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "format": "date-time"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Completed At"
+                    },
+                    "stored_file": {
+                        "anyOf": [
+                            {
+                                "$ref": "#/components/schemas/StoredFile"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ]
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "id",
+                    "file_repository_id",
+                    "filename",
+                    "length",
+                    "received",
+                    "expires_at"
+                ],
+                "title": "FileUploadStatus",
+                "description": "A resumable upload into a file repository: how much of it arrived.\n\n``received`` is the tus ``Upload-Offset``: the next chunk starts there.\n``stored_file`` is set once the last chunk arrived and the file is stored."
             },
             "FileUsageResponse": {
                 "properties": {

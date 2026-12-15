@@ -505,6 +505,7 @@ export type FileRepositoryFolderRenameRequest =
 export type FileUsageResponse = components['schemas']['FileUsageResponse'];
 export type StoredFile = components['schemas']['StoredFile'];
 export type StoredFileSummary = components['schemas']['StoredFileSummary'];
+export type FileUploadStatus = components['schemas']['FileUploadStatus'];
 export type StoredFileUpdate = components['schemas']['StoredFileUpdate'];
 export type FileImportRequest = components['schemas']['FileImportRequest'];
 export type FileDownloadUrlResponse = components['schemas']['FileDownloadUrlResponse'];

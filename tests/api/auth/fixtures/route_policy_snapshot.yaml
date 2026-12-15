@@ -493,6 +493,10 @@ admin:
   - GET /platform/images/retention/preview
   - POST /platform/images/retention/run
   - POST /file-repositories/{file_repository_id}/files/upload
+  - POST /file-repositories/{file_repository_id}/uploads
+  - GET /file-repositories/{file_repository_id}/uploads/{upload_id}
+  - PATCH /file-repositories/{file_repository_id}/uploads/{upload_id}
+  - DELETE /file-repositories/{file_repository_id}/uploads/{upload_id}
   - POST /file-repositories/{file_repository_id}/files/import
   - POST /file-repositories/{file_repository_id}/folders
   - POST /file-repositories/{file_repository_id}/folders/rename

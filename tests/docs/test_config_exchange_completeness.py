@@ -78,6 +78,7 @@ EXCLUDED: dict[str, str] = {
     "PlatformSyncRun": "sync history",
     "ConfigExchangeLock": "derived layout-ownership claims",
     "ConfigExchangeRun": "config-exchange audit trail",
+    "FileUpload": "unfinished resumable uploads: they expire within hours",
     "ConfigExchangeImportPlan": "derived, TTL-bound plan state",
     "WebhookDelivery": "inbound delivery journal",
     "MaintenanceJob": "runtime job claims and last-run state",

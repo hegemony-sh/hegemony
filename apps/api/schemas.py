@@ -7168,6 +7168,26 @@ class StoredFile(_StoredFileFields):
     deleted_at: datetime | None = None
 
 
+class FileUploadStatus(BaseModel):
+    """A resumable upload into a file repository: how much of it arrived.
+
+    ``received`` is the tus ``Upload-Offset``: the next chunk starts there.
+    ``stored_file`` is set once the last chunk arrived and the file is stored.
+    """
+
+    id: UUID
+    file_repository_id: UUID
+    filename: str
+    folder_path: str = Field("", description=_FILE_FOLDER_DESCRIPTION)
+    length: int = Field(..., description="The file's size in bytes (Upload-Length)")
+    received: int = Field(..., description="Bytes stored so far (Upload-Offset)")
+    expires_at: datetime = Field(
+        ..., description="When the upload is discarded if no chunk arrives before"
+    )
+    completed_at: datetime | None = None
+    stored_file: StoredFile | None = None
+
+
 class StoredFileSummary(_StoredFileFields):
     """Summary schema for stored file (for lists)."""
 

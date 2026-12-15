@@ -60,7 +60,8 @@ Which API routes write an entry to the [audit log](../features/audit-log.md), an
 | `POST` | `/internal/runs/{run_id}/ssh-host-keys/learn` | `ssh_host_key` | `create`, `update`, `access` | after |
 | `POST` | `/internal/runs/{run_id}/ssh-host-keys/mismatch` | `ssh_host_key` | `access` | none |
 | `POST` | `/file-repositories/{file_repository_id}/files/import` | `stored_file` | `import` | after |
-| `POST` | `/file-repositories/{file_repository_id}/files/upload` | `stored_file` | `upload`, `restore` | after |
+| `POST` | `/file-repositories/{file_repository_id}/files/upload` | `stored_file` | `upload`, `restore` | mixed |
+| `PATCH` | `/file-repositories/{file_repository_id}/uploads/{upload_id}` | `stored_file` | `upload`, `restore` | mixed |
 | `POST` | `/file-repositories/{file_repository_id}/set-default` | `file_repository` | `set_default` | both |
 | `DELETE` | `/files/{file_id}` | `stored_file` | `permanent_delete` | before |
 | `POST` | `/flows` | `flow` | `create` | after |
@@ -212,6 +213,8 @@ Routes that change nothing durable, or whose effects another record already capt
 
 | Method | Path | Reason |
 | --- | --- | --- |
+| `POST` | `/file-repositories/{file_repository_id}/uploads` | starts a resumable upload, which holds no file yet; the chunk that finishes it audits the stored file |
+| `DELETE` | `/file-repositories/{file_repository_id}/uploads/{upload_id}` | cancels a resumable upload, which never held a file; a finished upload's file stays and is deleted on its own route |
 | `POST` | `/api/v1/monitor-samples/batch` | high-volume worker telemetry; the monitor samples themselves are the record |
 | `POST` | `/api/v1/monitors` | worker monitor lifecycle; run_events and the monitor rows are the record |
 | `PATCH` | `/api/v1/monitors/{monitor_db_id}` | worker monitor lifecycle; run_events and the monitor rows are the record |

@@ -17,7 +17,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { apiErrorDetail, updateFile, uploadFile } from '@/api/client';
+import { apiErrorDetail, resumableUploadFile, updateFile } from '@/api/client';
 import type { StoredFile } from '@/api/contract';
 
 /** At most this many files upload at once; large images share the bandwidth. */
@@ -164,11 +164,11 @@ export function useFileUploads(
       patch(item.id, { status: 'uploading', loaded: 0, error: undefined });
       try {
         const tags = batchTagsRef.current;
-        const stored = await uploadFile(
+        // Sent in chunks: a dropped connection resumes instead of starting over.
+        const stored = await resumableUploadFile(
           item.repositoryId,
           item.file,
           'file',
-          undefined,
           {
             tags: Object.keys(tags).length > 0 ? tags : undefined,
             attributes: attributesRef.current.get(item.id),

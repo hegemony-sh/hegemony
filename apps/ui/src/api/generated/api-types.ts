@@ -4495,6 +4495,74 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/file-repositories/{file_repository_id}/uploads': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Create File Upload
+     * @description Start a resumable upload (tus creation).
+     *
+     *     ``Upload-Length`` is the file's size in bytes. ``Upload-Metadata`` carries
+     *     ``filename`` (required), ``folder_path``, ``tags`` and ``attributes``
+     *     (JSON objects), ``file_type`` and ``content_type``. Tags and attributes too
+     *     large for a request header may instead come as a JSON body
+     *     (``Content-Type: application/json``, ``{"tags": {...}, "attributes": {...}}``),
+     *     which wins over the header's. A name another file in
+     *     the folder has is refused at once unless that file is the same size (it
+     *     may be the same content, which the finished upload returns as it is).
+     */
+    post: operations['create_file_upload_file_repositories__file_repository_id__uploads_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/file-repositories/{file_repository_id}/uploads/{upload_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get File Upload
+     * @description How much of an upload arrived; the stored file once it is finished.
+     */
+    get: operations['get_file_upload_file_repositories__file_repository_id__uploads__upload_id__get'];
+    put?: never;
+    post?: never;
+    /**
+     * Delete File Upload
+     * @description Cancel an upload (tus termination): its parts are discarded.
+     *
+     *     A finished upload's file stays; only the record of the upload goes. Once
+     *     every byte arrived the upload cannot be cancelled (409): its file is being
+     *     stored.
+     */
+    delete: operations['delete_file_upload_file_repositories__file_repository_id__uploads__upload_id__delete'];
+    options?: never;
+    head?: never;
+    /**
+     * Append File Upload
+     * @description Send the next chunk (tus core). The last one stores the file.
+     *
+     *     ``Upload-Offset`` must be the offset the upload is at (``HEAD``). Every
+     *     chunk but the last must be at least 5 MiB. The answer carries the new
+     *     ``Upload-Offset``; after the last chunk also ``Hegemony-Stored-File-Id``.
+     *     An empty chunk at the end of an upload whose file was not stored yet (the
+     *     API stopped, or the store was unreachable, after the last chunk arrived)
+     *     stores it now.
+     */
+    patch: operations['append_file_upload_file_repositories__file_repository_id__uploads__upload_id__patch'];
+    trace?: never;
+  };
   '/files': {
     parameters: {
       query?: never;
@@ -11437,6 +11505,52 @@ export interface components {
       config?: {
         [key: string]: unknown;
       } | null;
+    };
+    /**
+     * FileUploadStatus
+     * @description A resumable upload into a file repository: how much of it arrived.
+     *
+     *     ``received`` is the tus ``Upload-Offset``: the next chunk starts there.
+     *     ``stored_file`` is set once the last chunk arrived and the file is stored.
+     */
+    FileUploadStatus: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * File Repository Id
+       * Format: uuid
+       */
+      file_repository_id: string;
+      /** Filename */
+      filename: string;
+      /**
+       * Folder Path
+       * @description Logical folder the file is listed under; empty for the repository root
+       * @default
+       */
+      folder_path: string;
+      /**
+       * Length
+       * @description The file's size in bytes (Upload-Length)
+       */
+      length: number;
+      /**
+       * Received
+       * @description Bytes stored so far (Upload-Offset)
+       */
+      received: number;
+      /**
+       * Expires At
+       * Format: date-time
+       * @description When the upload is discarded if no chunk arrives before
+       */
+      expires_at: string;
+      /** Completed At */
+      completed_at?: string | null;
+      stored_file?: components['schemas']['StoredFile'] | null;
     };
     /**
      * FileUsageResponse
@@ -32963,6 +33077,273 @@ export interface operations {
         content: {
           'application/json': components['schemas']['ConflictDetail'];
         };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  create_file_upload_file_repositories__file_repository_id__uploads_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        file_repository_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['FileUploadStatus'];
+        };
+      };
+      /** @description Unauthorized - Missing or invalid authentication token */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Forbidden - Insufficient permissions for this operation */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Conflict - another file in the folder has this name */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ConflictDetail'];
+        };
+      };
+      /** @description Tus-Resumable 1.0.0 is required */
+      412: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The file is larger than the repository allows */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  get_file_upload_file_repositories__file_repository_id__uploads__upload_id__get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        file_repository_id: string;
+        upload_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['FileUploadStatus'];
+        };
+      };
+      /** @description Unauthorized - Missing or invalid authentication token */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Forbidden - Insufficient permissions for this operation */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  delete_file_upload_file_repositories__file_repository_id__uploads__upload_id__delete: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        file_repository_id: string;
+        upload_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Unauthorized - Missing or invalid authentication token */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Forbidden - Insufficient permissions for this operation */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Every byte arrived: the file is being stored */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Tus-Resumable 1.0.0 is required */
+      412: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+      /** @description The store did not discard the parts; try again later */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  append_file_upload_file_repositories__file_repository_id__uploads__upload_id__patch: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        file_repository_id: string;
+        upload_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Unauthorized - Missing or invalid authentication token */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Forbidden - Insufficient permissions for this operation */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Upload-Offset is not where the upload is, or the name is taken */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Tus-Resumable 1.0.0 is required */
+      412: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The chunk goes past Upload-Length */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The chunk must be sent as application/offset+octet-stream */
+      415: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
       };
       /** @description Validation Error */
       422: {

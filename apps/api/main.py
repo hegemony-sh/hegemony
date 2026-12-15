@@ -53,6 +53,7 @@ from .routers import (
     file_links_download_router,
     file_links_internal_router,
     file_repositories_router,
+    file_uploads_router,
     files_router,
     flow_interface_router,
     flow_subscriptions_router,
@@ -867,6 +868,7 @@ app.include_router(runtime_router)
 app.include_router(monitors_router)
 app.include_router(monitors_internal_router)
 app.include_router(file_repositories_router)
+app.include_router(file_uploads_router)
 app.include_router(files_router)
 app.include_router(git_repositories_router)
 app.include_router(registry_credentials_router)

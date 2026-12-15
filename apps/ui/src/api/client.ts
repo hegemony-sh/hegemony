@@ -3767,6 +3767,7 @@ import type {
   FileRepositoryFolderSummary,
   FileRepositoryFolderRenameRequest,
   FileUsageResponse,
+  FileUploadStatus,
   StoredFile,
   StoredFileSummary,
   StoredFileUpdate,
@@ -3942,6 +3943,250 @@ export async function uploadFile(
     createHeaders(),
     progress,
   )) as StoredFile;
+}
+
+/** Each chunk of a resumable upload: one part of the store's multipart upload. */
+export const RESUMABLE_CHUNK_BYTES = 16 * 1024 * 1024;
+/** Tries per chunk after a lost connection or an unavailable server. */
+const RESUMABLE_TRIES = 6;
+const RESUMABLE_KEY_PREFIX = 'hegemony.fileUpload:';
+const TUS_HEADER = { 'Tus-Resumable': '1.0.0' };
+
+function encodeTusValue(value: string): string {
+  const bytes = new TextEncoder().encode(value);
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+
+/**
+ * Where unfinished uploads are remembered across a reload. Storage that is
+ * blocked or full only costs that: the upload itself goes on.
+ */
+const rememberedUploads = {
+  get(key: string): string | null {
+    try {
+      return window.localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  },
+  set(key: string, value: string): void {
+    try {
+      window.localStorage.setItem(key, value);
+    } catch {
+      // Full or blocked: no resume after a reload, nothing else lost.
+    }
+  },
+  forget(key: string): void {
+    try {
+      window.localStorage.removeItem(key);
+    } catch {
+      // Nothing to forget.
+    }
+  },
+};
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('The upload was cancelled', 'AbortError'));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', stop);
+      resolve();
+    }, ms);
+    const stop = () => {
+      clearTimeout(timer);
+      reject(new DOMException('The upload was cancelled', 'AbortError'));
+    };
+    signal?.addEventListener('abort', stop, { once: true });
+  });
+}
+
+/** A lost connection or a server that may answer later: worth another try. */
+function isRetryableUploadError(error: unknown): boolean {
+  if (error instanceof DOMException && error.name === 'AbortError') return false;
+  if (!(error instanceof ApiError)) return true;
+  return error.status === 409 || error.status === 423 || error.status >= 500;
+}
+
+async function getFileUploadStatus(
+  fileRepositoryId: string,
+  uploadId: string,
+): Promise<FileUploadStatus | null> {
+  const response = await fetch(
+    `${API_BASE}/file-repositories/${fileRepositoryId}/uploads/${uploadId}`,
+    { headers: { ...createHeaders(), ...TUS_HEADER } },
+  );
+  if (response.status === 404) return null;
+  return handleResponse<FileUploadStatus>(response);
+}
+
+async function deleteFileUpload(fileRepositoryId: string, uploadId: string): Promise<void> {
+  try {
+    await fetch(`${API_BASE}/file-repositories/${fileRepositoryId}/uploads/${uploadId}`, {
+      method: 'DELETE',
+      headers: { ...createHeaders(), ...TUS_HEADER },
+    });
+  } catch {
+    // The upload expires on its own; the maintenance job discards it.
+  }
+}
+
+/**
+ * Upload a file in chunks that survive a dropped connection (the tus
+ * protocol, through the API). A chunk that fails is sent again after a short
+ * wait, from the offset the API reports; a page reloaded part-way resumes the
+ * same file (same repository, folder, name, size and modification time) from
+ * where it stopped. Cancelling discards what arrived. An empty file goes up in
+ * one request, as there is nothing to resume.
+ */
+export async function resumableUploadFile(
+  fileRepositoryId: string,
+  file: File,
+  fileType?: string,
+  fields?: UploadFileFields,
+  folderPath?: string,
+  { onProgress, signal }: UploadProgressOptions = {},
+): Promise<StoredFile> {
+  if (file.size === 0) {
+    return uploadFile(fileRepositoryId, file, fileType, undefined, fields, folderPath, {
+      onProgress,
+      signal,
+    });
+  }
+  const folder = folderPath ?? '';
+  // The same file into the same place with the same attributes resumes; other
+  // attributes start afresh (tags are reconciled after the upload). The key
+  // holds the attributes whole: a digest of them can collide.
+  const memoryKey = `${RESUMABLE_KEY_PREFIX}${JSON.stringify([
+    fileRepositoryId,
+    folder,
+    file.name,
+    file.size,
+    file.lastModified,
+    fields?.attributes ?? {},
+  ])}`;
+  const base = `${API_BASE}/file-repositories/${fileRepositoryId}/uploads`;
+
+  let uploadId = rememberedUploads.get(memoryKey);
+  let offset = 0;
+  if (uploadId) {
+    // A failed lookup is reported as it is (the upload can be retried and
+    // resumed then); only an upload the API no longer has is forgotten.
+    const status = await getFileUploadStatus(fileRepositoryId, uploadId);
+    if (status?.stored_file) {
+      rememberedUploads.forget(memoryKey);
+      onProgress?.(file.size, file.size);
+      return status.stored_file;
+    }
+    if (status && status.completed_at == null) {
+      offset = status.received;
+    } else {
+      uploadId = null;
+      rememberedUploads.forget(memoryKey);
+    }
+  }
+  if (!uploadId) {
+    const metadata: Record<string, string> = { filename: file.name, folder_path: folder };
+    if (fileType) metadata.file_type = fileType;
+    if (file.type) metadata.content_type = file.type;
+    // Tags and attributes go in the body: they may be too large for a header.
+    const response = await fetch(base, {
+      method: 'POST',
+      body: JSON.stringify({ tags: fields?.tags ?? null, attributes: fields?.attributes ?? null }),
+      headers: {
+        ...createHeaders('application/json'),
+        ...TUS_HEADER,
+        'Upload-Length': String(file.size),
+        'Upload-Metadata': Object.entries(metadata)
+          .map(([key, value]) => `${key} ${encodeTusValue(value)}`)
+          .join(','),
+      },
+      signal,
+    });
+    const created = await handleResponse<FileUploadStatus>(response);
+    uploadId = created.id;
+    rememberedUploads.set(memoryKey, uploadId);
+  }
+
+  const forget = () => rememberedUploads.forget(memoryKey);
+  let failures = 0;
+  try {
+    onProgress?.(offset, file.size);
+    while (offset < file.size) {
+      const chunk = file.slice(offset, offset + RESUMABLE_CHUNK_BYTES);
+      const from = offset;
+      try {
+        await sendWithProgress(
+          'PATCH',
+          `${base}/${uploadId}`,
+          chunk,
+          {
+            ...createHeaders('application/offset+octet-stream'),
+            ...TUS_HEADER,
+            'Upload-Offset': String(from),
+          },
+          { signal, onProgress: (loaded) => onProgress?.(from + loaded, file.size) },
+        );
+        offset = from + chunk.size;
+        failures = 0;
+      } catch (error) {
+        failures += 1;
+        if (!isRetryableUploadError(error) || failures >= RESUMABLE_TRIES) throw error;
+        await sleep(Math.min(1000 * 2 ** (failures - 1), 16000), signal);
+        // Ask where the upload is: the chunk may have arrived before the
+        // connection dropped, or not at all.
+        const status = await getFileUploadStatus(fileRepositoryId, uploadId).catch(() => undefined);
+        if (status === null) throw error; // discarded (its name was taken, say)
+        if (status?.stored_file) {
+          forget();
+          return status.stored_file;
+        }
+        if (status) offset = status.received;
+      }
+    }
+    // Every byte arrived. The file is normally stored by now; when the API
+    // could not store it (it stopped, or the store was unreachable), an empty
+    // chunk at the end asks it to try again.
+    for (let tries = 1; ; tries += 1) {
+      const status = await getFileUploadStatus(fileRepositoryId, uploadId);
+      if (status === null) throw new Error('The upload was discarded before its file was stored');
+      if (status.stored_file) {
+        forget();
+        onProgress?.(file.size, file.size);
+        return status.stored_file;
+      }
+      try {
+        await sendWithProgress(
+          'PATCH',
+          `${base}/${uploadId}`,
+          new Blob([]),
+          {
+            ...createHeaders('application/offset+octet-stream'),
+            ...TUS_HEADER,
+            'Upload-Offset': String(file.size),
+          },
+          { signal },
+        );
+      } catch (error) {
+        if (!isRetryableUploadError(error) || tries >= RESUMABLE_TRIES) throw error;
+        await sleep(Math.min(1000 * 2 ** (tries - 1), 16000), signal);
+      }
+    }
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      forget();
+      void deleteFileUpload(fileRepositoryId, uploadId);
+    } else if (error instanceof ApiError && error.status !== 409 && error.status < 500) {
+      // Refused for good (too large, not allowed): nothing to resume.
+      forget();
+      if (error.status !== 404) void deleteFileUpload(fileRepositoryId, uploadId);
+    }
+    throw error;
+  }
 }
 
 export async function importFile(

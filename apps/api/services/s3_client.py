@@ -472,3 +472,125 @@ def get_object_info(bucket: str, key: str, *, conn: S3Connection | None = None) 
     except Exception as e:
         logger.error(f"Failed to get object info s3://{bucket}/{key}: {e}")
         raise ValueError(f"Failed to get object info: {e}") from e
+
+
+# ============================================================
+# Multipart uploads driven part by part (resumable uploads)
+# ============================================================
+#
+# ``put_object_stream`` sends a whole body in one call. A resumable upload
+# receives its body over many requests, so the API drives the multipart
+# upload itself: start it, send each part as it arrives, then complete or
+# abort it. All blocking: call them via ``asyncio.to_thread``.
+
+#: The smallest part S3 accepts, the last part excepted.
+MULTIPART_MIN_PART_BYTES = 5 * 1024 * 1024
+#: The most parts one multipart upload may have.
+MULTIPART_MAX_PARTS = 10_000
+
+
+def _upload_client(conn: S3Connection | None):
+    return get_s3_client(
+        conn,
+        config_overrides={
+            "retries": {"mode": "standard", "total_max_attempts": UPLOAD_RETRY_MAX_ATTEMPTS},
+            "connect_timeout": UPLOAD_CONNECT_TIMEOUT_SECONDS,
+        },
+    )
+
+
+def create_multipart_upload(
+    bucket: str, key: str, content_type: str | None = None, *, conn: S3Connection | None = None
+) -> str:
+    """Start a multipart upload at ``key`` and return its upload ID."""
+    extra = {"ContentType": content_type} if content_type else {}
+    response = _upload_client(conn).create_multipart_upload(Bucket=bucket, Key=key, **extra)
+    return str(response["UploadId"])
+
+
+def upload_part(
+    bucket: str,
+    key: str,
+    upload_id: str,
+    part_number: int,
+    body: BinaryIO,
+    *,
+    conn: S3Connection | None = None,
+) -> str:
+    """Send one part (numbered from 1) and return its ETag."""
+    response = _upload_client(conn).upload_part(
+        Bucket=bucket, Key=key, UploadId=upload_id, PartNumber=part_number, Body=body
+    )
+    return str(response["ETag"])
+
+
+def complete_multipart_upload(
+    bucket: str,
+    key: str,
+    upload_id: str,
+    parts: list[dict[str, Any]],
+    *,
+    conn: S3Connection | None = None,
+) -> None:
+    """Join the parts (``[{"PartNumber": n, "ETag": e}, ...]``) into the object."""
+    _upload_client(conn).complete_multipart_upload(
+        Bucket=bucket, Key=key, UploadId=upload_id, MultipartUpload={"Parts": parts}
+    )
+
+
+def abort_multipart_upload(
+    bucket: str, key: str, upload_id: str, *, conn: S3Connection | None = None
+) -> bool:
+    """Discard a multipart upload and its parts. A missing upload counts as done."""
+    try:
+        _upload_client(conn).abort_multipart_upload(Bucket=bucket, Key=key, UploadId=upload_id)
+    except ClientError as exc:
+        if str(exc.response.get("Error", {}).get("Code")) != "NoSuchUpload":
+            logger.warning(f"Failed to abort multipart upload s3://{bucket}/{key}: {exc}")
+            return False
+    return True
+
+
+def list_multipart_uploads(
+    bucket: str,
+    prefix: str,
+    *,
+    conn: S3Connection | None = None,
+    after: tuple[str, str] | None = None,
+    page_size: int = 1000,
+) -> tuple[list[dict[str, Any]], tuple[str, str] | None]:
+    """One page of the multipart uploads in progress under ``prefix``.
+
+    Returns the uploads (``{"Key", "UploadId", "Initiated"}``, ``Initiated``
+    aware UTC) and the marker to pass as ``after`` for the next page, or None
+    after the last page.
+    """
+    markers = {"KeyMarker": after[0], "UploadIdMarker": after[1]} if after else {}
+    response = get_s3_client(conn).list_multipart_uploads(
+        Bucket=bucket, Prefix=prefix, MaxUploads=page_size, **markers
+    )
+    uploads = [
+        {"Key": item["Key"], "UploadId": item["UploadId"], "Initiated": item["Initiated"]}
+        for item in response.get("Uploads", [])
+    ]
+    following = None
+    if response.get("IsTruncated"):
+        following = (response.get("NextKeyMarker", ""), response.get("NextUploadIdMarker", ""))
+    return uploads, following
+
+
+def copy_object(
+    bucket: str, source_key: str, key: str, *, conn: S3Connection | None = None
+) -> None:
+    """Copy an object inside the bucket, in parts when it is large (in the store)."""
+    _upload_client(conn).copy(
+        CopySource={"Bucket": bucket, "Key": source_key},
+        Bucket=bucket,
+        Key=key,
+        Config=TransferConfig(
+            multipart_threshold=MULTIPART_THRESHOLD_BYTES,
+            multipart_chunksize=MULTIPART_CHUNK_BYTES,
+            max_concurrency=MULTIPART_MAX_CONCURRENCY,
+        ),
+    )
+    logger.info(f"Copied object s3://{bucket}/{source_key} to {key}")

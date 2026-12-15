@@ -191,6 +191,9 @@ export const apiDefaults = {
     kind: 's3',
     prefix: 'files',
   },
+  FileUploadStatus: {
+    folder_path: '',
+  },
   FileUsageResponse: {
     foreign_flow_count: 0,
   },
