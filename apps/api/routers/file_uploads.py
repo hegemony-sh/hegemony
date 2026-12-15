@@ -97,11 +97,22 @@ CHUNK_CONTENT_TYPE = "application/offset+octet-stream"
 STORED_FILE_HEADER = "Hegemony-Stored-File-Id"
 #: Chunks are spooled to memory up to this size, then to a temporary file.
 _SPOOL_IN_MEMORY_BYTES = 16 * 1024 * 1024
+#: The largest JSON creation body (tags and attributes) read.
+_MAX_CREATION_BODY_BYTES = 1024 * 1024
+
+
+class UploadCleanupError(RuntimeError):
+    """The store kept an upload's parts that should have been discarded."""
 
 
 def _now() -> datetime:
-    # Naive UTC, as the file repository rows store it.
-    return datetime.now(UTC).replace(tzinfo=None)
+    return datetime.now(UTC)
+
+
+def _aware(value: datetime) -> datetime:
+    """A stored time as aware UTC: PostgreSQL returns timestamptz aware,
+    SQLite naive."""
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
 def _expiry(now: datetime) -> datetime:
@@ -176,12 +187,16 @@ def _offset_headers(upload: FileUpload) -> dict[str, str]:
     return headers
 
 
+def _error_code(exc: ClientError) -> str:
+    return str((exc.response.get("Error") or {}).get("Code") or "")
+
+
 async def _store_call(func: Any, *args: Any, **kwargs: Any) -> Any:
     """Run a blocking object store call off the event loop, errors mapped to HTTP."""
     try:
         return await asyncio.to_thread(func, *args, **kwargs)
     except ClientError as exc:
-        code = str((exc.response.get("Error") or {}).get("Code") or "")
+        code = _error_code(exc)
         if code in _OBJECT_KEY_REJECTED_CODES:
             raise HTTPException(
                 status_code=400,
@@ -196,6 +211,43 @@ async def _store_call(func: Any, *args: Any, **kwargs: Any) -> Any:
             detail="Object store is unreachable; the chunk was not stored. Try again later.",
             headers=TUS_HEADERS,
         ) from exc
+
+
+async def _read_json_fields(request: Request) -> dict[str, dict[str, Any] | None]:
+    """Tags and attributes from a JSON creation body, if one was sent."""
+    if request.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
+        return {}
+    raw = bytearray()
+    async for piece in request.stream():
+        raw.extend(piece)
+        if len(raw) > _MAX_CREATION_BODY_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail="The creation body is too large",
+                headers=TUS_HEADERS,
+            )
+    try:
+        body = json.loads(raw or b"{}")
+    except ValueError:
+        raise HTTPException(
+            status_code=422, detail="The creation body is not JSON", headers=TUS_HEADERS
+        ) from None
+    if not isinstance(body, dict) or set(body) - {"tags", "attributes"}:
+        raise HTTPException(
+            status_code=422,
+            detail="The creation body may hold only tags and attributes",
+            headers=TUS_HEADERS,
+        )
+    fields: dict[str, dict[str, Any] | None] = {}
+    for name in ("tags", "attributes"):
+        if name not in body or body[name] is None:
+            continue
+        if not isinstance(body[name], dict):
+            raise HTTPException(
+                status_code=422, detail=f"{name} must be a JSON object", headers=TUS_HEADERS
+            )
+        fields[name] = body[name]
+    return fields
 
 
 async def _repository_or_404(
@@ -221,7 +273,7 @@ async def _upload_or_404(
     upload = await db.scalar(query)
     # An expired, unfinished upload is gone for the client even before the
     # maintenance job discards it.
-    if upload is None or (upload.completed_at is None and upload.expires_at < _now()):
+    if upload is None or (upload.completed_at is None and _aware(upload.expires_at) < _now()):
         raise HTTPException(status_code=404, detail="Upload not found", headers=TUS_HEADERS)
     return upload
 
@@ -252,7 +304,10 @@ async def create_file_upload(
 
     ``Upload-Length`` is the file's size in bytes. ``Upload-Metadata`` carries
     ``filename`` (required), ``folder_path``, ``tags`` and ``attributes``
-    (JSON objects), ``file_type`` and ``content_type``. A name another file in
+    (JSON objects), ``file_type`` and ``content_type``. Tags and attributes too
+    large for a request header may instead come as a JSON body
+    (``Content-Type: application/json``, ``{"tags": {...}, "attributes": {...}}``),
+    which wins over the header's. A name another file in
     the folder has is refused at once unless that file is the same size (it
     may be the same content, which the finished upload returns as it is).
     """
@@ -281,9 +336,18 @@ async def create_file_upload(
         raise HTTPException(
             status_code=422, detail="file_type or content_type is too long", headers=TUS_HEADERS
         )
+    body_fields = await _read_json_fields(request)
     try:
-        tags_value = parse_json_object_field("tags", metadata.get("tags"))
-        attributes_value = parse_json_object_field("attributes", metadata.get("attributes"))
+        tags_value = (
+            body_fields["tags"]
+            if "tags" in body_fields
+            else parse_json_object_field("tags", metadata.get("tags"))
+        )
+        attributes_value = (
+            body_fields["attributes"]
+            if "attributes" in body_fields
+            else parse_json_object_field("attributes", metadata.get("attributes"))
+        )
     except FileFieldError as exc:
         raise HTTPException(status_code=422, detail=str(exc), headers=TUS_HEADERS) from None
     folder, tags, attributes = _file_fields_or_422(
@@ -447,6 +511,9 @@ async def append_file_upload(
     ``Upload-Offset`` must be the offset the upload is at (``HEAD``). Every
     chunk but the last must be at least 5 MiB. The answer carries the new
     ``Upload-Offset``; after the last chunk also ``Hegemony-Stored-File-Id``.
+    An empty chunk at the end of an upload whose file was not stored yet (the
+    API stopped, or the store was unreachable, after the last chunk arrived)
+    stores it now.
     """
     _require_tus(request)
     if request.headers.get("Content-Type", "").split(";")[0].strip() != CHUNK_CONTENT_TYPE:
@@ -473,9 +540,9 @@ async def append_file_upload(
             # Part of a chunk is not kept: the client sends it again from here.
             return Response(status_code=400, headers=_offset_headers(upload))
         final = offset + size == upload.length
-        if size == 0:
+        if size == 0 and not (final and upload.completed_at is None):
             return Response(status_code=204, headers=_offset_headers(upload))
-        if not final and size < MULTIPART_MIN_PART_BYTES:
+        if size and not final and size < MULTIPART_MIN_PART_BYTES:
             raise HTTPException(
                 status_code=400,
                 detail="Every chunk but the last must be at least 5 MiB",
@@ -488,26 +555,30 @@ async def append_file_upload(
                 detail=f"The upload is at offset {upload.received}, not {offset}",
                 headers=_offset_headers(upload),
             )
-        if len(upload.parts) >= MULTIPART_MAX_PARTS:
+        if upload.completed_at is not None:
+            # Finished by another request meanwhile.
+            return Response(status_code=204, headers=_offset_headers(upload))
+        if size and len(upload.parts) >= MULTIPART_MAX_PARTS:
             raise HTTPException(
                 status_code=400,
                 detail="Too many chunks: send larger ones",
                 headers=_offset_headers(upload),
             )
         conn = await _resolve_connection_or_503(db, file_repository)
-        number = len(upload.parts) + 1
-        etag = await _store_call(
-            upload_part,
-            file_repository.bucket,
-            upload.staging_key,
-            upload.multipart_upload_id,
-            number,
-            cast(BinaryIO, body),
-            conn=conn,
-        )
-    upload.parts = [*upload.parts, {"number": number, "etag": etag, "size": size}]
-    upload.received = offset + size
-    upload.expires_at = _expiry(_now())
+        if size:
+            number = len(upload.parts) + 1
+            etag = await _store_call(
+                upload_part,
+                file_repository.bucket,
+                upload.staging_key,
+                upload.multipart_upload_id,
+                number,
+                cast(BinaryIO, body),
+                conn=conn,
+            )
+            upload.parts = [*upload.parts, {"number": number, "etag": etag, "size": size}]
+            upload.received = offset + size
+        upload.expires_at = _expiry(_now())
     await db.commit()
     if not final:
         return Response(status_code=204, headers=_offset_headers(upload))
@@ -528,16 +599,31 @@ async def _finish(
     bucket = file_repository.bucket
     upload_id = upload.id
     file_repository_id = file_repository.id
-    await _store_call(
-        complete_multipart_upload,
-        bucket,
-        upload.staging_key,
-        upload.multipart_upload_id,
-        [{"PartNumber": part["number"], "ETag": part["etag"]} for part in upload.parts],
-        conn=conn,
-    )
     try:
-        sha256, md5, size = await _store_call(_hash_object, bucket, upload.staging_key, conn)
+        await _store_call(
+            complete_multipart_upload,
+            bucket,
+            upload.staging_key,
+            upload.multipart_upload_id,
+            [{"PartNumber": part["number"], "ETag": part["etag"]} for part in upload.parts],
+            conn=conn,
+        )
+    except ClientError as exc:
+        # Joined by an earlier try that stopped before storing the file: the
+        # staging object is there, go on from it.
+        if _error_code(exc) != "NoSuchUpload":
+            raise
+    try:
+        try:
+            sha256, md5, size = await _store_call(_hash_object, bucket, upload.staging_key, conn)
+        except ClientError as exc:
+            if _error_code(exc) not in {"NoSuchKey", "404"}:
+                raise
+            raise HTTPException(
+                status_code=410,
+                detail="The upload's data is gone from the store: start the upload again",
+                headers=TUS_HEADERS,
+            ) from exc
         if size != upload.length:
             raise HTTPException(
                 status_code=500,
@@ -564,7 +650,11 @@ async def _finish(
             write=_copy,
             via="resumable_upload",
         )
-    except HTTPException:
+    except HTTPException as exc:
+        if exc.status_code == 503:
+            # The store is unreachable: all chunks are in, so the client
+            # finishes the upload later with an empty chunk.
+            raise
         # The upload cannot be stored (a name taken since it started, say):
         # it is discarded, so the client does not resume it.
         staging_key = upload.staging_key
@@ -616,7 +706,15 @@ async def delete_file_upload(
     upload = await _upload_or_404(db, file_repository_id, upload_id, lock=True)
     if upload.completed_at is None:
         conn = await _resolve_connection_or_503(db, file_repository)
-        await discard_upload_parts(file_repository, upload, conn)
+        try:
+            await discard_upload_parts(file_repository, upload, conn)
+        except (UploadCleanupError, *STORE_UNREACHABLE_ERRORS) as exc:
+            # Kept, so cancelling again (or expiry) can still remove the parts.
+            raise HTTPException(
+                status_code=503,
+                detail="The store did not discard the upload's parts. Try again later.",
+                headers=TUS_HEADERS,
+            ) from exc
     await db.delete(upload)
     await db.commit()
     return Response(status_code=204, headers=TUS_HEADERS)
@@ -625,16 +723,24 @@ async def delete_file_upload(
 async def discard_upload_parts(
     file_repository: FileRepositoryModel, upload: FileUpload, conn: Any
 ) -> None:
-    """Abort the upload's multipart upload and remove any joined staging object."""
-    await asyncio.to_thread(
+    """Abort the upload's multipart upload and remove any joined staging object.
+
+    Raises UploadCleanupError when the store refused: the caller keeps the
+    upload's row, so a later pass can try again.
+    """
+    aborted = await asyncio.to_thread(
         abort_multipart_upload,
         file_repository.bucket,
         upload.staging_key,
         upload.multipart_upload_id,
         conn=conn,
     )
+    if not aborted:
+        raise UploadCleanupError("The store did not abort the multipart upload")
     if upload.received == upload.length:
         # Joined but not stored (the request stopped half-way): remove it.
-        await asyncio.to_thread(
+        deleted = await asyncio.to_thread(
             delete_object, file_repository.bucket, upload.staging_key, conn=conn
         )
+        if not deleted:
+            raise UploadCleanupError("The store did not delete the staging object")

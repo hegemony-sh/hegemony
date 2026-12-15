@@ -998,9 +998,11 @@ test.describe('File Repositories Page', () => {
     await page.goto('/file-repositories?repo=repo-default&folder=configs');
     await expect(page.getByRole('cell', { name: 'edge.cfg', exact: true })).toBeVisible();
 
-    const started: Record<string, string>[] = [];
+    const started: { metadata: Record<string, string>; body: { tags?: unknown } }[] = [];
     page.on('request', (req) => {
-      if (isUploadStart(req)) started.push(uploadMetadata(req));
+      if (isUploadStart(req)) {
+        started.push({ metadata: uploadMetadata(req), body: req.postDataJSON() });
+      }
     });
     await page.getByRole('button', { name: 'Upload', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Upload files' });
@@ -1021,9 +1023,9 @@ test.describe('File Repositories Page', () => {
       }),
     ).toBeVisible();
     expect(started).toHaveLength(2);
-    for (const metadata of started) {
+    for (const { metadata, body } of started) {
       expect(metadata.folder_path).toBe('configs');
-      expect(JSON.parse(metadata.tags)).toEqual({ role: 'golden' });
+      expect(body.tags).toEqual({ role: 'golden' });
     }
     await expect(page.getByRole('cell', { name: 'two.cfg', exact: true })).toBeVisible();
   });

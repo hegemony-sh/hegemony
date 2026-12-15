@@ -14,7 +14,7 @@ maintenance runner commits the pass.
 """
 
 import logging
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -35,8 +35,9 @@ async def run(db: AsyncSession, now: datetime) -> JobResult:
     """Abort and delete expired unfinished uploads; delete old finished ones."""
     from ....routers.file_uploads import discard_upload_parts
 
-    # Naive UTC, as the rows store it.
-    now = now.replace(tzinfo=None)
+    # The columns are timestamptz: compare with an aware UTC time.
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=UTC)
     hours = get_settings().file_upload_expiry_hours
     rows = (
         await db.execute(

@@ -111,7 +111,11 @@ store itself. Scripts can use the same routes with any client of the
 `POST /file-repositories/{id}/uploads` starts an upload, `HEAD` on the
 address it returns says the offset, `PATCH` sends the next chunk (at least
 5 MiB, except the last) and `DELETE` cancels it. Upload-Metadata carries
-`filename`, `folder_path`, `tags` and `attributes`. A plain one-request upload
+`filename`, `folder_path`, `tags` and `attributes`; tags and attributes too
+large for a header can instead go in a JSON body of the `POST`
+(`{"tags": {...}, "attributes": {...}}`). When every chunk arrived but the
+file could not be stored yet (the object store was unreachable), an empty
+`PATCH` at the end of the upload stores it. A plain one-request upload
 (`POST /file-repositories/{id}/files/upload`) still works.
 
 A file whose content is already stored is not stored again: the panel says

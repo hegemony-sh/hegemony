@@ -4062,12 +4062,12 @@ export async function resumableUploadFile(
     const metadata: Record<string, string> = { filename: file.name, folder_path: folder };
     if (fileType) metadata.file_type = fileType;
     if (file.type) metadata.content_type = file.type;
-    if (fields?.tags) metadata.tags = JSON.stringify(fields.tags);
-    if (fields?.attributes) metadata.attributes = JSON.stringify(fields.attributes);
+    // Tags and attributes go in the body: they may be too large for a header.
     const response = await fetch(base, {
       method: 'POST',
+      body: JSON.stringify({ tags: fields?.tags ?? null, attributes: fields?.attributes ?? null }),
       headers: {
-        ...createHeaders(),
+        ...createHeaders('application/json'),
         ...TUS_HEADER,
         'Upload-Length': String(file.size),
         'Upload-Metadata': Object.entries(metadata)
@@ -4117,11 +4117,34 @@ export async function resumableUploadFile(
         if (status) offset = status.received;
       }
     }
-    const status = await getFileUploadStatus(fileRepositoryId, uploadId);
-    if (!status?.stored_file) throw new Error('The upload finished but no file was stored');
-    forget();
-    onProgress?.(file.size, file.size);
-    return status.stored_file;
+    // Every byte arrived. The file is normally stored by now; when the API
+    // could not store it (it stopped, or the store was unreachable), an empty
+    // chunk at the end asks it to try again.
+    for (let tries = 1; ; tries += 1) {
+      const status = await getFileUploadStatus(fileRepositoryId, uploadId);
+      if (status === null) throw new Error('The upload was discarded before its file was stored');
+      if (status.stored_file) {
+        forget();
+        onProgress?.(file.size, file.size);
+        return status.stored_file;
+      }
+      try {
+        await sendWithProgress(
+          'PATCH',
+          `${base}/${uploadId}`,
+          new Blob([]),
+          {
+            ...createHeaders('application/offset+octet-stream'),
+            ...TUS_HEADER,
+            'Upload-Offset': String(file.size),
+          },
+          { signal },
+        );
+      } catch (error) {
+        if (!isRetryableUploadError(error) || tries >= RESUMABLE_TRIES) throw error;
+        await sleep(Math.min(1000 * 2 ** (tries - 1), 16000), signal);
+      }
+    }
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') {
       forget();

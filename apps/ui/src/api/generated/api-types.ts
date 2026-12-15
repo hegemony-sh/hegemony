@@ -4510,7 +4510,10 @@ export interface paths {
      *
      *     ``Upload-Length`` is the file's size in bytes. ``Upload-Metadata`` carries
      *     ``filename`` (required), ``folder_path``, ``tags`` and ``attributes``
-     *     (JSON objects), ``file_type`` and ``content_type``. A name another file in
+     *     (JSON objects), ``file_type`` and ``content_type``. Tags and attributes too
+     *     large for a request header may instead come as a JSON body
+     *     (``Content-Type: application/json``, ``{"tags": {...}, "attributes": {...}}``),
+     *     which wins over the header's. A name another file in
      *     the folder has is refused at once unless that file is the same size (it
      *     may be the same content, which the finished upload returns as it is).
      */
@@ -4551,6 +4554,9 @@ export interface paths {
      *     ``Upload-Offset`` must be the offset the upload is at (``HEAD``). Every
      *     chunk but the last must be at least 5 MiB. The answer carries the new
      *     ``Upload-Offset``; after the last chunk also ``Hegemony-Stored-File-Id``.
+     *     An empty chunk at the end of an upload whose file was not stored yet (the
+     *     API stopped, or the store was unreachable, after the last chunk arrived)
+     *     stores it now.
      */
     patch: operations['append_file_upload_file_repositories__file_repository_id__uploads__upload_id__patch'];
     trace?: never;

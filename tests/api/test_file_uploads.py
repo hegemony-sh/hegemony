@@ -44,6 +44,8 @@ class FakeStore:
         self.multipart: dict[str, dict[int, bytes]] = {}
         self.aborted: list[str] = []
         self.fail_part = False
+        self.fail_read = False
+        self.refuse_abort = False
 
     def create_multipart_upload(self, bucket, key, content_type=None, *, conn):
         upload_id = f"mp-{len(self.multipart) + 1}"
@@ -59,11 +61,17 @@ class FakeStore:
         return f'"etag-{part_number}"'
 
     def complete_multipart_upload(self, bucket, key, upload_id, parts, *, conn):
+        if upload_id not in self.multipart:
+            from botocore.exceptions import ClientError
+
+            raise ClientError({"Error": {"Code": "NoSuchUpload"}}, "CompleteMultipartUpload")
         held = self.multipart.pop(upload_id)
         assert [p["PartNumber"] for p in parts] == sorted(held)
         self.objects[key] = b"".join(held[n] for n in sorted(held))
 
     def abort_multipart_upload(self, bucket, key, upload_id, *, conn):
+        if self.refuse_abort:
+            return False
         self.aborted.append(upload_id)
         self.multipart.pop(upload_id, None)
         return True
@@ -75,6 +83,10 @@ class FakeStore:
         return self.objects.pop(key, None) is not None
 
     def stream_object(self, bucket, key, chunk_size=1024 * 1024, *, conn):
+        if self.fail_read:
+            from botocore.exceptions import EndpointConnectionError
+
+            raise EndpointConnectionError(endpoint_url="http://store.test")
         data = self.objects[key]
         for start in range(0, len(data), chunk_size):
             yield data[start : start + chunk_size]
@@ -380,3 +392,97 @@ async def test_expiry_job_discards_abandoned_uploads(
     assert await db_session.get(FileUpload, UUID(fresh)) is not None
     assert "mp-1" in store.aborted
     assert "mp-2" not in store.aborted
+
+
+@pytest.mark.asyncio
+async def test_upload_left_unstored_is_finished_by_an_empty_chunk(
+    api_client, db_session, repo, store
+):
+    data = b"abcdefgh"
+    upload_id = (await _create(api_client, repo, len(data))).json()["id"]
+    # Every byte arrives, but the store is gone when the API reads it back.
+    store.fail_read = True
+    last = await _patch(api_client, repo, upload_id, 0, data)
+    assert last.status_code == 503
+    status = await api_client.get(f"/file-repositories/{repo.id}/uploads/{upload_id}")
+    assert status.json()["received"] == len(data)
+    assert status.json()["stored_file"] is None
+
+    # The parts were joined already; an empty chunk at the end stores the file.
+    store.fail_read = False
+    again = await _patch(api_client, repo, upload_id, len(data), b"")
+    assert again.status_code == 204, again.text
+    file_id = again.headers["Hegemony-Stored-File-Id"]
+    stored = await db_session.get(StoredFileModel, UUID(file_id))
+    assert stored is not None
+    assert store.objects == {stored.object_key: data}
+
+
+@pytest.mark.asyncio
+async def test_empty_chunk_on_a_finished_upload_changes_nothing(api_client, repo, store):
+    upload_id = (await _create(api_client, repo, 4)).json()["id"]
+    done = await _patch(api_client, repo, upload_id, 0, b"abcd")
+    again = await _patch(api_client, repo, upload_id, 4, b"")
+    assert again.status_code == 204
+    assert again.headers["Hegemony-Stored-File-Id"] == done.headers["Hegemony-Stored-File-Id"]
+
+
+@pytest.mark.asyncio
+async def test_refused_abort_keeps_the_upload(api_client, db_session, repo, store, monkeypatch):
+    import apps.api.services.maintenance.jobs.file_upload_expiry as job_mod
+
+    upload_id = (await _create(api_client, repo, 8)).json()["id"]
+    store.refuse_abort = True
+    resp = await api_client.delete(f"/file-repositories/{repo.id}/uploads/{upload_id}", headers=TUS)
+    assert resp.status_code == 503
+    db_session.expire_all()
+    row = await db_session.get(FileUpload, UUID(upload_id))
+    assert row is not None
+
+    # The expiry job keeps it too, for its next pass.
+    row.expires_at = datetime.now(UTC) - timedelta(minutes=1)
+    await db_session.commit()
+
+    async def _conn(db, file_repository):
+        return object()
+
+    monkeypatch.setattr(job_mod, "resolve_repository_connection", _conn)
+    result = await job_mod.run(db_session, datetime.now(UTC))
+    assert result.notes["kept"] == 1
+    db_session.expire_all()
+    assert await db_session.get(FileUpload, UUID(upload_id)) is not None
+
+
+@pytest.mark.asyncio
+async def test_tags_and_attributes_may_come_in_the_body(api_client, db_session, repo, store):
+    attributes = {"notes": "x" * 9000}
+    resp = await api_client.post(
+        f"/file-repositories/{repo.id}/uploads",
+        headers={
+            **TUS,
+            "Upload-Length": "4",
+            "Upload-Metadata": _metadata(filename="big.bin", tags='{"role":"old"}'),
+            "Content-Type": "application/json",
+        },
+        json={"tags": {"role": "golden"}, "attributes": attributes},
+    )
+    assert resp.status_code == 201, resp.text
+    done = await _patch(api_client, repo, resp.json()["id"], 0, b"abcd")
+    stored = await db_session.get(StoredFileModel, UUID(done.headers["Hegemony-Stored-File-Id"]))
+    assert stored.tags == {"role": "golden"}
+    assert stored.attributes == attributes
+
+
+@pytest.mark.asyncio
+async def test_creation_body_holds_only_tags_and_attributes(api_client, repo, store):
+    resp = await api_client.post(
+        f"/file-repositories/{repo.id}/uploads",
+        headers={
+            **TUS,
+            "Upload-Length": "4",
+            "Upload-Metadata": _metadata(filename="a.bin"),
+            "Content-Type": "application/json",
+        },
+        json={"filename": "other.bin"},
+    )
+    assert resp.status_code == 422

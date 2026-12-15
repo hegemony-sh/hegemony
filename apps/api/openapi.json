@@ -18565,7 +18565,7 @@
                     "file-repositories"
                 ],
                 "summary": "Create File Upload",
-                "description": "Start a resumable upload (tus creation).\n\n``Upload-Length`` is the file's size in bytes. ``Upload-Metadata`` carries\n``filename`` (required), ``folder_path``, ``tags`` and ``attributes``\n(JSON objects), ``file_type`` and ``content_type``. A name another file in\nthe folder has is refused at once unless that file is the same size (it\nmay be the same content, which the finished upload returns as it is).",
+                "description": "Start a resumable upload (tus creation).\n\n``Upload-Length`` is the file's size in bytes. ``Upload-Metadata`` carries\n``filename`` (required), ``folder_path``, ``tags`` and ``attributes``\n(JSON objects), ``file_type`` and ``content_type``. Tags and attributes too\nlarge for a request header may instead come as a JSON body\n(``Content-Type: application/json``, ``{\"tags\": {...}, \"attributes\": {...}}``),\nwhich wins over the header's. A name another file in\nthe folder has is refused at once unless that file is the same size (it\nmay be the same content, which the finished upload returns as it is).",
                 "operationId": "create_file_upload_file_repositories__file_repository_id__uploads_post",
                 "security": [
                     {
@@ -18741,7 +18741,7 @@
                     "file-repositories"
                 ],
                 "summary": "Append File Upload",
-                "description": "Send the next chunk (tus core). The last one stores the file.\n\n``Upload-Offset`` must be the offset the upload is at (``HEAD``). Every\nchunk but the last must be at least 5 MiB. The answer carries the new\n``Upload-Offset``; after the last chunk also ``Hegemony-Stored-File-Id``.",
+                "description": "Send the next chunk (tus core). The last one stores the file.\n\n``Upload-Offset`` must be the offset the upload is at (``HEAD``). Every\nchunk but the last must be at least 5 MiB. The answer carries the new\n``Upload-Offset``; after the last chunk also ``Hegemony-Stored-File-Id``.\nAn empty chunk at the end of an upload whose file was not stored yet (the\nAPI stopped, or the store was unreachable, after the last chunk arrived)\nstores it now.",
                 "operationId": "append_file_upload_file_repositories__file_repository_id__uploads__upload_id__patch",
                 "security": [
                     {

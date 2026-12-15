@@ -4751,6 +4751,11 @@ export async function setupApiMocks(page: Page, options: MockApiOptions = {}): P
       if (key) metadata[key] = Buffer.from(value, 'base64').toString('utf-8');
     }
     const length = Number(request.headers()['upload-length'] ?? '0');
+    // Tags and attributes may come in a JSON body instead (the UI sends them so).
+    const body = (request.postDataJSON() ?? {}) as {
+      tags?: Record<string, unknown> | null;
+      attributes?: Record<string, unknown> | null;
+    };
     const folderPath = metadata.folder_path ?? '';
     const taken = storedFiles.find(
       (f) =>
@@ -4771,8 +4776,8 @@ export async function setupApiMocks(page: Page, options: MockApiOptions = {}): P
       repoId: repo.id,
       filename: metadata.filename,
       folderPath,
-      tags: JSON.parse(metadata.tags || '{}'),
-      attributes: JSON.parse(metadata.attributes || '{}'),
+      tags: body.tags ?? JSON.parse(metadata.tags || '{}'),
+      attributes: body.attributes ?? JSON.parse(metadata.attributes || '{}'),
       length,
       received: 0,
       storedFile: null,
