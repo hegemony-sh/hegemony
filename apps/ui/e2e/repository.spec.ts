@@ -3,6 +3,8 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { writeFile } from 'node:fs/promises';
+
 import { test, expect } from './fixtures/base';
 import { setupApiMocks } from './mocks/api';
 import {
@@ -950,6 +952,66 @@ test.describe('File Repositories Page', () => {
     expect(chunks).toEqual(['0', '0']);
     expect(statusChecks.length).toBeGreaterThanOrEqual(1);
     await expect(page.getByRole('cell', { name: 'flaky.bin', exact: true })).toBeVisible();
+  });
+
+  test('the same file with other attributes starts a new upload after a reload', async ({
+    page,
+  }, testInfo) => {
+    // These two attribute sets once shared a short digest in the resume key.
+    const first = '{"x":"SGuqhDCIjW"}';
+    const second = '{"x":"uvrLQlIIml"}';
+    const started: { attributes?: unknown }[] = [];
+    page.on('request', (req) => {
+      if (isUploadStart(req)) started.push(req.postDataJSON());
+    });
+    // The first upload's chunk never gets an answer, so its upload stays
+    // remembered; the server still holds it, with nothing arrived yet.
+    let firstUpload = '';
+    await page.route('**/api/file-repositories/*/uploads/*', async (route) => {
+      const request = route.request();
+      const id = request.url().split('/').pop() ?? '';
+      firstUpload ||= id;
+      if (id !== firstUpload) {
+        await route.fallback();
+      } else if (request.method() === 'GET') {
+        await route.fulfill({ json: { id, received: 0, length: 9, completed_at: null } });
+      } else {
+        // Left hanging, or (resumed by mistake) refused.
+        if (request.method() === 'PATCH' && started.length > 1)
+          await route.fulfill({ status: 410 });
+      }
+    });
+
+    // One file on disk, picked twice: the browser sees the same modification time.
+    const sameFile = testInfo.outputPath('same.bin');
+    await writeFile(sameFile, 'same data');
+    const upload = async (attributes: string) => {
+      await page.getByRole('button', { name: 'Upload', exact: true }).click();
+      const dialog = page.getByRole('dialog', { name: 'Upload files' });
+      await dialog.getByLabel('Files').setInputFiles(sameFile);
+      await dialog.getByLabel('Attributes (JSON, optional)').fill(attributes);
+      await dialog.getByRole('button', { name: 'Upload', exact: true }).click();
+    };
+
+    await page.goto('/file-repositories');
+    await waitForFileRepositoriesPage(page);
+    const firstPatch = page.waitForRequest((req) => req.method() === 'PATCH');
+    await upload(first);
+    await firstPatch;
+    expect(started).toHaveLength(1);
+
+    page.removeAllListeners('beforeunload');
+    page.on('dialog', (dialog) => void dialog.accept());
+    await page.reload();
+    await waitForFileRepositoriesPage(page);
+    await upload(second);
+    await expect(
+      page.getByRole('region', { name: 'Uploads' }).getByRole('heading', {
+        name: 'Uploaded 1 of 1 file',
+      }),
+    ).toBeVisible();
+    expect(started).toHaveLength(2);
+    expect(started[1].attributes).toEqual({ x: 'uvrLQlIIml' });
   });
 
   test('an empty file is sent in one request', async ({ page }) => {

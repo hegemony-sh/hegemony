@@ -3987,16 +3987,6 @@ const rememberedUploads = {
   },
 };
 
-/** A short, stable digest of *text* (FNV-1a), to tell attribute sets apart. */
-function digest(text: string): string {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < text.length; i += 1) {
-    hash ^= text.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return (hash >>> 0).toString(36);
-}
-
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
@@ -4069,8 +4059,16 @@ export async function resumableUploadFile(
   }
   const folder = folderPath ?? '';
   // The same file into the same place with the same attributes resumes; other
-  // attributes start afresh (tags are reconciled after the upload).
-  const memoryKey = `${RESUMABLE_KEY_PREFIX}${fileRepositoryId}:${folder}:${file.name}:${file.size}:${file.lastModified}:${digest(JSON.stringify(fields?.attributes ?? {}))}`;
+  // attributes start afresh (tags are reconciled after the upload). The key
+  // holds the attributes whole: a digest of them can collide.
+  const memoryKey = `${RESUMABLE_KEY_PREFIX}${JSON.stringify([
+    fileRepositoryId,
+    folder,
+    file.name,
+    file.size,
+    file.lastModified,
+    fields?.attributes ?? {},
+  ])}`;
   const base = `${API_BASE}/file-repositories/${fileRepositoryId}/uploads`;
 
   let uploadId = rememberedUploads.get(memoryKey);
