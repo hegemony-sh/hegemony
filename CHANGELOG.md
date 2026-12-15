@@ -1,3 +1,29 @@
+# [1.1.0-rc.4](https://github.com/hegemony-sh/hegemony/compare/v1.1.0-rc.3...v1.1.0-rc.4) (2026-12-15)
+
+
+### Bug Fixes
+
+* **api,ui:** close review gaps in resumable uploads ([1c5be5d](https://github.com/hegemony-sh/hegemony/commit/1c5be5d3cddf4f7de318a2b4f263de895019fb2f))
+* **api,ui:** make resumable uploads work on PostgreSQL and recover ([5f922c5](https://github.com/hegemony-sh/hegemony/commit/5f922c585b036614338cf140730a2fdc365450fe))
+* **api,ui:** restore under the checked name and keep batch tags right ([71885b9](https://github.com/hegemony-sh/hegemony/commit/71885b97fd7f73e708d88ce2189bb1587f7f8e3f))
+* **api:** keep an unclaimed upload object instead of deleting it ([dfe9420](https://github.com/hegemony-sh/hegemony/commit/dfe9420be50be9c4e209bd134ada1b1fb3d2ff5f))
+* **api:** keep resumable upload records until store cleanup succeeds ([040b6b8](https://github.com/hegemony-sh/hegemony/commit/040b6b851e7195b9ad7e64eb28471cf55d433786))
+* **api:** read each staging prefix to its end when sweeping uploads ([eaf04e6](https://github.com/hegemony-sh/hegemony/commit/eaf04e6106489fed182c82587f326150835d0bba))
+* **api:** remove an upload's object when the late check saves no row for it ([f3b5c79](https://github.com/hegemony-sh/hegemony/commit/f3b5c7996e383737a7c814b447705586284d1388))
+* **api:** sweep every page and spare uploads of repositories sharing a prefix ([65aac0c](https://github.com/hegemony-sh/hegemony/commit/65aac0cdb59140a9b6a09f09ee808ee6ce96c41a))
+* **api:** sweep staged multipart uploads that no upload record names ([a85f6a2](https://github.com/hegemony-sh/hegemony/commit/a85f6a2d7a5f927e239e1bfaa4481cf18a198a74))
+* **docs:** keep screenshots with a malformed PNG header ([e971c58](https://github.com/hegemony-sh/hegemony/commit/e971c584b87523ab486ee6d185b1b3b929c6c889))
+* **files:** check names again under the lock and on restore; report bad drops ([dc7b7f8](https://github.com/hegemony-sh/hegemony/commit/dc7b7f8ffffd0ba44e1b94fcc57c19872df37286))
+* **files:** keep batch tags in step and refresh the upload's repository ([ec5adf5](https://github.com/hegemony-sh/hegemony/commit/ec5adf5dd517f3c8a72e80b7202c331bf78e9ec0))
+* **ui:** key remembered uploads by the whole attributes, not a digest ([f1aed10](https://github.com/hegemony-sh/hegemony/commit/f1aed1093e4cfc8978e4fdca8b9127568d277b25))
+* **ui:** order tag saves per stored file, across upload batches ([b79c4b2](https://github.com/hegemony-sh/hegemony/commit/b79c4b2e67c06d11922608e114e41402892c4c16))
+
+
+### Features
+
+* **api,ui:** resumable file uploads in chunks through the API ([087774a](https://github.com/hegemony-sh/hegemony/commit/087774aaa5473ea57dde3f22f410bf633ea2fb37))
+* **files:** drag-and-drop upload with progress into the open folder ([fe8d4a7](https://github.com/hegemony-sh/hegemony/commit/fe8d4a7c12612807a4917bb091c6e5b7f6adab07))
+
 # [1.1.0-rc.3](https://github.com/hegemony-sh/hegemony/compare/v1.1.0-rc.2...v1.1.0-rc.3) (2026-12-14)
 
 
