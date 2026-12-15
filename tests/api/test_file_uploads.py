@@ -782,3 +782,114 @@ async def test_expiry_job_aborts_a_multipart_upload_no_row_names(
     result = await job_mod.run(db_session, datetime.now(UTC) + timedelta(days=2))
     assert result.notes["untracked_aborted"] == 1
     assert set(store.multipart) == {"mp-2"}
+
+
+def _age_all_multipart(store: FakeStore, days: int = 3) -> None:
+    """Back-date every multipart upload in *store* by *days*."""
+    for upload_id, (key, initiated) in list(store.started.items()):
+        store.started[upload_id] = (key, initiated - timedelta(days=days))
+
+
+async def _orphan(api_client, db_session, repo, store, monkeypatch) -> None:
+    """Start an upload whose row is never saved and whose abort is refused."""
+    real_commit = db_session.commit
+
+    async def _commit():
+        if any(isinstance(obj, FileUpload) for obj in db_session.new):
+            raise RuntimeError("database went away")
+        await real_commit()
+
+    store.refuse_abort = True
+    monkeypatch.setattr(db_session, "commit", _commit)
+    with pytest.raises(RuntimeError):
+        await _create(api_client, repo, 8)
+    monkeypatch.setattr(db_session, "commit", real_commit)
+    await db_session.refresh(repo)
+    store.refuse_abort = False
+
+
+@pytest.mark.asyncio
+async def test_sweep_keeps_an_upload_of_a_repository_sharing_the_prefix(
+    api_client, db_session, repo, store, monkeypatch
+):
+    import apps.api.services.maintenance.jobs.file_upload_expiry as job_mod
+
+    twin = FileRepositoryModel(
+        id=uuid4(),
+        org_id=DEFAULT_ORG_ID,
+        name="Images twin",
+        kind="s3",
+        endpoint_url=repo.endpoint_url,
+        bucket=repo.bucket,
+        prefix=repo.prefix,
+        config={},
+        is_default=False,
+    )
+    db_session.add(twin)
+    await db_session.commit()
+    upload_id = (await _create(api_client, twin, 8)).json()["id"]
+    row = await db_session.get(FileUpload, UUID(upload_id))
+    row.expires_at = datetime.now(UTC) + timedelta(days=30)  # still live
+    await db_session.commit()
+    _age_all_multipart(store)
+
+    async def _conn(db, file_repository):
+        return object()
+
+    monkeypatch.setattr(job_mod, "resolve_repository_connection", _conn)
+    result = await job_mod.run(db_session, datetime.now(UTC))
+    assert result.notes["untracked_aborted"] == 0
+    assert set(store.multipart) == {row.multipart_upload_id}
+
+
+@pytest.mark.asyncio
+async def test_sweep_goes_past_tracked_uploads_to_an_untracked_one(
+    api_client, db_session, repo, store, monkeypatch
+):
+    import apps.api.services.maintenance.jobs.file_upload_expiry as job_mod
+
+    for _ in range(2):
+        tracked = (await _create(api_client, repo, 8)).json()["id"]
+        row = await db_session.get(FileUpload, UUID(tracked))
+        row.expires_at = datetime.now(UTC) + timedelta(days=30)
+        await db_session.commit()
+    await _orphan(api_client, db_session, repo, store, monkeypatch)
+    _age_all_multipart(store)
+
+    async def _conn(db, file_repository):
+        return object()
+
+    monkeypatch.setattr(job_mod, "resolve_repository_connection", _conn)
+    monkeypatch.setattr(job_mod, "BATCH_SIZE", 1)
+    result = await job_mod.run(db_session, datetime.now(UTC))
+    assert result.notes["untracked_aborted"] == 1
+    assert set(store.multipart) == {"mp-1", "mp-2"}
+
+
+def test_multipart_listing_reads_every_page(monkeypatch):
+    import apps.api.services.s3_client as s3_mod
+
+    now = datetime.now(UTC)
+    pages = {
+        "": {
+            "Uploads": [{"Key": "files/.uploads/a", "UploadId": "u1", "Initiated": now}],
+            "IsTruncated": True,
+            "NextKeyMarker": "files/.uploads/a",
+            "NextUploadIdMarker": "u1",
+        },
+        "u1": {
+            "Uploads": [{"Key": "files/.uploads/b", "UploadId": "u2", "Initiated": now}],
+            "IsTruncated": False,
+        },
+    }
+    calls: list[dict] = []
+
+    class _Client:
+        def list_multipart_uploads(self, **kwargs):
+            calls.append(kwargs)
+            return pages[kwargs.get("UploadIdMarker", "")]
+
+    monkeypatch.setattr(s3_mod, "get_s3_client", lambda conn=None: _Client())
+    found = s3_mod.list_multipart_uploads("hegemony", "files/.uploads/")
+    assert [item["UploadId"] for item in found] == ["u1", "u2"]
+    assert calls[1]["KeyMarker"] == "files/.uploads/a"

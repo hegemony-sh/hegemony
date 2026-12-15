@@ -124,18 +124,23 @@ async def _abort_untracked(db: AsyncSession, before: datetime) -> int:
             stale = [item for item in found if item["Initiated"] < before]
             if not stale:
                 continue
+            # Any repository's row counts: two repositories may share a bucket
+            # and prefix, and one's sweep must not abort the other's upload.
             known = set(
                 (
                     await db.execute(
                         select(FileUpload.multipart_upload_id).where(
-                            FileUpload.file_repository_id == file_repository.id
+                            FileUpload.multipart_upload_id.in_([item["UploadId"] for item in stale])
                         )
                     )
                 ).scalars()
             )
-            for item in stale[: BATCH_SIZE - aborted]:
+            for item in stale:
+                if aborted >= BATCH_SIZE:
+                    break
                 if item["UploadId"] in known:
                     continue
+                # A refused abort is skipped; the next pass tries it again.
                 if await asyncio.to_thread(
                     abort_multipart_upload,
                     file_repository.bucket,

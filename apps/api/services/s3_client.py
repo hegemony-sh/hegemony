@@ -552,19 +552,30 @@ def abort_multipart_upload(
 
 
 def list_multipart_uploads(
-    bucket: str, prefix: str, *, conn: S3Connection | None = None, limit: int = 1000
+    bucket: str, prefix: str, *, conn: S3Connection | None = None, limit: int = 10000
 ) -> list[dict[str, Any]]:
-    """Multipart uploads in progress under ``prefix`` (at most ``limit``).
+    """Multipart uploads in progress under ``prefix``, page by page (at most ``limit``).
 
     Each is ``{"Key", "UploadId", "Initiated"}``; ``Initiated`` is aware UTC.
     """
-    response = get_s3_client(conn).list_multipart_uploads(
-        Bucket=bucket, Prefix=prefix, MaxUploads=limit
-    )
-    return [
-        {"Key": item["Key"], "UploadId": item["UploadId"], "Initiated": item["Initiated"]}
-        for item in response.get("Uploads", [])
-    ]
+    client = get_s3_client(conn)
+    found: list[dict[str, Any]] = []
+    markers: dict[str, str] = {}
+    while len(found) < limit:
+        response = client.list_multipart_uploads(
+            Bucket=bucket, Prefix=prefix, MaxUploads=min(1000, limit - len(found)), **markers
+        )
+        found.extend(
+            {"Key": item["Key"], "UploadId": item["UploadId"], "Initiated": item["Initiated"]}
+            for item in response.get("Uploads", [])
+        )
+        if not response.get("IsTruncated"):
+            break
+        markers = {
+            "KeyMarker": response.get("NextKeyMarker", ""),
+            "UploadIdMarker": response.get("NextUploadIdMarker", ""),
+        }
+    return found
 
 
 def copy_object(
