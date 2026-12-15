@@ -1251,4 +1251,131 @@ test.describe('File Repositories Page', () => {
 
     await expect.poll(() => saved).toEqual([{ role: 'one' }, { role: 'two' }]);
   });
+
+  test('a file uploaded again in its place gets the batch tags it does not hold yet', async ({
+    page,
+  }) => {
+    await setupApiMocks(page, {
+      storedFiles: [
+        createStoredFile({
+          id: 'cfg-1',
+          filename: 'edge.cfg',
+          folder_path: 'configs',
+          size_bytes: 3,
+          tags: { role: 'one', env: 'lab' },
+        }),
+      ],
+    });
+    await page.goto('/file-repositories?repo=repo-default&folder=configs');
+    await expect(page.getByRole('cell', { name: 'edge.cfg', exact: true })).toBeVisible();
+
+    const patches: unknown[] = [];
+    await page.route(/\/api\/files\/cfg-1$/, async (route) => {
+      if (route.request().method() !== 'PATCH') return route.fallback();
+      patches.push(route.request().postDataJSON());
+      await route.fallback();
+    });
+
+    // Same name, folder and size: the API answers with the stored file as is.
+    await page.getByRole('button', { name: 'Upload', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Upload files' });
+    await dialog
+      .getByLabel('Files')
+      .setInputFiles([{ name: 'edge.cfg', mimeType: 'text/plain', buffer: Buffer.from('one') }]);
+    const tags = dialog.getByLabel('Tags (optional)');
+    await tags.fill('role=two');
+    await tags.press('Enter');
+    await dialog.getByRole('button', { name: 'Upload', exact: true }).click();
+
+    const item = page.getByRole('region', { name: 'Uploads' }).getByRole('listitem', {
+      name: 'edge.cfg',
+    });
+    await expect(item).toBeVisible();
+    // Only the batch tag is changed; the file's other tag stays.
+    await expect.poll(() => patches).toEqual([{ tags: { role: 'two' }, remove_tags: [] }]);
+    await expect(item.getByText('Tags not saved')).toHaveCount(0);
+  });
+
+  test('a tag save waiting behind another uses the tags of the batch that asked', async ({
+    page,
+  }) => {
+    await page.goto('/file-repositories');
+    await waitForFileRepositoriesPage(page);
+    await expect(
+      page.getByRole('cell', { name: 'nxos64.10.2.3.M.bin', exact: true }),
+    ).toBeVisible();
+
+    const saved: { file: string; tags: unknown }[] = [];
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let firstFile = '';
+    await page.route(/\/api\/files\/[\w-]+$/, async (route) => {
+      if (route.request().method() !== 'PATCH') return route.fallback();
+      const body = route.request().postDataJSON();
+      const file = route.request().url().split('/').pop() ?? '';
+      if (!firstFile) {
+        firstFile = file;
+        await held;
+      }
+      saved.push({ file, tags: body.tags });
+      await route.fallback();
+    });
+
+    const zone = page.getByRole('region', { name: 'File upload drop zone' });
+    const panel = page.getByRole('region', { name: 'Uploads' });
+    const tagBatch = async (tag: string) => {
+      const tags = panel.getByLabel('Tags for this batch');
+      await tags.fill(tag);
+      await tags.press('Enter');
+    };
+
+    await dropFromComputer(zone, [{ name: 'a.bin', content: 'a' }]);
+    await expect(panel.getByRole('heading', { name: 'Uploaded 1 of 1 file' })).toBeVisible();
+    await tagBatch('role=one');
+    await panel.getByRole('button', { name: 'Remove role=one' }).click();
+    await tagBatch('role=two');
+    await panel.getByRole('button', { name: 'Close uploads' }).click();
+
+    await dropFromComputer(zone, [{ name: 'b.bin', content: 'b' }]);
+    await expect(panel.getByRole('heading', { name: 'Uploaded 1 of 1 file' })).toBeVisible();
+    await tagBatch('role=three');
+    await page.waitForTimeout(300);
+    release();
+
+    await expect.poll(() => saved.length).toBe(4);
+    expect(saved.filter((s) => s.file === firstFile).map((s) => s.tags)).toEqual([
+      { role: 'one' },
+      {},
+      { role: 'two' },
+    ]);
+  });
+
+  test('a failed tag save stops showing once the batch tags match the file again', async ({
+    page,
+  }) => {
+    await page.goto('/file-repositories');
+    await waitForFileRepositoriesPage(page);
+    await expect(
+      page.getByRole('cell', { name: 'nxos64.10.2.3.M.bin', exact: true }),
+    ).toBeVisible();
+
+    await page.route(/\/api\/files\/[\w-]+$/, async (route) => {
+      if (route.request().method() !== 'PATCH') return route.fallback();
+      await route.fulfill({ status: 503, json: { detail: 'Database is busy' } });
+    });
+
+    await dropFromComputer(page.getByRole('region', { name: 'File upload drop zone' }), [
+      { name: 'a.bin', content: 'a' },
+    ]);
+    const panel = page.getByRole('region', { name: 'Uploads' });
+    await expect(panel.getByRole('heading', { name: 'Uploaded 1 of 1 file' })).toBeVisible();
+    const tags = panel.getByLabel('Tags for this batch');
+    await tags.fill('role=golden');
+    await tags.press('Enter');
+    const item = panel.getByRole('listitem', { name: 'a.bin' });
+    await expect(item.getByText('Tags not saved: Database is busy')).toBeVisible();
+
+    await panel.getByRole('button', { name: 'Remove role=golden' }).click();
+    await expect(item.getByText('Tags not saved')).toHaveCount(0);
+  });
 });

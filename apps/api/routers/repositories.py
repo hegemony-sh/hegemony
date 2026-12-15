@@ -2936,6 +2936,10 @@ async def upload_file(
             )
             if claimed is not None:
                 return StoredFile.model_validate(claimed)
+            # Read the row again under the lock: it was loaded before, and a
+            # restore, rename and delete since then would leave a stale copy.
+            await db.refresh(existing_key_file)
+            before_state = entity_to_dict(existing_key_file, STORED_FILE_AUDIT_FIELDS)
             # It comes back under the name just checked: a rename since it was
             # stored may have given it another name, which may now be taken.
             existing_key_file.filename = filename
@@ -2958,6 +2962,7 @@ async def upload_file(
                 resource_id=str(existing_key_file.id),
                 actor_sub=actor_sub,
                 actor_username=actor_username,
+                before_state=before_state,
                 after_state=entity_to_dict(existing_key_file, STORED_FILE_AUDIT_FIELDS),
                 extra_details={
                     "file_repository_id": str(file_repository_id),

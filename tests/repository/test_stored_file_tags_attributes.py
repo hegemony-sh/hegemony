@@ -647,6 +647,53 @@ async def test_a_restored_file_comes_back_under_the_name_uploaded(db_session, re
 
 
 @pytest.mark.asyncio
+async def test_a_restore_reads_the_row_again_and_audits_its_old_name(db_session, repo, monkeypatch):
+    """The deleted row is loaded before the lock. If another request renames it
+    meanwhile, the restore must still save the name it checked, and the audit
+    entry must show the name the row had before."""
+    from sqlalchemy import update
+
+    from apps.api.routers import repositories as repositories_router
+
+    first = await _upload_named(db_session, repo, monkeypatch, "a.bin", b"one")
+    row = await db_session.get(StoredFileModel, first.id)
+    row.deleted_at = datetime.now(UTC).replace(tzinfo=None)
+    await db_session.commit()
+
+    real_claim = repositories_router._claim_new_file
+
+    async def _claim_after_a_rename(db, *args, **kw):
+        # Another request renames the row; the copy this one loaded stays a.bin.
+        await db.execute(
+            update(StoredFileModel)
+            .where(StoredFileModel.id == first.id)
+            .values(filename="b.bin")
+            .execution_options(synchronize_session=False)
+        )
+        return await real_claim(db, *args, **kw)
+
+    audits: list[dict] = []
+    real_audit = repositories_router.emit_audit_log
+
+    async def _record_audit(**kw):
+        audits.append(kw)
+        return await real_audit(**kw)
+
+    monkeypatch.setattr(repositories_router, "_claim_new_file", _claim_after_a_rename)
+    monkeypatch.setattr(repositories_router, "emit_audit_log", _record_audit)
+
+    restored = await _upload_named(db_session, repo, monkeypatch, "a.bin", b"one")
+
+    db_session.expire_all()
+    saved = await db_session.get(StoredFileModel, first.id)
+    assert restored.id == first.id
+    assert saved.filename == "a.bin" and saved.deleted_at is None
+    [restore] = [a for a in audits if a["event_type"] == "entity.restored"]
+    assert restore["before_state"]["filename"] == "b.bin"
+    assert restore["after_state"]["filename"] == "a.bin"
+
+
+@pytest.mark.asyncio
 async def test_a_name_taken_while_the_bytes_were_sent_is_refused(db_session, repo, monkeypatch):
     """The checks before the object store write run unlocked; the one just
     before the save sees a file another upload saved meanwhile."""

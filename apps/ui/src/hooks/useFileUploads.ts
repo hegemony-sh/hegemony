@@ -86,6 +86,19 @@ function tagsDiff(previous: Record<string, string>, next: Record<string, string>
   return { removed, set };
 }
 
+/**
+ * What a stored file holds of the tags an upload sent. A fresh file holds them
+ * all; one the API had already (same name, folder and content) keeps its own
+ * values. Its other tags are not the batch's to remove.
+ */
+function batchTagsHeld(held: Record<string, string> | undefined, sent: Record<string, string>) {
+  return Object.fromEntries(
+    Object.keys(sent)
+      .filter((key) => held?.[key] !== undefined)
+      .map((key) => [key, held?.[key] as string]),
+  );
+}
+
 export function useFileUploads(
   repositoryId: string,
   /** Called after each file is stored, e.g. to refresh the list. */
@@ -117,13 +130,18 @@ export function useFileUploads(
   // Bring an uploaded file's tags to the batch tags; a failure shows on it.
   const syncTags = useCallback(
     (id: string, fileId: string, uploadedWith?: Record<string, string>) => {
+      // The batch tags when this save was asked for: a later batch must not
+      // reach a save that waits behind another one.
+      const want = batchTagsRef.current;
       const previous = tagSaves.current.get(fileId) ?? Promise.resolve();
       const next = previous.then(async () => {
         if (uploadedWith) appliedTags.current.set(fileId, uploadedWith);
         const have = appliedTags.current.get(fileId) ?? {};
-        const want = batchTagsRef.current;
         const { removed, set } = tagsDiff(have, want);
-        if (removed.length === 0 && Object.keys(set).length === 0) return;
+        if (removed.length === 0 && Object.keys(set).length === 0) {
+          patch(id, { tagsError: undefined });
+          return;
+        }
         try {
           await updateFile(fileId, { tags: set, remove_tags: removed });
           appliedTags.current.set(fileId, want);
@@ -171,9 +189,10 @@ export function useFileUploads(
           stored,
         });
         // Tags changed while this file was on its way are saved on it too.
-        // A file stored before keeps its own tags.
+        // A file stored before in another place keeps its own tags. One in
+        // this place comes back unchanged: its baseline is what it holds.
         if (!elsewhere) {
-          syncTags(item.id, stored.id, tags);
+          syncTags(item.id, stored.id, batchTagsHeld(stored.tags, tags));
         }
         onUploadedRef.current?.(stored);
       } catch (error) {
