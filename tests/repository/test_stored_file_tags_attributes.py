@@ -694,21 +694,59 @@ async def test_a_name_taken_while_the_bytes_were_sent_is_refused(db_session, rep
 async def test_a_refused_upload_keeps_the_object_another_upload_shares(
     db_session, repo, monkeypatch
 ):
-    """The same bytes and name into two folders share one object key. The upload
-    refused late must not remove the object the other upload then saves a row for."""
+    """The same bytes and name into two folders share one object key. Upload A
+    writes the object and pauses before saving its row; upload B writes the same
+    key and is refused. A's object must still be in the store when A saves."""
     from apps.api.routers import repositories as repositories_router
 
+    store: dict[str, bytes] = {}
+    order: list[str] = []
     real_claim = repositories_router._claim_new_file
-    rival_for = {"iosxe"}
 
-    written_keys: list[str] = []
+    async def _no_connection(db, repository):
+        return None
+
+    def _put(*, bucket, key, body, **_):
+        order.append(f"put {key}")
+        store[key] = body.read()
+
+    def _delete(bucket, key, *, conn=None):
+        order.append(f"delete {key}")
+        return store.pop(key, None) is not None
+
+    monkeypatch.setattr(repositories_router, "resolve_repository_connection", _no_connection)
+    monkeypatch.setattr(repositories_router, "put_object_stream", _put)
+    monkeypatch.setattr(repositories_router, "delete_object", _delete)
+
+    def _send(name, folder):
+        return upload_file(
+            file_repository_id=repo.id,
+            principal=None,
+            org=DEFAULT_ORG_CTX,
+            file=UploadFile(file=io.BytesIO(b"same"), filename=name),
+            db=db_session,
+            file_type="file",
+            expected_sha256=None,
+            tags=None,
+            attributes=None,
+            folder_path=folder,
+        )
+
+    refused: list[HTTPException] = []
+    seen_by_a: list[bytes | None] = []
 
     async def _claim(db, file_repository_id, sha256, filename, folder_path, **kw):
-        if kw.get("written"):
-            written_keys.append(kw["written"][1])
-        # Another file takes the name in folder iosxe while the bytes are sent.
-        if folder_path in rival_for:
-            rival_for.discard(folder_path)
+        if folder_path == "archive":
+            # A has written its object. Before it claims, B runs to the end.
+            order.append("A paused")
+            try:
+                await _send("shared.bin", "iosxe")
+            except HTTPException as exc:
+                refused.append(exc)
+            order.append("A resumed")
+            seen_by_a.append(store.get(kw["written"][1]))
+        if folder_path == "iosxe":
+            # While B's bytes were sent, a file of other bytes took its name.
             db.add(
                 StoredFileModel(
                     id=uuid4(),
@@ -717,7 +755,7 @@ async def test_a_refused_upload_keeps_the_object_another_upload_shares(
                     filename=filename,
                     size_bytes=5,
                     sha256="f" * 64,
-                    object_key=f"rival/{filename}",
+                    object_key="rival/shared.bin",
                     source="upload",
                     folder_path=folder_path,
                     tags={},
@@ -729,22 +767,14 @@ async def test_a_refused_upload_keeps_the_object_another_upload_shares(
         return await real_claim(db, file_repository_id, sha256, filename, folder_path, **kw)
 
     monkeypatch.setattr(repositories_router, "_claim_new_file", _claim)
-    removed: list[str] = []
-    monkeypatch.setattr(
-        repositories_router,
-        "delete_object",
-        lambda bucket, key, conn=None: removed.append(key) or True,
-    )
 
-    # Both are in flight: the one into iosxe is refused before the other saves its row.
-    with pytest.raises(HTTPException) as exc:
-        await _upload_named(db_session, repo, monkeypatch, "shared.bin", b"same", "iosxe")
-    assert exc.value.status_code == 409
-    saved = await _upload_named(db_session, repo, monkeypatch, "shared.bin", b"same", "archive")
+    with org_context_vars(repo.org_id):
+        saved = await _send("shared.bin", "archive")
 
-    # Both wrote one key; the saved file points at it and the refusal kept it.
-    assert written_keys == [saved.object_key, saved.object_key]
+    key = saved.object_key
+    assert order == [f"put {key}", "A paused", f"put {key}", "A resumed"]
+    assert [exc.status_code for exc in refused] == [409]
+    assert seen_by_a == [b"same"]
+    assert store == {key: b"same"}
     row = await db_session.get(StoredFileModel, saved.id)
-    assert row is not None and row.deleted_at is None
-    assert row.object_key == saved.object_key
-    assert removed == []
+    assert row is not None and row.folder_path == "archive" and row.object_key == key
