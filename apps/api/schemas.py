@@ -168,20 +168,22 @@ def reject_invalid_winrm(value: Any, path: str) -> Any:
         ref = block.get(key)
         if not isinstance(ref, str) or not ref.strip():
             raise ValueError(f"{where}.{key} is required")
+    # A key that is present must hold a real value: the worker applies its
+    # defaults only to keys that are absent, so an explicit null would be
+    # saved here and then fail every run. Leave the key out instead.
     ca_ref = block.get("ca_cert_ref")
     if ca_ref is not None and not isinstance(ca_ref, str):
         raise ValueError(f"{where}.ca_cert_ref must be a string")
     for key in ("https", "verify_tls"):
-        flag = block.get(key)
-        if flag is not None and not isinstance(flag, bool):
+        if key in block and not isinstance(block[key], bool):
             raise ValueError(f"{where}.{key} must be true or false")
     port = block.get("port")
-    if port is not None and (
+    if "port" in block and (
         not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535
     ):
         raise ValueError(f"{where}.port must be a port number (1-65535)")
     auth = block.get("auth")
-    if auth is not None and auth not in WINRM_AUTH_METHODS:
+    if "auth" in block and auth not in WINRM_AUTH_METHODS:
         raise ValueError(f"{where}.auth must be one of: {', '.join(WINRM_AUTH_METHODS)}")
     return value
 

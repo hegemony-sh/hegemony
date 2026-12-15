@@ -50,6 +50,11 @@ async def test_create_keeps_a_valid_winrm_section(api_client, db_session, defaul
         (_winrm(port=70000), "access_config.winrm.port must be a port number"),
         (_winrm(auth="kerberos"), "access_config.winrm.auth must be one of: ntlm"),
         (_winrm(ca_cert_ref=5), "access_config.winrm.ca_cert_ref must be a string"),
+        # The worker's defaults apply to absent keys only: a null is refused.
+        (_winrm(https=None), "access_config.winrm.https must be true or false"),
+        (_winrm(verify_tls=None), "access_config.winrm.verify_tls must be true or false"),
+        (_winrm(port=None), "access_config.winrm.port must be a port number"),
+        (_winrm(auth=None), "access_config.winrm.auth must be one of: ntlm"),
     ],
 )
 async def test_create_refuses_a_malformed_winrm_section(

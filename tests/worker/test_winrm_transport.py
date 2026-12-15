@@ -12,7 +12,9 @@ Windows host is exercised by ``tests/integration/test_winrm_roundtrip.py``.
 
 from __future__ import annotations
 
+import asyncio
 import os
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
@@ -127,6 +129,9 @@ class FakeProcess:
 
     script: list[tuple[bytes, bytes, bool, int | None]] = []
     instances: list[FakeProcess] = []
+    #: When set, the dispatch or a poll waits for it, as a stalled request would.
+    hold_dispatch: threading.Event | None = None
+    hold_poll: threading.Event | None = None
 
     def __init__(self, shell: Any, executable: str) -> None:
         self.shell = shell
@@ -138,13 +143,19 @@ class FakeProcess:
         self._steps = list(FakeProcess.script)
         self.signals: list[str] = []
         self.started = False
+        self.id: str | None = None
         FakeProcess.instances.append(self)
 
     def begin_invoke(self) -> None:
+        if FakeProcess.hold_dispatch is not None:
+            FakeProcess.hold_dispatch.wait(5)
         self.started = True
+        self.id = "command-1"
         self.state = CommandState.RUNNING
 
     def poll_invoke(self, timeout: int | None = None) -> None:
+        if FakeProcess.hold_poll is not None:
+            FakeProcess.hold_poll.wait(5)
         if not self._steps:
             return  # still running, nothing new
         out, err, done, rc = self._steps.pop(0)
@@ -173,6 +184,8 @@ def _fake_pypsrp(monkeypatch):
     FakeWinRS.open_error = None
     FakeProcess.instances = []
     FakeProcess.script = []
+    FakeProcess.hold_dispatch = None
+    FakeProcess.hold_poll = None
     monkeypatch.setattr(pypsrp.wsman, "WSMan", FakeWSMan)
     monkeypatch.setattr(pypsrp.shell, "WinRS", FakeWinRS)
     monkeypatch.setattr(pypsrp.shell, "Process", FakeProcess)
@@ -389,4 +402,46 @@ async def test_close_is_idempotent():
     transport, shell = _transport()
     await transport.close()
     await transport.close()
+    assert shell.closed
+
+
+async def _drained(executor: ThreadPoolExecutor) -> None:
+    """Wait until every call queued on ``executor`` has run."""
+    await asyncio.get_running_loop().run_in_executor(None, executor.shutdown, True)
+
+
+async def test_a_timeout_during_dispatch_still_stops_the_command(monkeypatch):
+    # The command is still being sent when the step gives up on it.
+    monkeypatch.setattr(wt, "_STOP_WAIT_SECONDS", 0.05)
+    FakeProcess.hold_dispatch = threading.Event()
+    transport, _ = _transport()
+    executor = transport._executor
+
+    with pytest.raises(TimeoutError):
+        await transport.run("shutdown /r /t 600", timeout=0.1)
+
+    # The dispatch then goes through on the host: the queued stop follows it.
+    FakeProcess.hold_dispatch.set()
+    await _drained(executor)
+    assert FakeProcess.instances[0].started
+    assert FakeProcess.instances[0].signals == [SignalCode.CTRL_C, SignalCode.TERMINATE]
+
+
+async def test_close_keeps_the_stop_queued_behind_a_stalled_request(monkeypatch):
+    monkeypatch.setattr(wt, "_STOP_WAIT_SECONDS", 0.05)
+    FakeProcess.hold_poll = threading.Event()
+    transport, shell = _transport()
+    executor = transport._executor
+
+    with pytest.raises(TimeoutError):
+        await transport.run("ping -t 192.0.2.1", timeout=0.1)
+    # Both bounded waits give up while the poll is still stalled.
+    await transport.close()
+    assert FakeProcess.instances[0].signals == []
+    assert not shell.closed
+
+    # Once the stalled request returns, the stop and the close still run.
+    FakeProcess.hold_poll.set()
+    await _drained(executor)
+    assert FakeProcess.instances[0].signals == [SignalCode.CTRL_C, SignalCode.TERMINATE]
     assert shell.closed

@@ -94,6 +94,13 @@ Execute granted in WinRM's root security descriptor (`winrm configSDDL
 default`), a stock Windows Server image still answered "could not launch a
 host process". Output arrives as UTF-8.
 
+The first connection of an account to a server is slow: Windows creates the
+account's profile then, which took about 20 seconds on a fresh Windows Server
+2025 machine. `shell.execute` allows 10 seconds to connect and has no setting
+for it, so log in once as the account before its first run (for example with
+`winrs` or Remote Desktop). `shell.wait_for` can wait longer: raise its
+**Connect Timeout (sec)**.
+
 Not yet supported:
 
 - Kerberos login.

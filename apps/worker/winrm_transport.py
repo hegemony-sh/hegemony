@@ -235,8 +235,11 @@ class WinRMShellTransport:
 
         async def _consume() -> int:
             nonlocal started
-            await self._call(process.begin_invoke)
+            # Set before the dispatch is awaited: a timeout or cancellation
+            # while it is in flight still queues the stop, which runs on the
+            # same thread after the dispatch and finds out whether it started.
             started = True
+            await self._call(process.begin_invoke)
             while True:
                 await self._call(_poll)
                 done = process.state == CommandState.DONE
@@ -280,11 +283,16 @@ class WinRMShellTransport:
         """Stop ``process`` and free it on the host, within a bounded wait.
 
         A stopped command is interrupted first, then terminated, which is what
-        frees it on the host; a finished one only needs the terminate.
+        frees it on the host; a finished one only needs the terminate. The
+        stop is queued on the transport's thread, so it runs after any request
+        still in flight there even when this wait gives up on it first.
         """
         from pypsrp.shell import SignalCode
 
         def _stop() -> None:
+            if process.id is None:
+                # The dispatch failed or never ran: there is nothing to stop.
+                return
             with contextlib.suppress(Exception):
                 process.signal(first_signal)
             if first_signal != SignalCode.TERMINATE:
@@ -297,21 +305,36 @@ class WinRMShellTransport:
             logger.debug("winrm command on %s did not stop cleanly", self._host, exc_info=True)
 
     async def close(self) -> None:
-        """Close the WinRS shell on the host (idempotent, best-effort)."""
+        """Close the WinRS shell on the host (idempotent, best-effort).
+
+        The close waits a bounded time, but is never dropped: work already
+        queued on the transport's thread (a stop behind a stalled request)
+        and the close itself still run once that request returns, which its
+        read timeout bounds. The CA bundle is removed after them, as the close
+        may still need it.
+        """
         if self._closed:
             return
         self._closed = True
+        cleanup_paths = self._cleanup_paths
+
+        def _close_and_clean_up() -> None:
+            try:
+                self._shell.close()
+            finally:
+                for path in cleanup_paths:
+                    with contextlib.suppress(OSError):
+                        os.unlink(path)
+
         try:
             await asyncio.wait_for(
-                asyncio.shield(self._call(self._shell.close)), _STOP_WAIT_SECONDS
+                asyncio.shield(self._call(_close_and_clean_up)), _STOP_WAIT_SECONDS
             )
         except Exception:  # noqa: BLE001 - closing is best-effort
             logger.debug("winrm shell close failed for %s", self._host, exc_info=True)
         finally:
-            self._executor.shutdown(wait=False, cancel_futures=True)
-            for path in self._cleanup_paths:
-                with contextlib.suppress(OSError):
-                    os.unlink(path)
+            # No cancel_futures: the queued stop and close must still run.
+            self._executor.shutdown(wait=False)
 
 
 def _write_ca_bundle(pem: str) -> str:
