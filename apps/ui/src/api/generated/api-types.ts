@@ -4542,7 +4542,9 @@ export interface paths {
      * Delete File Upload
      * @description Cancel an upload (tus termination): its parts are discarded.
      *
-     *     A finished upload's file stays; only the record of the upload goes.
+     *     A finished upload's file stays; only the record of the upload goes. Once
+     *     every byte arrived the upload cannot be cancelled (409): its file is being
+     *     stored.
      */
     delete: operations['delete_file_upload_file_repositories__file_repository_id__uploads__upload_id__delete'];
     options?: never;
@@ -33246,6 +33248,13 @@ export interface operations {
           'application/json': components['schemas']['ErrorDetail'];
         };
       };
+      /** @description Every byte arrived: the file is being stored */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
       /** @description Tus-Resumable 1.0.0 is required */
       412: {
         headers: {
@@ -33261,6 +33270,13 @@ export interface operations {
         content: {
           'application/json': components['schemas']['HTTPValidationError'];
         };
+      };
+      /** @description The store did not discard the parts; try again later */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
       };
     };
   };

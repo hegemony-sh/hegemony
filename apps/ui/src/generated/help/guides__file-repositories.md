@@ -112,7 +112,8 @@ store itself. Scripts can use the same routes with any client of the
 [tus protocol](https://tus.io/protocols/resumable-upload) (version 1.0.0):
 `POST /file-repositories/{id}/uploads` starts an upload, `HEAD` on the
 address it returns says the offset, `PATCH` sends the next chunk (at least
-5 MiB, except the last) and `DELETE` cancels it. Upload-Metadata carries
+5 MiB, except the last) and `DELETE` cancels it (until every byte arrived:
+then the file is being stored, and cancelling answers `409`). Upload-Metadata carries
 `filename`, `folder_path`, `tags` and `attributes`; tags and attributes too
 large for a header can instead go in a JSON body of the `POST`
 (`{"tags": {...}, "attributes": {...}}`). When every chunk arrived but the

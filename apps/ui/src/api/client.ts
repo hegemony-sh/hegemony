@@ -3959,12 +3959,42 @@ function encodeTusValue(value: string): string {
   return btoa(binary);
 }
 
-function rememberedUploads(): Storage | null {
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
+/**
+ * Where unfinished uploads are remembered across a reload. Storage that is
+ * blocked or full only costs that: the upload itself goes on.
+ */
+const rememberedUploads = {
+  get(key: string): string | null {
+    try {
+      return window.localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  },
+  set(key: string, value: string): void {
+    try {
+      window.localStorage.setItem(key, value);
+    } catch {
+      // Full or blocked: no resume after a reload, nothing else lost.
+    }
+  },
+  forget(key: string): void {
+    try {
+      window.localStorage.removeItem(key);
+    } catch {
+      // Nothing to forget.
+    }
+  },
+};
+
+/** A short, stable digest of *text* (FNV-1a), to tell attribute sets apart. */
+function digest(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
   }
+  return (hash >>> 0).toString(36);
 }
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
@@ -4037,17 +4067,20 @@ export async function resumableUploadFile(
       signal,
     });
   }
-  const storage = rememberedUploads();
   const folder = folderPath ?? '';
-  const memoryKey = `${RESUMABLE_KEY_PREFIX}${fileRepositoryId}:${folder}:${file.name}:${file.size}:${file.lastModified}`;
+  // The same file into the same place with the same attributes resumes; other
+  // attributes start afresh (tags are reconciled after the upload).
+  const memoryKey = `${RESUMABLE_KEY_PREFIX}${fileRepositoryId}:${folder}:${file.name}:${file.size}:${file.lastModified}:${digest(JSON.stringify(fields?.attributes ?? {}))}`;
   const base = `${API_BASE}/file-repositories/${fileRepositoryId}/uploads`;
 
-  let uploadId = storage?.getItem(memoryKey) ?? null;
+  let uploadId = rememberedUploads.get(memoryKey);
   let offset = 0;
   if (uploadId) {
-    const status = await getFileUploadStatus(fileRepositoryId, uploadId).catch(() => null);
+    // A failed lookup is reported as it is (the upload can be retried and
+    // resumed then); only an upload the API no longer has is forgotten.
+    const status = await getFileUploadStatus(fileRepositoryId, uploadId);
     if (status?.stored_file) {
-      storage?.removeItem(memoryKey);
+      rememberedUploads.forget(memoryKey);
       onProgress?.(file.size, file.size);
       return status.stored_file;
     }
@@ -4055,7 +4088,7 @@ export async function resumableUploadFile(
       offset = status.received;
     } else {
       uploadId = null;
-      storage?.removeItem(memoryKey);
+      rememberedUploads.forget(memoryKey);
     }
   }
   if (!uploadId) {
@@ -4078,10 +4111,10 @@ export async function resumableUploadFile(
     });
     const created = await handleResponse<FileUploadStatus>(response);
     uploadId = created.id;
-    storage?.setItem(memoryKey, uploadId);
+    rememberedUploads.set(memoryKey, uploadId);
   }
 
-  const forget = () => storage?.removeItem(memoryKey);
+  const forget = () => rememberedUploads.forget(memoryKey);
   let failures = 0;
   try {
     onProgress?.(offset, file.size);

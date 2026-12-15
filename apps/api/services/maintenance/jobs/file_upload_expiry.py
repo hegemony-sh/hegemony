@@ -13,6 +13,7 @@ cannot be reached stays for the next pass. Nothing is committed here; the
 maintenance runner commits the pass.
 """
 
+import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
 
@@ -22,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from packages.core.settings import get_settings
 
 from ....models import FileRepository, FileUpload
+from ...s3_client import delete_object
 from ...storage.connections import resolve_repository_connection
 from .. import JobResult
 
@@ -33,7 +35,7 @@ BATCH_SIZE = 200
 
 async def run(db: AsyncSession, now: datetime) -> JobResult:
     """Abort and delete expired unfinished uploads; delete old finished ones."""
-    from ....routers.file_uploads import discard_upload_parts
+    from ....routers.file_uploads import UploadCleanupError, discard_upload_parts
 
     # The columns are timestamptz: compare with an aware UTC time.
     if now.tzinfo is None:
@@ -51,28 +53,43 @@ async def run(db: AsyncSession, now: datetime) -> JobResult:
             )
             .order_by(FileUpload.expires_at.asc())
             .limit(BATCH_SIZE)
+            # A PATCH holding an upload's row is renewing it: skip it. A
+            # PATCH that comes after waits, then finds the upload gone.
+            .with_for_update(of=FileUpload, skip_locked=True)
         )
     ).all()
     discarded = 0
     kept = 0
     for upload, file_repository in rows:
-        if upload.completed_at is None:
-            try:
-                conn = await resolve_repository_connection(db, file_repository)
+        try:
+            conn = await resolve_repository_connection(db, file_repository)
+            if upload.completed_at is None:
                 await discard_upload_parts(file_repository, upload, conn)
-            except Exception as exc:
-                # Kept for the next pass: its parts are still in the store.
-                logger.warning(
-                    "Expired file upload not discarded",
-                    extra={
-                        "action": "file_upload_expiry",
-                        "upload_id": str(upload.id),
-                        "file_repository_id": str(file_repository.id),
-                        "error_type": type(exc).__name__,
-                    },
+            else:
+                # Its staging object was deleted when it finished, unless the
+                # store refused then: deleting a missing object succeeds.
+                deleted = await asyncio.to_thread(
+                    delete_object, file_repository.bucket, upload.staging_key, conn=conn
                 )
-                kept += 1
-                continue
+                if not deleted:
+                    raise UploadCleanupError("The store did not delete the staging object")
+        except Exception as exc:
+            # Kept for the next pass: its parts are still in the store. Moved
+            # to the back of the queue (still expired), so uploads behind it
+            # are not starved by one that keeps failing.
+            logger.warning(
+                "Expired file upload not discarded",
+                extra={
+                    "action": "file_upload_expiry",
+                    "upload_id": str(upload.id),
+                    "file_repository_id": str(file_repository.id),
+                    "error_type": type(exc).__name__,
+                },
+            )
+            upload.expires_at = now
+            kept += 1
+            continue
+        if upload.completed_at is None:
             discarded += 1
         await db.delete(upload)
     return JobResult(

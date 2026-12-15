@@ -46,6 +46,7 @@ class FakeStore:
         self.fail_part = False
         self.fail_read = False
         self.refuse_abort = False
+        self.refuse_delete = False
 
     def create_multipart_upload(self, bucket, key, content_type=None, *, conn):
         upload_id = f"mp-{len(self.multipart) + 1}"
@@ -80,13 +81,19 @@ class FakeStore:
         self.objects[key] = self.objects[source_key]
 
     def delete_object(self, bucket, key, *, conn):
+        if self.refuse_delete:
+            return False
         return self.objects.pop(key, None) is not None
 
     def stream_object(self, bucket, key, chunk_size=1024 * 1024, *, conn):
+        # Like s3_client.stream_object, which reports every failure as ValueError.
         if self.fail_read:
             from botocore.exceptions import EndpointConnectionError
 
-            raise EndpointConnectionError(endpoint_url="http://store.test")
+            cause = EndpointConnectionError(endpoint_url="http://store.test")
+            raise ValueError(f"Failed to stream object: {cause}") from cause
+        if key not in self.objects:
+            raise ValueError(f"Object not found: s3://{bucket}/{key}")
         data = self.objects[key]
         for start in range(0, len(data), chunk_size):
             yield data[start : start + chunk_size]
@@ -486,3 +493,152 @@ async def test_creation_body_holds_only_tags_and_attributes(api_client, repo, st
         json={"filename": "other.bin"},
     )
     assert resp.status_code == 422
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("value", ["\u00b2", "-1", "1" * 30, ""])
+async def test_offset_and_length_must_be_plain_decimals(api_client, repo, store, value):
+    resp = await api_client.post(
+        f"/file-repositories/{repo.id}/uploads",
+        headers={
+            **TUS,
+            # Bytes: httpx refuses non-ASCII header strings, a raw client need not.
+            "Upload-Length": value.encode("utf-8"),
+            "Upload-Metadata": _metadata(filename="a.bin"),
+        },
+    )
+    assert resp.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_non_ascii_metadata_is_a_bad_request(api_client, repo, store):
+    resp = await api_client.post(
+        f"/file-repositories/{repo.id}/uploads",
+        headers={
+            **TUS,
+            "Upload-Length": "4",
+            "Upload-Metadata": "filename \u00e9t\u00e9".encode(),
+        },
+    )
+    assert resp.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_upload_whose_bytes_all_arrived_cannot_be_cancelled(api_client, repo, store):
+    upload_id = (await _create(api_client, repo, 4)).json()["id"]
+    store.fail_read = True
+    assert (await _patch(api_client, repo, upload_id, 0, b"abcd")).status_code == 503
+    resp = await api_client.delete(f"/file-repositories/{repo.id}/uploads/{upload_id}", headers=TUS)
+    assert resp.status_code == 409
+    store.fail_read = False
+    assert (await _patch(api_client, repo, upload_id, 4, b"")).status_code == 204
+
+
+@pytest.mark.asyncio
+async def test_joined_data_gone_from_the_store_discards_the_upload(api_client, repo, store):
+    upload_id = (await _create(api_client, repo, 4)).json()["id"]
+    store.fail_read = True
+    await _patch(api_client, repo, upload_id, 0, b"abcd")
+    store.fail_read = False
+    store.objects.clear()
+    resp = await _patch(api_client, repo, upload_id, 4, b"")
+    assert resp.status_code == 410
+    status = await api_client.get(f"/file-repositories/{repo.id}/uploads/{upload_id}")
+    assert status.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_staging_object_left_by_a_finish_is_removed_by_the_expiry_job(
+    api_client, db_session, repo, store, monkeypatch
+):
+    import apps.api.services.maintenance.jobs.file_upload_expiry as job_mod
+
+    upload_id = (await _create(api_client, repo, 4)).json()["id"]
+    store.refuse_delete = True
+    done = await _patch(api_client, repo, upload_id, 0, b"abcd")
+    assert done.status_code == 204
+    staging = f"files/.uploads/{upload_id}"
+    assert staging in store.objects
+
+    row = await db_session.get(FileUpload, UUID(upload_id))
+    row.completed_at = datetime.now(UTC) - timedelta(days=30)
+    await db_session.commit()
+
+    async def _conn(db, file_repository):
+        return object()
+
+    monkeypatch.setattr(job_mod, "resolve_repository_connection", _conn)
+    monkeypatch.setattr(job_mod, "delete_object", store.delete_object)
+    # Refused once: the row stays for the next pass.
+    result = await job_mod.run(db_session, datetime.now(UTC))
+    assert result.notes["kept"] == 1
+    store.refuse_delete = False
+    result = await job_mod.run(db_session, datetime.now(UTC))
+    assert result.notes["kept"] == 0
+    assert staging not in store.objects
+    db_session.expire_all()
+    assert await db_session.get(FileUpload, UUID(upload_id)) is None
+
+
+@pytest.mark.asyncio
+async def test_expiry_job_moves_a_failing_upload_to_the_back(
+    api_client, db_session, repo, store, monkeypatch
+):
+    import apps.api.services.maintenance.jobs.file_upload_expiry as job_mod
+
+    upload_id = (await _create(api_client, repo, 8)).json()["id"]
+    row = await db_session.get(FileUpload, UUID(upload_id))
+    long_ago = datetime.now(UTC) - timedelta(days=3)
+    row.expires_at = long_ago
+    await db_session.commit()
+    store.refuse_abort = True
+
+    async def _conn(db, file_repository):
+        return object()
+
+    monkeypatch.setattr(job_mod, "resolve_repository_connection", _conn)
+    now = datetime.now(UTC)
+    await job_mod.run(db_session, now)
+    await db_session.commit()
+    db_session.expire_all()
+    row = await db_session.get(FileUpload, UUID(upload_id))
+    assert row is not None
+    assert row.expires_at.replace(tzinfo=UTC) == now
+
+
+@pytest.mark.asyncio
+async def test_locked_read_sees_progress_another_request_committed(
+    api_client, db_session, repo, store
+):
+    from sqlalchemy import update
+
+    upload_id = UUID((await _create(api_client, repo, 8)).json()["id"])
+    loaded = await uploads_mod._upload_or_404(db_session, repo.id, upload_id)
+    assert loaded.received == 0
+    # Another request moves the upload on behind this session's back.
+    await db_session.execute(
+        update(FileUpload)
+        .where(FileUpload.id == upload_id)
+        .values(received=4)
+        .execution_options(synchronize_session=False)
+    )
+    assert loaded.received == 0
+    locked = await uploads_mod._upload_or_404(db_session, repo.id, upload_id, lock=True)
+    assert locked.received == 4
+
+
+@pytest.mark.asyncio
+async def test_failed_creation_commit_aborts_the_multipart_upload(
+    api_client, db_session, repo, store, monkeypatch
+):
+    real_commit = db_session.commit
+
+    async def _commit():
+        if any(isinstance(obj, FileUpload) for obj in db_session.new):
+            raise RuntimeError("database went away")
+        await real_commit()
+
+    monkeypatch.setattr(db_session, "commit", _commit)
+    with pytest.raises(RuntimeError):
+        await _create(api_client, repo, 8)
+    assert store.aborted == ["mp-1"]

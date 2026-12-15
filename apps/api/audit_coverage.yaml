@@ -236,11 +236,11 @@ audited:
   - route: POST /file-repositories/{file_repository_id}/files/upload
     resource_type: stored_file
     actions: [upload, restore]
-    snapshot: after
+    snapshot: mixed  # restore records before and after; upload only after
   - route: PATCH /file-repositories/{file_repository_id}/uploads/{upload_id}
     resource_type: stored_file
     actions: [upload, restore]
-    snapshot: after
+    snapshot: mixed  # restore records before and after; upload only after
   - route: POST /file-repositories/{file_repository_id}/set-default
     resource_type: file_repository
     actions: [set_default]

@@ -36,7 +36,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import binascii
 import hashlib
 import json
 import logging
@@ -133,13 +132,21 @@ def _require_tus(request: Request) -> None:
         )
 
 
+def _decimal(raw: str | None) -> int | None:
+    """A header's non-negative ASCII decimal value, or None (``"²".isdigit()``
+    is true, yet int() refuses it)."""
+    if raw is None or not raw or len(raw) > 20 or not (raw.isascii() and raw.isdigit()):
+        return None
+    return int(raw)
+
+
 def _header_int(request: Request, name: str) -> int:
-    raw = request.headers.get(name)
-    if raw is None or not raw.isdigit():
+    value = _decimal(request.headers.get(name))
+    if value is None:
         raise HTTPException(
             status_code=400, detail=f"{name} must be a non-negative integer", headers=TUS_HEADERS
         )
-    return int(raw)
+    return value
 
 
 def _parse_metadata(raw: str | None) -> dict[str, str]:
@@ -152,7 +159,7 @@ def _parse_metadata(raw: str | None) -> dict[str, str]:
         key, _, encoded = pair.partition(" ")
         try:
             metadata[key] = base64.b64decode(encoded.strip(), validate=True).decode("utf-8")
-        except (binascii.Error, UnicodeDecodeError):
+        except ValueError:  # binascii.Error, UnicodeDecodeError, non-ASCII input
             raise HTTPException(
                 status_code=400,
                 detail=f"Upload-Metadata value for {key} is not base64 UTF-8",
@@ -269,7 +276,9 @@ async def _upload_or_404(
         FileUpload.id == upload_id, FileUpload.file_repository_id == file_repository_id
     )
     if lock:
-        query = query.with_for_update()
+        # Reload under the lock: another request may have moved the upload on
+        # since this session loaded it.
+        query = query.with_for_update().execution_options(populate_existing=True)
     upload = await db.scalar(query)
     # An expired, unfinished upload is gone for the client even before the
     # maintenance job discards it.
@@ -392,7 +401,25 @@ async def create_file_upload(
         expires_at=_expiry(now),
     )
     db.add(upload)
-    await db.commit()
+    bucket = file_repository.bucket  # a rollback expires the loaded rows
+    try:
+        await db.commit()
+    except Exception:
+        # No row tracks the multipart upload: abort it now (best effort).
+        await db.rollback()
+        try:
+            await asyncio.to_thread(
+                abort_multipart_upload,
+                bucket,
+                staging_key,
+                multipart_upload_id,
+                conn=conn,
+            )
+        except Exception as exc:
+            logger.warning(
+                "Multipart upload of an unsaved file upload not aborted: %s", type(exc).__name__
+            )
+        raise
     logger.info(
         json.dumps(
             {
@@ -467,8 +494,8 @@ async def _read_chunk(request: Request, spool: Any, limit: int) -> int | None:
             spool.write(piece)
     except ClientDisconnect:
         return None
-    declared = request.headers.get("Content-Length")
-    if declared is not None and declared.isdigit() and int(declared) != size:
+    declared = _decimal(request.headers.get("Content-Length"))
+    if declared is not None and declared != size:
         return None
     spool.seek(0)
     return size
@@ -616,12 +643,18 @@ async def _finish(
     try:
         try:
             sha256, md5, size = await _store_call(_hash_object, bucket, upload.staging_key, conn)
-        except ClientError as exc:
-            if _error_code(exc) not in {"NoSuchKey", "404"}:
-                raise
+        except ValueError as exc:
+            # stream_object reports every failure as ValueError.
+            if str(exc).startswith("Object not found"):
+                raise HTTPException(
+                    status_code=410,
+                    detail="The upload's data is gone from the store: start the upload again",
+                    headers=TUS_HEADERS,
+                ) from exc
+            logger.warning("Joined upload not read back: %s", type(exc.__cause__).__name__)
             raise HTTPException(
-                status_code=410,
-                detail="The upload's data is gone from the store: start the upload again",
+                status_code=503,
+                detail="The store could not be read; send an empty chunk later to finish.",
                 headers=TUS_HEADERS,
             ) from exc
         if size != upload.length:
@@ -659,10 +692,15 @@ async def _finish(
         # it is discarded, so the client does not resume it.
         staging_key = upload.staging_key
         await db.rollback()
-        await asyncio.to_thread(delete_object, bucket, staging_key, conn=conn)
+        deleted = await asyncio.to_thread(delete_object, bucket, staging_key, conn=conn)
         gone = await db.get(FileUpload, upload_id)
         if gone is not None:
-            await db.delete(gone)
+            if deleted:
+                await db.delete(gone)
+            else:
+                # Expired now, so the expiry job deletes the staging object
+                # later; the client already sees the upload as gone.
+                gone.expires_at = _now() - timedelta(seconds=1)
             await db.commit()
         raise
     await asyncio.to_thread(delete_object, bucket, upload.staging_key, conn=conn)
@@ -688,7 +726,12 @@ async def _finish(
 @router.delete(
     "/{file_repository_id}/uploads/{upload_id}",
     status_code=204,
-    responses={**AUTH_ERROR_RESPONSES, 412: {"description": "Tus-Resumable 1.0.0 is required"}},
+    responses={
+        **AUTH_ERROR_RESPONSES,
+        409: {"description": "Every byte arrived: the file is being stored"},
+        412: {"description": "Tus-Resumable 1.0.0 is required"},
+        503: {"description": "The store did not discard the parts; try again later"},
+    },
 )
 async def delete_file_upload(
     file_repository_id: UUID,
@@ -699,11 +742,22 @@ async def delete_file_upload(
 ) -> Response:
     """Cancel an upload (tus termination): its parts are discarded.
 
-    A finished upload's file stays; only the record of the upload goes.
+    A finished upload's file stays; only the record of the upload goes. Once
+    every byte arrived the upload cannot be cancelled (409): its file is being
+    stored.
     """
     _require_tus(request)
     file_repository = await _repository_or_404(db, file_repository_id, org)
     upload = await _upload_or_404(db, file_repository_id, upload_id, lock=True)
+    if upload.completed_at is None and upload.received == upload.length:
+        # Every byte arrived: the file is being stored (or will be, by an
+        # empty chunk). Cancelling now could race with that, so it is refused;
+        # delete the stored file instead, or let the upload expire.
+        raise HTTPException(
+            status_code=409,
+            detail="All of the file arrived and it is being stored; it cannot be cancelled now",
+            headers=_offset_headers(upload),
+        )
     if upload.completed_at is None:
         conn = await _resolve_connection_or_503(db, file_repository)
         try:
