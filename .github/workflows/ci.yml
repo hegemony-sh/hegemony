@@ -1468,7 +1468,8 @@ jobs:
       - name: Enable the WinRM HTTPS listener
         run: ./scripts/ci/enable-winrm.ps1
 
-      # --noconftest: the shared conftest files set up the API database.
+      # The same run as `task test:winrm` (Task is not installed on this
+      # runner). --noconftest: the shared conftest files set up the API database.
       - name: WinRM round-trip tests
         env:
           HEGEMONY_TEST_WINRM_REQUIRED: "1"
