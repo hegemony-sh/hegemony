@@ -55,12 +55,15 @@ class FakeStore:
         self.started[upload_id] = (key, datetime.now(UTC))
         return upload_id
 
-    def list_multipart_uploads(self, bucket, prefix, *, conn, limit=1000):
-        return [
+    def list_multipart_uploads(self, bucket, prefix, *, conn, after=None, page_size=1000):
+        held = [
             {"Key": key, "UploadId": upload_id, "Initiated": initiated}
             for upload_id, (key, initiated) in self.started.items()
             if upload_id in self.multipart and key.startswith(prefix)
-        ][:limit]
+        ]
+        start = int(after[1]) if after else 0
+        end = start + page_size
+        return held[start:end], (("", str(end)) if end < len(held) else None)
 
     def upload_part(self, bucket, key, upload_id, part_number, body, *, conn):
         if self.fail_part:
@@ -866,7 +869,7 @@ async def test_sweep_goes_past_tracked_uploads_to_an_untracked_one(
     assert set(store.multipart) == {"mp-1", "mp-2"}
 
 
-def test_multipart_listing_reads_every_page(monkeypatch):
+def test_multipart_listing_pages_follow_the_markers(monkeypatch):
     import apps.api.services.s3_client as s3_mod
 
     now = datetime.now(UTC)
@@ -890,6 +893,35 @@ def test_multipart_listing_reads_every_page(monkeypatch):
             return pages[kwargs.get("UploadIdMarker", "")]
 
     monkeypatch.setattr(s3_mod, "get_s3_client", lambda conn=None: _Client())
-    found = s3_mod.list_multipart_uploads("hegemony", "files/.uploads/")
-    assert [item["UploadId"] for item in found] == ["u1", "u2"]
+    first, after = s3_mod.list_multipart_uploads("hegemony", "files/.uploads/")
+    assert [item["UploadId"] for item in first] == ["u1"]
+    assert after == ("files/.uploads/a", "u1")
+    second, after = s3_mod.list_multipart_uploads("hegemony", "files/.uploads/", after=after)
+    assert [item["UploadId"] for item in second] == ["u2"]
+    assert after is None
     assert calls[1]["KeyMarker"] == "files/.uploads/a"
+
+
+@pytest.mark.asyncio
+async def test_sweep_reads_past_many_pages_of_tracked_uploads(
+    api_client, db_session, repo, store, monkeypatch
+):
+    import apps.api.services.maintenance.jobs.file_upload_expiry as job_mod
+
+    for _ in range(3):
+        tracked = (await _create(api_client, repo, 8)).json()["id"]
+        row = await db_session.get(FileUpload, UUID(tracked))
+        row.expires_at = datetime.now(UTC) + timedelta(days=30)
+        await db_session.commit()
+    await _orphan(api_client, db_session, repo, store, monkeypatch)
+    _age_all_multipart(store)
+
+    async def _conn(db, file_repository):
+        return object()
+
+    monkeypatch.setattr(job_mod, "resolve_repository_connection", _conn)
+    # One upload a page: the orphan is on the fourth page.
+    monkeypatch.setattr(job_mod, "PAGE_SIZE", 1)
+    result = await job_mod.run(db_session, datetime.now(UTC))
+    assert result.notes["untracked_aborted"] == 1
+    assert set(store.multipart) == {"mp-1", "mp-2", "mp-3"}
