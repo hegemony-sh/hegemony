@@ -1372,6 +1372,12 @@ jobs:
           uv run --no-sync pytest tests/integration/test_winrm_roundtrip.py
           -v --tb=short -p no:randomly --noconftest -rs
 
+      - name: WinRM event log (on failure)
+        if: failure()
+        run: >-
+          Get-WinEvent -LogName Microsoft-Windows-WinRM/Operational -MaxEvents 80 |
+          Format-List TimeCreated, Id, LevelDisplayName, Message
+
   postgres-tests:
     name: PostgreSQL-only Tests (advisory locks, bulk upserts)
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}

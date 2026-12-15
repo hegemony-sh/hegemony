@@ -36,6 +36,8 @@ $alphabet = [char[]](48..57 + 65..90 + 97..122)
 $bytes = [byte[]]::new(32)
 [System.Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
 $password = 'Hg1!' + (-join ($bytes | ForEach-Object { $alphabet[$_ % $alphabet.Length] }))
+# Masked in the job log before anything can print it.
+Write-Output "::add-mask::$password"
 $user = 'hegemony-ci'
 $secure = ConvertTo-SecureString $password -AsPlainText -Force
 New-LocalUser -Name $user -Password $secure -PasswordNeverExpires -AccountNeverExpires | Out-Null
@@ -51,7 +53,24 @@ Set-Item -Path WSMan:\localhost\Service\RootSDDL -Value $granted -Force
 
 Restart-Service WinRM
 
-Write-Output "::add-mask::$password"
+# First logon as the new account, timed, before the tests start: Windows
+# creates the account's profile on its first logon, which can take a while on
+# a fresh runner. PowerShell remoting first (its endpoint admits Remote
+# Management Users), then one command in a WinRS cmd shell, the path the
+# transport uses.
+$credential = [pscredential]::new("$env:COMPUTERNAME\$user", $secure)
+$options = New-PSSessionOption -OpenTimeout 180000 -OperationTimeout 180000
+$clock = [Diagnostics.Stopwatch]::StartNew()
+$who = Invoke-Command -ComputerName localhost -Credential $credential -SessionOption $options `
+    -ScriptBlock { whoami }
+Write-Output "PowerShell remoting as $who took $($clock.Elapsed.TotalSeconds) s"
+
+Set-Item -Path WSMan:\localhost\Client\TrustedHosts -Value 'localhost' -Force
+$clock.Restart()
+$out = winrs -r:localhost -u:"$env:COMPUTERNAME\$user" -p:$password hostname 2>&1
+Write-Output "winrs hostname took $($clock.Elapsed.TotalSeconds) s (exit $LASTEXITCODE): $out"
+if ($LASTEXITCODE -ne 0) { throw "winrs as $user failed" }
+
 Add-Content -Path $env:GITHUB_ENV -Value @(
     'HEGEMONY_TEST_WINRM_HOST=localhost',
     "HEGEMONY_TEST_WINRM_USERNAME=$env:COMPUTERNAME\$user",
