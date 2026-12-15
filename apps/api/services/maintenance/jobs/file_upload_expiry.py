@@ -13,7 +13,6 @@ cannot be reached stays for the next pass. Nothing is committed here; the
 maintenance runner commits the pass.
 """
 
-import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
 
@@ -23,7 +22,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from packages.core.settings import get_settings
 
 from ....models import FileRepository, FileUpload
-from ...s3_client import delete_object
 from ...storage.connections import resolve_repository_connection
 from .. import JobResult
 
@@ -35,7 +33,7 @@ BATCH_SIZE = 200
 
 async def run(db: AsyncSession, now: datetime) -> JobResult:
     """Abort and delete expired unfinished uploads; delete old finished ones."""
-    from ....routers.file_uploads import UploadCleanupError, discard_upload_parts
+    from ....routers.file_uploads import discard_staging_object, discard_upload_parts
 
     # The columns are timestamptz: compare with an aware UTC time.
     if now.tzinfo is None:
@@ -67,12 +65,8 @@ async def run(db: AsyncSession, now: datetime) -> JobResult:
                 await discard_upload_parts(file_repository, upload, conn)
             else:
                 # Its staging object was deleted when it finished, unless the
-                # store refused then: deleting a missing object succeeds.
-                deleted = await asyncio.to_thread(
-                    delete_object, file_repository.bucket, upload.staging_key, conn=conn
-                )
-                if not deleted:
-                    raise UploadCleanupError("The store did not delete the staging object")
+                # store refused then.
+                await discard_staging_object(file_repository, upload, conn)
         except Exception as exc:
             # Kept for the next pass: its parts are still in the store. Moved
             # to the back of the queue (still expired), so uploads behind it

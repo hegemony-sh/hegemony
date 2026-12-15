@@ -257,6 +257,43 @@ async def _read_json_fields(request: Request) -> dict[str, dict[str, Any] | None
     return fields
 
 
+async def _creation_was_lost(db: AsyncSession, upload_id: UUID) -> bool:
+    """After a failed commit: True only when the upload's row is surely absent.
+
+    A commit whose answer was lost may still have landed; when the database
+    cannot say, the row is taken to exist, so its multipart upload is kept.
+    """
+    try:
+        await db.rollback()
+        found = await db.scalar(select(FileUpload.id).where(FileUpload.id == upload_id))
+    except Exception:
+        return False
+    return found is None
+
+
+async def _abort_untracked(bucket: str, key: str, multipart_upload_id: str, conn: Any) -> None:
+    """Abort a multipart upload no row tracks (best effort).
+
+    When the store refuses, nothing here can retry it: the object store's own
+    rule for incomplete multipart uploads removes it (see the file
+    repositories guide).
+    """
+    try:
+        aborted = await asyncio.to_thread(
+            abort_multipart_upload, bucket, key, multipart_upload_id, conn=conn
+        )
+    except Exception as exc:
+        aborted = False
+        error = type(exc).__name__
+    else:
+        error = None
+    if not aborted:
+        logger.warning(
+            "Multipart upload of an unsaved file upload not aborted",
+            extra={"action": "file_upload_create", "staging_key": key, "error_type": error},
+        )
+
+
 async def _repository_or_404(
     db: AsyncSession, file_repository_id: UUID, org: Any
 ) -> FileRepositoryModel:
@@ -405,20 +442,10 @@ async def create_file_upload(
     try:
         await db.commit()
     except Exception:
-        # No row tracks the multipart upload: abort it now (best effort).
-        await db.rollback()
-        try:
-            await asyncio.to_thread(
-                abort_multipart_upload,
-                bucket,
-                staging_key,
-                multipart_upload_id,
-                conn=conn,
-            )
-        except Exception as exc:
-            logger.warning(
-                "Multipart upload of an unsaved file upload not aborted: %s", type(exc).__name__
-            )
+        # A commit whose answer was lost may have landed: its row then tracks
+        # the multipart upload, and the expiry job aborts it with the row.
+        if await _creation_was_lost(db, upload_id):
+            await _abort_untracked(bucket, staging_key, multipart_upload_id, conn)
         raise
     logger.info(
         json.dumps(
@@ -481,6 +508,14 @@ async def head_file_upload(
 
 async def _read_chunk(request: Request, spool: Any, limit: int) -> int | None:
     """Spool the request body; its size, or None when the client went away early."""
+    raw_length = request.headers.get("Content-Length")
+    declared = _decimal(raw_length)
+    if raw_length is not None and declared is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Content-Length must be a non-negative integer",
+            headers=TUS_HEADERS,
+        )
     size = 0
     try:
         async for piece in request.stream():
@@ -494,7 +529,6 @@ async def _read_chunk(request: Request, spool: Any, limit: int) -> int | None:
             spool.write(piece)
     except ClientDisconnect:
         return None
-    declared = _decimal(request.headers.get("Content-Length"))
     if declared is not None and declared != size:
         return None
     spool.seek(0)
@@ -703,13 +737,18 @@ async def _finish(
                 gone.expires_at = _now() - timedelta(seconds=1)
             await db.commit()
         raise
-    await asyncio.to_thread(delete_object, bucket, upload.staging_key, conn=conn)
+    staging_key = upload.staging_key
     done = await db.get(FileUpload, upload_id)
     if done is not None:
+        # Recorded before the staging object goes: a request that stops in
+        # between leaves the object for a retry (which finds the file by its
+        # content) or for the expiry job, never an upload with no result.
         done.stored_file_id = stored.id
         done.completed_at = _now()
         await db.commit()
         upload.stored_file_id = stored.id
+    # Refused: the expiry job deletes it with the finished upload's row.
+    await asyncio.to_thread(delete_object, bucket, staging_key, conn=conn)
     logger.info(
         json.dumps(
             {
@@ -758,17 +797,21 @@ async def delete_file_upload(
             detail="All of the file arrived and it is being stored; it cannot be cancelled now",
             headers=_offset_headers(upload),
         )
-    if upload.completed_at is None:
-        conn = await _resolve_connection_or_503(db, file_repository)
-        try:
+    conn = await _resolve_connection_or_503(db, file_repository)
+    try:
+        if upload.completed_at is None:
             await discard_upload_parts(file_repository, upload, conn)
-        except (UploadCleanupError, *STORE_UNREACHABLE_ERRORS) as exc:
-            # Kept, so cancelling again (or expiry) can still remove the parts.
-            raise HTTPException(
-                status_code=503,
-                detail="The store did not discard the upload's parts. Try again later.",
-                headers=TUS_HEADERS,
-            ) from exc
+        else:
+            # Its staging object went when it finished, unless the store
+            # refused then; the row is the only record left to retry with.
+            await discard_staging_object(file_repository, upload, conn)
+    except (UploadCleanupError, *STORE_UNREACHABLE_ERRORS) as exc:
+        # Kept, so cancelling again (or expiry) can still remove the parts.
+        raise HTTPException(
+            status_code=503,
+            detail="The store did not discard the upload's parts. Try again later.",
+            headers=TUS_HEADERS,
+        ) from exc
     await db.delete(upload)
     await db.commit()
     return Response(status_code=204, headers=TUS_HEADERS)
@@ -793,8 +836,18 @@ async def discard_upload_parts(
         raise UploadCleanupError("The store did not abort the multipart upload")
     if upload.received == upload.length:
         # Joined but not stored (the request stopped half-way): remove it.
-        deleted = await asyncio.to_thread(
-            delete_object, file_repository.bucket, upload.staging_key, conn=conn
-        )
-        if not deleted:
-            raise UploadCleanupError("The store did not delete the staging object")
+        await discard_staging_object(file_repository, upload, conn)
+
+
+async def discard_staging_object(
+    file_repository: FileRepositoryModel, upload: FileUpload, conn: Any
+) -> None:
+    """Delete the upload's joined staging object; deleting a missing one succeeds.
+
+    Raises UploadCleanupError when the store refused.
+    """
+    deleted = await asyncio.to_thread(
+        delete_object, file_repository.bucket, upload.staging_key, conn=conn
+    )
+    if not deleted:
+        raise UploadCleanupError("The store did not delete the staging object")

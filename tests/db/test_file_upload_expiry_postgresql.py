@@ -114,3 +114,64 @@ async def test_live_and_expired_uploads_are_told_apart(sessions, monkeypatch) ->
     async with maker() as db:
         assert await db.get(FileUpload, live.id) is not None
         assert await db.get(FileUpload, expired.id) is None
+
+
+@pytest.mark.asyncio
+async def test_chunk_sent_in_a_later_request_is_accepted(sessions, monkeypatch) -> None:
+    """Create, then PATCH over HTTP, each request in a session of its own."""
+    from contextlib import asynccontextmanager
+
+    import httpx
+
+    import apps.api.auth.rbac_middleware as rbac_mod
+    import apps.api.db as db_module
+    from apps.api.db import get_db
+    from apps.api.main import app
+    from tests.api.test_file_uploads import FakeStore, install_fake_store
+
+    maker, repository = sessions
+    install_fake_store(monkeypatch, FakeStore())
+
+    async def _get_db():
+        async with maker() as db:
+            yield db
+
+    @asynccontextmanager
+    async def _session_factory():
+        async with maker() as db:
+            yield db
+
+    app.dependency_overrides[get_db] = _get_db
+    monkeypatch.setattr(rbac_mod, "async_session_factory", _session_factory)
+    monkeypatch.setattr(db_module, "async_session_factory", _session_factory)
+    base = f"/file-repositories/{repository.id}/uploads"
+    tus = {"Tus-Resumable": "1.0.0"}
+    try:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            created = await client.post(
+                base,
+                headers={**tus, "Upload-Length": "8", "Upload-Metadata": "filename YS5iaW4="},
+            )
+            assert created.status_code == 201, created.text
+            upload_id = created.json()["id"]
+            sent = await client.patch(
+                f"{base}/{upload_id}",
+                headers={
+                    **tus,
+                    "Content-Type": "application/offset+octet-stream",
+                    "Upload-Offset": "0",
+                },
+                content=b"abcd",
+            )
+            assert sent.status_code == 204, sent.text
+            assert sent.headers["Upload-Offset"] == "4"
+            head = await client.head(f"{base}/{upload_id}", headers=tus)
+            assert head.headers["Upload-Offset"] == "4"
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+        async with maker() as db:
+            await db.execute(
+                delete(FileUpload).where(FileUpload.file_repository_id == repository.id)
+            )
+            await db.commit()

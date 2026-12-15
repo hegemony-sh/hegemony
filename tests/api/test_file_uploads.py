@@ -99,9 +99,8 @@ class FakeStore:
             yield data[start : start + chunk_size]
 
 
-@pytest.fixture
-def store(monkeypatch: pytest.MonkeyPatch) -> FakeStore:
-    fake = FakeStore()
+def install_fake_store(monkeypatch: pytest.MonkeyPatch, fake: FakeStore) -> None:
+    """Route the upload router's store calls to *fake*."""
     for name in (
         "create_multipart_upload",
         "upload_part",
@@ -119,6 +118,12 @@ def store(monkeypatch: pytest.MonkeyPatch) -> FakeStore:
     monkeypatch.setattr(uploads_mod, "_resolve_connection_or_503", _conn)
     monkeypatch.setattr(repositories_mod, "_resolve_connection_or_503", _conn)
     monkeypatch.setattr(uploads_mod, "MULTIPART_MIN_PART_BYTES", MIN_PART)
+
+
+@pytest.fixture
+def store(monkeypatch: pytest.MonkeyPatch) -> FakeStore:
+    fake = FakeStore()
+    install_fake_store(monkeypatch, fake)
     return fake
 
 
@@ -154,7 +159,7 @@ async def _create(client, repo, length: int, **fields: str):
     )
 
 
-async def _patch(client, repo, upload_id, offset: int, body: bytes, **extra: str):
+async def _patch(client, repo, upload_id, offset: int, body: bytes, **extra: str | bytes):
     return await client.patch(
         f"/file-repositories/{repo.id}/uploads/{upload_id}",
         headers={**CHUNK, "Upload-Offset": str(offset), **extra},
@@ -568,7 +573,6 @@ async def test_staging_object_left_by_a_finish_is_removed_by_the_expiry_job(
         return object()
 
     monkeypatch.setattr(job_mod, "resolve_repository_connection", _conn)
-    monkeypatch.setattr(job_mod, "delete_object", store.delete_object)
     # Refused once: the row stays for the next pass.
     result = await job_mod.run(db_session, datetime.now(UTC))
     assert result.notes["kept"] == 1
@@ -642,3 +646,84 @@ async def test_failed_creation_commit_aborts_the_multipart_upload(
     with pytest.raises(RuntimeError):
         await _create(api_client, repo, 8)
     assert store.aborted == ["mp-1"]
+
+
+@pytest.mark.asyncio
+async def test_creation_commit_that_landed_keeps_the_multipart_upload(
+    api_client, db_session, repo, store, monkeypatch
+):
+    real_commit = db_session.commit
+
+    async def _commit():
+        lost = any(isinstance(obj, FileUpload) for obj in db_session.new)
+        await real_commit()
+        if lost:
+            raise RuntimeError("the answer to the commit was lost")
+
+    monkeypatch.setattr(db_session, "commit", _commit)
+    with pytest.raises(RuntimeError):
+        await _create(api_client, repo, 8)
+    assert store.aborted == []
+    rows = (await db_session.execute(select(FileUpload))).scalars().all()
+    assert [row.multipart_upload_id for row in rows] == ["mp-1"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("header", ["Upload-Offset", "Content-Length"])
+async def test_chunk_headers_must_be_plain_decimals(api_client, repo, store, header):
+    upload_id = (await _create(api_client, repo, 8)).json()["id"]
+    resp = await _patch(api_client, repo, upload_id, 0, b"abcd", **{header: "\u00b2".encode()})
+    assert resp.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_finish_stopped_before_its_record_is_retried(
+    api_client, db_session, repo, store, monkeypatch
+):
+    upload_id = (await _create(api_client, repo, 4)).json()["id"]
+    real_commit = db_session.commit
+    real_store = uploads_mod._store_received_file
+    armed: list[bool] = []
+
+    async def _store(*args, **kwargs):
+        stored = await real_store(*args, **kwargs)
+        armed.append(True)  # the next commit records the finish: it fails
+        return stored
+
+    async def _commit():
+        if armed:
+            armed.clear()
+            raise RuntimeError("database went away")
+        await real_commit()
+
+    monkeypatch.setattr(uploads_mod, "_store_received_file", _store)
+    monkeypatch.setattr(db_session, "commit", _commit)
+    with pytest.raises(RuntimeError):
+        await _patch(api_client, repo, upload_id, 0, b"abcd")
+    await db_session.rollback()
+    await db_session.refresh(repo)  # the rollback expired it
+    monkeypatch.setattr(db_session, "commit", real_commit)
+    monkeypatch.setattr(uploads_mod, "_store_received_file", real_store)
+    assert f"files/.uploads/{upload_id}" in store.objects
+
+    retried = await _patch(api_client, repo, upload_id, 4, b"")
+    assert retried.status_code == 204
+    stored = (await db_session.execute(select(StoredFileModel))).scalars().all()
+    assert retried.headers["Hegemony-Stored-File-Id"] == str(stored[0].id)
+    assert f"files/.uploads/{upload_id}" not in store.objects
+
+
+@pytest.mark.asyncio
+async def test_delete_of_a_finished_upload_keeps_it_while_staging_stays(
+    api_client, db_session, repo, store
+):
+    upload_id = (await _create(api_client, repo, 4)).json()["id"]
+    store.refuse_delete = True
+    assert (await _patch(api_client, repo, upload_id, 0, b"abcd")).status_code == 204
+    url = f"/file-repositories/{repo.id}/uploads/{upload_id}"
+    assert (await api_client.delete(url, headers=TUS)).status_code == 503
+    db_session.expire_all()
+    assert await db_session.get(FileUpload, UUID(upload_id)) is not None
+    store.refuse_delete = False
+    assert (await api_client.delete(url, headers=TUS)).status_code == 204
+    assert f"files/.uploads/{upload_id}" not in store.objects
