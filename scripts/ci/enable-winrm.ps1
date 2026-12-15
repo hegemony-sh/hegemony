@@ -6,10 +6,11 @@
 # Turn a throwaway Windows CI runner into a WinRM (Windows Remote Management)
 # target for tests/integration/test_winrm_roundtrip.py:
 #   - an HTTPS listener on 5986 with a fresh self-signed certificate,
-#   - a local user that is not an administrator, with a random password,
-#     allowed to log in ("Remote Management Users") and granted Read and
-#     Execute in WinRM's root security descriptor, which opening a remote
-#     shell needs (the group alone gets "Access is denied"),
+#   - a local administrator with a random password, with remote UAC
+#     filtering off (LocalAccountTokenFilterPolicy) so its WinRM logons get
+#     a full token. An account that is not an administrator gets "Access is
+#     denied" with Remote Management Users alone and, with Execute granted in
+#     WinRM's RootSDDL, "could not launch a host process" on this image,
 #   - the certificate as PEM, so the test checks it like a real CA.
 # Writes HEGEMONY_TEST_WINRM_* to $GITHUB_ENV. Only for disposable runners:
 # it changes the machine's WinRM configuration.
@@ -41,32 +42,18 @@ Write-Output "::add-mask::$password"
 $user = 'hegemony-ci'
 $secure = ConvertTo-SecureString $password -AsPlainText -Force
 New-LocalUser -Name $user -Password $secure -PasswordNeverExpires -AccountNeverExpires | Out-Null
-Add-LocalGroupMember -Group 'Remote Management Users' -Member $user
-
-# Read and Execute for the user alone, added to the DACL ahead of the SACL.
-$sid = (Get-LocalUser -Name $user).SID.Value
-$sddl = (Get-Item -Path WSMan:\localhost\Service\RootSDDL).Value
-$ace = "(A;;GXGR;;;$sid)"
-$at = $sddl.IndexOf(')S:')
-$granted = if ($at -ge 0) { $sddl.Insert($at + 1, $ace) } else { $sddl + $ace }
-Set-Item -Path WSMan:\localhost\Service\RootSDDL -Value $granted -Force
+Add-LocalGroupMember -Group 'Administrators' -Member $user
+New-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' `
+    -Name 'LocalAccountTokenFilterPolicy' -PropertyType DWord -Value 1 -Force | Out-Null
 
 Restart-Service WinRM
 
-# First logon as the new account, timed, before the tests start: Windows
-# creates the account's profile on its first logon, which can take a while on
-# a fresh runner. PowerShell remoting first (its endpoint admits Remote
-# Management Users), then one command in a WinRS cmd shell, the path the
-# transport uses.
-$credential = [pscredential]::new("$env:COMPUTERNAME\$user", $secure)
-$options = New-PSSessionOption -OpenTimeout 180000 -OperationTimeout 180000
-$clock = [Diagnostics.Stopwatch]::StartNew()
-$who = Invoke-Command -ComputerName localhost -Credential $credential -SessionOption $options `
-    -ScriptBlock { whoami }
-Write-Output "PowerShell remoting as $who took $($clock.Elapsed.TotalSeconds) s"
-
+# First logon as the new account, timed, with Windows' own client and the
+# path the transport uses (a WinRS cmd shell): Windows creates the account's
+# profile on its first logon, and a failure here is the setup's, not the
+# transport's.
 Set-Item -Path WSMan:\localhost\Client\TrustedHosts -Value 'localhost' -Force
-$clock.Restart()
+$clock = [Diagnostics.Stopwatch]::StartNew()
 $out = winrs -r:localhost -u:"$env:COMPUTERNAME\$user" -p:$password hostname 2>&1
 Write-Output "winrs hostname took $($clock.Elapsed.TotalSeconds) s (exit $LASTEXITCODE): $out"
 if ($LASTEXITCODE -ne 0) { throw "winrs as $user failed" }
