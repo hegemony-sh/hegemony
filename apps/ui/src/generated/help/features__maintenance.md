@@ -43,7 +43,8 @@ last-run state in the `maintenance_jobs` table.
 - `file_upload_expiry` discards resumable file uploads left unfinished past
   `HEGEMONY_FILE_UPLOAD_EXPIRY_HOURS` (24 by default) and the parts that
   arrived of them in the store, and forgets finished ones after the same
-  time. It runs hourly.
+  time. It also aborts multipart uploads older than that in each repository's
+  `.uploads/` staging prefix that no upload record names. It runs hourly.
 - `inventory_sync_history_retention` deletes inventory sync history rows
   older than `HEGEMONY_INVENTORY_SYNC_HISTORY_RETENTION_DAYS` (30 by default,
   `0` keeps every row) in bounded batches. Each provider's newest

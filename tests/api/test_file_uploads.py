@@ -42,6 +42,7 @@ class FakeStore:
     def __init__(self) -> None:
         self.objects: dict[str, bytes] = {}
         self.multipart: dict[str, dict[int, bytes]] = {}
+        self.started: dict[str, tuple[str, datetime]] = {}
         self.aborted: list[str] = []
         self.fail_part = False
         self.fail_read = False
@@ -49,9 +50,17 @@ class FakeStore:
         self.refuse_delete = False
 
     def create_multipart_upload(self, bucket, key, content_type=None, *, conn):
-        upload_id = f"mp-{len(self.multipart) + 1}"
+        upload_id = f"mp-{len(self.started) + 1}"
         self.multipart[upload_id] = {}
+        self.started[upload_id] = (key, datetime.now(UTC))
         return upload_id
+
+    def list_multipart_uploads(self, bucket, prefix, *, conn, limit=1000):
+        return [
+            {"Key": key, "UploadId": upload_id, "Initiated": initiated}
+            for upload_id, (key, initiated) in self.started.items()
+            if upload_id in self.multipart and key.startswith(prefix)
+        ][:limit]
 
     def upload_part(self, bucket, key, upload_id, part_number, body, *, conn):
         if self.fail_part:
@@ -117,6 +126,11 @@ def install_fake_store(monkeypatch: pytest.MonkeyPatch, fake: FakeStore) -> None
 
     monkeypatch.setattr(uploads_mod, "_resolve_connection_or_503", _conn)
     monkeypatch.setattr(repositories_mod, "_resolve_connection_or_503", _conn)
+    # The expiry job's sweep of untracked multipart uploads.
+    import apps.api.services.maintenance.jobs.file_upload_expiry as job_mod
+
+    monkeypatch.setattr(job_mod, "list_multipart_uploads", fake.list_multipart_uploads)
+    monkeypatch.setattr(job_mod, "abort_multipart_upload", fake.abort_multipart_upload)
     monkeypatch.setattr(uploads_mod, "MULTIPART_MIN_PART_BYTES", MIN_PART)
 
 
@@ -727,3 +741,44 @@ async def test_delete_of_a_finished_upload_keeps_it_while_staging_stays(
     store.refuse_delete = False
     assert (await api_client.delete(url, headers=TUS)).status_code == 204
     assert f"files/.uploads/{upload_id}" not in store.objects
+
+
+@pytest.mark.asyncio
+async def test_expiry_job_aborts_a_multipart_upload_no_row_names(
+    api_client, db_session, repo, store, monkeypatch
+):
+    import apps.api.services.maintenance.jobs.file_upload_expiry as job_mod
+
+    real_commit = db_session.commit
+
+    async def _commit():
+        if any(isinstance(obj, FileUpload) for obj in db_session.new):
+            raise RuntimeError("database went away")
+        await real_commit()
+
+    # The row is never saved and the abort is refused: nothing tracks it.
+    store.refuse_abort = True
+    monkeypatch.setattr(db_session, "commit", _commit)
+    with pytest.raises(RuntimeError):
+        await _create(api_client, repo, 8)
+    monkeypatch.setattr(db_session, "commit", real_commit)
+    await db_session.refresh(repo)
+    store.refuse_abort = False
+    tracked = (await _create(api_client, repo, 8)).json()["id"]
+    assert set(store.multipart) == {"mp-1", "mp-2"}
+
+    async def _conn(db, file_repository):
+        return object()
+
+    monkeypatch.setattr(job_mod, "resolve_repository_connection", _conn)
+    # Not yet past the expiry: both stay.
+    result = await job_mod.run(db_session, datetime.now(UTC))
+    assert result.notes["untracked_aborted"] == 0
+    # Past it: only the one no row names goes; the tracked one is the
+    # expiry's own work (its row is still live at this point).
+    row = await db_session.get(FileUpload, UUID(tracked))
+    row.expires_at = datetime.now(UTC) + timedelta(days=30)
+    await db_session.commit()
+    result = await job_mod.run(db_session, datetime.now(UTC) + timedelta(days=2))
+    assert result.notes["untracked_aborted"] == 1
+    assert set(store.multipart) == {"mp-2"}

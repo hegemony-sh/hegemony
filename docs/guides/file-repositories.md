@@ -104,11 +104,11 @@ waits a moment, asks the API how much arrived and sends the rest; reloading
 the page and adding the same file to the same folder again goes on from
 where it stopped too. An upload left unfinished for
 `HEGEMONY_FILE_UPLOAD_EXPIRY_HOURS` (24 by default) expires, and the
-`file_upload_expiry` maintenance job removes what arrived of it. In the
-rare case where the database and the store both fail as an upload starts, a
-part upload can be left that no record tracks; a rule on the bucket that
-aborts incomplete multipart uploads after a few days (most S3 stores offer
-one) removes it. Each chunk
+`file_upload_expiry` maintenance job removes what arrived of it. The job
+also aborts any multipart upload in a repository's `.uploads/` staging prefix
+that is older than that and that no upload record names (one whose record was
+never saved, when the database failed as it started), so the store keeps no
+parts nobody can resume. Each chunk
 goes through the API to the store, so the browser never needs access to the
 store itself. Scripts can use the same routes with any client of the
 [tus protocol](https://tus.io/protocols/resumable-upload) (version 1.0.0):

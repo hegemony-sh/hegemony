@@ -118,8 +118,13 @@ def _expiry(now: datetime) -> datetime:
     return now + timedelta(hours=get_settings().file_upload_expiry_hours)
 
 
+def staging_prefix(prefix: str) -> str:
+    """Where a repository's uploads are staged; the expiry job sweeps it."""
+    return f"{prefix.strip('/')}/.uploads/"
+
+
 def _staging_key(prefix: str, upload_id: UUID) -> str:
-    return f"{prefix.strip('/')}/.uploads/{upload_id}"
+    return f"{staging_prefix(prefix)}{upload_id}"
 
 
 def _require_tus(request: Request) -> None:
@@ -274,9 +279,8 @@ async def _creation_was_lost(db: AsyncSession, upload_id: UUID) -> bool:
 async def _abort_untracked(bucket: str, key: str, multipart_upload_id: str, conn: Any) -> None:
     """Abort a multipart upload no row tracks (best effort).
 
-    When the store refuses, nothing here can retry it: the object store's own
-    rule for incomplete multipart uploads removes it (see the file
-    repositories guide).
+    When the store refuses, the expiry job's sweep of the staging prefix
+    aborts it later: it aborts multipart uploads no row names.
     """
     try:
         aborted = await asyncio.to_thread(

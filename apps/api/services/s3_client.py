@@ -551,6 +551,22 @@ def abort_multipart_upload(
     return True
 
 
+def list_multipart_uploads(
+    bucket: str, prefix: str, *, conn: S3Connection | None = None, limit: int = 1000
+) -> list[dict[str, Any]]:
+    """Multipart uploads in progress under ``prefix`` (at most ``limit``).
+
+    Each is ``{"Key", "UploadId", "Initiated"}``; ``Initiated`` is aware UTC.
+    """
+    response = get_s3_client(conn).list_multipart_uploads(
+        Bucket=bucket, Prefix=prefix, MaxUploads=limit
+    )
+    return [
+        {"Key": item["Key"], "UploadId": item["UploadId"], "Initiated": item["Initiated"]}
+        for item in response.get("Uploads", [])
+    ]
+
+
 def copy_object(
     bucket: str, source_key: str, key: str, *, conn: S3Connection | None = None
 ) -> None:

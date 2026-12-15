@@ -9,10 +9,15 @@ An upload no chunk reached for ``HEGEMONY_FILE_UPLOAD_EXPIRY_HOURS`` is
 abandoned: its multipart upload is aborted in the object store, so its parts
 stop taking space, and its row goes. A finished upload's row only records
 which file it stored; it goes after the same time. An upload whose store
-cannot be reached stays for the next pass. Nothing is committed here; the
-maintenance runner commits the pass.
+cannot be reached stays for the next pass.
+
+Each pass also sweeps every repository's staging prefix for multipart uploads
+older than the expiry that no row names: an upload whose row was never saved
+(the database failed as it started) and whose abort failed then. Nothing is
+committed here; the maintenance runner commits the pass.
 """
 
+import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
 
@@ -22,6 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from packages.core.settings import get_settings
 
 from ....models import FileRepository, FileUpload
+from ...s3_client import abort_multipart_upload, list_multipart_uploads
 from ...storage.connections import resolve_repository_connection
 from .. import JobResult
 
@@ -86,8 +92,66 @@ async def run(db: AsyncSession, now: datetime) -> JobResult:
         if upload.completed_at is None:
             discarded += 1
         await db.delete(upload)
+    untracked = await _abort_untracked(db, now - timedelta(hours=hours))
     return JobResult(
         scanned=len(rows),
-        affected=len(rows) - kept,
-        notes={"expiry_hours": hours, "unfinished_discarded": discarded, "kept": kept},
+        affected=len(rows) - kept + untracked,
+        notes={
+            "expiry_hours": hours,
+            "unfinished_discarded": discarded,
+            "kept": kept,
+            "untracked_aborted": untracked,
+        },
     )
+
+
+async def _abort_untracked(db: AsyncSession, before: datetime) -> int:
+    """Abort staged multipart uploads started before *before* that no row names."""
+    from ....routers.file_uploads import staging_prefix
+
+    aborted = 0
+    for file_repository in (await db.execute(select(FileRepository))).scalars().all():
+        if aborted >= BATCH_SIZE:
+            break
+        try:
+            conn = await resolve_repository_connection(db, file_repository)
+            found = await asyncio.to_thread(
+                list_multipart_uploads,
+                file_repository.bucket,
+                staging_prefix(file_repository.prefix),
+                conn=conn,
+            )
+            stale = [item for item in found if item["Initiated"] < before]
+            if not stale:
+                continue
+            known = set(
+                (
+                    await db.execute(
+                        select(FileUpload.multipart_upload_id).where(
+                            FileUpload.file_repository_id == file_repository.id
+                        )
+                    )
+                ).scalars()
+            )
+            for item in stale[: BATCH_SIZE - aborted]:
+                if item["UploadId"] in known:
+                    continue
+                if await asyncio.to_thread(
+                    abort_multipart_upload,
+                    file_repository.bucket,
+                    item["Key"],
+                    item["UploadId"],
+                    conn=conn,
+                ):
+                    aborted += 1
+        except Exception as exc:
+            # Tried again on the next pass.
+            logger.warning(
+                "Staged uploads not swept",
+                extra={
+                    "action": "file_upload_expiry",
+                    "file_repository_id": str(file_repository.id),
+                    "error_type": type(exc).__name__,
+                },
+            )
+    return aborted
