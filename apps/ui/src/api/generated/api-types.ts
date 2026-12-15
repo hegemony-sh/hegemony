@@ -32893,6 +32893,15 @@ export interface operations {
           'application/json': components['schemas']['ErrorDetail'];
         };
       };
+      /** @description Conflict - another file in the folder has this name */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ConflictDetail'];
+        };
+      };
       /** @description Validation Error */
       422: {
         headers: {
@@ -32944,6 +32953,15 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Conflict - another file in the folder has this name */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ConflictDetail'];
         };
       };
       /** @description Validation Error */

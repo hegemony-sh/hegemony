@@ -503,6 +503,107 @@ async def test_an_import_refuses_bad_fields_before_it_downloads(db_session, repo
     assert fetched == []
 
 
+# ── A name the folder has ─────────────────────────────────────────────────────
+
+
+async def _upload_named(db_session, repository, monkeypatch, name, content, folder=None):
+    monkeypatch.setattr("apps.api.routers.repositories.put_object_stream", lambda **_: None)
+
+    async def _no_connection(db, repo):
+        return None
+
+    monkeypatch.setattr(
+        "apps.api.routers.repositories.resolve_repository_connection", _no_connection
+    )
+    with org_context_vars(repository.org_id):
+        return await upload_file(
+            file_repository_id=repository.id,
+            principal=None,
+            org=DEFAULT_ORG_CTX,
+            file=UploadFile(file=io.BytesIO(content), filename=name),
+            db=db_session,
+            file_type="file",
+            expected_sha256=None,
+            tags=None,
+            attributes=None,
+            folder_path=folder,
+        )
+
+
+@pytest.mark.asyncio
+async def test_an_upload_under_a_name_the_folder_has_is_refused(db_session, repo, monkeypatch):
+    """Two files under one path make a file reference to it ambiguous."""
+    first = await _upload_named(db_session, repo, monkeypatch, "cat9k.bin", b"one", "iosxe")
+
+    with pytest.raises(HTTPException) as exc:
+        await _upload_named(db_session, repo, monkeypatch, "cat9k.bin", b"two", "iosxe")
+
+    assert exc.value.status_code == 409
+    assert str(exc.value.detail) == "A file named cat9k.bin already exists in folder iosxe"
+    rows = (await db_session.execute(select(StoredFileModel))).scalars().all()
+    assert [row.id for row in rows] == [first.id]
+
+
+@pytest.mark.asyncio
+async def test_the_same_name_in_another_folder_and_the_same_file_again_are_accepted(
+    db_session, repo, monkeypatch
+):
+    first = await _upload_named(db_session, repo, monkeypatch, "cat9k.bin", b"one", "iosxe")
+
+    other = await _upload_named(db_session, repo, monkeypatch, "cat9k.bin", b"two", "archive")
+    # The same content again is not a conflict: the existing file comes back.
+    again = await _upload_named(db_session, repo, monkeypatch, "cat9k.bin", b"one", "iosxe")
+
+    assert other.id != first.id
+    assert other.folder_path == "archive"
+    assert again.id == first.id
+
+
+@pytest.mark.asyncio
+async def test_an_import_under_a_name_the_folder_has_is_refused(db_session, repo, monkeypatch):
+    import contextlib
+
+    existing = await _file(db_session, repo, "image.bin")
+    stored: list[str] = []
+
+    class _Response:
+        is_redirect = False
+        headers: dict[str, str] = {}
+
+        def raise_for_status(self) -> None:
+            return None
+
+        async def aiter_bytes(self, _size):
+            yield b"other content"
+
+    @contextlib.asynccontextmanager
+    async def _stream(client, url, addresses):
+        yield _Response()
+
+    async def _put(**kwargs):
+        stored.append(kwargs["key"])
+
+    monkeypatch.setattr(
+        "apps.api.routers.repositories.validate_url_for_ssrf", lambda url, **_: ["93.184.216.34"]
+    )
+    monkeypatch.setattr("apps.api.routers.repositories._stream_from_validated_address", _stream)
+    monkeypatch.setattr("apps.api.routers.repositories._put_object_or_400", _put)
+    with org_context_vars(repo.org_id), pytest.raises(HTTPException) as exc:
+        await import_file(
+            file_repository_id=repo.id,
+            request=FileImportRequest(url="https://example.com/image.bin"),
+            principal=None,
+            org=DEFAULT_ORG_CTX,
+            db=db_session,
+        )
+
+    assert exc.value.status_code == 409
+    assert "already exists in the repository root" in str(exc.value.detail)
+    assert stored == []
+    rows = (await db_session.execute(select(StoredFileModel))).scalars().all()
+    assert [row.id for row in rows] == [existing.id]
+
+
 def test_the_contract_documents_both_422_shapes() -> None:
     """A bad query or body answers FastAPI's error list; a malformed tags filter
     or an edit past a limit answers a text detail. Both shapes are documented."""

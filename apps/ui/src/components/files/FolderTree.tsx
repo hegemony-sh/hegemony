@@ -30,9 +30,12 @@ export interface FolderTreeEntry {
 
 /** Files dragged onto a folder; see FolderTree's `drop`. */
 export interface FolderTreeDrop {
-  /** Whether what is being dragged may be dropped on *path* (false when nothing is). */
-  canDrop: (path: string) => boolean;
-  onDrop: (path: string) => void;
+  /**
+   * What a drop of this drag on *path* does: "move" (files of the list),
+   * "copy" (files from the computer, uploaded), or false when it may not drop.
+   */
+  canDrop: (path: string, event: React.DragEvent) => 'move' | 'copy' | false;
+  onDrop: (path: string, event: React.DragEvent) => void;
 }
 
 export interface FolderTreeProps {
@@ -108,17 +111,18 @@ export function FolderTree({
   const dropProps = (path: string): React.HTMLAttributes<HTMLElement> | undefined =>
     drop && {
       onDragOver: (event) => {
-        if (!drop.canDrop(path)) return;
+        const effect = drop.canDrop(path, event);
+        if (!effect) return;
         event.preventDefault();
-        event.dataTransfer.dropEffect = 'move';
+        event.dataTransfer.dropEffect = effect;
         setDropTargetPath(path);
       },
       onDragLeave: () => setDropTargetPath((current) => (current === path ? null : current)),
       onDrop: (event) => {
         setDropTargetPath(null);
-        if (!drop.canDrop(path)) return;
+        if (!drop.canDrop(path, event)) return;
         event.preventDefault();
-        drop.onDrop(path);
+        drop.onDrop(path, event);
       },
     };
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(ancestorsOf(currentPath)));
@@ -178,7 +182,12 @@ export function FolderTree({
                     <Folder className="size-4 shrink-0 text-muted-foreground" />
                   )
                 }
-                onClick={() => onNavigate(folder.path)}
+                onClick={() => {
+                  // Opening a folder also unfolds it; clicking the open folder
+                  // again folds it.
+                  if (hasChildren && (current || !open)) toggle(folder.path);
+                  onNavigate(folder.path);
+                }}
               />
             </div>
             {hasChildren && open && renderNodes(folder.children)}

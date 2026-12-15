@@ -24,6 +24,7 @@ export {
   type FileRepositoryBrowserProps,
 } from './files/FileRepositoryBrowser';
 export { FolderTree, type FolderTreeEntry, type FolderTreeProps } from './files/FolderTree';
+export { UploadProgressPanel } from './files/UploadProgressPanel';
 export { RowActions, RowContextMenu, type RowAction } from './RowActions';
 export { StatusBadge } from './StatusBadge';
 export { ToggleButtonGroup, type ToggleButtonOption } from './ToggleButtonGroup';

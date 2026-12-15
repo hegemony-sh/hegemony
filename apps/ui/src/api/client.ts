@@ -1592,20 +1592,54 @@ export function extensionUpload(
     return Promise.reject(new Error(`Not an API path: ${path}`));
   }
   const query = new URLSearchParams(options.query ?? {}).toString();
+  return sendWithProgress(
+    method,
+    `${API_BASE}${path}${query ? `?${query}` : ''}`,
+    file,
+    createHeaders(file.type || 'application/octet-stream'),
+    { onProgress: options.onProgress },
+  );
+}
+
+/** What an upload reports while it runs, and how it is stopped. */
+export interface UploadProgressOptions {
+  /** Bytes sent so far and in all, as the browser reports them. */
+  onProgress?: (loaded: number, total: number) => void;
+  /** Aborting it stops the upload; the promise rejects with an AbortError. */
+  signal?: AbortSignal;
+}
+
+/**
+ * Send *body* with XMLHttpRequest, which (unlike fetch) reports upload
+ * progress. Resolves to the parsed answer (null when empty) and rejects with
+ * the shared ApiError, so callers handle errors as for any other call.
+ */
+function sendWithProgress(
+  method: string,
+  url: string,
+  body: XMLHttpRequestBodyInit,
+  headers: HeadersInit,
+  { onProgress, signal }: UploadProgressOptions = {},
+): Promise<unknown> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('The upload was cancelled', 'AbortError'));
+      return;
+    }
     const xhr = new XMLHttpRequest();
-    xhr.open(method, `${API_BASE}${path}${query ? `?${query}` : ''}`);
-    for (const [key, value] of Object.entries(
-      createHeaders(file.type || 'application/octet-stream') as Record<string, string>,
-    )) {
+    xhr.open(method, url);
+    for (const [key, value] of Object.entries(headers as Record<string, string>)) {
       xhr.setRequestHeader(key, value);
     }
-    const onProgress = options.onProgress;
     if (onProgress) {
       xhr.upload.onprogress = (event) => {
         if (event.lengthComputable) onProgress(event.loaded, event.total);
       };
     }
+    const abort = () => xhr.abort();
+    signal?.addEventListener('abort', abort, { once: true });
+    xhr.onloadend = () => signal?.removeEventListener('abort', abort);
+    xhr.onabort = () => reject(new DOMException('The upload was cancelled', 'AbortError'));
     xhr.onerror = () => reject(new Error('The upload failed: the connection was lost'));
     xhr.onload = () => {
       let payload: unknown = null;
@@ -1627,7 +1661,7 @@ export function extensionUpload(
         ),
       );
     };
-    xhr.send(file);
+    xhr.send(body);
   });
 }
 
@@ -3891,6 +3925,7 @@ export async function uploadFile(
   expectedSha256?: string,
   fields?: UploadFileFields,
   folderPath?: string,
+  progress?: UploadProgressOptions,
 ): Promise<StoredFile> {
   const formData = new FormData();
   formData.append('file', file);
@@ -3900,12 +3935,13 @@ export async function uploadFile(
   if (fields?.attributes) formData.append('attributes', JSON.stringify(fields.attributes));
   if (folderPath !== undefined) formData.append('folder_path', folderPath);
 
-  const response = await fetch(`${API_BASE}/file-repositories/${fileRepositoryId}/files/upload`, {
-    method: 'POST',
-    headers: createHeaders(),
-    body: formData,
-  });
-  return handleResponse<StoredFile>(response);
+  return (await sendWithProgress(
+    'POST',
+    `${API_BASE}/file-repositories/${fileRepositoryId}/files/upload`,
+    formData,
+    createHeaders(),
+    progress,
+  )) as StoredFile;
 }
 
 export async function importFile(

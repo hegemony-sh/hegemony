@@ -22,6 +22,10 @@
  * list (".." too). Dragging a ticked file takes every ticked file along. Like
  * FileTree (flow attachments) it uses native drag and drop and marks the drag
  * with TREE_MOVE_MIME, so an upload drop zone ignores it.
+ *
+ * With onUploadFiles, files dragged from the computer upload: dropped on the
+ * list into the open folder, on a folder of the tree into that folder. A
+ * dropped folder keeps its structure (UploadDropzone walks it).
  */
 
 import { cloneElement, useMemo, useState } from 'react';
@@ -35,6 +39,11 @@ import { ResourceBrowser, type ResourceItem } from '@/components/ResourceBrowser
 import { RowActions, RowContextMenu, type RowAction } from '@/components/RowActions';
 import { FolderTree, type FolderTreeDrop } from '@/components/files/FolderTree';
 import { TREE_MOVE_MIME } from '@/components/files/attachmentTree';
+import {
+  UploadDropzone,
+  collectDroppedFiles,
+  type DroppedFile,
+} from '@/components/files/UploadDropzone';
 import { Button } from '@/components/ui/button';
 import { ErrorBanner } from '@/components/ui/error-banner';
 import { Input } from '@/components/ui/input';
@@ -79,6 +88,8 @@ export interface FileRepositoryBrowserProps {
   bulkActions?: BulkActionToolbarAction[];
   /** Moves files dragged onto a folder; without it, nothing can be dragged. */
   onDropFiles?: (files: StoredFileSummary[], destination: string) => void;
+  /** Uploads files dropped from the computer; without it, nothing can be dropped in. */
+  onUploadFiles?: (files: DroppedFile[], destination: string) => void;
 }
 
 const SCOPE_LABELS: Record<FileSearchScope, string> = {
@@ -127,6 +138,7 @@ export function FileRepositoryBrowser({
   fileActions,
   bulkActions,
   onDropFiles,
+  onUploadFiles,
 }: FileRepositoryBrowserProps) {
   const { files, childFolders, searching, appliedSearch, scope } = browser;
   const repositoryWide = searching && scope === 'repository';
@@ -210,9 +222,27 @@ export function FileRepositoryBrowser({
     if (moving.length > 0) onDropFiles?.(moving, path);
   };
 
-  const treeDrop: FolderTreeDrop | undefined = onDropFiles
-    ? { canDrop: (path) => movingTo(path).length > 0, onDrop: dropOn }
-    : undefined;
+  const fromComputer = (event: React.DragEvent) =>
+    Array.from(event.dataTransfer.types).includes('Files');
+
+  const treeDrop: FolderTreeDrop | undefined =
+    onDropFiles || onUploadFiles
+      ? {
+          canDrop: (path, event) => {
+            if (fromComputer(event)) return onUploadFiles ? 'copy' : false;
+            return onDropFiles && movingTo(path).length > 0 ? 'move' : false;
+          },
+          onDrop: (path, event) => {
+            if (!fromComputer(event)) {
+              dropOn(path);
+              return;
+            }
+            void collectDroppedFiles(event.dataTransfer).then(
+              (files) => files.length > 0 && onUploadFiles?.(files, path),
+            );
+          },
+        }
+      : undefined;
 
   const startDrag = (event: React.DragEvent, file: StoredFileSummary) => {
     const ticked = selectedLoaded.some((selected) => selected.id === file.id);
@@ -357,7 +387,27 @@ export function FileRepositoryBrowser({
     </div>
   );
 
-  if (!showFolderTree) return body;
+  const droppable = onUploadFiles ? (
+    <UploadDropzone
+      className="relative h-full p-3"
+      onFiles={(files) => onUploadFiles(files, folderPath)}
+      label={(count: number) => (
+        <span className="flex flex-col items-center gap-1 text-center">
+          <span className="text-base font-semibold">
+            Drop {count > 0 ? `${count} ${count === 1 ? 'item' : 'items'}` : 'files'} to upload into{' '}
+            {folderPath || 'the root'}
+          </span>
+          <span className="text-xs font-normal">Folders keep their structure</span>
+        </span>
+      )}
+    >
+      {body}
+    </UploadDropzone>
+  ) : (
+    <div className={showFolderTree ? 'p-3' : undefined}>{body}</div>
+  );
+
+  if (!showFolderTree) return droppable;
 
   // The tree is a full-height column; search, list and footer sit beside it.
   return (
@@ -382,9 +432,7 @@ export function FileRepositoryBrowser({
         className="w-px bg-border transition-colors hover:bg-primary/40 data-[resize-handle-state=drag]:bg-primary/40"
         aria-label="Resize the folder tree"
       />
-      <Panel minSize={40}>
-        <div className="p-3">{body}</div>
-      </Panel>
+      <Panel minSize={40}>{droppable}</Panel>
     </PanelGroup>
   );
 }

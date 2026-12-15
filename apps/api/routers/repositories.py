@@ -431,6 +431,22 @@ async def _find_folder_conflict(
     return result.scalar_one_or_none()
 
 
+async def _refuse_a_taken_name(
+    db: AsyncSession, file_repository_id: UUID, filename: str, folder_path: str
+) -> None:
+    """Refuse (409) a new file whose name another live file in the folder has.
+
+    Two files under one path make a reference to it ambiguous. The same
+    content is not a conflict: callers return the existing file before this.
+    """
+    if await _find_folder_conflict(db, file_repository_id, filename, folder_path) is not None:
+        where = f"folder {folder_path}" if folder_path else "the repository root"
+        raise HTTPException(
+            status_code=409,
+            detail=f"A file named {filename} already exists in {where}",
+        )
+
+
 def _replace_folder_prefix(path: str, source_prefix: str, destination_prefix: str) -> str:
     """Replace a folder prefix preserving child suffixes."""
     if path == source_prefix:
@@ -2725,7 +2741,13 @@ async def delete_file_repository_folder(
     "/{file_repository_id}/files/upload",
     response_model=StoredFile,
     status_code=201,
-    responses=AUTH_ERROR_RESPONSES,
+    responses={
+        **AUTH_ERROR_RESPONSES,
+        409: {
+            "description": "Conflict - another file in the folder has this name",
+            "model": ConflictDetail,
+        },
+    },
 )
 async def upload_file(
     file_repository_id: UUID,
@@ -2819,6 +2841,7 @@ async def upload_file(
 
         # Build object key: {prefix}/{type}/{sha256[:2]}/{sha256}/{filename}
         filename = _validate_object_filename(file.filename or "upload.bin")
+        await _refuse_a_taken_name(db, file_repository_id, filename, file_folder or "")
         object_key = _object_key_or_400(
             file_repository.prefix, file_type, computed_sha256, filename
         )
@@ -2940,7 +2963,13 @@ async def upload_file(
     "/{file_repository_id}/files/import",
     response_model=StoredFile,
     status_code=201,
-    responses=AUTH_ERROR_RESPONSES,
+    responses={
+        **AUTH_ERROR_RESPONSES,
+        409: {
+            "description": "Conflict - another file in the folder has this name",
+            "model": ConflictDetail,
+        },
+    },
 )
 async def import_file(
     file_repository_id: UUID,
@@ -3091,6 +3120,9 @@ async def import_file(
                         if existing_file:
                             logger.info(f"File with SHA-256 {computed_sha256} already exists")
                             return StoredFile.model_validate(existing_file)
+                        await _refuse_a_taken_name(
+                            db, file_repository_id, filename, file_folder or ""
+                        )
 
                         # Build object key
                         object_key = _object_key_or_400(
