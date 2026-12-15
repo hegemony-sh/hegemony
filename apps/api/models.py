@@ -2591,6 +2591,54 @@ class StoredFile(OrgScopedMixin, Base):
     )
 
 
+class FileUpload(Base):
+    """A resumable upload into a file repository that is not finished yet.
+
+    The browser sends the file in chunks (``/file-repositories/{id}/uploads``,
+    the tus protocol). Each chunk becomes one part of an S3 multipart upload
+    at ``staging_key``; when the last one arrives the object is hashed, stored
+    under its usual key and recorded as a ``StoredFile`` (``stored_file_id``).
+    A row whose ``expires_at`` has passed is discarded, with its parts, by the
+    ``file_upload_expiry`` maintenance job. The org comes from the repository.
+    """
+
+    __tablename__ = "file_uploads"
+
+    id: Mapped[UUIDType] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    file_repository_id: Mapped[UUIDType] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("file_repositories.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    # What the stored file will be: as for a one-request upload.
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    file_type: Mapped[str] = mapped_column(String(50), nullable=False, default="file")
+    content_type: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    folder_path: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    tags: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    attributes: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    # Upload-Length and Upload-Offset in the tus protocol.
+    length: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    received: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    staging_key: Mapped[str] = mapped_column(String(500), nullable=False)
+    multipart_upload_id: Mapped[str] = mapped_column(String(1024), nullable=False)
+    # The parts sent so far, in order: [{"number": n, "etag": e, "size": s}].
+    parts: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, nullable=False)
+    stored_file_id: Mapped[UUIDType | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("stored_files.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    created_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTimeTZ, default=lambda: datetime.now(UTC), nullable=False
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(DateTimeTZ, nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTimeTZ, nullable=False, index=True)
+
+
 # ============================================================
 # Git Repository Model
 # ============================================================

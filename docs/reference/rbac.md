@@ -9,7 +9,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 # Permissions (RBAC)
 
-Every API route belongs to exactly one **action** - a `resource:verb` key such as `flow:view` or `run:trigger` - declared in `apps/api/auth/actions.yaml` with a default policy and a description. `apps/api/auth/routes.yaml` maps every route to its action, and the loader in `apps/api/auth/permissions.py` flattens the two files into the rule table that `RBACMiddleware` enforces on every request (most specific path wins). A route's default policy is its action's policy. This page lists the 125 actions across 47 resources, in registry order, with the 406 route rules they cover.
+Every API route belongs to exactly one **action** - a `resource:verb` key such as `flow:view` or `run:trigger` - declared in `apps/api/auth/actions.yaml` with a default policy and a description. `apps/api/auth/routes.yaml` maps every route to its action, and the loader in `apps/api/auth/permissions.py` flattens the two files into the rule table that `RBACMiddleware` enforces on every request (most specific path wins). A route's default policy is its action's policy. This page lists the 125 actions across 47 resources, in registry order, with the 410 route rules they cover.
 
 Administrators change who may do what at runtime under **Settings → Permissions**, which has two tabs:
 
@@ -1272,9 +1272,13 @@ Default policy: `admin` — granted to roles `admin`.
 | POST | `/file-repositories/{file_repository_id}/folders/rename` |
 | POST | `/file-repositories/{file_repository_id}/files/upload` |
 | POST | `/file-repositories/{file_repository_id}/files/import` |
+| POST | `/file-repositories/{file_repository_id}/uploads` |
 | POST | `/file-repositories/{file_repository_id}/folders` |
 | DELETE | `/file-repositories/{file_repository_id}/folders` |
 | POST | `/files/{file_id}/move` |
+| GET | `/file-repositories/{file_repository_id}/uploads/{upload_id}` |
+| PATCH | `/file-repositories/{file_repository_id}/uploads/{upload_id}` |
+| DELETE | `/file-repositories/{file_repository_id}/uploads/{upload_id}` |
 | DELETE | `/files/{file_id}` |
 | PATCH | `/files/{file_id}` |
 

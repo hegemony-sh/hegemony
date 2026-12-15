@@ -140,3 +140,27 @@ def test_ui_nginx_streams_file_repository_uploads_up_to_the_api_limit() -> None:
     block = config.split(f"location {FILE_UPLOAD_LOCATION} {{", 1)[1].split("\n    }", 1)[0]
     assert "proxy_request_buffering off;" in block
     assert "rewrite ^/api/(.*)$ /$1 break;" in block
+
+
+#: The location block for resumable (tus) uploads and their chunks.
+RESUMABLE_UPLOAD_LOCATION = "~ ^/api/file-repositories/[^/]+/uploads(/[^/]+)?$"
+
+
+def test_ui_nginx_streams_resumable_upload_chunks() -> None:
+    """Each chunk of a resumable upload is a PATCH of 16 MiB from the UI: under
+    location /api/ it would hit nginx's 1 MiB default with 413. The answer to
+    the last chunk comes only once the API stored the whole file."""
+    config = UI_NGINX_PATH.read_text(encoding="utf-8")
+    assert f"location {RESUMABLE_UPLOAD_LOCATION} {{" in config
+    pattern = RESUMABLE_UPLOAD_LOCATION.removeprefix("~ ")
+    repo_id = "3f2b9c1e-7a4d-4e8b-9c0f-1a2b3c4d5e6f"
+    upload_id = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
+    assert re.match(pattern, f"/api/file-repositories/{repo_id}/uploads")
+    assert re.match(pattern, f"/api/file-repositories/{repo_id}/uploads/{upload_id}")
+    assert not re.match(pattern, f"/api/file-repositories/{repo_id}/uploads/{upload_id}/x")
+    assert not re.match(pattern, f"/api/file-repositories/{repo_id}/files/upload")
+    assert _location_body_limit_bytes(config, RESUMABLE_UPLOAD_LOCATION) >= 64 * 1024**2
+    block = config.split(f"location {RESUMABLE_UPLOAD_LOCATION} {{", 1)[1].split("\n    }", 1)[0]
+    assert "proxy_request_buffering off;" in block
+    assert "rewrite ^/api/(.*)$ /$1 break;" in block
+    assert "proxy_read_timeout 3600s;" in block

@@ -18,7 +18,7 @@ import posixpath
 import socket
 import ssl
 import tempfile
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, BinaryIO, Literal, cast
@@ -2805,6 +2805,177 @@ async def delete_file_repository_folder(
     return {"status": "deleted", "path": normalized_path}
 
 
+async def _store_received_file(
+    db: AsyncSession,
+    principal: Any,
+    file_repository: FileRepositoryModel,
+    *,
+    computed_sha256: str,
+    computed_md5: str,
+    size_bytes: int,
+    filename: str | None,
+    file_type: str,
+    content_type: str | None,
+    file_folder: str,
+    file_tags: dict[str, Any],
+    file_attributes: dict[str, Any],
+    write: Callable[[str, Any], Awaitable[None]],
+    via: str,
+) -> StoredFile:
+    """Save a file whose bytes the API has received and hashed.
+
+    Shared by the one-request upload and the resumable upload. Content the
+    repository already holds returns that file as it is; a soft-deleted file
+    with the same object key comes back under the name and folder given;
+    another file under the name is refused (409). Otherwise *write* puts the
+    object at its key (it gets the key and the repository's connection),
+    and the row is saved after the name is checked again under the lock.
+    """
+    # Check for existing file with same SHA-256 (dedup)
+    existing = await db.execute(
+        select(StoredFileModel).where(
+            StoredFileModel.file_repository_id == file_repository.id,
+            StoredFileModel.sha256 == computed_sha256,
+            StoredFileModel.deleted_at.is_(None),
+        )
+    )
+    existing_file = existing.scalar_one_or_none()
+    if existing_file:
+        # Return existing file (idempotent)
+        logger.info(f"File with SHA-256 {computed_sha256} already exists, returning existing")
+        return StoredFile.model_validate(existing_file)
+
+    # Build object key: {prefix}/{type}/{sha256[:2]}/{sha256}/{filename}
+    filename = _validate_object_filename(filename or "upload.bin")
+    await _refuse_a_taken_name(db, file_repository.id, filename, file_folder or "")
+    object_key = _object_key_or_400(file_repository.prefix, file_type, computed_sha256, filename)
+
+    # Check for existing file with same object_key (could be soft-deleted)
+    # If found, reuse the existing record by restoring it
+    existing_key = await db.execute(
+        select(StoredFileModel).where(
+            StoredFileModel.file_repository_id == file_repository.id,
+            StoredFileModel.object_key == object_key,
+        )
+    )
+    existing_key_file = existing_key.scalar_one_or_none()
+    if existing_key_file:
+        # File with this object_key exists (possibly soft-deleted)
+        # Restore it and update metadata
+        claimed = await _claim_new_file(
+            db, file_repository.id, computed_sha256, filename, file_folder or ""
+        )
+        if claimed is not None:
+            return StoredFile.model_validate(claimed)
+        # Read the row again under the lock: it was loaded before, and a
+        # restore, rename and delete since then would leave a stale copy.
+        await db.refresh(existing_key_file)
+        before_state = entity_to_dict(existing_key_file, STORED_FILE_AUDIT_FIELDS)
+        # It comes back under the name just checked: a rename since it was
+        # stored may have given it another name, which may now be taken.
+        existing_key_file.filename = filename
+        existing_key_file.deleted_at = None
+        existing_key_file.updated_at = datetime.now(UTC).replace(tzinfo=None)
+        existing_key_file.folder_path = file_folder
+        existing_key_file.tags = file_tags
+        existing_key_file.attributes = file_attributes
+        await db.commit()
+        await db.refresh(existing_key_file)
+
+        # Emit audit log for restored file
+        actor_sub, actor_username = get_actor_info(principal)
+        await emit_audit_log(
+            db=db,
+            event_type="entity.restored",
+            action=AuditAction.RESTORE,
+            outcome="success",
+            resource_type="stored_file",
+            resource_id=str(existing_key_file.id),
+            actor_sub=actor_sub,
+            actor_username=actor_username,
+            before_state=before_state,
+            after_state=entity_to_dict(existing_key_file, STORED_FILE_AUDIT_FIELDS),
+            extra_details={
+                "file_repository_id": str(file_repository.id),
+                "object_key": object_key,
+                "via": via,
+            },
+        )
+        await db.commit()
+
+        logger.info(f"File with object_key {object_key} already exists, restored/updated existing")
+        return StoredFile.model_validate(existing_key_file)
+
+    # Write the object (the connection is resolved late: the dedup/restore
+    # paths above never touch object storage, so they must not fail on a
+    # broken connection)
+    conn = await _resolve_connection_or_503(db, file_repository)
+    await write(object_key, conn)
+
+    claimed = await _claim_new_file(
+        db,
+        file_repository.id,
+        computed_sha256,
+        filename,
+        file_folder or "",
+        written=(file_repository.bucket, object_key, conn),
+    )
+    if claimed is not None:
+        return StoredFile.model_validate(claimed)
+
+    # Create StoredFile record
+    stored_file = StoredFileModel(
+        id=uuid4(),
+        file_repository_id=file_repository.id,
+        type=file_type,
+        filename=filename,
+        content_type=content_type,
+        size_bytes=size_bytes,
+        sha256=computed_sha256,
+        md5=computed_md5,
+        object_key=object_key,
+        source="upload",
+        folder_path=file_folder,
+        tags=file_tags,
+        attributes=file_attributes,
+        created_at=datetime.now(UTC).replace(tzinfo=None),
+    )
+    db.add(stored_file)
+
+    # Emit audit log
+    actor_sub, actor_username = get_actor_info(principal)
+    await emit_audit_log(
+        db=db,
+        event_type="entity.created",
+        action="upload",
+        outcome="success",
+        resource_type="stored_file",
+        resource_id=str(stored_file.id),
+        actor_sub=actor_sub,
+        actor_username=actor_username,
+        after_state=entity_to_dict(stored_file, STORED_FILE_AUDIT_FIELDS),
+        extra_details={"via": via},
+    )
+
+    await db.commit()
+    await db.refresh(stored_file)
+
+    logger.info(
+        json.dumps(
+            {
+                "action": "upload_file",
+                "via": via,
+                "file_id": str(stored_file.id),
+                "filename": filename,
+                "size_bytes": size_bytes,
+                "sha256": computed_sha256,
+            }
+        )
+    )
+
+    return StoredFile.model_validate(stored_file)
+
+
 # ============================================================
 # File upload endpoint (on file repository)
 # ============================================================
@@ -2898,157 +3069,32 @@ async def upload_file(
                 detail=f"SHA-256 mismatch: expected {expected_sha256}, got {computed_sha256}",
             )
 
-        # Check for existing file with same SHA-256 (dedup)
-        existing = await db.execute(
-            select(StoredFileModel).where(
-                StoredFileModel.file_repository_id == file_repository_id,
-                StoredFileModel.sha256 == computed_sha256,
-                StoredFileModel.deleted_at.is_(None),
+        async def _put_spooled(object_key: str, conn: Any) -> None:
+            temp_file.seek(0)
+            await _put_object_or_400(
+                bucket=file_repository.bucket,
+                key=object_key,
+                body=cast(BinaryIO, temp_file),
+                content_type=file.content_type,
+                conn=conn,
             )
-        )
-        existing_file = existing.scalar_one_or_none()
-        if existing_file:
-            # Return existing file (idempotent)
-            logger.info(f"File with SHA-256 {computed_sha256} already exists, returning existing")
-            return StoredFile.model_validate(existing_file)
 
-        # Build object key: {prefix}/{type}/{sha256[:2]}/{sha256}/{filename}
-        filename = _validate_object_filename(file.filename or "upload.bin")
-        await _refuse_a_taken_name(db, file_repository_id, filename, file_folder or "")
-        object_key = _object_key_or_400(
-            file_repository.prefix, file_type, computed_sha256, filename
-        )
-
-        # Check for existing file with same object_key (could be soft-deleted)
-        # If found, reuse the existing record by restoring it
-        existing_key = await db.execute(
-            select(StoredFileModel).where(
-                StoredFileModel.file_repository_id == file_repository_id,
-                StoredFileModel.object_key == object_key,
-            )
-        )
-        existing_key_file = existing_key.scalar_one_or_none()
-        if existing_key_file:
-            # File with this object_key exists (possibly soft-deleted)
-            # Restore it and update metadata
-            claimed = await _claim_new_file(
-                db, file_repository_id, computed_sha256, filename, file_folder or ""
-            )
-            if claimed is not None:
-                return StoredFile.model_validate(claimed)
-            # Read the row again under the lock: it was loaded before, and a
-            # restore, rename and delete since then would leave a stale copy.
-            await db.refresh(existing_key_file)
-            before_state = entity_to_dict(existing_key_file, STORED_FILE_AUDIT_FIELDS)
-            # It comes back under the name just checked: a rename since it was
-            # stored may have given it another name, which may now be taken.
-            existing_key_file.filename = filename
-            existing_key_file.deleted_at = None
-            existing_key_file.updated_at = datetime.now(UTC).replace(tzinfo=None)
-            existing_key_file.folder_path = file_folder
-            existing_key_file.tags = file_tags
-            existing_key_file.attributes = file_attributes
-            await db.commit()
-            await db.refresh(existing_key_file)
-
-            # Emit audit log for restored file
-            actor_sub, actor_username = get_actor_info(principal)
-            await emit_audit_log(
-                db=db,
-                event_type="entity.restored",
-                action=AuditAction.RESTORE,
-                outcome="success",
-                resource_type="stored_file",
-                resource_id=str(existing_key_file.id),
-                actor_sub=actor_sub,
-                actor_username=actor_username,
-                before_state=before_state,
-                after_state=entity_to_dict(existing_key_file, STORED_FILE_AUDIT_FIELDS),
-                extra_details={
-                    "file_repository_id": str(file_repository_id),
-                    "object_key": object_key,
-                    "via": "upload",
-                },
-            )
-            await db.commit()
-
-            logger.info(
-                f"File with object_key {object_key} already exists, restored/updated existing"
-            )
-            return StoredFile.model_validate(existing_key_file)
-
-        # Upload to S3 (resolved late: the dedup/restore paths above never
-        # touch object storage, so they must not fail on a broken connection)
-        conn = await _resolve_connection_or_503(db, file_repository)
-        temp_file.seek(0)
-        await _put_object_or_400(
-            bucket=file_repository.bucket,
-            key=object_key,
-            body=cast(BinaryIO, temp_file),
+        return await _store_received_file(
+            db,
+            principal,
+            file_repository,
+            computed_sha256=computed_sha256,
+            computed_md5=computed_md5,
+            size_bytes=total_size,
+            filename=file.filename,
+            file_type=file_type,
             content_type=file.content_type,
-            conn=conn,
+            file_folder=file_folder,
+            file_tags=file_tags,
+            file_attributes=file_attributes,
+            write=_put_spooled,
+            via="upload",
         )
-
-    claimed = await _claim_new_file(
-        db,
-        file_repository_id,
-        computed_sha256,
-        filename,
-        file_folder or "",
-        written=(file_repository.bucket, object_key, conn),
-    )
-    if claimed is not None:
-        return StoredFile.model_validate(claimed)
-
-    # Create StoredFile record
-    stored_file = StoredFileModel(
-        id=uuid4(),
-        file_repository_id=file_repository_id,
-        type=file_type,
-        filename=filename,
-        content_type=file.content_type,
-        size_bytes=total_size,
-        sha256=computed_sha256,
-        md5=computed_md5,
-        object_key=object_key,
-        source="upload",
-        folder_path=file_folder,
-        tags=file_tags,
-        attributes=file_attributes,
-        created_at=datetime.now(UTC).replace(tzinfo=None),
-    )
-    db.add(stored_file)
-
-    # Emit audit log
-    actor_sub, actor_username = get_actor_info(principal)
-    await emit_audit_log(
-        db=db,
-        event_type="entity.created",
-        action="upload",
-        outcome="success",
-        resource_type="stored_file",
-        resource_id=str(stored_file.id),
-        actor_sub=actor_sub,
-        actor_username=actor_username,
-        after_state=entity_to_dict(stored_file, STORED_FILE_AUDIT_FIELDS),
-    )
-
-    await db.commit()
-    await db.refresh(stored_file)
-
-    logger.info(
-        json.dumps(
-            {
-                "action": "upload_file",
-                "file_id": str(stored_file.id),
-                "filename": filename,
-                "size_bytes": total_size,
-                "sha256": computed_sha256,
-            }
-        )
-    )
-
-    return StoredFile.model_validate(stored_file)
 
 
 # ============================================================

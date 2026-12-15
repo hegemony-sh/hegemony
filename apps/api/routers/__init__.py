@@ -20,6 +20,7 @@ from .file_links import (
     download_router as file_links_download_router,
     internal_router as file_links_internal_router,
 )
+from .file_uploads import router as file_uploads_router
 from .flow_interface import router as flow_interface_router
 from .flow_subscriptions import router as flow_subscriptions_router
 from .flow_versions import router as flow_versions_router
@@ -81,6 +82,7 @@ __all__ = [
     "monitors_router",
     "monitors_internal_router",
     "file_repositories_router",
+    "file_uploads_router",
     "git_repositories_router",
     "files_router",
     "runtime_router",

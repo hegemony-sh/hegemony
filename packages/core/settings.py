@@ -618,6 +618,15 @@ class Settings(BaseSettings):
             "Env: HEGEMONY_MAINTENANCE_AUDIT_LOG_RETENTION_MAX_BATCHES"
         ),
     )
+    maintenance_file_upload_expiry_interval_seconds: int = Field(
+        default=3600,
+        ge=0,
+        description=(
+            "Interval for the job that discards resumable file uploads left unfinished "
+            "for HEGEMONY_FILE_UPLOAD_EXPIRY_HOURS, in seconds. 0 disables the job. "
+            "Env: HEGEMONY_MAINTENANCE_FILE_UPLOAD_EXPIRY_INTERVAL_SECONDS"
+        ),
+    )
     maintenance_internal_idempotency_key_pruning_interval_seconds: int = Field(
         default=3600,
         ge=0,
@@ -1325,6 +1334,16 @@ class Settings(BaseSettings):
     image_repo_max_image_size_bytes: int = Field(
         default=4_294_967_296,  # 4 GB
         description="Maximum allowed file size in bytes",
+    )
+    file_upload_expiry_hours: int = Field(
+        default=24,
+        ge=1,
+        le=720,
+        description=(
+            "How long a resumable file upload may stay unfinished, in hours. After it, "
+            "the upload and the parts it sent are discarded and the file must be sent again. "
+            "Env: HEGEMONY_FILE_UPLOAD_EXPIRY_HOURS"
+        ),
     )
 
     run_artifact_max_file_size_bytes: int = Field(

@@ -101,6 +101,21 @@ including the ones already uploaded; if saving them fails, the file says
 so and can save them again. Leaving the page stops the uploads, so
 the page asks first; changing folder or repository does not stop them.
 
+Files go up in chunks of 16 MiB. When the connection drops, the browser
+waits a moment, asks the API how much arrived and sends the rest; reloading
+the page and adding the same file to the same folder again goes on from
+where it stopped too. An upload left unfinished for
+`HEGEMONY_FILE_UPLOAD_EXPIRY_HOURS` (24 by default) expires, and the
+`file_upload_expiry` maintenance job removes what arrived of it. Each chunk
+goes through the API to the store, so the browser never needs access to the
+store itself. Scripts can use the same routes with any client of the
+[tus protocol](https://tus.io/protocols/resumable-upload) (version 1.0.0):
+`POST /file-repositories/{id}/uploads` starts an upload, `HEAD` on the
+address it returns says the offset, `PATCH` sends the next chunk (at least
+5 MiB, except the last) and `DELETE` cancels it. Upload-Metadata carries
+`filename`, `folder_path`, `tags` and `attributes`. A plain one-request upload
+(`POST /file-repositories/{id}/files/upload`) still works.
+
 A file whose content is already stored is not stored again: the panel says
 where it already is. A different file under a name the folder already has is
 refused (`409 Conflict`); rename one of them or pick another folder.
@@ -108,7 +123,8 @@ refused (`409 Conflict`); rename one of them or pick another folder.
 A file can be up to 4 GiB (`HEGEMONY_IMAGE_REPO_MAX_IMAGE_SIZE_BYTES`). The
 UI's web server passes uploads of up to 8 GiB straight to the API, so an
 administrator can raise that setting up to 8 GiB. A reverse proxy of your
-own in front of the platform must allow uploads of the same size.
+own in front of the platform must allow uploads of the same size, and chunks
+of resumable uploads of at least 16 MiB.
 
 Managing files (upload, import, move, edit, delete, folder operations)
 requires the admin role; browsing and downloading is open to all users.

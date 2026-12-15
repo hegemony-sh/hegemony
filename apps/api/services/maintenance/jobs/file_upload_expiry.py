@@ -1,0 +1,81 @@
+# SPDX-FileCopyrightText: 2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""Maintenance job that discards expired resumable file uploads.
+
+An upload no chunk reached for ``HEGEMONY_FILE_UPLOAD_EXPIRY_HOURS`` is
+abandoned: its multipart upload is aborted in the object store, so its parts
+stop taking space, and its row goes. A finished upload's row only records
+which file it stored; it goes after the same time. An upload whose store
+cannot be reached stays for the next pass. Nothing is committed here; the
+maintenance runner commits the pass.
+"""
+
+import logging
+from datetime import datetime, timedelta
+
+from sqlalchemy import or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from packages.core.settings import get_settings
+
+from ....models import FileRepository, FileUpload
+from ...storage.connections import resolve_repository_connection
+from .. import JobResult
+
+logger = logging.getLogger(__name__)
+
+#: Uploads handled per pass; the rest wait for the next one.
+BATCH_SIZE = 200
+
+
+async def run(db: AsyncSession, now: datetime) -> JobResult:
+    """Abort and delete expired unfinished uploads; delete old finished ones."""
+    from ....routers.file_uploads import discard_upload_parts
+
+    # Naive UTC, as the rows store it.
+    now = now.replace(tzinfo=None)
+    hours = get_settings().file_upload_expiry_hours
+    rows = (
+        await db.execute(
+            select(FileUpload, FileRepository)
+            .join(FileRepository, FileRepository.id == FileUpload.file_repository_id)
+            .where(
+                or_(
+                    FileUpload.completed_at.is_(None) & (FileUpload.expires_at < now),
+                    FileUpload.completed_at < now - timedelta(hours=hours),
+                )
+            )
+            .order_by(FileUpload.expires_at.asc())
+            .limit(BATCH_SIZE)
+        )
+    ).all()
+    discarded = 0
+    kept = 0
+    for upload, file_repository in rows:
+        if upload.completed_at is None:
+            try:
+                conn = await resolve_repository_connection(db, file_repository)
+                await discard_upload_parts(file_repository, upload, conn)
+            except Exception as exc:
+                # Kept for the next pass: its parts are still in the store.
+                logger.warning(
+                    "Expired file upload not discarded",
+                    extra={
+                        "action": "file_upload_expiry",
+                        "upload_id": str(upload.id),
+                        "file_repository_id": str(file_repository.id),
+                        "error_type": type(exc).__name__,
+                    },
+                )
+                kept += 1
+                continue
+            discarded += 1
+        await db.delete(upload)
+    return JobResult(
+        scanned=len(rows),
+        affected=len(rows) - kept,
+        notes={"expiry_hours": hours, "unfinished_discarded": discarded, "kept": kept},
+    )

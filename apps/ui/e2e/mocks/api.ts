@@ -4631,6 +4631,59 @@ export async function setupApiMocks(page: Page, options: MockApiOptions = {}): P
   const ownFile = (file: { file_repository_id?: string }) =>
     !fileRepositories.find((r) => r.id === file.file_repository_id)?.shared;
 
+  // Stores an uploaded file like the API: the same bytes again come back as
+  // the stored file (the API dedups by content; here the size stands in for
+  // it), and a name the folder already has is refused.
+  const storeUploaded = (
+    repo: { id: string },
+    upload: {
+      filename: string;
+      folderPath: string;
+      size: number;
+      tags: Record<string, unknown>;
+      attributes: Record<string, unknown>;
+    },
+  ): { status: number; json: any } => {
+    const sameName = storedFiles.find(
+      (f) =>
+        f.file_repository_id === repo.id &&
+        f.filename === upload.filename &&
+        (f.folder_path || '') === upload.folderPath,
+    );
+    if (sameName && sameName.size_bytes === upload.size) {
+      return { status: 201, json: sameName };
+    }
+    if (sameName) {
+      const where = upload.folderPath ? `folder ${upload.folderPath}` : 'the repository root';
+      return {
+        status: 409,
+        json: { detail: `A file named ${upload.filename} already exists in ${where}` },
+      };
+    }
+    const newFile = {
+      id: `file-${Date.now()}-${storedFiles.length}`,
+      file_repository_id: repo.id,
+      type: 'file',
+      filename: upload.filename,
+      content_type: 'application/octet-stream',
+      size_bytes: upload.size,
+      sha256: 'x'.repeat(64),
+      sha512: null,
+      md5: null,
+      object_key: `files/${upload.filename}`,
+      source: 'upload',
+      source_url: null,
+      folder_path: upload.folderPath,
+      tags: upload.tags,
+      attributes: upload.attributes,
+      created_at: new Date().toISOString(),
+      updated_at: null,
+      deleted_at: null,
+    };
+    storedFiles.push(newFile as any);
+    return { status: 201, json: newFile };
+  };
+
   await page.route('**/api/file-repositories/*/files/upload', async (route) => {
     const repo = writableRepo(route.request().url());
     if (!repo) {
@@ -4638,55 +4691,155 @@ export async function setupApiMocks(page: Page, options: MockApiOptions = {}): P
       return;
     }
     // Reads the multipart form like the API: the file's name and size, the
-    // folder, and the tags; a name the folder already has is refused.
+    // folder, and the tags.
     const body = route.request().postDataBuffer()?.toString('latin1') ?? '';
     const field = (name: string) =>
       body.match(new RegExp(`name="${name}"\\r\\n\\r\\n([^\\r]*)\\r\\n`))?.[1];
     const filePart = body.match(/name="file"; filename="([^"]*)"[^]*?\r\n\r\n([^]*?)\r\n--/);
-    const filename = filePart?.[1] || 'uploaded-file.bin';
-    const folderPath = field('folder_path') ?? '';
-    const sameName = storedFiles.find(
-      (f) =>
-        f.file_repository_id === repo.id &&
-        f.filename === filename &&
-        (f.folder_path || '') === folderPath,
+    await route.fulfill(
+      storeUploaded(repo, {
+        filename: filePart?.[1] || 'uploaded-file.bin',
+        folderPath: field('folder_path') ?? '',
+        size: filePart ? filePart[2].length : 1024,
+        tags: JSON.parse(field('tags') || '{}'),
+        attributes: JSON.parse(field('attributes') || '{}'),
+      }),
     );
-    // The same bytes again come back as the stored file (the API dedups by
-    // content; here the size stands in for it).
-    if (sameName && filePart && sameName.size_bytes === filePart[2].length) {
-      await route.fulfill({ status: 201, json: sameName });
+  });
+
+  // Resumable (tus) uploads: create, offset, chunks, cancel.
+  type MockUpload = {
+    id: string;
+    repoId: string;
+    filename: string;
+    folderPath: string;
+    tags: Record<string, unknown>;
+    attributes: Record<string, unknown>;
+    length: number;
+    received: number;
+    storedFile: any;
+    completedAt: string | null;
+  };
+  const uploads = new Map<string, MockUpload>();
+  const uploadStatus = (upload: MockUpload) => ({
+    id: upload.id,
+    file_repository_id: upload.repoId,
+    filename: upload.filename,
+    folder_path: upload.folderPath,
+    length: upload.length,
+    received: upload.received,
+    expires_at: new Date(Date.now() + 86_400_000).toISOString(),
+    completed_at: upload.completedAt,
+    stored_file: upload.storedFile,
+  });
+  const tusHeaders = (upload?: MockUpload) => ({
+    'Tus-Resumable': '1.0.0',
+    ...(upload ? { 'Upload-Offset': String(upload.received) } : {}),
+  });
+
+  await page.route('**/api/file-repositories/*/uploads', async (route) => {
+    const request = route.request();
+    if (request.method() !== 'POST') return route.fallback();
+    const repo = writableRepo(request.url());
+    if (!repo) {
+      await route.fulfill({ status: 404, json: { detail: 'File repository not found' } });
       return;
     }
-    if (sameName) {
+    const metadata: Record<string, string> = {};
+    for (const pair of (request.headers()['upload-metadata'] ?? '').split(',')) {
+      const [key, value = ''] = pair.trim().split(' ');
+      if (key) metadata[key] = Buffer.from(value, 'base64').toString('utf-8');
+    }
+    const length = Number(request.headers()['upload-length'] ?? '0');
+    const folderPath = metadata.folder_path ?? '';
+    const taken = storedFiles.find(
+      (f) =>
+        f.file_repository_id === repo.id &&
+        f.filename === metadata.filename &&
+        (f.folder_path || '') === folderPath,
+    );
+    if (taken && taken.size_bytes !== length) {
       const where = folderPath ? `folder ${folderPath}` : 'the repository root';
       await route.fulfill({
         status: 409,
-        json: { detail: `A file named ${filename} already exists in ${where}` },
+        json: { detail: `A file named ${metadata.filename} already exists in ${where}` },
       });
       return;
     }
-    const newFile = {
-      id: `file-${Date.now()}-${storedFiles.length}`,
-      file_repository_id: repo.id,
-      type: 'file',
-      filename,
-      content_type: 'application/octet-stream',
-      size_bytes: filePart ? filePart[2].length : 1024,
-      sha256: 'x'.repeat(64),
-      sha512: null,
-      md5: null,
-      object_key: `files/${filename}`,
-      source: 'upload',
-      source_url: null,
-      folder_path: folderPath,
-      tags: JSON.parse(field('tags') || '{}'),
-      attributes: JSON.parse(field('attributes') || '{}'),
-      created_at: new Date().toISOString(),
-      updated_at: null,
-      deleted_at: null,
+    const upload: MockUpload = {
+      id: `upload-${uploads.size + 1}-${Date.now()}`,
+      repoId: repo.id,
+      filename: metadata.filename,
+      folderPath,
+      tags: JSON.parse(metadata.tags || '{}'),
+      attributes: JSON.parse(metadata.attributes || '{}'),
+      length,
+      received: 0,
+      storedFile: null,
+      completedAt: null,
     };
-    storedFiles.push(newFile as any);
-    await route.fulfill({ status: 201, json: newFile });
+    uploads.set(upload.id, upload);
+    await route.fulfill({
+      status: 201,
+      headers: { ...tusHeaders(upload), Location: `uploads/${upload.id}` },
+      json: uploadStatus(upload),
+    });
+  });
+
+  await page.route('**/api/file-repositories/*/uploads/*', async (route) => {
+    const request = route.request();
+    const id = new URL(request.url()).pathname.split('/').pop() ?? '';
+    const upload = uploads.get(id);
+    if (!upload) {
+      await route.fulfill({ status: 404, json: { detail: 'Upload not found' } });
+      return;
+    }
+    const method = request.method();
+    if (method === 'GET' || method === 'HEAD') {
+      await route.fulfill({ status: 200, headers: tusHeaders(upload), json: uploadStatus(upload) });
+      return;
+    }
+    if (method === 'DELETE') {
+      uploads.delete(id);
+      await route.fulfill({ status: 204, headers: tusHeaders() });
+      return;
+    }
+    if (method !== 'PATCH') return route.fallback();
+    const offset = Number(request.headers()['upload-offset']);
+    if (offset !== upload.received) {
+      await route.fulfill({
+        status: 409,
+        headers: tusHeaders(upload),
+        json: { detail: `The upload is at offset ${upload.received}, not ${offset}` },
+      });
+      return;
+    }
+    upload.received += request.postDataBuffer()?.length ?? 0;
+    if (upload.received < upload.length) {
+      await route.fulfill({ status: 204, headers: tusHeaders(upload) });
+      return;
+    }
+    const stored = storeUploaded(
+      { id: upload.repoId },
+      {
+        filename: upload.filename,
+        folderPath: upload.folderPath,
+        size: upload.length,
+        tags: upload.tags,
+        attributes: upload.attributes,
+      },
+    );
+    if (stored.status !== 201) {
+      uploads.delete(id);
+      await route.fulfill({ ...stored, headers: tusHeaders() });
+      return;
+    }
+    upload.storedFile = stored.json;
+    upload.completedAt = new Date().toISOString();
+    await route.fulfill({
+      status: 204,
+      headers: { ...tusHeaders(upload), 'Hegemony-Stored-File-Id': stored.json.id },
+    });
   });
 
   await page.route('**/api/file-repositories/*/files/import', async (route) => {

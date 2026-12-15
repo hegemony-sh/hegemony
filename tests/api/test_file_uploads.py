@@ -1,0 +1,382 @@
+# SPDX-FileCopyrightText: 2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+"""Resumable uploads (tus 1.0.0) into a file repository.
+
+The object store is an in-memory fake that keeps multipart uploads, parts and
+objects, so the tests see what a finished, refused or cancelled upload leaves
+behind. The smallest part is lowered to a few bytes to keep chunks small.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+from datetime import UTC, datetime, timedelta
+from uuid import UUID, uuid4
+
+import pytest
+import pytest_asyncio
+from sqlalchemy import select
+
+import apps.api.routers.file_uploads as uploads_mod
+import apps.api.routers.repositories as repositories_mod
+from apps.api.models import (
+    AuditLog,
+    FileRepository as FileRepositoryModel,
+    FileUpload,
+    StoredFile as StoredFileModel,
+)
+from apps.api.tenancy import DEFAULT_ORG_ID
+
+TUS = {"Tus-Resumable": "1.0.0"}
+CHUNK = {**TUS, "Content-Type": "application/offset+octet-stream"}
+MIN_PART = 4
+
+
+class FakeStore:
+    """Objects and multipart uploads, kept in memory."""
+
+    def __init__(self) -> None:
+        self.objects: dict[str, bytes] = {}
+        self.multipart: dict[str, dict[int, bytes]] = {}
+        self.aborted: list[str] = []
+        self.fail_part = False
+
+    def create_multipart_upload(self, bucket, key, content_type=None, *, conn):
+        upload_id = f"mp-{len(self.multipart) + 1}"
+        self.multipart[upload_id] = {}
+        return upload_id
+
+    def upload_part(self, bucket, key, upload_id, part_number, body, *, conn):
+        if self.fail_part:
+            from botocore.exceptions import EndpointConnectionError
+
+            raise EndpointConnectionError(endpoint_url="http://store.test")
+        self.multipart[upload_id][part_number] = body.read()
+        return f'"etag-{part_number}"'
+
+    def complete_multipart_upload(self, bucket, key, upload_id, parts, *, conn):
+        held = self.multipart.pop(upload_id)
+        assert [p["PartNumber"] for p in parts] == sorted(held)
+        self.objects[key] = b"".join(held[n] for n in sorted(held))
+
+    def abort_multipart_upload(self, bucket, key, upload_id, *, conn):
+        self.aborted.append(upload_id)
+        self.multipart.pop(upload_id, None)
+        return True
+
+    def copy_object(self, bucket, source_key, key, *, conn):
+        self.objects[key] = self.objects[source_key]
+
+    def delete_object(self, bucket, key, *, conn):
+        return self.objects.pop(key, None) is not None
+
+    def stream_object(self, bucket, key, chunk_size=1024 * 1024, *, conn):
+        data = self.objects[key]
+        for start in range(0, len(data), chunk_size):
+            yield data[start : start + chunk_size]
+
+
+@pytest.fixture
+def store(monkeypatch: pytest.MonkeyPatch) -> FakeStore:
+    fake = FakeStore()
+    for name in (
+        "create_multipart_upload",
+        "upload_part",
+        "complete_multipart_upload",
+        "abort_multipart_upload",
+        "copy_object",
+        "delete_object",
+        "stream_object",
+    ):
+        monkeypatch.setattr(uploads_mod, name, getattr(fake, name))
+
+    async def _conn(db, file_repository):
+        return object()
+
+    monkeypatch.setattr(uploads_mod, "_resolve_connection_or_503", _conn)
+    monkeypatch.setattr(repositories_mod, "_resolve_connection_or_503", _conn)
+    monkeypatch.setattr(uploads_mod, "MULTIPART_MIN_PART_BYTES", MIN_PART)
+    return fake
+
+
+@pytest_asyncio.fixture
+async def repo(db_session) -> FileRepositoryModel:
+    row = FileRepositoryModel(
+        id=uuid4(),
+        org_id=DEFAULT_ORG_ID,
+        name="Images",
+        kind="s3",
+        endpoint_url="http://store.test:9000",
+        bucket="hegemony",
+        prefix="files",
+        config={},
+        is_default=False,
+    )
+    db_session.add(row)
+    await db_session.commit()
+    return row
+
+
+def _metadata(**fields: str) -> str:
+    return ",".join(
+        f"{key} {base64.b64encode(value.encode()).decode()}" for key, value in fields.items()
+    )
+
+
+async def _create(client, repo, length: int, **fields: str):
+    fields.setdefault("filename", "image.bin")
+    return await client.post(
+        f"/file-repositories/{repo.id}/uploads",
+        headers={**TUS, "Upload-Length": str(length), "Upload-Metadata": _metadata(**fields)},
+    )
+
+
+async def _patch(client, repo, upload_id, offset: int, body: bytes, **extra: str):
+    return await client.patch(
+        f"/file-repositories/{repo.id}/uploads/{upload_id}",
+        headers={**CHUNK, "Upload-Offset": str(offset), **extra},
+        content=body,
+    )
+
+
+@pytest.mark.asyncio
+async def test_upload_in_chunks_stores_the_file(api_client, db_session, repo, store):
+    data = b"0123456789abcdef-tail"
+    created = await _create(api_client, repo, len(data), folder_path="ios", tags='{"a":"b"}')
+    assert created.status_code == 201, created.text
+    upload_id = created.json()["id"]
+    assert created.headers["Location"] == f"uploads/{upload_id}"
+    assert created.headers["Tus-Resumable"] == "1.0.0"
+
+    first = await _patch(api_client, repo, upload_id, 0, data[:8])
+    assert first.status_code == 204, first.text
+    assert first.headers["Upload-Offset"] == "8"
+
+    head = await api_client.head(f"/file-repositories/{repo.id}/uploads/{upload_id}", headers=TUS)
+    assert head.status_code == 200
+    assert head.headers["Upload-Offset"] == "8"
+
+    last = await _patch(api_client, repo, upload_id, 8, data[8:])
+    assert last.status_code == 204, last.text
+    assert last.headers["Upload-Offset"] == str(len(data))
+    file_id = last.headers["Hegemony-Stored-File-Id"]
+
+    stored = await db_session.get(StoredFileModel, UUID(file_id))
+    assert stored is not None
+    assert stored.sha256 == hashlib.sha256(data).hexdigest()
+    assert stored.size_bytes == len(data)
+    assert stored.folder_path == "ios"
+    assert stored.tags == {"a": "b"}
+    assert store.objects == {stored.object_key: data}
+
+    # A client whose last answer was lost finds the file from the upload.
+    status = await api_client.get(f"/file-repositories/{repo.id}/uploads/{upload_id}")
+    assert status.status_code == 200
+    assert status.json()["stored_file"]["id"] == file_id
+    assert status.json()["completed_at"] is not None
+
+    audit = (
+        await db_session.execute(select(AuditLog).where(AuditLog.resource_id == str(file_id)))
+    ).scalar_one()
+    assert audit.details_json["via"] == "resumable_upload"
+
+
+@pytest.mark.asyncio
+async def test_tus_header_is_required(api_client, repo, store):
+    resp = await api_client.post(
+        f"/file-repositories/{repo.id}/uploads",
+        headers={"Upload-Length": "10", "Upload-Metadata": _metadata(filename="a.bin")},
+    )
+    assert resp.status_code == 412
+    assert resp.headers["Tus-Version"] == "1.0.0"
+
+
+@pytest.mark.asyncio
+async def test_empty_file_is_sent_in_one_request_instead(api_client, repo, store):
+    resp = await _create(api_client, repo, 0)
+    assert resp.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_wrong_offset_is_a_conflict(api_client, repo, store):
+    upload_id = (await _create(api_client, repo, 12)).json()["id"]
+    resp = await _patch(api_client, repo, upload_id, 4, b"abcd")
+    assert resp.status_code == 409
+    assert resp.headers["Upload-Offset"] == "0"
+
+
+@pytest.mark.asyncio
+async def test_small_chunk_before_the_end_is_refused(api_client, repo, store):
+    upload_id = (await _create(api_client, repo, 12)).json()["id"]
+    resp = await _patch(api_client, repo, upload_id, 0, b"abc")
+    assert resp.status_code == 400
+    assert resp.headers["Upload-Offset"] == "0"
+    assert store.multipart["mp-1"] == {}
+
+
+@pytest.mark.asyncio
+async def test_chunk_past_the_length_is_refused(api_client, repo, store):
+    upload_id = (await _create(api_client, repo, 6)).json()["id"]
+    resp = await _patch(api_client, repo, upload_id, 0, b"abcdefgh")
+    assert resp.status_code == 413
+
+
+@pytest.mark.asyncio
+async def test_store_outage_keeps_the_offset(api_client, repo, store):
+    upload_id = (await _create(api_client, repo, 8)).json()["id"]
+    store.fail_part = True
+    resp = await _patch(api_client, repo, upload_id, 0, b"abcd")
+    assert resp.status_code == 503
+    store.fail_part = False
+    head = await api_client.head(f"/file-repositories/{repo.id}/uploads/{upload_id}", headers=TUS)
+    assert head.headers["Upload-Offset"] == "0"
+    # The client sends the chunk again and goes on.
+    assert (await _patch(api_client, repo, upload_id, 0, b"abcd")).status_code == 204
+    assert (await _patch(api_client, repo, upload_id, 4, b"efgh")).status_code == 204
+
+
+@pytest.mark.asyncio
+async def test_partial_chunk_is_not_kept(api_client, repo, store):
+    upload_id = (await _create(api_client, repo, 8)).json()["id"]
+
+    async def _short():
+        yield b"ab"
+
+    resp = await api_client.patch(
+        f"/file-repositories/{repo.id}/uploads/{upload_id}",
+        headers={**CHUNK, "Upload-Offset": "0", "Content-Length": "4"},
+        content=_short(),
+    )
+    assert resp.status_code == 400
+    assert resp.headers["Upload-Offset"] == "0"
+    assert store.multipart["mp-1"] == {}
+
+
+@pytest.mark.asyncio
+async def test_name_of_another_size_is_refused_at_creation(api_client, db_session, repo, store):
+    db_session.add(
+        StoredFileModel(
+            id=uuid4(),
+            file_repository_id=repo.id,
+            filename="image.bin",
+            type="file",
+            object_key="files/x/image.bin",
+            sha256="0" * 64,
+            md5="0" * 32,
+            size_bytes=3,
+            folder_path="",
+        )
+    )
+    await db_session.commit()
+    resp = await _create(api_client, repo, 8)
+    assert resp.status_code == 409
+    assert store.multipart == {}
+
+
+@pytest.mark.asyncio
+async def test_name_taken_at_finish_discards_the_upload(api_client, db_session, repo, store):
+    upload_id = (await _create(api_client, repo, 4)).json()["id"]
+    # Another file takes the name, with the same size, while the upload runs.
+    db_session.add(
+        StoredFileModel(
+            id=uuid4(),
+            file_repository_id=repo.id,
+            filename="image.bin",
+            type="file",
+            object_key="files/x/image.bin",
+            sha256="0" * 64,
+            md5="0" * 32,
+            size_bytes=4,
+            folder_path="",
+        )
+    )
+    await db_session.commit()
+    resp = await _patch(api_client, repo, upload_id, 0, b"abcd")
+    assert resp.status_code == 409, resp.text
+    assert store.objects == {}
+    db_session.expire_all()
+    assert await db_session.get(FileUpload, UUID(upload_id)) is None
+
+
+@pytest.mark.asyncio
+async def test_same_content_returns_the_file_already_held(api_client, db_session, repo, store):
+    data = b"same-bytes"
+    first = await _create(api_client, repo, len(data), filename="a.bin")
+    done = await _patch(api_client, repo, first.json()["id"], 0, data)
+    second = await _create(api_client, repo, len(data), filename="b.bin")
+    again = await _patch(api_client, repo, second.json()["id"], 0, data)
+    assert again.status_code == 204, again.text
+    assert again.headers["Hegemony-Stored-File-Id"] == done.headers["Hegemony-Stored-File-Id"]
+    files = (await db_session.execute(select(StoredFileModel))).scalars().all()
+    assert len(files) == 1
+    assert len(store.objects) == 1
+
+
+@pytest.mark.asyncio
+async def test_delete_aborts_the_parts(api_client, db_session, repo, store):
+    upload_id = (await _create(api_client, repo, 8)).json()["id"]
+    await _patch(api_client, repo, upload_id, 0, b"abcd")
+    resp = await api_client.delete(f"/file-repositories/{repo.id}/uploads/{upload_id}", headers=TUS)
+    assert resp.status_code == 204
+    assert store.aborted == ["mp-1"]
+    assert store.multipart == {}
+    head = await api_client.head(f"/file-repositories/{repo.id}/uploads/{upload_id}", headers=TUS)
+    assert head.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_expired_upload_is_gone(api_client, db_session, repo, store):
+    upload_id = (await _create(api_client, repo, 8)).json()["id"]
+    upload = await db_session.get(FileUpload, UUID(upload_id))
+    upload.expires_at = datetime.now(UTC).replace(tzinfo=None) - timedelta(minutes=1)
+    await db_session.commit()
+    resp = await _patch(api_client, repo, upload_id, 0, b"abcd")
+    assert resp.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_upload_of_another_repository_is_not_found(api_client, db_session, repo, store):
+    other = FileRepositoryModel(
+        id=uuid4(),
+        org_id=DEFAULT_ORG_ID,
+        name="Other",
+        kind="s3",
+        endpoint_url="http://store.test:9000",
+        bucket="hegemony",
+        prefix="other",
+        config={},
+    )
+    db_session.add(other)
+    await db_session.commit()
+    upload_id = (await _create(api_client, repo, 8)).json()["id"]
+    resp = await api_client.get(f"/file-repositories/{other.id}/uploads/{upload_id}")
+    assert resp.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_expiry_job_discards_abandoned_uploads(
+    api_client, db_session, repo, store, monkeypatch
+):
+    import apps.api.services.maintenance.jobs.file_upload_expiry as job_mod
+
+    stale = (await _create(api_client, repo, 8, filename="stale.bin")).json()["id"]
+    await _patch(api_client, repo, stale, 0, b"abcd")
+    fresh = (await _create(api_client, repo, 8, filename="fresh.bin")).json()["id"]
+    row = await db_session.get(FileUpload, UUID(stale))
+    row.expires_at = datetime.now(UTC).replace(tzinfo=None) - timedelta(minutes=1)
+    await db_session.commit()
+
+    async def _conn(db, file_repository):
+        return object()
+
+    monkeypatch.setattr(job_mod, "resolve_repository_connection", _conn)
+    await job_mod.run(db_session, datetime.now(UTC))
+    db_session.expire_all()
+    assert await db_session.get(FileUpload, UUID(stale)) is None
+    assert await db_session.get(FileUpload, UUID(fresh)) is not None
+    assert "mp-1" in store.aborted
+    assert "mp-2" not in store.aborted

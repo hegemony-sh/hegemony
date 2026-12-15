@@ -38,6 +38,10 @@ last-run state in the `maintenance_jobs` table.
   older than `HEGEMONY_INTERNAL_IDEMPOTENCY_RETENTION_HOURS` (24 by default;
   see [Repeated Writes](../architecture/auth.md#repeated-writes)). It runs
   hourly.
+- `file_upload_expiry` discards resumable file uploads left unfinished past
+  `HEGEMONY_FILE_UPLOAD_EXPIRY_HOURS` (24 by default) and the parts that
+  arrived of them in the store, and forgets finished ones after the same
+  time. It runs hourly.
 - `inventory_sync_history_retention` deletes inventory sync history rows
   older than `HEGEMONY_INVENTORY_SYNC_HISTORY_RETENTION_DAYS` (30 by default,
   `0` keeps every row) in bounded batches. Each provider's newest
@@ -117,6 +121,7 @@ All settings use the `HEGEMONY_` prefix and are read from environment variables:
 | `HEGEMONY_MAINTENANCE_INVENTORY_SYNC_HISTORY_RETENTION_BATCH_SIZE` | `5000` | Maximum sync history rows deleted per batch. |
 | `HEGEMONY_MAINTENANCE_INVENTORY_SYNC_HISTORY_RETENTION_MAX_BATCHES` | `20` | Maximum batches per job execution. |
 | `HEGEMONY_MAINTENANCE_FILE_REPOSITORY_BACKFILL_INTERVAL_SECONDS` | `3600` | `0` disables the job. |
+| `HEGEMONY_MAINTENANCE_FILE_UPLOAD_EXPIRY_INTERVAL_SECONDS` | `3600` | `0` disables the job; unfinished uploads then keep their parts in the store. |
 | `HEGEMONY_MAINTENANCE_PLATFORM_SYNC_EXPORT_INTERVAL_SECONDS` | `300` | `0` disables platform sync export maintenance. |
 | `HEGEMONY_MAINTENANCE_PLATFORM_SYNC_BATCH_SIZE` | `10` | Profiles processed per platform sync maintenance tick. |
 | `HEGEMONY_MAINTENANCE_INVENTORY_PROVIDER_SYNC_INTERVAL_SECONDS` | `60` | `0` disables inventory provider auto-sync maintenance. |

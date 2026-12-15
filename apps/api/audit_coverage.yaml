@@ -237,6 +237,10 @@ audited:
     resource_type: stored_file
     actions: [upload, restore]
     snapshot: after
+  - route: PATCH /file-repositories/{file_repository_id}/uploads/{upload_id}
+    resource_type: stored_file
+    actions: [upload, restore]
+    snapshot: after
   - route: POST /file-repositories/{file_repository_id}/set-default
     resource_type: file_repository
     actions: [set_default]
@@ -808,6 +812,10 @@ audited:
     snapshot: both
 
 exempt:
+  - route: POST /file-repositories/{file_repository_id}/uploads
+    reason: starts a resumable upload, which holds no file yet; the chunk that finishes it audits the stored file
+  - route: DELETE /file-repositories/{file_repository_id}/uploads/{upload_id}
+    reason: cancels a resumable upload, which never held a file; a finished upload's file stays and is deleted on its own route
   - route: POST /api/v1/monitor-samples/batch
     reason: high-volume worker telemetry; the monitor samples themselves are the record
   - route: POST /api/v1/monitors

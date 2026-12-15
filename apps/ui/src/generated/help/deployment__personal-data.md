@@ -142,7 +142,7 @@ person's subject ID or username. Actors that are not people appear as `system`,
 | --- | --- |
 | `created_by`, `updated_by`, `deleted_by` | `sites`, `devices`, `inventory_objects`, `inventory_provider_configs`, `variables`, `flow_definitions`, `runs`, `schedules`, `git_repositories`, `platform_sync_profiles`, `webhook_endpoints` |
 | `created_by`, `updated_by` | `tf_states`, `secrets`, `secrets_backends` |
-| `created_by` | `flow_definition_versions`, `flow_attachments`, `flow_attachment_versions`, `ssh_host_keys` (for an accepted key, the member who accepted it), `ssh_host_key_exemptions`, `trusted_cas`, `tf_state_versions` |
+| `created_by` | `flow_definition_versions`, `flow_attachments`, `flow_attachment_versions`, `ssh_host_keys` (for an accepted key, the member who accepted it), `ssh_host_key_exemptions`, `trusted_cas`, `tf_state_versions`, `file_uploads` (removed with the upload, at most `HEGEMONY_FILE_UPLOAD_EXPIRY_HOURS` after its last chunk) |
 | `updated_by`, a username | `permission_overrides`, `permission_action_overrides`, `permission_step_up_overrides`, `platform_extensions`, `platform_setting_overrides` |
 | `decided_by`, a username | `approval_requests` |
 | `requested_by` | `git_sync_history`, `platform_sync_runs` |

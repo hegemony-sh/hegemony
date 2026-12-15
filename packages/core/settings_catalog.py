@@ -178,6 +178,7 @@ _GROUP_FIELDS: dict[str, tuple[str, ...]] = {
         "maintenance_audit_log_retention_interval_seconds",
         "maintenance_audit_log_retention_batch_size",
         "maintenance_audit_log_retention_max_batches",
+        "maintenance_file_upload_expiry_interval_seconds",
         "maintenance_internal_idempotency_key_pruning_interval_seconds",
         "maintenance_internal_idempotency_key_pruning_batch_size",
         "maintenance_internal_idempotency_key_pruning_max_batches",
@@ -221,6 +222,7 @@ _GROUP_FIELDS: dict[str, tuple[str, ...]] = {
         "git_cache_dir",
         "image_repo_request_timeout_seconds",
         "image_repo_max_image_size_bytes",
+        "file_upload_expiry_hours",
     ),
     "tf_state": (
         "tf_state_key_backend",
