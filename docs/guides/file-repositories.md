@@ -95,7 +95,8 @@ Uploads show in a panel at the bottom right: each file with its progress,
 two at a time while the rest wait. **Cancel all** stops the batch; each file
 can be cancelled on its own, and a failed one shows the reason and can be
 retried. **Tags for this batch** sets tags on every file of the batch,
-including the ones already uploaded. Leaving the page stops the uploads, so
+including the ones already uploaded; if saving them fails, the file says
+so and can save them again. Leaving the page stops the uploads, so
 the page asks first; changing folder or repository does not stop them.
 
 A file whose content is already stored is not stored again: the panel says

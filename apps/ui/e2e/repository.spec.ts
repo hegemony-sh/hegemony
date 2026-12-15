@@ -1042,4 +1042,124 @@ test.describe('File Repositories Page', () => {
     await dialog.getByRole('button', { name: 'Import', exact: true }).click();
     expect((await request).postDataJSON()).toMatchObject({ folder_path: 'configs' });
   });
+
+  test('batch tags reach files already uploaded; a failed save says so and can be retried', async ({
+    page,
+  }) => {
+    await page.goto('/file-repositories');
+    await waitForFileRepositoriesPage(page);
+    await expect(
+      page.getByRole('cell', { name: 'nxos64.10.2.3.M.bin', exact: true }),
+    ).toBeVisible();
+
+    const patches: unknown[] = [];
+    let failNext = true;
+    await page.route(/\/api\/files\/[\w-]+$/, async (route) => {
+      if (route.request().method() !== 'PATCH') return route.fallback();
+      patches.push(route.request().postDataJSON());
+      if (failNext) {
+        failNext = false;
+        await route.fulfill({ status: 503, json: { detail: 'Database is busy' } });
+        return;
+      }
+      await route.fallback();
+    });
+
+    await dropFromComputer(page.getByRole('region', { name: 'File upload drop zone' }), [
+      { name: 'a.bin', content: 'a' },
+    ]);
+    const panel = page.getByRole('region', { name: 'Uploads' });
+    await expect(panel.getByRole('heading', { name: 'Uploaded 1 of 1 file' })).toBeVisible();
+
+    const tags = panel.getByLabel('Tags for this batch');
+    await tags.fill('role=golden');
+    await tags.press('Enter');
+    const item = panel.getByRole('listitem', { name: 'a.bin' });
+    await expect(item.getByText('Tags not saved: Database is busy')).toBeVisible();
+
+    await item.getByRole('button', { name: 'Save tags again on a.bin' }).click();
+    await expect(item.getByText('Tags not saved')).toHaveCount(0);
+    expect(patches).toEqual([
+      { tags: { role: 'golden' }, remove_tags: [] },
+      { tags: { role: 'golden' }, remove_tags: [] },
+    ]);
+  });
+
+  test('new tags from the Upload dialog also change the files uploaded earlier in the batch', async ({
+    page,
+  }) => {
+    await page.goto('/file-repositories');
+    await waitForFileRepositoriesPage(page);
+    await expect(
+      page.getByRole('cell', { name: 'nxos64.10.2.3.M.bin', exact: true }),
+    ).toBeVisible();
+
+    const patches: { url: string; body: unknown }[] = [];
+    page.on('request', (req) => {
+      if (req.method() === 'PATCH' && /\/api\/files\/[\w-]+$/.test(req.url())) {
+        patches.push({ url: req.url(), body: req.postDataJSON() });
+      }
+    });
+    const uploadWithTag = async (name: string, tag: string) => {
+      await page.getByRole('button', { name: 'Upload', exact: true }).click();
+      const dialog = page.getByRole('dialog', { name: 'Upload files' });
+      await dialog
+        .getByLabel('Files')
+        .setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from(name) });
+      const tags = dialog.getByLabel('Tags (optional)');
+      await tags.fill(tag);
+      await tags.press('Enter');
+      await dialog.getByRole('button', { name: 'Upload', exact: true }).click();
+      await expect(dialog).toHaveCount(0);
+    };
+
+    await uploadWithTag('first.cfg', 'role=old');
+    const panel = page.getByRole('region', { name: 'Uploads' });
+    await expect(panel.getByRole('heading', { name: 'Uploaded 1 of 1 file' })).toBeVisible();
+    await uploadWithTag('second.cfg', 'role=new');
+    await expect(panel.getByRole('heading', { name: 'Uploaded 2 of 2 files' })).toBeVisible();
+
+    // The first file moves to the batch's new tags.
+    await expect
+      .poll(() => patches.map((each) => each.body))
+      .toEqual([{ tags: { role: 'new' }, remove_tags: [] }]);
+  });
+
+  test('a file that finishes after switching repository shows up in its own repository', async ({
+    page,
+  }) => {
+    await setupApiMocks(page, {
+      fileRepositories: [
+        ...getAllFileRepositories(),
+        createFileRepository({ id: 'repo-lab', name: 'Lab files' }),
+      ],
+    });
+    await page.goto('/file-repositories');
+    await waitForFileRepositoriesPage(page);
+    await expect(
+      page.getByRole('cell', { name: 'nxos64.10.2.3.M.bin', exact: true }),
+    ).toBeVisible();
+
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route('**/api/file-repositories/*/files/upload', async (route) => {
+      await held;
+      await route.fallback();
+    });
+    await dropFromComputer(page.getByRole('region', { name: 'File upload drop zone' }), [
+      { name: 'late.bin', content: 'late' },
+    ]);
+    const panel = page.getByRole('region', { name: 'Uploads' });
+    await expect(panel.getByRole('heading', { name: /^Uploading 1 file/ })).toBeVisible();
+
+    await page.getByRole('combobox', { name: 'File repository' }).click();
+    await page.getByRole('option', { name: /Lab files/ }).click();
+    await expect(page).toHaveURL(/repo=repo-lab/);
+    release();
+    await expect(panel.getByRole('heading', { name: 'Uploaded 1 of 1 file' })).toBeVisible();
+
+    await page.getByRole('combobox', { name: 'File repository' }).click();
+    await page.getByRole('option', { name: /Internal object storage/ }).click();
+    await expect(page.getByRole('cell', { name: 'late.bin', exact: true })).toBeVisible();
+  });
 });

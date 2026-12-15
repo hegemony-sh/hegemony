@@ -38,7 +38,7 @@ function statusText(item: UploadItem): string {
       return `${Math.min(percent, 99)}% of ${formatBytes(item.file.size)}`;
     }
     case 'done':
-      return formatBytes(item.file.size);
+      return item.tagsError ?? formatBytes(item.file.size);
     case 'existing': {
       const stored = item.stored;
       const where = stored
@@ -96,7 +96,8 @@ export function UploadProgressPanel({ uploads }: UploadProgressPanelProps) {
         {items.map((item) => {
           const path = itemPath(item);
           const canCancel = item.status === 'queued' || item.status === 'uploading';
-          const canRetry = item.status === 'failed' || item.status === 'cancelled';
+          const tagsFailed = item.status === 'done' && Boolean(item.tagsError);
+          const canRetry = item.status === 'failed' || item.status === 'cancelled' || tagsFailed;
           return (
             <li key={item.id} aria-label={path} className="space-y-1">
               <div className="flex items-center gap-2 text-sm">
@@ -128,7 +129,7 @@ export function UploadProgressPanel({ uploads }: UploadProgressPanelProps) {
                     variant="ghost"
                     size="icon"
                     className="h-6 w-6"
-                    aria-label={`Retry ${path}`}
+                    aria-label={tagsFailed ? `Save tags again on ${path}` : `Retry ${path}`}
                     onClick={() => uploads.retry(item.id)}
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
@@ -160,7 +161,9 @@ export function UploadProgressPanel({ uploads }: UploadProgressPanelProps) {
               <p
                 className={cn(
                   'text-xs',
-                  item.status === 'failed' ? 'text-destructive' : 'text-muted-foreground',
+                  item.status === 'failed' || tagsFailed
+                    ? 'text-destructive'
+                    : 'text-muted-foreground',
                 )}
               >
                 {statusText(item)}

@@ -36,6 +36,7 @@ import {
   FolderMinus,
   FolderInput,
 } from 'lucide-react';
+import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
   apiErrorDetail,
@@ -52,6 +53,7 @@ import {
 import type {
   FileImportRequest,
   FileRepository,
+  StoredFile,
   StoredFileSummary,
   StoredFileUpdate,
 } from '../api/contract';
@@ -95,6 +97,7 @@ import { RenameFileDialog } from '@/components/files/RenameFileDialog';
 import { useFileRepositoryBrowser } from '@/hooks/useFileRepositoryBrowser';
 import { useFileUploads } from '@/hooks/useFileUploads';
 import { fileRefFromStoredFile } from '@/lib/fileRefs';
+import { queryKeys } from '@/lib/queries';
 import {
   formatBytes,
   joinFolderPath,
@@ -257,16 +260,27 @@ export default function FileRepositoriesPage() {
   });
   const refreshFiles = browser.refresh;
 
-  // Each stored file refreshes the list, at most once every half second.
+  // Each stored file refreshes the repository it went into (not the one on
+  // screen, which may have changed meanwhile), at most once every half second.
+  const queryClient = useQueryClient();
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const repositoriesToRefresh = useRef(new Set<string>());
   useEffect(() => () => clearTimeout(refreshTimer.current ?? undefined), []);
-  const refreshSoon = useCallback(() => {
-    if (refreshTimer.current) return;
-    refreshTimer.current = setTimeout(() => {
-      refreshTimer.current = null;
-      void refreshFiles();
-    }, 500);
-  }, [refreshFiles]);
+  const refreshSoon = useCallback(
+    (stored: StoredFile) => {
+      repositoriesToRefresh.current.add(stored.file_repository_id);
+      if (refreshTimer.current) return;
+      refreshTimer.current = setTimeout(() => {
+        refreshTimer.current = null;
+        const ids = [...repositoriesToRefresh.current];
+        repositoriesToRefresh.current.clear();
+        for (const id of ids) {
+          void queryClient.invalidateQueries({ queryKey: queryKeys.fileRepositoryBrowser(id) });
+        }
+      }, 500);
+    },
+    [queryClient],
+  );
   const uploads = useFileUploads(browserRepositoryId ?? '', refreshSoon);
 
   // Leaving the page stops the uploads, so ask first. Changing the folder or

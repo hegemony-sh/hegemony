@@ -39,6 +39,8 @@ export interface UploadItem {
   error?: string;
   /** The stored file: the new one, or for "existing" the one with the same content. */
   stored?: StoredFile;
+  /** Why the batch tags could not be saved on this uploaded file; retry saves them again. */
+  tagsError?: string;
 }
 
 /** A file to upload and where it goes. */
@@ -63,6 +65,7 @@ export interface FileUploads {
   ) => void;
   cancel: (id: string) => void;
   cancelAll: () => void;
+  /** Upload a failed or cancelled file again, or save the batch tags again. */
   retry: (id: string) => void;
   /** Forget the finished files; the panel closes once nothing is left. */
   clear: () => void;
@@ -96,6 +99,10 @@ export function useFileUploads(
   batchTagsRef.current = batchTags;
   const attributesRef = useRef(new Map<string, Record<string, unknown>>());
   const controllers = useRef(new Map<string, AbortController>());
+  // The batch tags each uploaded file has, and the queue of saves per file:
+  // one save at a time, each from what the file has to the batch tags then.
+  const appliedTags = useRef(new Map<string, Record<string, string>>());
+  const tagSaves = useRef(new Map<string, Promise<void>>());
   const onUploadedRef = useRef(onUploaded);
   onUploadedRef.current = onUploaded;
   const nextId = useRef(0);
@@ -105,6 +112,30 @@ export function useFileUploads(
       previous.map((item) => (item.id === id ? { ...item, ...change } : item)),
     );
   }, []);
+
+  // Bring an uploaded file's tags to the batch tags; a failure shows on it.
+  const syncTags = useCallback(
+    (id: string, fileId: string) => {
+      const previous = tagSaves.current.get(id) ?? Promise.resolve();
+      const next = previous.then(async () => {
+        const have = appliedTags.current.get(id) ?? {};
+        const want = batchTagsRef.current;
+        const { removed, set } = tagsDiff(have, want);
+        if (removed.length === 0 && Object.keys(set).length === 0) return;
+        try {
+          await updateFile(fileId, { tags: set, remove_tags: removed });
+          appliedTags.current.set(id, want);
+          patch(id, { tagsError: undefined });
+        } catch (error) {
+          patch(id, {
+            tagsError: `Tags not saved: ${apiErrorDetail(error) ?? 'request failed'}`,
+          });
+        }
+      });
+      tagSaves.current.set(id, next);
+    },
+    [patch],
+  );
 
   const start = useCallback(
     async (item: UploadItem) => {
@@ -138,11 +169,10 @@ export function useFileUploads(
           stored,
         });
         // Tags changed while this file was on its way are saved on it too.
+        // A file stored before keeps its own tags.
         if (!elsewhere) {
-          const { removed, set } = tagsDiff(tags, batchTagsRef.current);
-          if (removed.length > 0 || Object.keys(set).length > 0) {
-            await updateFile(stored.id, { tags: set, remove_tags: removed }).catch(() => {});
-          }
+          appliedTags.current.set(item.id, tags);
+          syncTags(item.id, stored.id);
         }
         onUploadedRef.current?.(stored);
       } catch (error) {
@@ -159,7 +189,7 @@ export function useFileUploads(
         controllers.current.delete(item.id);
       }
     },
-    [patch],
+    [patch, syncTags],
   );
 
   // Start waiting files while fewer than CONCURRENT_UPLOADS run.
@@ -180,9 +210,21 @@ export function useFileUploads(
     };
   }, []);
 
+  // Files already uploaded in this batch get every change of its tags too.
+  const setBatchTags = useCallback(
+    (tags: Record<string, string>) => {
+      setBatchTagsState(tags);
+      batchTagsRef.current = tags;
+      for (const item of itemsRef.current) {
+        if (item.status === 'done' && item.stored) syncTags(item.id, item.stored.id);
+      }
+    },
+    [syncTags],
+  );
+
   const add = useCallback<FileUploads['add']>(
     (requests, fields) => {
-      if (fields?.tags) setBatchTagsState(fields.tags);
+      if (fields?.tags) setBatchTags(fields.tags);
       const added = requests.map((request) => {
         const id = `upload-${++nextId.current}`;
         if (fields?.attributes) attributesRef.current.set(id, fields.attributes);
@@ -198,7 +240,7 @@ export function useFileUploads(
       });
       setItems((previous) => [...previous, ...added]);
     },
-    [repositoryId],
+    [repositoryId, setBatchTags],
   );
 
   const cancel = useCallback(
@@ -217,33 +259,20 @@ export function useFileUploads(
   }, [cancel]);
 
   const retry = useCallback(
-    (id: string) => patch(id, { status: 'queued', loaded: 0, error: undefined }),
-    [patch],
+    (id: string) => {
+      const item = itemsRef.current.find((each) => each.id === id);
+      if (item?.status === 'done' && item.stored) {
+        syncTags(id, item.stored.id);
+        return;
+      }
+      patch(id, { status: 'queued', loaded: 0, error: undefined });
+    },
+    [patch, syncTags],
   );
 
   const clear = useCallback(() => {
     setItems((previous) => previous.filter((item) => ACTIVE.includes(item.status)));
   }, []);
-
-  const setBatchTags = useCallback(
-    (tags: Record<string, string>) => {
-      const { removed, set } = tagsDiff(batchTagsRef.current, tags);
-      setBatchTagsState(tags);
-      batchTagsRef.current = tags;
-      if (removed.length === 0 && Object.keys(set).length === 0) return;
-      // Files already uploaded in this batch get the change too.
-      for (const item of itemsRef.current) {
-        if (item.status === 'done' && item.stored) {
-          void updateFile(item.stored.id, { tags: set, remove_tags: removed }).catch((error) =>
-            patch(item.id, {
-              error: `Tags not saved: ${apiErrorDetail(error) ?? 'request failed'}`,
-            }),
-          );
-        }
-      }
-    },
-    [patch],
-  );
 
   const active = items.filter((item) => ACTIVE.includes(item.status)).length;
   const totalBytes = useMemo(() => items.reduce((sum, item) => sum + item.file.size, 0), [items]);
