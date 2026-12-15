@@ -28,6 +28,7 @@ import asyncio
 import codecs
 import contextlib
 import logging
+import math
 import os
 import tempfile
 from collections.abc import Callable
@@ -56,7 +57,7 @@ _UTF8_CODEPAGE = 65001
 _POLL_SECONDS = 5
 
 #: How long the host may take to answer one request beyond its own wait.
-_READ_TIMEOUT_SECONDS = 30
+_READ_MARGIN_SECONDS = 10
 
 #: How long ending a command or closing the shell may take before it is left.
 _STOP_WAIT_SECONDS = 5.0
@@ -338,6 +339,11 @@ def _describe_open_failure(exc: BaseException, host: str, port: int) -> str:
                 "the account needs Execute permission on WinRM (an administrator, or "
                 "an account granted it in WinRM's RootSDDL)"
             )
+        if exc.code == _RECEIVE_TIMED_OUT:
+            return (
+                f"WinRM host {host}:{port} did not open a shell within the connect "
+                "timeout; a first login on a slow host can take longer, so raise it"
+            )
         return f"WinRM host {host}:{port} refused to open a shell: {exc.reason or exc}"
     if isinstance(exc, AuthenticationError):
         return f"WinRM login to {host}:{port} was refused: check the username and password"
@@ -420,6 +426,7 @@ async def open_winrm_transport(
         cleanup.append(ca_path)
         cert_validation = ca_path
 
+    operation_timeout = max(_POLL_SECONDS, math.ceil(timeout))
     wsman = WSMan(
         host,
         port=port,
@@ -434,8 +441,11 @@ async def open_winrm_transport(
         # worker's environment would carry the dial somewhere else.
         no_proxy=True,
         connection_timeout=max(1, int(timeout)),
-        operation_timeout=_POLL_SECONDS,
-        read_timeout=_READ_TIMEOUT_SECONDS,
+        # What the host may spend on one request: opening the shell, which
+        # for an account's first login takes seconds, gets the connect
+        # budget. Output polls pass their own shorter wait (_POLL_SECONDS).
+        operation_timeout=operation_timeout,
+        read_timeout=operation_timeout + _READ_MARGIN_SECONDS,
     )
     shell = WinRS(wsman, codepage=_UTF8_CODEPAGE, no_profile=True)
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="winrm")

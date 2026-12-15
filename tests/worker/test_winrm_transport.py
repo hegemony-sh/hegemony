@@ -233,6 +233,10 @@ async def test_open_checks_egress_before_resolving_secrets(calls):
     # The egress gate allowed this host: no proxy from the environment.
     assert wsman.kwargs["no_proxy"] is True
     assert wsman.kwargs["connection_timeout"] == 7
+    # Opening the shell may use the whole connect budget, not the short
+    # wait of an output poll; the client waits a little longer than the host.
+    assert wsman.kwargs["operation_timeout"] == 7
+    assert wsman.kwargs["read_timeout"] > wsman.kwargs["operation_timeout"]
     # Output arrives as UTF-8 whatever the host's console code page.
     assert FakeWinRS.instances[0].kwargs["codepage"] == 65001
     assert FakeWinRS.instances[0].opened
@@ -306,6 +310,16 @@ async def test_a_login_without_shell_rights_says_what_permission_is_missing(call
     settings = winrm_settings(DEVICE)
     assert settings is not None
     with pytest.raises(ValueError, match="accepted the login but refused to open a shell"):
+        await open_winrm_transport(DEVICE, settings)
+
+
+async def test_a_slow_shell_open_is_reported_as_a_timeout(calls):
+    FakeWinRS.open_error = WSManFaultError(
+        2150858793, "localhost", "OperationTimeout", None, None, None
+    )
+    settings = winrm_settings(DEVICE)
+    assert settings is not None
+    with pytest.raises(ValueError, match="did not open a shell within the connect timeout"):
         await open_winrm_transport(DEVICE, settings)
 
 
