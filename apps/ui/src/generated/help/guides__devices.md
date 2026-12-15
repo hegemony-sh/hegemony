@@ -9,7 +9,8 @@ Source: docs/guides/devices.md (transformed for the in-app Help drawer).
 
 # Devices
 
-Devices are the machines your flows act on - routers, switches, servers.
+Devices are the machines your flows act on - routers, switches, Linux and
+Windows servers.
 Each device records how to reach it (management host, port, transport) and
 which credentials to use, always as *references* to secrets, never as
 stored passwords.
@@ -65,6 +66,42 @@ Leave **Jump Host** empty for a direct connection.
 
 An older jump host has its own **Allow legacy SSH algorithms for the jump
 host** setting. The device's setting never weakens the jump host.
+
+### WinRM (Windows servers)
+
+Turn on **Reach this host over WinRM** for a Windows server that you want to
+reach over WinRM (Windows Remote Management) instead of SSH. Shell steps
+(`shell.execute`, `shell.wait_for`) then run each command in a remote
+`cmd.exe` session, log in with NTLM (NT LAN Manager), and ignore the SSH
+settings above.
+
+- **WinRM Username Ref** / **WinRM Password Ref** - references, as for SSH. A
+  domain account can be written as `user@corp.example`.
+- **WinRM Port** - defaults to 5986 with HTTPS and 5985 without.
+- **Use HTTPS** and **Check the host's TLS certificate** - both on by default.
+  Keep them on. Over plain HTTP the messages are still encrypted with the NTLM
+  session key, but nothing proves the host is the one you meant.
+- **CA Certificate Ref** - the PEM certificate of the CA that signed the
+  listener's certificate, when the worker's own trust store does not have it.
+
+The account needs to be allowed to use WinRM, for example as a member of the
+**Remote Management Users** group. Output arrives as UTF-8.
+
+Not yet supported:
+
+- Kerberos login.
+- WinRM through a jump host. A device with both is refused, never dialled directly.
+- Devices from inventory providers (NetBox, ServiceNow, Git) cannot carry a
+  `winrm` section yet. Add Windows servers as local devices.
+- The `shell.execute` **Shell** choices `sh`, `bash` and `pwsh`, and
+  environment variables with the default shell, write POSIX command lines.
+  Leave the shell on `default` and write `cmd.exe` lines, or call
+  `powershell -NoProfile -Command "..."` yourself.
+
+In the API (Application Programming Interface) and in configuration exchange
+files, the section is `access_config.winrm` with the keys `username_ref`,
+`password_ref`, `port`, `https`, `verify_tls`, `ca_cert_ref` and `auth`
+(`ntlm`). Unknown keys and wrong types are refused when the device is saved.
 
 ### Host keys
 

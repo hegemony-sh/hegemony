@@ -1,0 +1,51 @@
+# SPDX-FileCopyrightText: 2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Turn a throwaway Windows CI runner into a WinRM (Windows Remote Management)
+# target for tests/integration/test_winrm_roundtrip.py:
+#   - an HTTPS listener on 5986 with a fresh self-signed certificate,
+#   - a local user that is a member of "Remote Management Users" only
+#     (not an administrator), with a random password,
+#   - the certificate as PEM, so the test checks it like a real CA.
+# Writes HEGEMONY_TEST_WINRM_* to $GITHUB_ENV. Only for disposable runners:
+# it changes the machine's WinRM configuration.
+
+$ErrorActionPreference = 'Stop'
+
+Enable-PSRemoting -SkipNetworkProfileCheck -Force | Out-Null
+
+$cert = New-SelfSignedCertificate -DnsName 'localhost' -CertStoreLocation 'Cert:\LocalMachine\My' `
+    -KeyAlgorithm RSA -KeyLength 2048 -NotAfter (Get-Date).AddDays(2)
+Get-ChildItem -Path WSMan:\localhost\Listener |
+    Where-Object { $_.Keys -contains 'Transport=HTTPS' } |
+    Remove-Item -Recurse -Force
+New-Item -Path WSMan:\localhost\Listener -Transport HTTPS -Address * `
+    -CertificateThumbPrint $cert.Thumbprint -Force | Out-Null
+
+$caFile = Join-Path $env:RUNNER_TEMP 'winrm-listener.pem'
+$body = [Convert]::ToBase64String($cert.RawData, 'InsertLineBreaks')
+Set-Content -Path $caFile -Encoding ascii -Value @(
+    '-----BEGIN CERTIFICATE-----', $body, '-----END CERTIFICATE-----'
+)
+
+$alphabet = [char[]](48..57 + 65..90 + 97..122)
+$bytes = [byte[]]::new(32)
+[System.Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
+$password = 'Hg1!' + (-join ($bytes | ForEach-Object { $alphabet[$_ % $alphabet.Length] }))
+$user = 'hegemony-ci'
+$secure = ConvertTo-SecureString $password -AsPlainText -Force
+New-LocalUser -Name $user -Password $secure -PasswordNeverExpires -AccountNeverExpires | Out-Null
+Add-LocalGroupMember -Group 'Remote Management Users' -Member $user
+
+Restart-Service WinRM
+
+Write-Output "::add-mask::$password"
+Add-Content -Path $env:GITHUB_ENV -Value @(
+    'HEGEMONY_TEST_WINRM_HOST=localhost',
+    "HEGEMONY_TEST_WINRM_USERNAME=$env:COMPUTERNAME\$user",
+    "HEGEMONY_TEST_WINRM_PASSWORD=$password",
+    "HEGEMONY_TEST_WINRM_CA_FILE=$caFile"
+)
+Write-Output "WinRM HTTPS listener ready on 5986 for $env:COMPUTERNAME\$user"

@@ -9,8 +9,8 @@ Backs ``HandlerServices.open_shell``: exec-channel semantics (meaningful exit
 codes, separate stdout/stderr) for the ``shell.*`` handlers — distinct from the
 netmiko network-CLI transport (``hegemony-transport-netmiko``, behind
 ``services.connect``). Credentials come from ``device.access_config.ssh``
-exactly like the CLI transport; a ``winrm`` access section selects the (not yet
-implemented) WinRM transport, so Windows support slots in without an ABI change.
+exactly like the CLI transport; a ``winrm`` access section selects the WinRM
+transport instead (:mod:`apps.worker.winrm_transport`), behind the same surface.
 Both SSH hops (the jump host and the device) check the host's key against the
 keys the run's organization trusts (:mod:`apps.worker.host_key_trust`), and
 record what they agreed on in the step's evidence
@@ -33,6 +33,7 @@ from hegemony_step_sdk import ShellResult
 from packages.core.defaults import DEFAULT_DEVICE_MGMT_PORT
 
 from .ssh_handshake import HandshakeWatch
+from .winrm_transport import WinRMShellTransport, open_winrm_transport, winrm_settings
 
 logger = logging.getLogger(__name__)
 
@@ -655,8 +656,12 @@ async def open_shell_transport(
     *,
     connect_timeout: float | None = None,
     allow_legacy_ssh: bool = False,
-) -> AsyncSSHShellTransport:
+) -> AsyncSSHShellTransport | WinRMShellTransport:
     """Connect a shell transport to ``device`` using its access configuration.
+
+    A device with an ``access_config.winrm`` section gets the WinRM transport
+    (:mod:`apps.worker.winrm_transport`); ``allow_legacy_ssh`` does not apply
+    to it. Every other device gets SSH.
 
     Both hops apply the step SDK's SSH policy (weak algorithms and small keys
     refused). ``allow_legacy_ssh`` is the step's explicit opt-in for older hosts
@@ -667,14 +672,11 @@ async def open_shell_transport(
 
     Raises:
         ValueError: missing host or credentials.
-        NotImplementedError: the device declares WinRM access (unsupported transport).
         OSError / asyncssh.Error: connection failures.
     """
-    access_config = device.get("access_config")
-    if isinstance(access_config, dict) and "winrm" in access_config:
-        raise NotImplementedError(
-            "WinRM shell access is not supported; only SSH access is supported"
-        )
+    winrm = winrm_settings(device)
+    if winrm is not None:
+        return await open_winrm_transport(device, winrm, connect_timeout=connect_timeout)
     if not device.get("mgmt_host"):
         raise ValueError("Device has no mgmt_host configured")
     ssh = await connect_device_ssh(
