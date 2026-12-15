@@ -116,6 +116,8 @@ worker = [
     "sqlalchemy[asyncio]>=2.0.25",
     "asyncpg>=0.29.0",
     "asyncssh>=2.23.0",
+    # WinRM (Windows Remote Management) shell transport for Windows hosts.
+    "pypsrp>=0.10.0",
     "httpx>=0.27.0",
     "jinja2>=3.1.6",
     "google-re2>=1.1",
@@ -202,6 +204,7 @@ dev = [
     "temporalio>=1.27.2",
     "dnspython>=2.9.2",
     "asyncssh>=2.23.0",
+    "pypsrp>=0.10.0",
     # netmiko arrives transitively via the netmiko transport wheel below.
     # Secret-backend SDK + core Vault backend are api/worker extras (not base/dev), mirroring
     # the notification plugins. Type checking and tests reach them via `uv sync --all-extras`.

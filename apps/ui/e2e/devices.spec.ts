@@ -126,7 +126,11 @@ test.describe('Devices Page', () => {
     const devices = getAllDevices().map((device) => ({ ...device }));
     await setupApiMocks(page, { devices });
     await page.route('**/api/devices/bulk/delete', async (route) => {
-      devices[0] = { ...devices[0], deleted_at: new Date().toISOString(), deleted_by: 'e2e-user' };
+      devices[0] = {
+        ...devices[0],
+        deleted_at: new Date().toISOString(),
+        deleted_by: 'e2e-user',
+      };
       await route.fulfill({
         status: 200,
         json: {
@@ -229,7 +233,9 @@ test.describe('Local overlay on a provider-sourced device', () => {
     });
 
     await page.goto('/devices/device-netbox-1');
-    await expect(page.getByText('External Source')).toBeVisible({ timeout: 15000 });
+    await expect(page.getByText('External Source')).toBeVisible({
+      timeout: 15000,
+    });
     const card = page.getByTestId('local-overlay-card');
     await expect(card).toBeVisible();
     await expect(page.getByText('Maintenance', { exact: true })).toBeVisible();
@@ -248,7 +254,9 @@ test.describe('Local overlay on a provider-sourced device', () => {
 
     const local = getAllDevices()[0];
     await page.goto(`/devices/${local.id}`);
-    await expect(page.getByText('Connection', { exact: true })).toBeVisible({ timeout: 15000 });
+    await expect(page.getByText('Connection', { exact: true })).toBeVisible({
+      timeout: 15000,
+    });
     await expect(page.getByTestId('local-overlay-card')).toHaveCount(0);
   });
 });
@@ -340,7 +348,12 @@ test('provider attributes are visible without exposing an edit action', async ({
         external_id: '41',
         source_object_id: 'source-41',
         source_object_type: 'device',
-        attributes: { custodian: 'Faramir', powered: false, ports: 0, unused: null },
+        attributes: {
+          custodian: 'Faramir',
+          powered: false,
+          ports: 0,
+          unused: null,
+        },
       }),
     ],
   });
@@ -355,7 +368,10 @@ test('provider attributes are visible without exposing an edit action', async ({
   await page.getByLabel('Show empty fields').check();
   await expect(page.getByText('Unused', { exact: true })).toBeVisible();
   await expect(page.getByText('No', { exact: true })).toBeVisible();
-  await page.screenshot({ path: testInfo.outputPath('provider-device.png'), fullPage: true });
+  await page.screenshot({
+    path: testInfo.outputPath('provider-device.png'),
+    fullPage: true,
+  });
 });
 
 test('attribute editor rejects duplicate names and invalid typed values', async ({ page }) => {
@@ -420,4 +436,36 @@ test('changing an attribute type keeps the text that was typed', async ({ page }
     support: '{"hours":24}',
     rack: 'R7',
   });
+});
+
+test('WinRM access is saved as its own scope and reloads into the form @smoke', async ({
+  page,
+}) => {
+  await setupApiMocks(page);
+  await page.goto('/devices/new');
+  await page.getByLabel('Device Name *').fill('win-app-1');
+  await page.getByLabel('Management Host *').fill('192.0.2.40');
+  await page.getByLabel('Reach this host over WinRM').check();
+  // Both refs are required before the form saves.
+  await page.getByRole('button', { name: 'Create Device', exact: true }).click();
+  await expect(
+    page.getByText('WinRM access requires a username ref and a password ref'),
+  ).toBeVisible();
+  await page.getByLabel('WinRM Username Ref').fill('svc-hegemony@corp.example');
+  await page.getByLabel('WinRM Password Ref').fill("{{ secret('vault://win/password') }}");
+  await page.getByLabel("Check the host's TLS certificate").uncheck();
+  const saved = page.waitForRequest(
+    (request) => request.method() === 'POST' && request.url().endsWith('/devices'),
+  );
+  await page.getByRole('button', { name: 'Create Device', exact: true }).click();
+  // HTTPS is the default, so only the certificate opt-out is stored.
+  expect((await saved).postDataJSON().access_config.winrm).toEqual({
+    username_ref: 'svc-hegemony@corp.example',
+    password_ref: "{{ secret('vault://win/password') }}",
+    verify_tls: false,
+  });
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await expect(page.getByLabel('Reach this host over WinRM')).toBeChecked();
+  await expect(page.getByLabel('WinRM Username Ref')).toHaveValue('svc-hegemony@corp.example');
+  await expect(page.getByLabel("Check the host's TLS certificate")).not.toBeChecked();
 });

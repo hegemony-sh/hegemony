@@ -72,6 +72,7 @@ from .schemas import (
     PermissionPolicyName,
     SecretRef,
     normalize_registry_host,
+    reject_invalid_winrm,
     reject_non_boolean_legacy_ssh,
     reject_reserved_org_slug,
     validate_git_secret_ref,
@@ -157,8 +158,13 @@ class DeviceBundle(StrictBaseModel):
     @field_validator("access_config")
     @classmethod
     def legacy_ssh_flags_are_booleans(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
-        """An imported legacy SSH opt-in is ``true`` or ``false``, never text."""
-        return reject_non_boolean_legacy_ssh(value, "access_config")
+        """An imported legacy SSH opt-in is ``true`` or ``false``, never text.
+
+        An imported ``winrm`` section passes the same checks as one saved
+        through the device API.
+        """
+        reject_non_boolean_legacy_ssh(value, "access_config")
+        return reject_invalid_winrm(value, "access_config")
 
 
 class EmbeddedNotificationSubscription(StrictBaseModel):

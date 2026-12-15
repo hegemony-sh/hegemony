@@ -136,6 +136,60 @@ def reject_non_boolean_legacy_ssh(value: Any, path: str) -> Any:
     return value
 
 
+#: Keys ``access_config.winrm`` may hold (the worker's WinRM transport reads them).
+WINRM_ACCESS_KEYS = frozenset(
+    {"username_ref", "password_ref", "port", "https", "verify_tls", "ca_cert_ref", "auth"}
+)
+
+#: WinRM login methods the worker supports. Kerberos comes next.
+WINRM_AUTH_METHODS = ("ntlm",)
+
+
+def reject_invalid_winrm(value: Any, path: str) -> Any:
+    """Refuse an ``access_config.winrm`` section the worker could not use.
+
+    The worker picks WinRM over SSH for any device with this section, so a
+    typo or a wrong type would only show at run time; refusing it at save
+    time names the field instead.
+    """
+    if not isinstance(value, dict) or "winrm" not in value:
+        return value
+    block = value["winrm"]
+    where = f"{path}.winrm"
+    if not isinstance(block, dict):
+        raise ValueError(f"{where} must be an object")
+    # An unquoted YAML key such as ``1:`` arrives as an int; sorting it with
+    # the string keys would raise TypeError instead of naming the field.
+    unknown = sorted(str(key) for key in set(block) - WINRM_ACCESS_KEYS)
+    if unknown:
+        raise ValueError(
+            f"{where} has unknown keys: {', '.join(unknown)} "
+            f"(allowed: {', '.join(sorted(WINRM_ACCESS_KEYS))})"
+        )
+    for key in ("username_ref", "password_ref"):
+        ref = block.get(key)
+        if not isinstance(ref, str) or not ref.strip():
+            raise ValueError(f"{where}.{key} is required")
+    # A key that is present must hold a real value: the worker applies its
+    # defaults only to keys that are absent, so an explicit null would be
+    # saved here and then fail every run. Leave the key out instead.
+    ca_ref = block.get("ca_cert_ref")
+    if ca_ref is not None and not isinstance(ca_ref, str):
+        raise ValueError(f"{where}.ca_cert_ref must be a string")
+    for key in ("https", "verify_tls"):
+        if key in block and not isinstance(block[key], bool):
+            raise ValueError(f"{where}.{key} must be true or false")
+    port = block.get("port")
+    if "port" in block and (
+        not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535
+    ):
+        raise ValueError(f"{where}.port must be a port number (1-65535)")
+    auth = block.get("auth")
+    if "auth" in block and auth not in WINRM_AUTH_METHODS:
+        raise ValueError(f"{where}.auth must be one of: {', '.join(WINRM_AUTH_METHODS)}")
+    return value
+
+
 def validate_git_secret_ref(value: str | None, field_name: str) -> str | None:
     """Require a ``{{ secret('…') }}`` reference for a git credential field.
 
@@ -2218,6 +2272,7 @@ class DeviceCreate(BaseModel):
     def reject_platform_helpers(cls, value: dict[str, Any]) -> dict[str, Any]:
         """Device credentials are org content: ``env()``/``file()`` are refused."""
         reject_non_boolean_legacy_ssh(value, "access_config")
+        reject_invalid_winrm(value, "access_config")
         return reject_env_file_refs(value, "access_config")
 
 
@@ -2279,6 +2334,7 @@ class DeviceUpdate(BaseModel):
     def reject_platform_helpers(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
         """Device credentials are org content: ``env()``/``file()`` are refused."""
         reject_non_boolean_legacy_ssh(value, "access_config")
+        reject_invalid_winrm(value, "access_config")
         return reject_env_file_refs(value, "access_config")
 
 

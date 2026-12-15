@@ -7,7 +7,8 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 # Devices
 
-Devices are the machines your flows act on - routers, switches, servers.
+Devices are the machines your flows act on - routers, switches, Linux and
+Windows servers.
 Each device records how to reach it (management host, port, transport) and
 which credentials to use, always as *references* to secrets, never as
 stored passwords.
@@ -65,6 +66,60 @@ Leave **Jump Host** empty for a direct connection.
 
 An older jump host has its own **Allow legacy SSH algorithms for the jump
 host** setting. The device's setting never weakens the jump host.
+
+### WinRM (Windows servers)
+
+Turn on **Reach this host over WinRM** for a Windows server that you want to
+reach over WinRM (Windows Remote Management) instead of SSH. Shell steps
+(`shell.execute`, `shell.wait_for`) then run each command in a remote
+`cmd.exe` session, log in with NTLM (NT LAN Manager), and ignore the SSH
+settings above.
+
+- **WinRM Username Ref** / **WinRM Password Ref** - references, as for SSH. A
+  domain account can be written as `user@corp.example`.
+- **WinRM Port** - defaults to 5986 with HTTPS and 5985 without.
+- **Use HTTPS** and **Check the host's TLS certificate** - both on by default.
+  Keep them on. Over plain HTTP the messages are still encrypted with the NTLM
+  session key, but nothing proves the host is the one you meant.
+- **CA Certificate Ref** - the PEM certificate of the CA that signed the
+  listener's certificate, when the worker's own trust store does not have it.
+
+The account must be allowed to open a remote shell. A member of
+**Administrators** is; for a local account, the server also needs
+`LocalAccountTokenFilterPolicy` set to 1, or its remote logons get a filtered
+token. Hegemony is tested with a local administrator. An account that is not
+an administrator needs more rights on the server: with **Remote Management
+Users** alone, opening a shell is refused with "Access is denied", and with
+Execute granted in WinRM's root security descriptor (`winrm configSDDL
+default`), a stock Windows Server image still answered "could not launch a
+host process". Output arrives as UTF-8.
+
+The worker talks only to the address and port you set. If the host answers
+with an HTTP redirect, the login fails instead of following it, as the target
+was never checked against the flow's egress policy.
+
+The first connection of an account to a server is slow: Windows creates the
+account's profile then, which took about 20 seconds on a fresh Windows Server
+2025 machine. `shell.execute` allows 10 seconds to connect and has no setting
+for it, so log in once as the account before its first run (for example with
+`winrs` or Remote Desktop). `shell.wait_for` can wait longer: raise its
+**Connect Timeout (sec)**.
+
+Not yet supported:
+
+- Kerberos login.
+- WinRM through a jump host. A device with both is refused, never dialled directly.
+- Devices from inventory providers (NetBox, ServiceNow, Git) cannot carry a
+  `winrm` section yet. Add Windows servers as local devices.
+- The `shell.execute` **Shell** choices `sh`, `bash` and `pwsh`, and
+  environment variables with the default shell, write POSIX command lines.
+  Leave the shell on `default` and write `cmd.exe` lines, or call
+  `powershell -NoProfile -Command "..."` yourself.
+
+In the API (Application Programming Interface) and in configuration exchange
+files, the section is `access_config.winrm` with the keys `username_ref`,
+`password_ref`, `port`, `https`, `verify_tls`, `ca_cert_ref` and `auth`
+(`ntlm`). Unknown keys and wrong types are refused when the device is saved.
 
 ### Host keys
 
