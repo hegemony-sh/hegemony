@@ -14,6 +14,7 @@
  * their relative paths (the File Repositories page uploads them). Drags that
  * carry no files, such as a row moved inside the app, are left alone.
  */
+import { toast } from 'sonner';
 import { useState, useCallback, useRef, type ReactNode, type DragEvent } from 'react';
 import { Upload } from 'lucide-react';
 import { TREE_MOVE_MIME } from './attachmentTree';
@@ -115,6 +116,12 @@ export async function collectDroppedFiles(dataTransfer: DataTransfer): Promise<D
   }));
 }
 
+/** What to say when the browser could not read a drop, e.g. a folder it may not open. */
+export function droppedFilesError(error: unknown): string {
+  const reason = error instanceof Error && error.message ? `: ${error.message}` : '';
+  return `The dropped files could not be read${reason}. Nothing was uploaded.`;
+}
+
 export function UploadDropzone({
   onFilesDropped,
   onFiles,
@@ -187,7 +194,13 @@ export function UploadDropzone({
 
       if (disabled) return;
 
-      const dropped = await collectDroppedFiles(e.dataTransfer);
+      let dropped: DroppedFile[];
+      try {
+        dropped = await collectDroppedFiles(e.dataTransfer);
+      } catch (error) {
+        toast.error(droppedFilesError(error));
+        return;
+      }
       if (dropped.length === 0) return;
       if (onFiles) {
         onFiles(dropped);

@@ -28,6 +28,7 @@
  * dropped folder keeps its structure (UploadDropzone walks it).
  */
 
+import { toast } from 'sonner';
 import { cloneElement, useMemo, useState } from 'react';
 import { Search } from 'lucide-react';
 import { Panel, PanelGroup, PanelResizeHandle } from 'react-resizable-panels';
@@ -42,6 +43,7 @@ import { TREE_MOVE_MIME } from '@/components/files/attachmentTree';
 import {
   UploadDropzone,
   collectDroppedFiles,
+  droppedFilesError,
   type DroppedFile,
 } from '@/components/files/UploadDropzone';
 import { Button } from '@/components/ui/button';
@@ -239,6 +241,7 @@ export function FileRepositoryBrowser({
             }
             void collectDroppedFiles(event.dataTransfer).then(
               (files) => files.length > 0 && onUploadFiles?.(files, path),
+              (error) => toast.error(droppedFilesError(error)),
             );
           },
         }

@@ -447,6 +447,36 @@ async def _refuse_a_taken_name(
         )
 
 
+async def _claim_new_file(
+    db: AsyncSession,
+    file_repository_id: UUID,
+    sha256: str,
+    filename: str,
+    folder_path: str,
+) -> StoredFileModel | None:
+    """Check again, under the repository lock, just before a new file is saved.
+
+    The checks before the object store write run unlocked, so that uploads do
+    not wait on each other while bytes are sent. Two of them can both pass:
+    here the second waits for the first to commit and then sees its file. The
+    same content returns that file; another file under the name is refused.
+    The lock is held until the caller commits.
+    """
+    await _lock_file_repository(db, file_repository_id)
+    same = await db.execute(
+        select(StoredFileModel).where(
+            StoredFileModel.file_repository_id == file_repository_id,
+            StoredFileModel.sha256 == sha256,
+            StoredFileModel.deleted_at.is_(None),
+        )
+    )
+    existing = same.scalar_one_or_none()
+    if existing is not None:
+        return existing
+    await _refuse_a_taken_name(db, file_repository_id, filename, folder_path)
+    return None
+
+
 def _replace_folder_prefix(path: str, source_prefix: str, destination_prefix: str) -> str:
     """Replace a folder prefix preserving child suffixes."""
     if path == source_prefix:
@@ -2858,6 +2888,14 @@ async def upload_file(
         if existing_key_file:
             # File with this object_key exists (possibly soft-deleted)
             # Restore it and update metadata
+            claimed = await _claim_new_file(
+                db, file_repository_id, computed_sha256, filename, file_folder or ""
+            )
+            if claimed is not None:
+                return StoredFile.model_validate(claimed)
+            # It comes back under the name just checked: a rename since it was
+            # stored may have given it another name, which may now be taken.
+            existing_key_file.filename = filename
             existing_key_file.deleted_at = None
             existing_key_file.updated_at = datetime.now(UTC).replace(tzinfo=None)
             existing_key_file.folder_path = file_folder
@@ -2902,6 +2940,12 @@ async def upload_file(
             content_type=file.content_type,
             conn=conn,
         )
+
+    claimed = await _claim_new_file(
+        db, file_repository_id, computed_sha256, filename, file_folder or ""
+    )
+    if claimed is not None:
+        return StoredFile.model_validate(claimed)
 
     # Create StoredFile record
     stored_file = StoredFileModel(
@@ -3144,6 +3188,12 @@ async def import_file(
 
     except httpx.HTTPError as e:
         raise HTTPException(status_code=400, detail=f"Failed to download file: {e}") from e
+
+    claimed = await _claim_new_file(
+        db, file_repository_id, computed_sha256, filename, file_folder or ""
+    )
+    if claimed is not None:
+        return StoredFile.model_validate(claimed)
 
     # Store source URL without query string for privacy
     source_url = request.url.split("?")[0]

@@ -616,3 +616,66 @@ def test_the_contract_documents_both_422_shapes() -> None:
             "HTTPValidationError",
             "ErrorDetail",
         }
+
+
+@pytest.mark.asyncio
+async def test_a_restored_file_comes_back_under_the_name_uploaded(db_session, repo, monkeypatch):
+    """A file renamed and deleted keeps its old object key; uploading it again
+    restores that row, which must not bring back the newer name if taken."""
+    first = await _upload_named(db_session, repo, monkeypatch, "a.bin", b"one")
+    row = await db_session.get(StoredFileModel, first.id)
+    row.filename = "b.bin"
+    row.deleted_at = datetime.now(UTC).replace(tzinfo=None)
+    await db_session.commit()
+    other = await _upload_named(db_session, repo, monkeypatch, "b.bin", b"two")
+
+    restored = await _upload_named(db_session, repo, monkeypatch, "a.bin", b"one")
+
+    assert restored.id == first.id
+    assert restored.filename == "a.bin"
+    live = (
+        (
+            await db_session.execute(
+                select(StoredFileModel.filename).where(StoredFileModel.deleted_at.is_(None))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert sorted(live) == ["a.bin", "b.bin"]
+    assert other.filename == "b.bin"
+
+
+@pytest.mark.asyncio
+async def test_a_name_taken_while_the_bytes_were_sent_is_refused(db_session, repo, monkeypatch):
+    """The checks before the object store write run unlocked; the one just
+    before the save sees a file another upload saved meanwhile."""
+    from apps.api.routers import repositories as repositories_router
+
+    real_claim = repositories_router._claim_new_file
+
+    async def _claim_after_a_rival(db, file_repository_id, sha256, filename, folder_path):
+        db.add(
+            StoredFileModel(
+                id=uuid4(),
+                file_repository_id=file_repository_id,
+                type="file",
+                filename=filename,
+                size_bytes=5,
+                sha256="f" * 64,
+                object_key=f"rival/{filename}",
+                source="upload",
+                folder_path=folder_path or None,
+                tags={},
+                attributes={},
+                created_at=datetime.now(UTC).replace(tzinfo=None),
+            )
+        )
+        await db.flush()
+        return await real_claim(db, file_repository_id, sha256, filename, folder_path)
+
+    monkeypatch.setattr(repositories_router, "_claim_new_file", _claim_after_a_rival)
+
+    with pytest.raises(HTTPException) as exc:
+        await _upload_named(db_session, repo, monkeypatch, "race.bin", b"mine")
+    assert exc.value.status_code == 409

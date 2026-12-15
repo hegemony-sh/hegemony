@@ -1162,4 +1162,46 @@ test.describe('File Repositories Page', () => {
     await page.getByRole('option', { name: /Internal object storage/ }).click();
     await expect(page.getByRole('cell', { name: 'late.bin', exact: true })).toBeVisible();
   });
+
+  test('a dropped folder the browser cannot read says so and uploads nothing', async ({ page }) => {
+    await page.goto('/file-repositories');
+    await waitForFileRepositoriesPage(page);
+    await expect(
+      page.getByRole('cell', { name: 'nxos64.10.2.3.M.bin', exact: true }),
+    ).toBeVisible();
+    let uploads = 0;
+    page.on('request', (req) => {
+      if (req.url().endsWith('/files/upload')) uploads += 1;
+    });
+
+    await page.getByRole('region', { name: 'File upload drop zone' }).evaluate((element) => {
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(new File(['x'], 'x.bin'));
+      // A folder whose contents the browser refuses to list.
+      const folder = {
+        isFile: false,
+        isDirectory: true,
+        name: 'private',
+        createReader: () => ({
+          readEntries: (_ok: unknown, fail: (error: Error) => void) =>
+            fail(new Error('Permission denied')),
+        }),
+      };
+      Object.defineProperty(dataTransfer, 'items', {
+        value: [{ kind: 'file', webkitGetAsEntry: () => folder }],
+      });
+      for (const type of ['dragenter', 'dragover', 'drop']) {
+        element.dispatchEvent(
+          new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer }),
+        );
+      }
+    });
+
+    await expect(
+      page.getByText(
+        'The dropped files could not be read: Permission denied. Nothing was uploaded.',
+      ),
+    ).toBeVisible();
+    expect(uploads).toBe(0);
+  });
 });
