@@ -117,6 +117,7 @@ here, not in the docs.
 ## Device Access
 
 - [ ] **WinRM: Kerberos login** - The WinRM shell transport (`apps/worker/winrm_transport.py`) logs in with NTLM only. Add `auth: kerberos` with realm settings for the worker (`HEGEMONY_*`), and a CI target that has a KDC
+- [ ] **WinRM without an administrator account** - The WinRM transport is tested with a local administrator (`LocalAccountTokenFilterPolicy=1`). A Remote Management Users account is refused ("Access is denied"), and one granted Execute in WinRM's RootSDDL still cannot launch a shell host on Windows Server 2025. Find the least set of rights, or a JEA (Just Enough Administration) endpoint, and test it in `winrm-roundtrip`
 - [ ] **WinRM through a jump host** - A device with `access_config.winrm` and `access_config.jump_host` is refused today. Tunnel the WinRM connection through the bastion as the SSH transport does
 - [ ] **WinRM for inventory-provider devices** - The inventory SDK's `AccessConfigModel` has no `winrm` scope, so only local devices can use WinRM. Add the scope in `hegemony-inventory-sdk` and to `_ACCESS_CONFIG_FIELDS` in `apps/api/services/inventory/validation.py`
 - [ ] **Windows command lines in shell steps** - `shell.execute`'s `sh`/`bash`/`pwsh` choices and its environment variables write POSIX lines; add a `powershell` choice (`-EncodedCommand`) and `cmd.exe`-safe variables, and a Windows `shell.file_download` (hegemony-step-plugins)
