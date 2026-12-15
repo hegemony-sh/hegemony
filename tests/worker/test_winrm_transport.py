@@ -516,6 +516,12 @@ async def test_run_timeout_stops_the_command(monkeypatch):
     await transport.close()
 
 
+def test_the_transport_says_its_host_runs_windows():
+    # Shell steps write cmd.exe or encoded PowerShell lines for such a host.
+    transport, _ = _transport()
+    assert transport.remote_os == "windows"
+
+
 async def test_close_is_idempotent():
     transport, shell = _transport()
     await transport.close()

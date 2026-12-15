@@ -155,6 +155,10 @@ class WinRMShellTransport:
     #: Duck-typed flag (``hegemony_step_sdk.ShellStreamTransport``): handlers
     #: such as ``shell.watch`` may call :meth:`run_streaming`.
     supports_exec_stream = True
+    #: Commands run in cmd.exe on a Windows host. Shell steps read this
+    #: (``getattr(transport, "remote_os", None)``) and write cmd.exe or
+    #: encoded PowerShell lines instead of POSIX ones.
+    remote_os = "windows"
 
     def __init__(
         self,
