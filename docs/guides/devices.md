@@ -94,6 +94,10 @@ Execute granted in WinRM's root security descriptor (`winrm configSDDL
 default`), a stock Windows Server image still answered "could not launch a
 host process". Output arrives as UTF-8.
 
+The worker talks only to the address and port you set. If the host answers
+with an HTTP redirect, the login fails instead of following it, as the target
+was never checked against the flow's egress policy.
+
 The first connection of an account to a server is slow: Windows creates the
 account's profile then, which took about 20 seconds on a fresh Windows Server
 2025 machine. `shell.execute` allows 10 seconds to connect and has no setting

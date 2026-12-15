@@ -13,16 +13,20 @@ Windows host is exercised by ``tests/integration/test_winrm_roundtrip.py``.
 from __future__ import annotations
 
 import asyncio
+import http.server
 import os
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import pypsrp.shell
 import pypsrp.wsman
 import pytest
-from pypsrp.exceptions import AuthenticationError, WSManFaultError
-from pypsrp.shell import CommandState, SignalCode
+import requests
+from pypsrp.exceptions import AuthenticationError, WinRMTransportError, WSManFaultError
+from pypsrp.shell import CommandState, SignalCode, WinRS as RealWinRS
+from pypsrp.wsman import WSMan as RealWSMan
 
 from apps.worker import winrm_transport as wt
 from apps.worker.winrm_transport import (
@@ -95,17 +99,29 @@ def test_settings_refuse_a_section_that_is_not_an_object():
 # ── Fakes ────────────────────────────────────────────────────────────────────
 
 
+class FakeHTTPTransport:
+    def _build_session(self) -> requests.Session:
+        return requests.Session()
+
+
 class FakeWSMan:
     instances: list[FakeWSMan] = []
 
     def __init__(self, server: str, **kwargs: Any) -> None:
         self.server = server
         self.kwargs = kwargs
+        self.transport = FakeHTTPTransport()
+        self.closed = False
         FakeWSMan.instances.append(self)
+
+    def close(self) -> None:
+        self.closed = True
 
 
 class FakeWinRS:
     open_error: BaseException | None = None
+    #: When set, the login waits for it, as a slow first login would.
+    hold_open: threading.Event | None = None
     instances: list[FakeWinRS] = []
 
     def __init__(self, wsman: FakeWSMan, **kwargs: Any) -> None:
@@ -113,15 +129,21 @@ class FakeWinRS:
         self.kwargs = kwargs
         self.opened = False
         self.closed = False
+        #: Whether a close deleted a shell that was open on the host.
+        self.deleted = False
         FakeWinRS.instances.append(self)
 
     def open(self) -> None:
+        if FakeWinRS.hold_open is not None:
+            FakeWinRS.hold_open.wait(5)
         if FakeWinRS.open_error is not None:
             raise FakeWinRS.open_error
         self.opened = True
 
     def close(self) -> None:
         self.closed = True
+        self.deleted = self.deleted or self.opened
+        self.opened = False
 
 
 class FakeProcess:
@@ -182,6 +204,7 @@ def _fake_pypsrp(monkeypatch):
     FakeWSMan.instances = []
     FakeWinRS.instances = []
     FakeWinRS.open_error = None
+    FakeWinRS.hold_open = None
     FakeProcess.instances = []
     FakeProcess.script = []
     FakeProcess.hold_dispatch = None
@@ -288,6 +311,8 @@ async def test_ca_bundle_is_written_for_the_login_and_removed_on_close(calls):
     await transport.close()
     assert not os.path.exists(path)
     assert FakeWinRS.instances[0].closed
+    # Deleting the shell does not free the HTTP connections; closing the client does.
+    assert FakeWSMan.instances[0].closed
 
 
 async def test_a_jump_host_is_refused_not_bypassed(calls):
@@ -332,8 +357,101 @@ async def test_a_slow_shell_open_is_reported_as_a_timeout(calls):
     )
     settings = winrm_settings(DEVICE)
     assert settings is not None
-    with pytest.raises(ValueError, match="did not open a shell within the connect timeout"):
+    # Retryable: the next attempt may find the login warmed up.
+    with pytest.raises(TimeoutError, match="did not open a shell within the connect timeout"):
         await open_winrm_transport(DEVICE, settings)
+
+
+async def test_a_failing_host_is_a_connection_error(calls):
+    FakeWinRS.open_error = WinRMTransportError("http", 503, "Service Unavailable")
+    settings = winrm_settings(DEVICE)
+    assert settings is not None
+    with pytest.raises(ConnectionError, match="answered with an error"):
+        await open_winrm_transport(DEVICE, settings)
+
+
+async def test_a_shell_opened_after_the_deadline_is_closed(calls):
+    FakeWinRS.hold_open = threading.Event()
+    settings = winrm_settings(DEVICE)
+    assert settings is not None
+    with pytest.raises(TimeoutError, match="took longer than"):
+        await open_winrm_transport(DEVICE, settings, connect_timeout=0.2)
+
+    # The login still finishes on the host after the client gave up on it.
+    FakeWinRS.hold_open.set()
+    shell = FakeWinRS.instances[0]
+    deadline = time.monotonic() + 5
+    while not shell.closed and time.monotonic() < deadline:
+        await asyncio.sleep(0.01)
+    assert shell.deleted
+    assert FakeWSMan.instances[0].closed
+
+
+async def test_the_client_refuses_redirects(calls):
+    settings = winrm_settings(DEVICE)
+    assert settings is not None
+    transport = await open_winrm_transport(DEVICE, settings)
+    session = FakeWSMan.instances[0].transport._build_session()
+    assert session.max_redirects == 0
+    await transport.close()
+
+
+class _Recorder(http.server.BaseHTTPRequestHandler):
+    """Records each request, and answers it with a redirect to ``location`` or a 500."""
+
+    hits: list[str]
+    location: str | None
+
+    def do_POST(self) -> None:  # noqa: N802 - http.server's name
+        type(self).hits.append(self.path)
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        if type(self).location:
+            self.send_response(302)
+            self.send_header("Location", type(self).location or "")
+        else:
+            self.send_response(500)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    # requests turns a POST into a GET when it follows a 302.
+    do_GET = do_POST  # noqa: N815 - http.server's name
+
+    def log_message(self, *args: Any) -> None:
+        pass
+
+
+def _serve(location: str | None) -> tuple[http.server.HTTPServer, list[str]]:
+    handler = type("Handler", (_Recorder,), {"hits": [], "location": location})
+    server = http.server.HTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, handler.hits
+
+
+def test_a_redirect_never_reaches_its_target():
+    # pypsrp itself, not a fake: an approved endpoint points the client elsewhere.
+    target, target_hits = _serve(None)
+    approved, approved_hits = _serve(f"http://127.0.0.1:{target.server_port}/wsman")
+    try:
+        wsman = RealWSMan(
+            "127.0.0.1",
+            port=approved.server_port,
+            ssl=False,
+            auth="basic",
+            username="u",
+            password="p",
+            encryption="never",
+            no_proxy=True,
+            connection_timeout=2,
+            reconnection_retries=0,
+        )
+        wt._refuse_redirects(wsman)
+        with pytest.raises(requests.exceptions.TooManyRedirects):
+            RealWinRS(wsman).open()
+        assert approved_hits
+        assert target_hits == []
+    finally:
+        approved.shutdown()
+        target.shutdown()
 
 
 async def test_unreachable_host_is_a_connection_error(calls):

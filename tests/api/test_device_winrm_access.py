@@ -84,3 +84,10 @@ def test_an_imported_device_gets_the_same_checks():
     bundle = DeviceBundle(name="win-3", mgmt_host="192.0.2.42", access_config=_winrm())
     assert bundle.access_config is not None
     assert bundle.access_config["winrm"]["username_ref"] == "svc-hegemony"
+
+
+def test_an_imported_non_string_key_is_a_field_error():
+    # YAML reads an unquoted ``1:`` as an int, which cannot be sorted with strings.
+    access = {"winrm": {**_winrm()["winrm"], 1: "x", "zz": "y"}}
+    with pytest.raises(ValidationError, match="access_config.winrm has unknown keys: 1, zz"):
+        DeviceBundle(name="win-4", mgmt_host="192.0.2.43", access_config=access)

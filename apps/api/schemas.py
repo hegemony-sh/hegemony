@@ -158,7 +158,9 @@ def reject_invalid_winrm(value: Any, path: str) -> Any:
     where = f"{path}.winrm"
     if not isinstance(block, dict):
         raise ValueError(f"{where} must be an object")
-    unknown = sorted(set(block) - WINRM_ACCESS_KEYS)
+    # An unquoted YAML key such as ``1:`` arrives as an int; sorting it with
+    # the string keys would raise TypeError instead of naming the field.
+    unknown = sorted(str(key) for key in set(block) - WINRM_ACCESS_KEYS)
     if unknown:
         raise ValueError(
             f"{where} has unknown keys: {', '.join(unknown)} "

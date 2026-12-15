@@ -31,7 +31,7 @@ import logging
 import math
 import os
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
@@ -316,25 +316,60 @@ class WinRMShellTransport:
         if self._closed:
             return
         self._closed = True
+        shell = self._shell
         cleanup_paths = self._cleanup_paths
-
-        def _close_and_clean_up() -> None:
-            try:
-                self._shell.close()
-            finally:
-                for path in cleanup_paths:
-                    with contextlib.suppress(OSError):
-                        os.unlink(path)
 
         try:
             await asyncio.wait_for(
-                asyncio.shield(self._call(_close_and_clean_up)), _STOP_WAIT_SECONDS
+                asyncio.shield(self._call(lambda: _close_shell(shell, cleanup_paths))),
+                _STOP_WAIT_SECONDS,
             )
         except Exception:  # noqa: BLE001 - closing is best-effort
             logger.debug("winrm shell close failed for %s", self._host, exc_info=True)
         finally:
             # No cancel_futures: the queued stop and close must still run.
             self._executor.shutdown(wait=False)
+
+
+def _close_shell(shell: Any, cleanup_paths: Sequence[str]) -> None:
+    """Delete the shell on the host, then free its connections and CA bundle.
+
+    Runs on the transport's thread. Deleting a shell that never opened does
+    nothing, so this is also the cleanup after a failed or late login.
+    """
+    try:
+        shell.close()
+    finally:
+        # Deleting the shell leaves the HTTP session and its pooled
+        # connections open; closing the client frees them.
+        with contextlib.suppress(Exception):
+            shell.wsman.close()
+        for path in cleanup_paths:
+            with contextlib.suppress(OSError):
+                os.unlink(path)
+
+
+def _refuse_redirects(wsman: Any) -> None:
+    """Make ``wsman`` refuse HTTP redirects instead of following them.
+
+    The egress gate approved only the configured host and port, and requests
+    follows a redirect to any other address. pypsrp has no setting for this
+    and builds its session on the first request, so the session builder is
+    wrapped: with ``max_redirects`` at 0, requests raises TooManyRedirects
+    before it opens a connection to the redirect target.
+    """
+    transport = getattr(wsman, "transport", None)
+    build = getattr(transport, "_build_session", None)
+    if transport is None or build is None:
+        # Fail closed if a pypsrp release moves the session builder.
+        raise RuntimeError("this pypsrp version cannot be stopped from following redirects")
+
+    def _build_session_without_redirects() -> Any:
+        session = build()
+        session.max_redirects = 0
+        return session
+
+    transport._build_session = _build_session_without_redirects
 
 
 def _write_ca_bundle(pem: str) -> str:
@@ -353,6 +388,7 @@ def _write_ca_bundle(pem: str) -> str:
 def _describe_open_failure(exc: BaseException, host: str, port: int) -> str:
     """A plain reason for a failed WinRM login or connection, without secrets."""
     from pypsrp.exceptions import AuthenticationError, WinRMTransportError, WSManFaultError
+    from requests.exceptions import TooManyRedirects
 
     if isinstance(exc, WSManFaultError):
         if exc.code == _ACCESS_DENIED:
@@ -374,6 +410,11 @@ def _describe_open_failure(exc: BaseException, host: str, port: int) -> str:
         if getattr(exc, "code", None) == 401:
             return f"WinRM login to {host}:{port} was refused: check the username and password"
         return f"WinRM host {host}:{port} answered with an error: {exc}"
+    if isinstance(exc, TooManyRedirects):
+        return (
+            f"WinRM host {host}:{port} answered with a redirect, which is refused: "
+            "set the device's address to the host that serves WinRM"
+        )
     text = str(exc)
     if "CERTIFICATE_VERIFY_FAILED" in text or "certificate verify failed" in text:
         return (
@@ -381,6 +422,12 @@ def _describe_open_failure(exc: BaseException, host: str, port: int) -> str:
             "access_config.winrm.ca_cert_ref to the CA that signed it"
         )
     return f"could not reach WinRM on {host}:{port}: {exc}"
+
+
+def _is_server_error(exc: BaseException) -> bool:
+    """Whether a WinRM HTTP error is the host's own failure (5xx), worth a retry."""
+    code = getattr(exc, "code", None)
+    return isinstance(code, int) and 500 <= code < 600
 
 
 async def open_winrm_transport(
@@ -396,13 +443,15 @@ async def open_winrm_transport(
 
     Raises:
         ValueError: missing host or credentials, a jump host (not supported
-            for WinRM yet), or a login the host refused.
-        ConnectionError: the host could not be reached.
-        TimeoutError: the login took longer than ``connect_timeout``.
+            for WinRM yet), a login the host refused, or a redirect.
+        ConnectionError: the host could not be reached, or failed (HTTP 5xx).
+        TimeoutError: the login took longer than ``connect_timeout``, or the
+            host did not open the shell in time.
     """
     from pypsrp.exceptions import AuthenticationError, WinRMTransportError, WSManFaultError
     from pypsrp.shell import WinRS
     from pypsrp.wsman import WSMan
+    from requests.exceptions import TooManyRedirects
 
     from packages.core.templates import secret_observer_suppressed
 
@@ -470,14 +519,16 @@ async def open_winrm_transport(
         operation_timeout=operation_timeout,
         read_timeout=operation_timeout + _READ_MARGIN_SECONDS,
     )
+    _refuse_redirects(wsman)
     shell = WinRS(wsman, codepage=_UTF8_CODEPAGE, no_profile=True)
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="winrm")
 
     def _discard() -> None:
-        executor.shutdown(wait=False, cancel_futures=True)
-        for path in cleanup:
-            with contextlib.suppress(OSError):
-                os.unlink(path)
+        # A login past the deadline still runs on the thread and may open a
+        # shell after all: queue the close behind it, and keep the CA bundle
+        # until then. No cancel_futures, which would drop that close.
+        executor.submit(_close_shell, shell, tuple(cleanup))
+        executor.shutdown(wait=False)
 
     loop = asyncio.get_running_loop()
     try:
@@ -486,6 +537,16 @@ async def open_winrm_transport(
         _discard()
         raise TimeoutError(f"WinRM login to {host}:{port} took longer than {timeout:.1f}s") from exc
     except (AuthenticationError, WinRMTransportError, WSManFaultError) as exc:
+        _discard()
+        reason = _describe_open_failure(exc, host, port)
+        # A busy or slow host may answer the next attempt: keep those
+        # retryable, and refusals (login, permissions) final.
+        if isinstance(exc, WSManFaultError) and exc.code == _RECEIVE_TIMED_OUT:
+            raise TimeoutError(reason) from exc
+        if isinstance(exc, WinRMTransportError) and _is_server_error(exc):
+            raise ConnectionError(reason) from exc
+        raise ValueError(reason) from exc
+    except TooManyRedirects as exc:
         _discard()
         raise ValueError(_describe_open_failure(exc, host, port)) from exc
     except OSError as exc:

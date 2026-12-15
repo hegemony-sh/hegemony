@@ -23,6 +23,7 @@ resolver are replaced; both have unit tests of their own
 
 from __future__ import annotations
 
+import asyncio
 import os
 import time
 from pathlib import Path
@@ -104,12 +105,35 @@ async def test_commands_share_nothing_but_the_shell(transport):
     assert first.stdout.strip() and first.stdout == second.stdout
 
 
+async def _pings_running(transport, target: str) -> int:
+    """How many ping.exe processes on the host are pinging ``target``."""
+    count = await transport.run(
+        'powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object '
+        f"{{ $_.Name -eq 'PING.EXE' -and $_.CommandLine -like '*{target}*' }} | "
+        'Measure-Object | ForEach-Object Count"',
+        timeout=60,
+    )
+    assert count.exit_code == 0, count.stderr
+    return int(count.stdout.strip())
+
+
+async def _assert_ping_ends(transport, target: str) -> None:
+    """The stopped command is gone from the host, not just from the client."""
+    deadline = time.monotonic() + 20
+    while await _pings_running(transport, target):
+        assert time.monotonic() < deadline, f"ping to {target} still runs on the host"
+        await asyncio.sleep(1)
+
+
 async def test_a_timeout_stops_the_command(transport):
+    # Each stop test pings its own address, so the check below finds only its ping.
+    target = "127.0.0.37"
     started = time.monotonic()
     with pytest.raises(TimeoutError):
-        await transport.run("ping -n 120 127.0.0.1", timeout=3)
+        await transport.run(f"ping -n 120 {target}", timeout=3)
     # Bounded by the timeout plus one poll and the stop, not by the command.
     assert time.monotonic() - started < 30
+    await _assert_ping_ends(transport, target)
 
     # The shell still works after the stop.
     result = await transport.run("echo still-here", timeout=60)
@@ -120,8 +144,10 @@ async def test_streaming_stops_once_the_caller_has_enough(transport):
     def on_output(stream: str, text: str) -> bool:
         return "Reply from" in text
 
+    target = "127.0.0.38"
     started = time.monotonic()
-    result = await transport.run_streaming("ping -n 120 127.0.0.1", timeout=60, on_output=on_output)
+    result = await transport.run_streaming(f"ping -n 120 {target}", timeout=60, on_output=on_output)
 
     assert "Reply from" in result.stdout
     assert time.monotonic() - started < 30
+    await _assert_ping_ends(transport, target)
