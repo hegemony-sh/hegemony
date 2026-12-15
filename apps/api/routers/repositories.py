@@ -453,6 +453,8 @@ async def _claim_new_file(
     sha256: str,
     filename: str,
     folder_path: str,
+    *,
+    written: tuple[str, str, Any] | None = None,
 ) -> StoredFileModel | None:
     """Check again, under the repository lock, just before a new file is saved.
 
@@ -461,6 +463,10 @@ async def _claim_new_file(
     here the second waits for the first to commit and then sees its file. The
     same content returns that file; another file under the name is refused.
     The lock is held until the caller commits.
+
+    *written* is the object this request already put (bucket, key,
+    connection): when no row is saved for it, it is removed again unless a
+    row already points at that key.
     """
     await _lock_file_repository(db, file_repository_id)
     same = await db.execute(
@@ -471,10 +477,37 @@ async def _claim_new_file(
         )
     )
     existing = same.scalar_one_or_none()
+    try:
+        if existing is None:
+            await _refuse_a_taken_name(db, file_repository_id, filename, folder_path)
+    except HTTPException:
+        await _drop_unclaimed_object(db, file_repository_id, written)
+        raise
     if existing is not None:
-        return existing
-    await _refuse_a_taken_name(db, file_repository_id, filename, folder_path)
-    return None
+        await _drop_unclaimed_object(db, file_repository_id, written)
+    return existing
+
+
+async def _drop_unclaimed_object(
+    db: AsyncSession, file_repository_id: UUID, written: tuple[str, str, Any] | None
+) -> None:
+    """Remove an object this request put that no row points at, best effort."""
+    if written is None:
+        return
+    bucket, key, conn = written
+    used = await db.execute(
+        select(StoredFileModel.id).where(
+            StoredFileModel.file_repository_id == file_repository_id,
+            StoredFileModel.object_key == key,
+        )
+    )
+    if used.first() is not None:
+        return
+    try:
+        if not delete_object(bucket, key, conn=conn):
+            logger.warning(f"delete_object returned False for unclaimed {key}")
+    except Exception as exc:  # noqa: BLE001 - the request's own answer matters more
+        logger.warning(f"Could not remove unclaimed object {key}: {exc}")
 
 
 def _replace_folder_prefix(path: str, source_prefix: str, destination_prefix: str) -> str:
@@ -2942,7 +2975,12 @@ async def upload_file(
         )
 
     claimed = await _claim_new_file(
-        db, file_repository_id, computed_sha256, filename, file_folder or ""
+        db,
+        file_repository_id,
+        computed_sha256,
+        filename,
+        file_folder or "",
+        written=(file_repository.bucket, object_key, conn),
     )
     if claimed is not None:
         return StoredFile.model_validate(claimed)
@@ -3190,7 +3228,12 @@ async def import_file(
         raise HTTPException(status_code=400, detail=f"Failed to download file: {e}") from e
 
     claimed = await _claim_new_file(
-        db, file_repository_id, computed_sha256, filename, file_folder or ""
+        db,
+        file_repository_id,
+        computed_sha256,
+        filename,
+        file_folder or "",
+        written=(file_repository.bucket, object_key, conn),
     )
     if claimed is not None:
         return StoredFile.model_validate(claimed)

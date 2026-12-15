@@ -654,7 +654,7 @@ async def test_a_name_taken_while_the_bytes_were_sent_is_refused(db_session, rep
 
     real_claim = repositories_router._claim_new_file
 
-    async def _claim_after_a_rival(db, file_repository_id, sha256, filename, folder_path):
+    async def _claim_after_a_rival(db, file_repository_id, sha256, filename, folder_path, **kw):
         db.add(
             StoredFileModel(
                 id=uuid4(),
@@ -672,10 +672,19 @@ async def test_a_name_taken_while_the_bytes_were_sent_is_refused(db_session, rep
             )
         )
         await db.flush()
-        return await real_claim(db, file_repository_id, sha256, filename, folder_path)
+        return await real_claim(db, file_repository_id, sha256, filename, folder_path, **kw)
 
     monkeypatch.setattr(repositories_router, "_claim_new_file", _claim_after_a_rival)
+    removed: list[str] = []
+    monkeypatch.setattr(
+        repositories_router,
+        "delete_object",
+        lambda bucket, key, conn=None: removed.append(key) or True,
+    )
 
     with pytest.raises(HTTPException) as exc:
         await _upload_named(db_session, repo, monkeypatch, "race.bin", b"mine")
     assert exc.value.status_code == 409
+    # The bytes this upload wrote belong to no file, so they are removed again.
+    assert len(removed) == 1
+    assert removed[0].endswith("/race.bin")
