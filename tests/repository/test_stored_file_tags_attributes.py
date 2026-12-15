@@ -688,3 +688,63 @@ async def test_a_name_taken_while_the_bytes_were_sent_is_refused(db_session, rep
     # The bytes this upload wrote are kept: another upload of the same bytes
     # and name into another folder may share the key and still save its row.
     assert removed == []
+
+
+@pytest.mark.asyncio
+async def test_a_refused_upload_keeps_the_object_another_upload_shares(
+    db_session, repo, monkeypatch
+):
+    """The same bytes and name into two folders share one object key. The upload
+    refused late must not remove the object the other upload then saves a row for."""
+    from apps.api.routers import repositories as repositories_router
+
+    real_claim = repositories_router._claim_new_file
+    rival_for = {"iosxe"}
+
+    written_keys: list[str] = []
+
+    async def _claim(db, file_repository_id, sha256, filename, folder_path, **kw):
+        if kw.get("written"):
+            written_keys.append(kw["written"][1])
+        # Another file takes the name in folder iosxe while the bytes are sent.
+        if folder_path in rival_for:
+            rival_for.discard(folder_path)
+            db.add(
+                StoredFileModel(
+                    id=uuid4(),
+                    file_repository_id=file_repository_id,
+                    type="file",
+                    filename=filename,
+                    size_bytes=5,
+                    sha256="f" * 64,
+                    object_key=f"rival/{filename}",
+                    source="upload",
+                    folder_path=folder_path,
+                    tags={},
+                    attributes={},
+                    created_at=datetime.now(UTC).replace(tzinfo=None),
+                )
+            )
+            await db.flush()
+        return await real_claim(db, file_repository_id, sha256, filename, folder_path, **kw)
+
+    monkeypatch.setattr(repositories_router, "_claim_new_file", _claim)
+    removed: list[str] = []
+    monkeypatch.setattr(
+        repositories_router,
+        "delete_object",
+        lambda bucket, key, conn=None: removed.append(key) or True,
+    )
+
+    # Both are in flight: the one into iosxe is refused before the other saves its row.
+    with pytest.raises(HTTPException) as exc:
+        await _upload_named(db_session, repo, monkeypatch, "shared.bin", b"same", "iosxe")
+    assert exc.value.status_code == 409
+    saved = await _upload_named(db_session, repo, monkeypatch, "shared.bin", b"same", "archive")
+
+    # Both wrote one key; the saved file points at it and the refusal kept it.
+    assert written_keys == [saved.object_key, saved.object_key]
+    row = await db_session.get(StoredFileModel, saved.id)
+    assert row is not None and row.deleted_at is None
+    assert row.object_key == saved.object_key
+    assert removed == []
