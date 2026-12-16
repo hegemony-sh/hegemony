@@ -398,7 +398,7 @@
             "x_advanced": true
           },
           "image": {
-            "default": "ghcr.io/hegemony-sh/ansible-runner:0.68",
+            "default": "ghcr.io/hegemony-sh/ansible-runner:0.69",
             "description": "Container image with ansible-playbook and the collections the playbook needs. The default has ansible-core 2.19, or the series ansible-core version names; an image of your own replaces that setting, so set only one. The step output names the version that ran (ansible_version). Any Ansible execution environment image works.",
             "minLength": 1,
             "title": "Execution image",
@@ -1764,7 +1764,7 @@
             "x_advanced": true
           },
           "image": {
-            "default": "ghcr.io/hegemony-sh/git-runner:0.68",
+            "default": "ghcr.io/hegemony-sh/git-runner:0.69",
             "description": "Container image with git and /bin/sh. Change it only to pull the default image from a mirror.",
             "minLength": 1,
             "title": "Execution image",
@@ -7058,7 +7058,7 @@
             "x_help": "legacy-ssh-algorithms"
           },
           "commands": {
-            "description": "Each line runs as its own exec-channel command with its own exit code. A {{ }} value must end with | quote and stand outside quotes, e.g. systemctl restart {{ inputs.service | quote }}, or come in through Environment Variables. With pwsh or powershell, values only come in through Environment Variables.",
+            "description": "Each line runs as its own exec-channel command with its own exit code. A {{ }} value must end with | quote and stand outside quotes, e.g. systemctl restart {{ inputs.service | quote }}, or come in through Environment Variables. With pwsh or powershell, and with default on a Windows host, values only come in through Environment Variables.",
             "items": {
               "type": "string"
             },
@@ -7966,11 +7966,11 @@
           },
           "image": {
             "default": "",
-            "description": "Container image with the tool, run as root with a POSIX sh. Leave empty for the engine's default: ghcr.io/hegemony-sh/opentofu-runner:0.68 (OpenTofu 1.12, or the series OpenTofu version names) for OpenTofu, hashicorp/terraform (Terraform 1.16) for Terraform. An image replaces OpenTofu version, so set only one. The step output names the version that ran (tool_version).",
+            "description": "Container image with the tool, run as root with a POSIX sh. Leave empty for the engine's default: ghcr.io/hegemony-sh/opentofu-runner:0.69 (OpenTofu 1.12, or the series OpenTofu version names) for OpenTofu, hashicorp/terraform (Terraform 1.16) for Terraform. An image replaces OpenTofu version, so set only one. The step output names the version that ran (tool_version).",
             "title": "Image",
             "type": "string",
             "x_advanced": true,
-            "x_placeholder": "ghcr.io/hegemony-sh/opentofu-runner:0.68"
+            "x_placeholder": "ghcr.io/hegemony-sh/opentofu-runner:0.69"
           },
           "cache_image": {
             "default": true,
