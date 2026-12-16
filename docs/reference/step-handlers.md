@@ -1099,16 +1099,16 @@ Run shell commands on Linux, Unix and Windows hosts (exit codes, stdout/stderr).
 
 **Download File to Host** · category: Actions · kinds: `ACTION`
 
-Have each Linux/Unix host download a file-repository file with curl, through a short-lived link, and verify its checksum.
+Have each Linux/Unix or Windows host download a file-repository file through a short-lived link, and verify its checksum.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `allow_legacy_ssh` | boolean | `false` | Allow legacy SSH algorithms — Enable weak SSH algorithms and small host or login keys for older devices, including the jump host, for every device this step connects to. To allow them for one old device only, set allow_legacy_ssh in that device's SSH access configuration instead. Host-key verification remains enabled. Use only on trusted networks while upgrading the device. |
 | `file` | object / array of object / string, or empty | `null` | File — The file each host downloads. Pick a file from a file repository, or reference a run-form field such as &#123;&#123; inputs.package }}. |
 | `file_ids` | array of string |  | File by id (legacy) — The file each host downloads, by its id, as older flows store it. Leave empty when File is set. |
-| `dest_dir` | string | `"/var/tmp"` | Destination Directory — Directory on the host the file goes into, as an absolute path. It must exist and the login account must be able to write to it. Defaults to "/var/tmp". |
+| `dest_dir` | string | `"/var/tmp"` | Destination Directory — Directory on the host the file goes into, as an absolute path. It must exist and the login account must be able to write to it. Defaults to "/var/tmp"; on a Windows host use a Windows path such as C:\Windows\Temp. |
 | `dest_filename` | string | `""` | Destination Filename — File name on the host. Leave empty to keep the stored file's name. |
-| `verify_checksum` | boolean | `true` | Verify checksum — Compare the downloaded file's SHA-256 with the stored file's before it takes its place (needs sha256sum on the host). On by default. |
+| `verify_checksum` | boolean | `true` | Verify checksum — Compare the downloaded file's SHA-256 with the stored file's before it takes its place (needs sha256sum on the host, or PowerShell 4 or later on Windows). On by default. |
 | `transfer_timeout_seconds` | integer | `3600` | Transfer timeout (seconds) — How long one host's download may take before it fails. The step timeout must still cover every host. Defaults to one hour. |
 | `max_parallel_devices` | integer | `1` | Max Parallel Devices — Hosts downloading concurrently (1 = sequential) |
 

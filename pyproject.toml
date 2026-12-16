@@ -111,7 +111,7 @@ api = [
     # lets a GLPI change decide an approval.
     "hegemony-steps-glpi>=0.70.0,<0.71.0",
     # Remote shell commands on Linux/Unix hosts over SSH (shell.execute).
-    "hegemony-steps-shell>=0.70.0,<0.71.0",
+    "hegemony-steps-shell>=0.71.0,<0.72.0",
     "hegemony-steps-netconf>=0.69.1,<0.70.0",
     # NAPALM getters and configuration changes (napalm.*); sessions open
     # through the napalm device transport below (services.open_napalm).
@@ -191,7 +191,7 @@ worker = [
     # lets a GLPI change decide an approval.
     "hegemony-steps-glpi>=0.70.0,<0.71.0",
     # Remote shell commands on Linux/Unix hosts over SSH (shell.execute).
-    "hegemony-steps-shell>=0.70.0,<0.71.0",
+    "hegemony-steps-shell>=0.71.0,<0.72.0",
     "hegemony-steps-netconf>=0.69.1,<0.70.0",
     # NAPALM getters and configuration changes (napalm.*); sessions open
     # through the napalm device transport below (services.open_napalm).
