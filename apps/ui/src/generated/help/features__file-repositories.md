@@ -200,8 +200,8 @@ file and hands it to the target:
 `HEGEMONY_API_EXTERNAL_URL` is the address targets reach the API at; without
 it, steps cannot hand out links. Two built-in steps use them:
 `netcli.file_download` (**Download File to Device**) for network devices, and
-`shell.file_download` (**Download File to Host**) for Linux and Unix servers,
-which also verifies the file's checksum on the host. A step plugin gets a
+`shell.file_download` (**Download File to Host**) for Linux, Unix and Windows
+servers, which also verifies the file's checksum on the host. A step plugin gets a
 link through `services.open_file_download` in the step SDK, naming the file by
 id (`file_id`) or by repository and path (`repository=`, `path=`). Besides the
 link, the step learns the file's repository, path, folder, size, checksums,
