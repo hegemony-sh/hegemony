@@ -120,7 +120,8 @@ Shell steps know the host runs Windows. In `shell.execute` and
 - A `default` line that has a `{{ }}` value is refused before any line
   runs: `| quote` is POSIX quoting, which `cmd.exe` does not read, so a
   value like `x & del *` would run a second command. Pass values with
-  `powershell` instead.
+  `powershell` instead: set them under **Environment Variables**, and read
+  them as `$env:NAME` in the command.
 
 Not yet supported:
 
