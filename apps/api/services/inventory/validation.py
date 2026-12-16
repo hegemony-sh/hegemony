@@ -129,6 +129,10 @@ def _carry_winrm_literals(
     raw_block = access_config.get("winrm")
     if not isinstance(raw_block, Mapping):
         return
+    # Keep the scope even when nothing in it survived: the device asked for
+    # WinRM, so an empty or blank block must be refused below, not turn into
+    # no block and send the device's SSH login instead.
+    normalized.setdefault("winrm", {})
     block = cast(Mapping[str, object], raw_block)
     for field in _WINRM_LITERAL_FIELDS:
         value = block.get(field)

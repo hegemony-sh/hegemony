@@ -69,6 +69,8 @@ def test_provider_winrm_ref_must_be_a_secret_reference() -> None:
     ("block", "message"),
     [
         ({"username_ref": _USER}, "winrm.password_ref is required"),
+        ({}, "winrm.username_ref is required"),
+        ({"username_ref": " ", "password_ref": None}, "winrm.username_ref is required"),
         ({"username_ref": _USER, "password_ref": _PASSWORD, "auth": "basic"}, "auth"),
     ],
 )
