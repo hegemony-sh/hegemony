@@ -588,6 +588,30 @@ async def test_resolve_inventory_object_is_scoped_to_the_callers_org(
 
 
 @pytest.mark.asyncio
+async def test_object_type_counts_can_be_scoped_to_one_provider(db_session: AsyncSession) -> None:
+    """A provider's page shows what that provider synced, not a shared type's total."""
+    await _add_widget(db_session, external_id="w1")
+    await _add_widget(db_session, external_id="w2", provider_id="acme:2")
+    await _add_widget(db_session, external_id="w3", provider_id="acme:2")
+
+    one = await inventory_router.get_object_type_counts(
+        DEFAULT_ORG_CTX, db=db_session, provider_id="acme:1"
+    )
+    two = await inventory_router.get_object_type_counts(
+        DEFAULT_ORG_CTX, db=db_session, provider_id="acme:2"
+    )
+    unknown = await inventory_router.get_object_type_counts(
+        DEFAULT_ORG_CTX, db=db_session, provider_id="nope"
+    )
+    everyone = await inventory_router.get_object_type_counts(DEFAULT_ORG_CTX, db=db_session)
+
+    assert one.counts == {"widget": 1}
+    assert two.counts == {"widget": 2}
+    assert unknown.counts == {}
+    assert everyone.counts == {"widget": 3}
+
+
+@pytest.mark.asyncio
 async def test_object_type_counts_are_scoped_to_the_callers_org(
     db_session: AsyncSession, second_org
 ) -> None:

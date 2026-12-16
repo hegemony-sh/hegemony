@@ -37,12 +37,12 @@ export function useInventoryObjectTypes(providerId?: string, providerType?: stri
  * A plugin registers every type it can serve, which is a far longer list than an estate
  * holds: the NetBox plugin declares every family NetBox models, and a provider reads the
  * few its config names. Navigation built from the manifests alone would be mostly empty
- * pages.
+ * pages. Pass `providerId` to count only what that provider synced.
  */
-export function useInventoryObjectTypeCounts(includeStale = false) {
+export function useInventoryObjectTypeCounts(includeStale = false, providerId?: string) {
   return useQuery({
-    queryKey: ['inventory', 'object-type-counts', includeStale],
-    queryFn: () => getInventoryObjectTypeCounts(includeStale),
+    queryKey: ['inventory', 'object-type-counts', includeStale, providerId ?? null],
+    queryFn: () => getInventoryObjectTypeCounts(includeStale, providerId),
     staleTime: 60_000,
   });
 }

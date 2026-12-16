@@ -75,13 +75,13 @@ test.describe('Inventory sync health', () => {
 
     await openProviderList(page);
 
-    const flakyRow = page.getByRole('row', { name: /netbox:flaky/ });
-    await expect(flakyRow.getByText('Error', { exact: true })).toBeVisible();
+    const flakyRow = page.getByRole('row', { name: /flaky/ });
+    await expect(flakyRow.getByText('Failing', { exact: true })).toBeVisible();
     await expect(flakyRow.getByTitle(FLAKY_ERROR)).toBeVisible();
     await expect(flakyRow.getByText(/^in [12] min$/)).toBeVisible();
 
-    const manualRow = page.getByRole('row', { name: /git:manual/ });
-    await expect(manualRow.getByText('OK', { exact: true })).toBeVisible();
+    const manualRow = page.getByRole('row', { name: /manual/ });
+    await expect(manualRow.getByText('Healthy', { exact: true })).toBeVisible();
     await expect(manualRow.getByText('Manual only')).toBeVisible();
 
     await page.goto('/settings/inventory-providers/netbox:flaky');
@@ -89,7 +89,7 @@ test.describe('Inventory sync health', () => {
       timeout: 15000,
     });
     await expect(page.getByText(/^in [12] min$/)).toBeVisible();
-    // The status card and the history row's Error column both carry the message.
+    // The last-sync card and the run in Recent syncs both carry the message.
     await expect(page.getByText(FLAKY_ERROR)).toHaveCount(2);
   });
 
@@ -108,7 +108,9 @@ test.describe('Inventory sync health', () => {
     await expect(page.getByText('Next scheduled sync')).toBeVisible({
       timeout: 15000,
     });
-    await expect(page.getByText('Manual only')).toBeVisible();
+    // The next-sync card and the settings card both say so.
+    await expect(page.getByText('Manual only')).toHaveCount(2);
+    await expect(page.getByText('Automatic sync is off')).toBeVisible();
   });
 
   test('Sync Now is disabled while the sync runs', async ({ page }) => {
@@ -386,8 +388,10 @@ test.describe('Inventory sync health', () => {
       ],
     });
 
-    await page.goto('/settings/inventory-providers/netbox:primary');
-    await expect(page.getByText('Next scheduled sync')).toBeVisible({ timeout: 15000 });
+    await page.goto('/settings/inventory-providers/netbox:primary?tab=objects');
+    await expect(page.getByText('Synced objects', { exact: true })).toBeVisible({
+      timeout: 15000,
+    });
     await expect(page.getByText('This provider type serves devices and sites only')).toBeVisible();
 
     await page.getByRole('button', { name: 'Discover' }).click();

@@ -27,14 +27,38 @@ what this instance has installed.
    environment or secrets directory with `{{ env('NAME') }}` or
    `{{ file('NAME') }}`; the default device access refs stay `secret()` only.
 
-Each configuration appears with its own detail page, where you can edit it
-or remove it. Its **Synced Objects** card links to the object lists the
-provider type can populate, each opened with the list's Provider filter set
-to this provider; a type you have unticked (below) is shown as **not synced**.
+The **Inventory Providers** list leads with each provider's health - **Healthy**,
+**Failing**, **Partial**, **Invalid config**, **Disabled** or **Never synced** - with the
+last sync error under it, or a warning when the last connection test is more than a day
+old. Above the list, **Need attention** counts the providers that are failing, partial or
+whose stored configuration no longer validates. Below it, the object types the installed
+plugins can sync are summarized by group; the full list is on **Installed Plugins**.
+
+Each configuration has its own detail page, where you can edit or remove it. The page
+has four tabs:
+
+- **Overview** - the last and next sync, the connection test, how many records the
+  provider imported, and a timeline of recent syncs. A bar's height is how long the run
+  took. Runs that changed nothing fold into one line, such as "20 runs with no changes",
+  so the runs that added, updated or staled records stand out; a failed run is never
+  folded.
+- **Objects** - the object types this provider can sync, grouped as the plugin groups
+  them, with how many records each holds. Types with no records are hidden until you
+  untick **Hide types with no records**. Each type links to its object list with the
+  Provider filter set to this provider; a type you have unticked (below) is shown as
+  **not synced**.
+- **Sync history** - every recorded run with its counts and error. **Hide runs with no
+  changes** keeps the runs that changed something and every run that did not succeed.
+- **Configuration** - the stored configuration as readable sections. A secret is shown
+  as its reference, never its value. **Raw JSON** shows the same configuration as
+  stored, still redacted.
+
+A tab has its own address (`?tab=objects`, `?tab=history`, `?tab=configuration`), so a
+link can open the page on it.
 
 ## Test the connection
 
-The detail page's **Test** button asks the provider to reach its source and
+The detail page's **Test connection** button asks the provider to reach its source and
 report back. Beyond passing or failing, it shows whatever that provider
 considers worth knowing about the instance it reached - a NetBox provider
 reports the release it is running and every plugin installed on it.

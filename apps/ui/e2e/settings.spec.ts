@@ -1797,9 +1797,9 @@ test.describe('Settings and Secrets Smoke @smoke', () => {
         exact: true,
       }),
     ).toBeVisible({ timeout: 15000 });
-    // The plugins card moved to /settings/plugins; the page keeps object types + a link.
-    await expect(page.getByText('Object Types', { exact: true })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Installed Plugins' })).toBeVisible();
+    // The plugins card moved to /settings/plugins; the page keeps a type summary + a link.
+    await expect(page.getByText('What installed providers can sync')).toBeVisible();
+    await expect(page.getByRole('link', { name: /Installed Plugins/ })).toBeVisible();
     await expect(page.getByText('primary', { exact: true }).first()).toBeVisible();
 
     await page.getByRole('button', { name: '+ New Provider' }).click();
@@ -1819,7 +1819,7 @@ test.describe('Settings and Secrets Smoke @smoke', () => {
 
     await page.waitForURL('**/settings/inventory-providers/netbox:secondary');
     await expect(page.getByText('secondary', { exact: true }).first()).toBeVisible();
-    await expect(page.getByText('Sync History', { exact: true }).first()).toBeVisible();
+    await expect(page.getByRole('tab', { name: /Sync history/ })).toBeVisible();
 
     await page.getByRole('button', { name: 'Test' }).click();
     await expect(page.getByText('Connection successful')).toBeVisible();
@@ -1842,7 +1842,7 @@ test.describe('Settings and Secrets Smoke @smoke', () => {
     await page.getByRole('button', { name: 'Save Changes' }).click();
 
     await page.waitForURL('**/settings/inventory-providers/netbox:secondary');
-    await expect(page.getByText('45 minutes')).toBeVisible();
+    await expect(page.getByText('Every 45 min').first()).toBeVisible();
   });
 
   test('git repositories use routed create/edit/detail pages', async ({ page }) => {

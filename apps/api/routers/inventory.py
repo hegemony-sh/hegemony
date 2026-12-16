@@ -636,6 +636,15 @@ async def get_object_type_counts(
     include_stale: Annotated[
         bool, Query(description="Count stale provider-sourced objects too")
     ] = False,
+    provider_id: Annotated[
+        str | None,
+        Query(
+            description=(
+                "Count only the objects this provider synced. Omit for the "
+                "organization-wide counts used by inventory browse pages."
+            )
+        ),
+    ] = None,
 ) -> InventoryObjectTypeCountsResponse:
     """How many objects of each type exist, so a caller can skip the empty ones.
 
@@ -648,11 +657,15 @@ async def get_object_type_counts(
     Types absent from the result have no objects; types present but unregistered are rows
     a plugin that is no longer installed left behind, and have no page to open.
 
-    Counted in the active organization, as the lists are.
+    Counted in the active organization, as the lists are. With ``provider_id`` only that
+    provider's rows count, so a provider's page shows what it synced rather than every
+    provider's total for a type they share. An unknown id simply counts nothing.
     """
     filters = [InventoryObject.deleted_at.is_(None), org_read_filter(InventoryObject, org)]
     if not include_stale:
         filters.append(InventoryObject.sync_status == "active")
+    if provider_id is not None:
+        filters.append(InventoryObject.provider_id == provider_id)
     rows = (
         await db.execute(
             select(InventoryObject.object_type, func.count())

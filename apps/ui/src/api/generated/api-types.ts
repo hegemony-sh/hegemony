@@ -3560,7 +3560,9 @@ export interface paths {
      *     Types absent from the result have no objects; types present but unregistered are rows
      *     a plugin that is no longer installed left behind, and have no page to open.
      *
-     *     Counted in the active organization, as the lists are.
+     *     Counted in the active organization, as the lists are. With ``provider_id`` only that
+     *     provider's rows count, so a provider's page shows what it synced rather than every
+     *     provider's total for a type they share. An unknown id simply counts nothing.
      */
     get: operations['get_object_type_counts_inventory_object_types_counts_get'];
     put?: never;
@@ -30369,6 +30371,8 @@ export interface operations {
       query?: {
         /** @description Count stale provider-sourced objects too */
         include_stale?: boolean;
+        /** @description Count only the objects this provider synced. Omit for the organization-wide counts used by inventory browse pages. */
+        provider_id?: string | null;
       };
       header?: never;
       path?: never;
