@@ -219,8 +219,8 @@ test.describe('Inventory objects from several providers', () => {
     const requests: string[] = [];
     await mockPrefixes(page, [prefix(1, 'netbox:prod')], requests);
 
-    await page.goto('/settings/inventory-providers/netbox:prod');
-    await expect(page.getByText('Synced Objects')).toBeVisible({
+    await page.goto('/settings/inventory-providers/netbox:prod?tab=objects');
+    await expect(page.getByText('Synced objects', { exact: true })).toBeVisible({
       timeout: 15000,
     });
     await page.getByRole('link', { name: 'Prefixes' }).click();
@@ -259,8 +259,10 @@ test.describe('Inventory objects from several providers', () => {
       await route.fulfill({ status: 500, json: { detail: 'object types unavailable' } });
     });
 
-    await page.goto('/settings/inventory-providers/netbox:prod');
-    await expect(page.getByText('Synced Objects')).toBeVisible({ timeout: 15000 });
+    await page.goto('/settings/inventory-providers/netbox:prod?tab=objects');
+    await expect(page.getByText('Synced objects', { exact: true })).toBeVisible({
+      timeout: 15000,
+    });
     // An unanswered request must not read as "this provider type has no object
     // types" — that is a statement about the provider, not about the request.
     await expect(page.getByText(/object types unavailable/)).toBeVisible({ timeout: 20000 });
@@ -538,8 +540,10 @@ test.describe('Inventory objects from several providers', () => {
     expect((created.at(-1)?.config as Record<string, unknown>)?.status_map).toEqual({});
 
     // Detail: a type the provider does not sync says so, but still links to its rows.
-    await page.goto('/settings/inventory-providers/netbox:prod');
-    await expect(page.getByText('Synced Objects')).toBeVisible({ timeout: 15000 });
+    await page.goto('/settings/inventory-providers/netbox:prod?tab=objects');
+    await expect(page.getByText('Synced objects', { exact: true })).toBeVisible({
+      timeout: 15000,
+    });
     await expect(page.getByRole('link', { name: 'Prefixes' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'VLANs' })).toBeVisible();
     await expect(page.getByText('not synced')).toHaveCount(2);
@@ -556,7 +560,10 @@ test.describe('Inventory objects from several providers', () => {
     await page.getByRole('button', { name: 'Save Changes' }).click();
     await page.waitForURL('**/settings/inventory-providers/netbox:prod');
     expect(patched.at(-1)?.object_types).toBeNull();
-    await expect(page.getByText('Synced Objects')).toBeVisible({ timeout: 15000 });
+    await page.getByRole('tab', { name: /Objects/ }).click();
+    await expect(page.getByText('Synced objects', { exact: true })).toBeVisible({
+      timeout: 15000,
+    });
     await expect(page.getByText('not synced')).toHaveCount(0);
   });
 

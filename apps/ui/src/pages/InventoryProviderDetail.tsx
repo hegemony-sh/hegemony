@@ -13,13 +13,14 @@
  */
 
 import { Fragment, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Boxes, History, Pencil, PlugZap, RefreshCw, Telescope, Trash2 } from 'lucide-react';
 
 import {
   deleteInventoryProvider,
   getInventoryProvider,
+  listInventoryProviderInventorySummaries,
   listInventoryProviderSyncHistory,
   listInventoryProviderTypes,
   discoverInventoryProviderObjectTypes,
@@ -27,20 +28,38 @@ import {
   triggerInventoryProviderSync,
 } from '@/api/client';
 import type { InventorySyncHistoryItem } from '@/api/contract';
-import { useInventoryObjectTypes } from '@/api/hooks/inventoryObjects';
+import {
+  useInventoryObjectTypeCounts,
+  useInventoryObjectTypes,
+} from '@/api/hooks/inventoryObjects';
 import { useAuth } from '@/auth';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { DataTable, type Column } from '@/components/DataTable';
 import { EmptyState } from '@/components/EmptyState';
+import { ObjectTypeCoverage } from '@/components/inventory-providers/ObjectTypeCoverage';
+import { ProviderConfigView } from '@/components/inventory-providers/ProviderConfigView';
+import { RecentSyncRuns } from '@/components/inventory-providers/RecentSyncRuns';
+import { SyncTimeline } from '@/components/inventory-providers/SyncTimeline';
+import { RowActions } from '@/components/RowActions';
 import { StatusBadge } from '@/components/StatusBadge';
 import { Badge } from '@/components/ui/badge';
 import { PermissionButton } from '@/components/PermissionButton';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Label } from '@/components/ui/label';
 import { PermissionDenied } from '@/components/ui/permission-denied';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { PageHeader } from '@/layout/PageHeader';
-import { formatDateWithOffset } from '@/lib/formatters';
-import { describeNextSync, describeSyncStatus } from '@/lib/inventorySync';
+import { formatDateWithOffset, formatTimeAgo } from '@/lib/formatters';
+import {
+  describeNextSync,
+  describeProviderHealth,
+  describeSyncInterval,
+  describeSyncStatus,
+  isConnectionTestStale,
+  syncRunChanged,
+} from '@/lib/inventorySync';
 
 type ActionMessage = {
   tone: 'success' | 'warning' | 'error';
@@ -219,6 +238,19 @@ export default function InventoryProviderDetail() {
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionMessage, setActionMessage] = useState<ActionMessage | null>(null);
+  const [hideQuietRuns, setHideQuietRuns] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tab = searchParams.get('tab') ?? 'overview';
+  const setTab = (value: string) =>
+    setSearchParams(
+      (current) => {
+        const next = new URLSearchParams(current);
+        if (value === 'overview') next.delete('tab');
+        else next.set('tab', value);
+        return next;
+      },
+      { replace: true },
+    );
 
   const providerQuery = useQuery({
     queryKey: ['inventory-provider', providerId],
@@ -236,6 +268,16 @@ export default function InventoryProviderDetail() {
     queryFn: () => listInventoryProviderSyncHistory(providerId!, { limit: 25 }),
     enabled: !!providerId,
   });
+
+  const summaryQuery = useQuery({
+    queryKey: ['inventory-provider-inventory'],
+    queryFn: listInventoryProviderInventorySummaries,
+  });
+  const summary = summaryQuery.data?.find((item) => item.provider_id === providerId);
+
+  // Record counts are per object type across the organization; with the lists
+  // they link to filtered by provider, they say which types hold data at all.
+  const countsQuery = useInventoryObjectTypeCounts();
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => deleteInventoryProvider(id),
@@ -394,7 +436,9 @@ export default function InventoryProviderDetail() {
       // a discovery and not see the family the discovery just reported.
       await Promise.all([
         providerQuery.refetch(),
-        queryClient.invalidateQueries({ queryKey: ['inventory', 'object-types'] }),
+        queryClient.invalidateQueries({
+          queryKey: ['inventory', 'object-types'],
+        }),
       ]);
     },
     onError: (discoverError) => {
@@ -466,74 +510,104 @@ export default function InventoryProviderDetail() {
     );
   }
 
+  const health = describeProviderHealth(provider);
   const syncStatus = describeSyncStatus(provider.last_sync_status);
   const nextSync = describeNextSync(provider);
+  const testStale = isConnectionTestStale(provider.last_tested_at);
+  const historyItems = historyQuery.data?.items ?? [];
+  const latestRun = historyItems[0];
   // A partial run's per-type failures live on its history row; the newest
   // row is the run the status card describes.
-  const latestFailures = failedObjectTypes(historyQuery.data?.items?.[0]?.error_detail);
+  const latestFailures = failedObjectTypes(latestRun?.error_detail);
+  const providerUrl =
+    typeof provider.config_redacted?.url === 'string' ? provider.config_redacted.url : null;
+  const counts = countsQuery.data ?? {};
+  const typesWithRecords = syncedObjectTypes.filter((type) => (counts[type.id] ?? 0) > 0);
+  const topTypes = [...typesWithRecords]
+    .sort((a, b) => (counts[b.id] ?? 0) - (counts[a.id] ?? 0))
+    .slice(0, 6);
+  const topMax = topTypes.length ? (counts[topTypes[0].id] ?? 1) : 1;
+  // A failure is never "quiet": hiding no-change runs keeps every run that did not succeed.
+  const visibleHistory = hideQuietRuns
+    ? historyItems.filter((run) => run.status !== 'ok' || syncRunChanged(run))
+    : historyItems;
 
   return (
     <div className="space-y-6">
       <PageHeader
-        titleEntity="Inventory Provider"
-        itemName={provider.name}
+        title={provider.name}
+        itemContent={
+          <span className="flex flex-wrap items-center gap-2 text-sm">
+            <Badge variant="outline">{providerType?.display_name ?? provider.provider_type}</Badge>
+            <StatusBadge status={health.badge} showDot>
+              {health.label}
+            </StatusBadge>
+            {providerUrl && (
+              <span className="font-mono text-xs text-muted-foreground">{providerUrl}</span>
+            )}
+          </span>
+        }
         backTo={{
           label: 'Inventory Providers',
           to: '/settings/inventory-providers',
         }}
       >
-        <div className="flex items-center gap-2">
-          <PermissionButton
-            requires={{ method: 'PATCH', path: '/inventory/providers/{provider_id}' }}
-            variant="outline"
-            onClick={() => navigate(`/settings/inventory-providers/${provider.id}/edit`)}
-          >
-            <Pencil className="mr-2 h-4 w-4" />
-            Edit
-          </PermissionButton>
+        <PermissionButton
+          requires={{
+            method: 'POST',
+            path: '/inventory/providers/{provider_id}/test-connection',
+          }}
+          variant="outline"
+          onClick={handleTest}
+        >
+          <PlugZap className="mr-2 h-4 w-4" />
+          Test connection
+        </PermissionButton>
+        {canDiscover && (
           <PermissionButton
             requires={{
               method: 'POST',
-              path: '/inventory/providers/{provider_id}/test-connection',
+              path: '/inventory/providers/{provider_id}/discover',
             }}
             variant="outline"
-            onClick={handleTest}
+            onClick={handleDiscover}
+            disabled={!provider.enabled || discoverMutation.isPending}
           >
-            <PlugZap className="mr-2 h-4 w-4" />
-            Test
+            <Telescope
+              className={`mr-2 h-4 w-4${discoverMutation.isPending ? ' animate-pulse' : ''}`}
+            />
+            {discoverMutation.isPending ? 'Discovering…' : 'Discover'}
           </PermissionButton>
-          {canDiscover && (
-            <PermissionButton
-              requires={{ method: 'POST', path: '/inventory/providers/{provider_id}/discover' }}
-              variant="outline"
-              onClick={handleDiscover}
-              disabled={!provider.enabled || discoverMutation.isPending}
-            >
-              <Telescope
-                className={`mr-2 h-4 w-4${discoverMutation.isPending ? ' animate-pulse' : ''}`}
-              />
-              {discoverMutation.isPending ? 'Discovering…' : 'Discover'}
-            </PermissionButton>
-          )}
-          <PermissionButton
-            requires={{ method: 'POST', path: '/inventory/providers/{provider_id}/sync' }}
-            variant="outline"
-            onClick={handleSync}
-            disabled={!provider.enabled || syncMutation.isPending}
-          >
-            <RefreshCw className={`mr-2 h-4 w-4${syncMutation.isPending ? ' animate-spin' : ''}`} />
-            {syncMutation.isPending ? 'Syncing…' : 'Sync Now'}
-          </PermissionButton>
-          <PermissionButton
-            requires={{ method: 'DELETE', path: '/inventory/providers/{provider_id}' }}
-            variant="outline"
-            className="text-destructive hover:text-destructive"
-            onClick={() => setShowDeleteDialog(true)}
-          >
-            <Trash2 className="mr-2 h-4 w-4" />
-            Delete
-          </PermissionButton>
-        </div>
+        )}
+        <PermissionButton
+          requires={{
+            method: 'POST',
+            path: '/inventory/providers/{provider_id}/sync',
+          }}
+          onClick={handleSync}
+          disabled={!provider.enabled || syncMutation.isPending}
+        >
+          <RefreshCw className={`mr-2 h-4 w-4${syncMutation.isPending ? ' animate-spin' : ''}`} />
+          {syncMutation.isPending ? 'Syncing…' : 'Sync Now'}
+        </PermissionButton>
+        <PermissionButton
+          requires={{ method: 'PATCH', path: '/inventory/providers/{provider_id}' }}
+          variant="outline"
+          onClick={() => navigate(`/settings/inventory-providers/${provider.id}/edit`)}
+        >
+          <Pencil className="mr-2 h-4 w-4" />
+          Edit
+        </PermissionButton>
+        <RowActions
+          actions={[
+            {
+              label: 'Delete',
+              icon: <Trash2 className="h-4 w-4" />,
+              variant: 'destructive',
+              onClick: () => setShowDeleteDialog(true),
+            },
+          ]}
+        />
       </PageHeader>
 
       {actionError && (
@@ -566,219 +640,344 @@ export default function InventoryProviderDetail() {
         </div>
       )}
 
-      <div className="grid gap-6 md:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <CardTitle>Provider Details</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div>
-              <p className="text-xs text-muted-foreground">Provider type</p>
-              <p className="font-medium">{providerType?.display_name ?? provider.provider_type}</p>
-            </div>
-            <div className="flex flex-wrap gap-1">
-              {(providerType?.capabilities ?? []).map((capability) => (
-                <Badge key={capability} variant="secondary">
-                  {capability}
-                </Badge>
-              ))}
-            </div>
-            <div>
-              <p className="text-xs text-muted-foreground">Status</p>
-              <StatusBadge status={provider.enabled ? 'active' : 'inactive'} showDot>
-                {provider.enabled ? 'Enabled' : 'Disabled'}
-              </StatusBadge>
-            </div>
-            <div>
-              <p className="text-xs text-muted-foreground">Auto sync interval</p>
-              <p className="font-medium">
-                {(provider.sync_interval_seconds ?? 0) > 0
-                  ? `${Math.round((provider.sync_interval_seconds ?? 0) / 60)} minutes`
-                  : 'Disabled'}
-              </p>
-            </div>
-            <div>
-              <p className="text-xs text-muted-foreground">Config version</p>
-              <p className="font-medium">{provider.config_version ?? '—'}</p>
-            </div>
-          </CardContent>
-        </Card>
+      {provider.config_valid === false && (
+        <div
+          role="alert"
+          className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm"
+        >
+          <p className="font-medium text-destructive">
+            The stored configuration does not validate against the installed provider plugin. Edit
+            the provider to fix it; until then it cannot sync or be exported.
+          </p>
+          <ul className="mt-2 list-disc pl-5 text-xs text-muted-foreground">
+            {(provider.config_errors ?? []).map((error) => (
+              <li key={error}>{error}</li>
+            ))}
+          </ul>
+        </div>
+      )}
 
-        <Card>
-          <CardHeader>
-            <CardTitle>Sync & Test Status</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div>
-              <p className="text-xs text-muted-foreground">Last sync</p>
-              <p className="font-medium">{formatDateWithOffset(provider.last_sync_at)}</p>
-            </div>
-            <div>
-              <p className="text-xs text-muted-foreground">Last sync status</p>
-              <div className="mt-1">
-                <StatusBadge status={syncStatus.badge} showDot>
-                  {syncStatus.label}
-                </StatusBadge>
-              </div>
-              {provider.last_sync_error && (
-                <p className="mt-1 text-xs text-destructive">{provider.last_sync_error}</p>
-              )}
-              {latestFailures.length > 0 && (
-                <ul className="mt-2 space-y-1 text-xs" data-testid="sync-failed-types">
-                  {latestFailures.map(([objectType, detail]) => (
-                    <li key={objectType} className="text-destructive">
-                      <span className="font-medium">{objectType}</span>: {detail.code}
-                      {detail.message ? ` — ${detail.message}` : ''}
-                      {detail.retryable ? ' (retryable)' : ''}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-            <div>
-              <p className="text-xs text-muted-foreground">Next scheduled sync</p>
-              <p className="font-medium" title={nextSync.title}>
-                {nextSync.text}
-              </p>
-              {provider.next_sync_at && (provider.sync_interval_seconds ?? 0) > 0 && (
-                <p className="mt-1 text-xs text-muted-foreground">{nextSync.title}</p>
-              )}
-            </div>
-            <div>
-              <p className="text-xs text-muted-foreground">Last connection test</p>
-              <p className="font-medium">{formatDateWithOffset(provider.last_tested_at)}</p>
-            </div>
-            <div>
-              <p className="text-xs text-muted-foreground">Last test result</p>
-              <p className="font-medium">
-                {provider.last_test_ok === true
-                  ? 'OK'
-                  : provider.last_test_ok === false
-                    ? 'Failed'
-                    : 'Never tested'}
-              </p>
-              {provider.last_test_error && (
-                <p className="mt-1 text-xs text-destructive">{provider.last_test_error}</p>
-              )}
-            </div>
-          </CardContent>
-        </Card>
-      </div>
+      <Tabs value={tab} onValueChange={setTab}>
+        <TabsList>
+          <TabsTrigger value="overview">Overview</TabsTrigger>
+          <TabsTrigger value="objects">
+            Objects
+            <span className="ml-1.5 text-xs text-muted-foreground">{syncedObjectTypes.length}</span>
+          </TabsTrigger>
+          <TabsTrigger value="history">
+            Sync history
+            <span className="ml-1.5 text-xs text-muted-foreground">{historyItems.length}</span>
+          </TabsTrigger>
+          <TabsTrigger value="configuration">
+            Configuration
+            <span className="ml-1.5 text-xs text-muted-foreground">
+              v{provider.config_version ?? '—'}
+            </span>
+          </TabsTrigger>
+        </TabsList>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Boxes className="h-5 w-5" />
-            Synced Objects
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          {objectTypesQuery.isLoading ? (
-            <div className="py-4 text-center text-sm text-muted-foreground">
-              Loading object types…
-            </div>
-          ) : objectTypesQuery.error ? (
-            <div className="rounded-md border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
-              {objectTypesQuery.error instanceof Error
-                ? objectTypesQuery.error.message
-                : 'Failed to load object types'}
-            </div>
-          ) : syncedObjectTypes.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              This provider type serves devices and sites only; it registers no other object types.
-            </p>
-          ) : (
-            <>
-              <p className="text-sm text-muted-foreground">
-                Object lists show every provider&apos;s rows together. These open each list filtered
-                to this provider.
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {syncedObjectTypes.map((type) => {
-                  const synced =
-                    provider.object_types == null || provider.object_types.includes(type.id);
-                  return (
-                    <span key={type.id} className="inline-flex items-center gap-1">
-                      <Button
-                        asChild
-                        variant="outline"
-                        size="sm"
-                        className={synced ? undefined : 'text-muted-foreground'}
-                      >
-                        <Link
-                          to={`/inventory/${encodeURIComponent(type.id)}?provider=${encodeURIComponent(provider.id)}`}
-                        >
-                          {type.plural ?? type.display_name}
-                        </Link>
-                      </Button>
-                      {!synced && <Badge variant="outline">not synced</Badge>}
-                    </span>
-                  );
-                })}
-              </div>
-            </>
-          )}
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Configuration (redacted)</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          {provider.config_valid === false && (
-            <div
-              role="alert"
-              className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm"
+        <TabsContent value="overview" className="mt-4 space-y-6">
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <Card>
+              <CardContent className="space-y-1 pt-6">
+                <p className="text-xs text-muted-foreground">Last sync</p>
+                <p className="flex items-center gap-2 text-xl font-semibold">
+                  {provider.last_sync_at ? formatTimeAgo(provider.last_sync_at) : 'Never'}
+                  <StatusBadge status={syncStatus.badge} showDot>
+                    {syncStatus.label}
+                  </StatusBadge>
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {formatDateWithOffset(provider.last_sync_at)}
+                  {typeof latestRun?.duration_ms === 'number'
+                    ? ` · took ${(latestRun.duration_ms / 1000).toFixed(1)} s`
+                    : ''}
+                </p>
+                {provider.last_sync_error && (
+                  <p className="text-xs text-destructive">{provider.last_sync_error}</p>
+                )}
+                {latestFailures.length > 0 && (
+                  <ul className="space-y-1 text-xs" data-testid="sync-failed-types">
+                    {latestFailures.map(([objectType, detail]) => (
+                      <li key={objectType} className="text-destructive">
+                        <span className="font-medium">{objectType}</span>: {detail.code}
+                        {detail.message ? ` — ${detail.message}` : ''}
+                        {detail.retryable ? ' (retryable)' : ''}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent className="space-y-1 pt-6">
+                <p className="text-xs text-muted-foreground">Next scheduled sync</p>
+                <p className="text-xl font-semibold" title={nextSync.title}>
+                  {nextSync.text}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {(provider.sync_interval_seconds ?? 0) > 0
+                    ? describeSyncInterval(provider.sync_interval_seconds)
+                    : 'Automatic sync is off'}
+                  {provider.delta_sync_enabled ? ' · delta' : ''}
+                  {provider.next_sync_at && (provider.sync_interval_seconds ?? 0) > 0
+                    ? ` · ${nextSync.title}`
+                    : ''}
+                </p>
+              </CardContent>
+            </Card>
+            <Card
+              className={testStale || provider.last_test_ok === false ? 'border-warning/50' : ''}
             >
-              <p className="font-medium text-destructive">
-                The stored configuration does not validate against the installed provider plugin.
-                Edit the provider to fix it; until then it cannot sync or be exported.
-              </p>
-              <ul className="mt-2 list-disc pl-5 text-xs text-muted-foreground">
-                {(provider.config_errors ?? []).map((error) => (
-                  <li key={error}>{error}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-          <pre className="overflow-x-auto rounded-md border bg-muted p-3 text-xs">
-            {JSON.stringify(provider.config_redacted ?? {}, null, 2)}
-          </pre>
-        </CardContent>
-      </Card>
+              <CardContent className="space-y-1 pt-6">
+                <p className="text-xs text-muted-foreground">Connection test</p>
+                <p className="flex items-center gap-2 text-xl font-semibold">
+                  {provider.last_test_ok === true
+                    ? 'OK'
+                    : provider.last_test_ok === false
+                      ? 'Failed'
+                      : 'Never tested'}
+                  {testStale && (
+                    <span className="text-sm font-medium text-warning">
+                      {formatTimeAgo(provider.last_tested_at)}
+                    </span>
+                  )}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {formatDateWithOffset(provider.last_tested_at)}
+                  {testStale ? ' · result may be out of date' : ''}
+                </p>
+                {provider.last_test_error && (
+                  <p className="text-xs text-destructive">{provider.last_test_error}</p>
+                )}
+              </CardContent>
+            </Card>
+            <Card>
+              <CardContent className="space-y-1 pt-6">
+                <p className="text-xs text-muted-foreground">Imported</p>
+                <p className="text-xl font-semibold">
+                  {(summary?.total_count ?? 0).toLocaleString()}{' '}
+                  <span className="text-sm font-normal text-muted-foreground">records</span>
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {(summary?.device_count ?? 0).toLocaleString()} devices ·{' '}
+                  {(summary?.site_count ?? 0).toLocaleString()} sites · {typesWithRecords.length}{' '}
+                  object types
+                </p>
+              </CardContent>
+            </Card>
+          </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <History className="h-5 w-5" />
-            Sync History
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          {historyQuery.isLoading ? (
-            <div className="py-8 text-center text-muted-foreground">Loading history…</div>
-          ) : historyQuery.error ? (
-            <div className="rounded-md border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
-              {historyQuery.error instanceof Error
-                ? historyQuery.error.message
-                : 'Failed to load sync history'}
+          <div className="grid gap-6 lg:grid-cols-3">
+            <Card className="lg:col-span-2">
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <History className="h-5 w-5" />
+                  Recent syncs
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                {historyQuery.isLoading ? (
+                  <div className="py-8 text-center text-muted-foreground">Loading history…</div>
+                ) : historyQuery.error ? (
+                  <div className="rounded-md border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+                    {historyQuery.error instanceof Error
+                      ? historyQuery.error.message
+                      : 'Failed to load sync history'}
+                  </div>
+                ) : historyItems.length === 0 ? (
+                  <EmptyState
+                    title="No sync history"
+                    description="No sync runs have been recorded for this provider yet."
+                  />
+                ) : (
+                  <>
+                    <SyncTimeline runs={historyItems} />
+                    <RecentSyncRuns runs={historyItems} />
+                    <Button variant="link" className="h-auto p-0" onClick={() => setTab('history')}>
+                      Full sync history →
+                    </Button>
+                  </>
+                )}
+              </CardContent>
+            </Card>
+
+            <div className="space-y-6">
+              <Card>
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2">
+                    <Boxes className="h-5 w-5" />
+                    Top object types
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  {topTypes.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">No records imported yet.</p>
+                  ) : (
+                    topTypes.map((type) => (
+                      <div key={type.id} className="space-y-1">
+                        <div className="flex justify-between text-sm">
+                          <Link
+                            to={`/inventory/${encodeURIComponent(type.id)}?provider=${encodeURIComponent(provider.id)}`}
+                            className="hover:underline"
+                          >
+                            {type.plural ?? type.display_name}
+                          </Link>
+                          <span className="text-muted-foreground tabular-nums">
+                            {(counts[type.id] ?? 0).toLocaleString()}
+                          </span>
+                        </div>
+                        <div className="h-1 rounded-full bg-muted">
+                          <div
+                            className="h-1 rounded-full bg-muted-foreground"
+                            style={{
+                              width: `${Math.max(2, Math.round(((counts[type.id] ?? 0) / topMax) * 100))}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    ))
+                  )}
+                  <Button variant="link" className="h-auto p-0" onClick={() => setTab('objects')}>
+                    All {syncedObjectTypes.length} object types →
+                  </Button>
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader>
+                  <CardTitle>Settings</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-2 text-sm">
+                    <dt className="text-muted-foreground">Status</dt>
+                    <dd>{provider.enabled ? 'Enabled' : 'Disabled'}</dd>
+                    <dt className="text-muted-foreground">Auto sync</dt>
+                    <dd>
+                      {describeSyncInterval(provider.sync_interval_seconds)}
+                      {provider.delta_sync_enabled ? ', delta' : ''}
+                    </dd>
+                    <dt className="text-muted-foreground">Full reconcile</dt>
+                    <dd>
+                      {(provider.full_reconcile_interval_seconds ?? 0) > 0
+                        ? describeSyncInterval(provider.full_reconcile_interval_seconds)
+                        : 'Off'}
+                    </dd>
+                    <dt className="text-muted-foreground">Capabilities</dt>
+                    <dd className="flex flex-wrap gap-1">
+                      {(providerType?.capabilities ?? []).map((capability) => (
+                        <Badge key={capability} variant="secondary">
+                          {capability}
+                        </Badge>
+                      ))}
+                    </dd>
+                    <dt className="text-muted-foreground">Config</dt>
+                    <dd>
+                      v{provider.config_version ?? '—'}
+                      {provider.updated_by ? ` · by ${provider.updated_by}` : ''}
+                    </dd>
+                  </dl>
+                </CardContent>
+              </Card>
             </div>
-          ) : (historyQuery.data?.items.length ?? 0) === 0 ? (
-            <EmptyState
-              title="No sync history"
-              description="No sync runs have been recorded for this provider yet."
-            />
-          ) : (
-            <DataTable
-              columns={historyColumns()}
-              data={historyQuery.data?.items ?? []}
-              keyAccessor="id"
-              emptyMessage="No sync history."
-            />
-          )}
-        </CardContent>
-      </Card>
+          </div>
+        </TabsContent>
+
+        <TabsContent value="objects" className="mt-4">
+          <Card>
+            <CardHeader>
+              <CardTitle>Synced objects</CardTitle>
+              <CardDescription>
+                Object types this provider can sync, by group. Each opens its list filtered to this
+                provider.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              {objectTypesQuery.isLoading ? (
+                <div className="py-4 text-center text-sm text-muted-foreground">
+                  Loading object types…
+                </div>
+              ) : objectTypesQuery.error ? (
+                <div className="rounded-md border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+                  {objectTypesQuery.error instanceof Error
+                    ? objectTypesQuery.error.message
+                    : 'Failed to load object types'}
+                </div>
+              ) : syncedObjectTypes.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  This provider type serves devices and sites only; it registers no other object
+                  types.
+                </p>
+              ) : (
+                <ObjectTypeCoverage
+                  types={syncedObjectTypes}
+                  counts={counts}
+                  providerId={provider.id}
+                  syncedTypes={provider.object_types}
+                />
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="history" className="mt-4">
+          <Card>
+            <CardHeader className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+              <CardTitle className="flex items-center gap-2">
+                <History className="h-5 w-5" />
+                Sync history
+              </CardTitle>
+              <div className="flex items-center gap-2">
+                <Checkbox
+                  id="hide-quiet-runs"
+                  checked={hideQuietRuns}
+                  onCheckedChange={(checked) => setHideQuietRuns(checked === true)}
+                />
+                <Label htmlFor="hide-quiet-runs" className="font-normal">
+                  Hide runs with no changes
+                </Label>
+              </div>
+            </CardHeader>
+            <CardContent>
+              {historyQuery.isLoading ? (
+                <div className="py-8 text-center text-muted-foreground">Loading history…</div>
+              ) : historyQuery.error ? (
+                <div className="rounded-md border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+                  {historyQuery.error instanceof Error
+                    ? historyQuery.error.message
+                    : 'Failed to load sync history'}
+                </div>
+              ) : historyItems.length === 0 ? (
+                <EmptyState
+                  title="No sync history"
+                  description="No sync runs have been recorded for this provider yet."
+                />
+              ) : (
+                <DataTable
+                  columns={historyColumns()}
+                  data={visibleHistory}
+                  keyAccessor="id"
+                  emptyMessage="No run changed anything."
+                />
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="configuration" className="mt-4">
+          <ProviderConfigView
+            config={provider.config_redacted ?? {}}
+            caption={
+              <>
+                Version {provider.config_version ?? '—'} · saved{' '}
+                {formatDateWithOffset(provider.updated_at)}
+                {provider.updated_by ? ` by ${provider.updated_by}` : ''} · values that are secrets
+                are shown as references only
+              </>
+            }
+          />
+        </TabsContent>
+      </Tabs>
 
       <ConfirmDialog
         open={showDeleteDialog}
