@@ -115,7 +115,7 @@ const HISTORY = [
   run(6),
 ];
 
-async function mock(page: Page, providers: InventoryProviderConfigRead[]) {
+async function mock(page: Page, providers: InventoryProviderConfigRead[], history = HISTORY) {
   await page.clock.setFixedTime(NOW);
   await setupApiMocks(page, { inventoryProviders: providers });
   await page.route(/\/api\/inventory\/object-types(?:\?.*)?$/, (route) =>
@@ -125,7 +125,7 @@ async function mock(page: Page, providers: InventoryProviderConfigRead[]) {
     route.fulfill({ status: 200, json: { counts: { ip_prefix: 388, circuit: 61 } } }),
   );
   await page.route(/\/api\/inventory\/providers\/[^/?]+\/sync-history(\?.*)?$/, (route) =>
-    route.fulfill({ status: 200, json: { items: HISTORY } }),
+    route.fulfill({ status: 200, json: { items: history } }),
   );
 }
 
@@ -228,5 +228,54 @@ test.describe('Inventory provider pages', () => {
     await expect(page.getByRole('row', { name: /manual/ })).toHaveCount(1);
     await expect(page.getByRole('row', { name: /tick/ })).toHaveCount(1);
     await expect(page.getByRole('row', { name: /HTTP 502 from NetBox/ })).toHaveCount(1);
+  });
+
+  test('a run that only restored sites counts as a change', async ({ page }) => {
+    await mock(page, [provider({})], [run(0), run(1, { sites_restored: 2 }), run(2)]);
+    await page.goto('/settings/inventory-providers/netbox:prod');
+
+    await expect(page.getByText('Recent syncs')).toBeVisible({ timeout: 15000 });
+    await expect(page.getByText('2 site changes')).toBeVisible();
+    await expect(page.getByText('No changes', { exact: true })).toHaveCount(2);
+  });
+
+  test('a manual sync refreshes the imported totals', async ({ page }) => {
+    await mock(page, [provider({})]);
+    let synced = false;
+    page.on('request', (request) => {
+      if (
+        request.method() === 'POST' &&
+        /\/inventory\/providers\/[^/]+\/sync$/.test(request.url())
+      ) {
+        synced = true;
+      }
+    });
+    await page.route('**/api/inventory/provider-inventory', (route) =>
+      route.fulfill({
+        status: 200,
+        json: {
+          items: [
+            {
+              provider_id: 'netbox:prod',
+              provider_exists: true,
+              provider_deleted: false,
+              provider_type: 'netbox',
+              provider_name: 'prod',
+              device_count: synced ? 7 : 0,
+              site_count: synced ? 2 : 0,
+              object_count: synced ? 40 : 0,
+              sync_history_count: 7,
+              total_count: synced ? 49 : 0,
+            },
+          ],
+        },
+      }),
+    );
+    await page.goto('/settings/inventory-providers/netbox:prod');
+    await expect(page.getByText('7 devices')).toHaveCount(0, { timeout: 15000 });
+    await expect(page.getByText(/^0 devices/)).toBeVisible();
+
+    await page.getByRole('button', { name: 'Sync Now' }).click();
+    await expect(page.getByText(/^7 devices · 2 sites/)).toBeVisible();
   });
 });

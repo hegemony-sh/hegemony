@@ -477,7 +477,14 @@ export default function InventoryProviderDetail() {
               ? result.error_message || 'Provider sync failed.'
               : 'Provider sync is running.',
       });
-      await Promise.all([providerQuery.refetch(), historyQuery.refetch()]);
+      // The imported totals and per-type counts change with a sync too; without this the
+      // page reports a finished import next to the counts from before it.
+      await Promise.all([
+        providerQuery.refetch(),
+        historyQuery.refetch(),
+        summaryQuery.refetch(),
+        queryClient.invalidateQueries({ queryKey: ['inventory', 'object-type-counts'] }),
+      ]);
     },
     onError: (syncError) => {
       setActionMessage(null);

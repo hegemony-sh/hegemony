@@ -145,7 +145,11 @@ export function describeSyncRunChanges(run: InventorySyncHistoryItem): string[] 
   if (run.items_updated) parts.push(`${run.items_updated} updated`);
   if (run.items_stale) parts.push(`${run.items_stale} stale`);
   if (run.items_restored) parts.push(`${run.items_restored} restored`);
-  const sites = (run.sites_added ?? 0) + (run.sites_updated ?? 0) + (run.sites_stale ?? 0);
+  const sites =
+    (run.sites_added ?? 0) +
+    (run.sites_updated ?? 0) +
+    (run.sites_stale ?? 0) +
+    (run.sites_restored ?? 0);
   if (sites) parts.push(`${sites} site change${sites === 1 ? '' : 's'}`);
   return parts;
 }
