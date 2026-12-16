@@ -17,28 +17,34 @@ interface SavedNode {
 
 const FLOW_ID = mockData.flows.preChangeChecks.id;
 
-async function openFlowWithStep(page: Page, stepTransport?: string): Promise<SavedNode[][]> {
+async function openFlowWithStep(
+  page: Page,
+  stepTransport?: string,
+  pluginsFail = false,
+): Promise<SavedNode[][]> {
   await setupApiMocks(page);
 
   // Two device-transport plugins installed beside netmiko.
   await page.route('**/api/settings/plugins', (route) =>
-    route.fulfill({
-      status: 200,
-      json: {
-        groups: [
-          {
-            group: 'hegemony.device_transports',
-            label: 'Device transports',
-            plugins: [],
-            types: [
-              { type_name: 'netmiko', display_name: 'Netmiko' },
-              { type_name: 'asyncssh', display_name: 'Asyncssh' },
-              { type_name: 'scrapli', display_name: 'Scrapli' },
+    pluginsFail
+      ? route.fulfill({ status: 500, json: { detail: 'boom' } })
+      : route.fulfill({
+          status: 200,
+          json: {
+            groups: [
+              {
+                group: 'hegemony.device_transports',
+                label: 'Device transports',
+                plugins: [],
+                types: [
+                  { type_name: 'netmiko', display_name: 'Netmiko' },
+                  { type_name: 'asyncssh', display_name: 'Asyncssh' },
+                  { type_name: 'scrapli', display_name: 'Scrapli' },
+                ],
+              },
             ],
           },
-        ],
-      },
-    }),
+        }),
   );
 
   const saved: SavedNode[][] = [];
@@ -100,6 +106,13 @@ test.describe('@smoke Step device transport', () => {
   test('a step without an override keeps each device transport', async ({ page }) => {
     await openFlowWithStep(page);
     await expect(transportSelect(page)).toHaveText("Use each device's transport");
+  });
+
+  test('a failed plugin list says only netmiko is offered', async ({ page }) => {
+    await openFlowWithStep(page, undefined, true);
+    await expect(
+      getGraphEditorRegion(page).getByRole('alert').filter({ hasText: 'only netmiko is offered' }),
+    ).toBeVisible();
   });
 
   test('picking a transport saves it on the step', async ({ page }) => {

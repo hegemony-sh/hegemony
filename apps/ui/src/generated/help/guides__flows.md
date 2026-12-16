@@ -309,8 +309,11 @@ the step node's `transport`; only step nodes take it.
 
 The override changes only which library dials the device. Credentials,
 the jump host, host-key checks and the legacy-SSH opt-in still come from
-the device. Steps that need one particular transport, such as the NAPALM
-steps, keep it and ignore the override.
+the device. It applies to the network-CLI steps, which connect through a
+transport plugin. Shell (`shell.execute`) and NETCONF steps open their own
+SSH sessions and ignore it, as they ignore the device's setting. Steps that
+need one particular transport, such as the NAPALM steps, keep it and ignore
+the override too.
 
 ### Commands that ask questions
 

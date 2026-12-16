@@ -59,6 +59,13 @@ const EXECUTION_AFFINITY_LABELS = [
 // Select value for "no step override" (Radix Select forbids an empty value).
 const TRANSPORT_FROM_DEVICE = '__device__';
 
+// Why the transport list holds only the netmiko fallback, when it does.
+const TRANSPORT_CATALOG_NOTES = {
+  loading: 'Loading the installed transports…',
+  error: 'Could not load the installed transports; only netmiko is offered.',
+  empty: 'No transport plugins are listed; only netmiko is offered.',
+} as const;
+
 const CONTAINER_FILE_FIELD_KEYS = new Set([
   'working_dir',
   'mounted_files',
@@ -631,7 +638,9 @@ export function StepNodeFields({
   // container.run's; the tool handlers mount none of those, so their Files
   // tab shows the attachment picker and a layout note instead.
   const hasContainerFilesystem = data.handler === 'container.run';
-  const transportIds = useDeviceTransportOptions(data.transport);
+  const { ids: transportIds, status: transportCatalogStatus } = useDeviceTransportOptions(
+    data.transport,
+  );
   const transportSelectOptions = useMemo(
     () => [
       { value: TRANSPORT_FROM_DEVICE, label: "Use each device's transport" },
@@ -859,6 +868,18 @@ export function StepNodeFields({
                       ))}
                     </SelectContent>
                   </Select>
+                )}
+                {!readOnly && transportCatalogStatus !== 'ready' && (
+                  <p
+                    className={
+                      transportCatalogStatus === 'error'
+                        ? 'text-xs text-destructive'
+                        : 'text-xs text-muted-foreground'
+                    }
+                    role={transportCatalogStatus === 'error' ? 'alert' : 'status'}
+                  >
+                    {TRANSPORT_CATALOG_NOTES[transportCatalogStatus]}
+                  </p>
                 )}
               </div>
 

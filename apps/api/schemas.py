@@ -2785,6 +2785,10 @@ MAX_DECISION_OPTIONS = 20
 """Most options one decision node may offer."""
 
 
+#: A step node's device-transport override: a hegemony.device_transports id.
+STEP_TRANSPORT_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+
+
 class FlowGraphNode(BaseModel):
     """A node in a flow graph.
 
@@ -2857,7 +2861,7 @@ class FlowGraphNode(BaseModel):
     transport: str | None = Field(
         None,
         max_length=64,
-        pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+        pattern=STEP_TRANSPORT_PATTERN,
         description=(
             "Device-transport plugin (a hegemony.device_transports id such as netmiko, "
             "asyncssh or scrapli) this step's device connections use. Overrides each "

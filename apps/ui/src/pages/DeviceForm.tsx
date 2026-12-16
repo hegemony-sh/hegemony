@@ -294,7 +294,7 @@ export default function DeviceForm() {
     siteId || (mode !== 'create' ? (device?.site_id ?? NONE_VALUE) : NONE_VALUE);
 
   // Options come from the installed hegemony.device_transports plugins.
-  const transportOptions = useDeviceTransportOptions(
+  const { ids: transportOptions } = useDeviceTransportOptions(
     sshTransport !== NONE_VALUE ? sshTransport : undefined,
   );
 
