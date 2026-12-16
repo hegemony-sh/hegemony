@@ -214,6 +214,11 @@ def _fake_pypsrp(monkeypatch):
     monkeypatch.setattr(pypsrp.shell, "Process", FakeProcess)
 
 
+#: What the run organization's trusted CAs answer with: PEM text, or an error.
+ORG_CAS: dict[str, str | Exception] = {"pem": ""}
+ORG_CA = "-----BEGIN CERTIFICATE-----\nMIIB-org\n-----END CERTIFICATE-----"
+
+
 @pytest.fixture
 def calls(monkeypatch) -> list[tuple]:
     """Records the egress check and each secret resolution, in order."""
@@ -224,15 +229,21 @@ def calls(monkeypatch) -> list[tuple]:
 
     async def fake_resolve(ref, *, source):
         recorded.append(("resolve", ref))
-        return {
-            "svc": "svc-hegemony@corp.example",
-            "svc-pass": PASSWORD,
-            "ca": "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----",
-        }[ref]
+        return {"svc": "svc-hegemony@corp.example", "svc-pass": PASSWORD}[ref]
+
+    async def fake_trusted_cas():
+        recorded.append(("trusted_cas",))
+        if isinstance(ORG_CAS["pem"], Exception):
+            raise ORG_CAS["pem"]
+        return ORG_CAS["pem"]
 
     registered: list[str | None] = []
     monkeypatch.setattr("apps.worker.egress_gate.enforce_worker_dial_async", fake_gate)
     monkeypatch.setattr("apps.worker.template_resolver.resolve_template_ref", fake_resolve)
+    ORG_CAS["pem"] = ""
+    monkeypatch.setattr(
+        "apps.worker.step_handlers.trusted_cas.trusted_ca_certificates", fake_trusted_cas
+    )
     monkeypatch.setattr(
         "apps.worker.secret_registry.register_step_secrets",
         lambda *values: registered.extend(values),
@@ -296,23 +307,59 @@ async def test_plain_http_always_encrypts_messages(calls):
     await transport.close()
 
 
-async def test_ca_bundle_is_written_for_the_login_and_removed_on_close(calls):
-    device = {
-        **DEVICE,
-        "access_config": {"winrm": {**DEVICE["access_config"]["winrm"], "ca_cert_ref": "ca"}},
-    }
-    settings = winrm_settings(device)
+async def test_org_trusted_cas_join_the_system_store_and_are_removed_on_close(calls, monkeypatch):
+    """The login trusts the system store plus the organization's trusted CAs."""
+    monkeypatch.setattr(
+        "apps.worker.winrm_transport.system_ca_pem",
+        lambda: "-----BEGIN CERTIFICATE-----\nMIIB-system\n-----END CERTIFICATE-----\n",
+    )
+    ORG_CAS["pem"] = ORG_CA
+    settings = winrm_settings(DEVICE)
     assert settings is not None
-    transport = await open_winrm_transport(device, settings)
+    transport = await open_winrm_transport(DEVICE, settings)
     path = FakeWSMan.instances[0].kwargs["cert_validation"]
     assert isinstance(path, str) and os.path.exists(path)
     with open(path, encoding="utf-8") as stream:
-        assert "BEGIN CERTIFICATE" in stream.read()
+        bundle = stream.read()
+    assert "MIIB-system" in bundle and "MIIB-org" in bundle
     await transport.close()
     assert not os.path.exists(path)
     assert FakeWinRS.instances[0].closed
     # Deleting the shell does not free the HTTP connections; closing the client does.
     assert FakeWSMan.instances[0].closed
+
+
+async def test_without_org_trusted_cas_the_system_store_alone_is_used(calls):
+    settings = winrm_settings(DEVICE)
+    assert settings is not None
+    transport = await open_winrm_transport(DEVICE, settings)
+    assert FakeWSMan.instances[0].kwargs["cert_validation"] is True
+    assert ("trusted_cas",) in calls
+    await transport.close()
+
+
+async def test_trusted_cas_are_not_fetched_when_tls_is_not_checked(calls):
+    device = {
+        **DEVICE,
+        "access_config": {"winrm": {**DEVICE["access_config"]["winrm"], "verify_tls": False}},
+    }
+    settings = winrm_settings(device)
+    assert settings is not None
+    transport = await open_winrm_transport(device, settings)
+    assert FakeWSMan.instances[0].kwargs["cert_validation"] is False
+    assert ("trusted_cas",) not in calls
+    await transport.close()
+
+
+async def test_a_failed_trusted_ca_fetch_fails_before_the_login(calls):
+    """Checking the host against less than the organization trusts is refused."""
+    ORG_CAS["pem"] = RuntimeError("the trusted CAs could not be fetched: boom")
+    settings = winrm_settings(DEVICE)
+    assert settings is not None
+    with pytest.raises(RuntimeError, match="trusted CAs"):
+        await open_winrm_transport(DEVICE, settings)
+    assert FakeWSMan.instances == []
+    assert not any(c[0] == "resolve" for c in calls)
 
 
 async def test_a_jump_host_is_refused_not_bypassed(calls):

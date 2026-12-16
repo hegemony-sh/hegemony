@@ -54,20 +54,22 @@ async def transport(monkeypatch):
     async def allow(*args, **kwargs):
         return None
 
-    refs = {
-        "user": USERNAME,
-        "pass": PASSWORD,
-        "ca": Path(CA_FILE).read_text(encoding="utf-8") if CA_FILE else "",
-    }
+    refs = {"user": USERNAME, "pass": PASSWORD}
+    # The listener's CA stands in for the organization's trusted CAs.
+    org_cas = Path(CA_FILE).read_text(encoding="utf-8") if CA_FILE else ""
 
     async def resolve(ref, *, source):
         return refs[ref]
 
+    async def trusted_cas():
+        return org_cas
+
     monkeypatch.setattr("apps.worker.egress_gate.enforce_worker_dial_async", allow)
     monkeypatch.setattr("apps.worker.template_resolver.resolve_template_ref", resolve)
+    monkeypatch.setattr(
+        "apps.worker.step_handlers.trusted_cas.trusted_ca_certificates", trusted_cas
+    )
     winrm: dict[str, object] = {"username_ref": "user", "password_ref": "pass"}
-    if CA_FILE:
-        winrm["ca_cert_ref"] = "ca"
     device = {"id": "win-ci", "mgmt_host": HOST, "access_config": {"winrm": winrm}}
     settings = winrm_settings(device)
     assert settings is not None

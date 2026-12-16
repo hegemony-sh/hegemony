@@ -34,8 +34,8 @@ collecting its credentials (a "man-in-the-middle" attack).
 
 A device reached over [WinRM](../guides/devices.md#winrm-windows-servers)
 has no SSH host key. Its WinRM listener proves who it is with its TLS
-certificate instead, which the worker checks against its trust store or the
-device's **CA Certificate Ref**.
+certificate instead, which the worker checks against its trust store plus the
+organization's [Trusted CAs](trusted-cas.md).
 
 For all of them, the device and, when the device has one, its
 [jump host](../guides/devices.md#jump-host-bastion) are checked the same way.

@@ -40,7 +40,6 @@ def test_validate_keeps_the_winrm_block() -> None:
     block = {
         "username_ref": _USER,
         "password_ref": _PASSWORD,
-        "ca_cert_ref": "{{ secret('vault://lab/win/ca') }}",
         "port": 5986,
         "https": True,
         "verify_tls": False,

@@ -37,6 +37,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from hegemony_step_sdk import ShellResult
+from hegemony_step_sdk.trust import system_ca_pem
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +69,9 @@ _ACCESS_DENIED = 5
 #: The fault the host answers a receive with when nothing came out in time.
 _RECEIVE_TIMED_OUT = 2150858793
 
+#: What a PEM certificate starts with.
+_PEM_BEGIN = "-----BEGIN CERTIFICATE-----"
+
 
 @dataclass(frozen=True)
 class WinRMSettings:
@@ -82,7 +86,6 @@ class WinRMSettings:
     port: int
     https: bool
     verify_tls: bool
-    ca_cert_ref: str | None
     auth: str
 
 
@@ -131,12 +134,6 @@ def winrm_settings(device: dict[str, Any]) -> WinRMSettings | None:
         field_name="access_config.winrm.password_ref",
         required=True,
     )
-    ca_value = block.get("ca_cert_ref")
-    ca_cert_ref = validate_template_ref(
-        ca_value if isinstance(ca_value, str) else None,
-        field_name="access_config.winrm.ca_cert_ref",
-        required=False,
-    )
     assert username_ref is not None and password_ref is not None
     return WinRMSettings(
         username_ref=username_ref,
@@ -144,7 +141,6 @@ def winrm_settings(device: dict[str, Any]) -> WinRMSettings | None:
         port=port,
         https=https,
         verify_tls=verify_tls,
-        ca_cert_ref=ca_cert_ref or None,
         auth=auth,
     )
 
@@ -376,6 +372,18 @@ def _refuse_redirects(wsman: Any) -> None:
     transport._build_session = _build_session_without_redirects
 
 
+async def _org_trusted_pem() -> str | None:
+    """The run organization's trusted CAs as PEM text, or None when it has none.
+
+    A failed fetch raises: the login must not be checked against less than
+    the organization trusts without saying so.
+    """
+    from .step_handlers.trusted_cas import trusted_ca_certificates
+
+    pem = await trusted_ca_certificates()
+    return pem.strip() + "\n" if _PEM_BEGIN in pem else None
+
+
 def _write_ca_bundle(pem: str) -> str:
     """Write a CA certificate bundle to a private file; return its path."""
     handle, path = tempfile.mkstemp(prefix="hegemony-winrm-ca-", suffix=".pem")
@@ -422,8 +430,8 @@ def _describe_open_failure(exc: BaseException, host: str, port: int) -> str:
     text = str(exc)
     if "CERTIFICATE_VERIFY_FAILED" in text or "certificate verify failed" in text:
         return (
-            f"the TLS certificate of {host}:{port} is not trusted: set "
-            "access_config.winrm.ca_cert_ref to the CA that signed it"
+            f"the TLS certificate of {host}:{port} is not trusted: add the CA that "
+            "signed it under Settings, Trusted CAs"
         )
     return f"could not reach WinRM on {host}:{port}: {exc}"
 
@@ -478,15 +486,13 @@ async def open_winrm_transport(
     port = settings.port
 
     await enforce_worker_dial_async(host, port, "tcp", kind="WinRM connection")
+    # The worker's system store plus the organization's trusted CAs, as every
+    # step that checks TLS trusts. Fetched before any secret is resolved.
+    org_pem = await _org_trusted_pem() if settings.https and settings.verify_tls else None
 
     with secret_observer_suppressed():
         username = await resolve_template_ref(settings.username_ref, source="worker.winrm")
     password = await resolve_template_ref(settings.password_ref, source="worker.winrm")
-    ca_pem = (
-        await resolve_template_ref(settings.ca_cert_ref, source="worker.winrm")
-        if settings.ca_cert_ref
-        else None
-    )
     if not username:
         raise ValueError(f"device {host}: access_config.winrm.username_ref resolved to nothing")
     if not password:
@@ -497,8 +503,8 @@ async def open_winrm_transport(
     timeout = connect_timeout if connect_timeout is not None else DEFAULT_CONNECT_TIMEOUT
     cleanup: list[str] = []
     cert_validation: bool | str = settings.verify_tls
-    if settings.https and settings.verify_tls and ca_pem:
-        ca_path = _write_ca_bundle(ca_pem)
+    if org_pem:
+        ca_path = _write_ca_bundle(system_ca_pem() + "\n" + org_pem)
         cleanup.append(ca_path)
         cert_validation = ca_path
 

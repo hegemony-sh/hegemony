@@ -132,7 +132,6 @@ function buildAccessConfig(
     winrmPort: string;
     winrmHttps: boolean;
     winrmVerifyTls: boolean;
-    winrmCaCertRef: string;
   },
   existing?: DeviceAccessConfig,
 ): DeviceAccessConfig {
@@ -195,7 +194,6 @@ function buildAccessConfig(
     const winrm = scope('winrm');
     setOrDelete(winrm, 'username_ref', values.winrmUsernameRef);
     setOrDelete(winrm, 'password_ref', values.winrmPasswordRef);
-    setOrDelete(winrm, 'ca_cert_ref', values.winrmCaCertRef);
     // Stored only when they differ from the defaults (HTTPS, certificate checked).
     if (values.winrmHttps) delete winrm.https;
     else winrm.https = false;
@@ -291,7 +289,6 @@ export default function DeviceForm() {
   const [winrmPort, setWinrmPort] = useState('');
   const [winrmHttps, setWinrmHttps] = useState(true);
   const [winrmVerifyTls, setWinrmVerifyTls] = useState(true);
-  const [winrmCaCertRef, setWinrmCaCertRef] = useState('');
 
   const [formInitialized, setFormInitialized] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -348,7 +345,6 @@ export default function DeviceForm() {
         winrmPort,
         winrmHttps,
         winrmVerifyTls,
-        winrmCaCertRef,
       }),
     [
       attributes,
@@ -372,7 +368,6 @@ export default function DeviceForm() {
       sshTransport,
       sshUsernameRef,
       tags,
-      winrmCaCertRef,
       winrmEnabled,
       winrmHttps,
       winrmPasswordRef,
@@ -412,7 +407,6 @@ export default function DeviceForm() {
         winrmPort: '',
         winrmHttps: true,
         winrmVerifyTls: true,
-        winrmCaCertRef: '',
       });
     }
 
@@ -450,7 +444,6 @@ export default function DeviceForm() {
       winrmPort: scopedNumber(device.access_config, 'winrm', 'port'),
       winrmHttps: scopedFlagOr(device.access_config, 'winrm', 'https', true),
       winrmVerifyTls: scopedFlagOr(device.access_config, 'winrm', 'verify_tls', true),
-      winrmCaCertRef: scopedRef(device.access_config, 'winrm', 'ca_cert_ref'),
     });
   }, [device, mode]);
 
@@ -507,7 +500,6 @@ export default function DeviceForm() {
     setWinrmPort(scopedNumber(device.access_config, 'winrm', 'port'));
     setWinrmHttps(scopedFlagOr(device.access_config, 'winrm', 'https', true));
     setWinrmVerifyTls(scopedFlagOr(device.access_config, 'winrm', 'verify_tls', true));
-    setWinrmCaCertRef(scopedRef(device.access_config, 'winrm', 'ca_cert_ref'));
     setTags(tagsToChips(effectiveTags(device)));
 
     setFormInitialized(true);
@@ -581,7 +573,6 @@ export default function DeviceForm() {
             winrmPort,
             winrmHttps,
             winrmVerifyTls,
-            winrmCaCertRef,
           },
           mode === 'create' ? undefined : device?.access_config,
         ),
@@ -1130,21 +1121,6 @@ export default function DeviceForm() {
                       />
                     </div>
 
-                    <div className="space-y-1.5">
-                      <Label htmlFor="winrmCaCertRef">CA Certificate Ref</Label>
-                      <Input
-                        id="winrmCaCertRef"
-                        value={winrmCaCertRef}
-                        disabled={!winrmHttps || !winrmVerifyTls}
-                        onChange={(e) => setWinrmCaCertRef(e.target.value)}
-                        placeholder="{{ secret('vault://win/ca_pem') }}"
-                      />
-                      <p className="text-xs text-muted-foreground">
-                        Optional. The CA that signed the host&apos;s certificate, when the
-                        worker&apos;s own trust store does not have it.
-                      </p>
-                    </div>
-
                     <div className="space-y-1.5 md:col-span-2">
                       <label
                         htmlFor="winrmHttps"
@@ -1170,8 +1146,10 @@ export default function DeviceForm() {
                         Check the host&apos;s TLS certificate
                       </label>
                       <p className="text-xs text-muted-foreground">
-                        Keep both on. Over plain HTTP the messages are still encrypted with the NTLM
-                        session key, but the host is not authenticated.
+                        Keep both on. The certificate is checked against the worker&apos;s trust
+                        store plus the organization&apos;s Trusted CAs (Settings). Over plain HTTP
+                        the messages are still encrypted with the NTLM session key, but the host is
+                        not authenticated.
                       </p>
                     </div>
                   </div>

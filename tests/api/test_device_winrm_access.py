@@ -49,7 +49,8 @@ async def test_create_keeps_a_valid_winrm_section(api_client, db_session, defaul
         (_winrm(verify_tls=0), "access_config.winrm.verify_tls must be true or false"),
         (_winrm(port=70000), "access_config.winrm.port must be a port number"),
         (_winrm(auth="kerberos"), "access_config.winrm.auth must be one of: ntlm"),
-        (_winrm(ca_cert_ref=5), "access_config.winrm.ca_cert_ref must be a string"),
+        # The organization's trusted CAs apply instead (Settings, Trusted CAs).
+        (_winrm(ca_cert_ref="ca"), "access_config.winrm has unknown keys: ca_cert_ref"),
         # The worker's defaults apply to absent keys only: a null is refused.
         (_winrm(https=None), "access_config.winrm.https must be true or false"),
         (_winrm(verify_tls=None), "access_config.winrm.verify_tls must be true or false"),

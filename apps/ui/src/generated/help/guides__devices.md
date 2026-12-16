@@ -80,9 +80,10 @@ settings above.
 - **WinRM Port** - defaults to 5986 with HTTPS and 5985 without.
 - **Use HTTPS** and **Check the host's TLS certificate** - both on by default.
   Keep them on. Over plain HTTP the messages are still encrypted with the NTLM
-  session key, but nothing proves the host is the one you meant.
-- **CA Certificate Ref** - the PEM certificate of the CA that signed the
-  listener's certificate, when the worker's own trust store does not have it.
+  session key, but nothing proves the host is the one you meant. The
+  listener's certificate is checked against the worker's trust store plus the
+  organization's [Trusted CAs](../features/trusted-cas.md): add a private CA
+  there, once, for every Windows server it signed.
 
 The account must be allowed to open a remote shell. A member of
 **Administrators** is; for a local account, the server also needs
@@ -134,7 +135,7 @@ Not yet supported:
 
 In the API (Application Programming Interface) and in configuration exchange
 files, the section is `access_config.winrm` with the keys `username_ref`,
-`password_ref`, `port`, `https`, `verify_tls`, `ca_cert_ref` and `auth`
+`password_ref`, `port`, `https`, `verify_tls` and `auth`
 (`ntlm`). Unknown keys and wrong types are refused when the device is saved.
 
 ### Host keys

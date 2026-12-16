@@ -38,7 +38,6 @@ _ACCESS_CONFIG_PATHS = (
     # scope over WinRM instead of SSH.
     ("winrm", "username_ref"),
     ("winrm", "password_ref"),
-    ("winrm", "ca_cert_ref"),
 )
 # Literal fields are part of the same SDK contract and must survive validation.
 _SSH_LITERAL_FIELDS = ("transport", "port", "allow_legacy_ssh")
@@ -48,7 +47,7 @@ _ACCESS_CONFIG_FIELDS = {
     "ssh": {"username_ref", "password_ref", "private_key_ref", *_SSH_LITERAL_FIELDS},
     "enable": {"password_ref"},
     "jump_host": {"username_ref", "password_ref", "private_key_ref", *_JUMP_HOST_LITERAL_FIELDS},
-    "winrm": {"username_ref", "password_ref", "ca_cert_ref", *_WINRM_LITERAL_FIELDS},
+    "winrm": {"username_ref", "password_ref", *_WINRM_LITERAL_FIELDS},
 }
 _PROTECTED_HELPERS = ("secret", "env", "file")
 _JINJA_CALL_RE = re.compile(r"^\s*\{\{\s*(secret|env|file)\s*\(.*\)\s*\}\}\s*$")
