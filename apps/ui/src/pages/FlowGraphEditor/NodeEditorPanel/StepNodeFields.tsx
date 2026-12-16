@@ -32,6 +32,7 @@ import { selectorsForTargeting, withStrandedTargetFields } from '../targetSelect
 import { GraphSchemaField } from '../GraphSchemaField';
 import { EgressPolicyEditor } from '@/components/flow/EgressPolicyEditor';
 import { WorkerCombobox } from '@/components/WorkerCombobox';
+import { useDeviceTransportOptions } from '@/hooks/useDeviceTransportOptions';
 import { useAuth } from '@/auth';
 import { getFlowNotificationDefaults } from '@/api/client';
 import { ContainerStepFilesTab } from '../ContainerStepFilesTab';
@@ -54,6 +55,9 @@ const EXECUTION_AFFINITY_LABELS = [
   { value: 'shared', label: "Shared (run's pinned worker)" },
   { value: 'explicit', label: 'Explicit (named worker)' },
 ] as const;
+
+// Select value for "no step override" (Radix Select forbids an empty value).
+const TRANSPORT_FROM_DEVICE = '__device__';
 
 const CONTAINER_FILE_FIELD_KEYS = new Set([
   'working_dir',
@@ -374,7 +378,9 @@ export function StepNodeFields({
         // Keep only the targets the new handler takes: the editor would hide
         // the rest, and saving refuses them. An unknown handler keeps them all.
         ...(schema
-          ? { target_selectors: selectorsForTargeting(data.target_selectors, schema.targeting) }
+          ? {
+              target_selectors: selectorsForTargeting(data.target_selectors, schema.targeting),
+            }
           : {}),
       });
       rememberRecentHandler(handler);
@@ -625,6 +631,14 @@ export function StepNodeFields({
   // container.run's; the tool handlers mount none of those, so their Files
   // tab shows the attachment picker and a layout note instead.
   const hasContainerFilesystem = data.handler === 'container.run';
+  const transportIds = useDeviceTransportOptions(data.transport);
+  const transportSelectOptions = useMemo(
+    () => [
+      { value: TRANSPORT_FROM_DEVICE, label: "Use each device's transport" },
+      ...transportIds.map((id) => ({ value: id, label: id })),
+    ],
+    [transportIds],
+  );
   const hasSharedWorkspace =
     (data.execution_affinity ?? flowExecutionAffinity) === 'shared' ||
     (data.execution_affinity ?? flowExecutionAffinity) === 'explicit';
@@ -698,7 +712,9 @@ export function StepNodeFields({
             // node without a tags key, so writing {} would leave the editor
             // dirty after removing the last tag.
             onChange={(tags) =>
-              onUpdate(nodeId, { tags: Object.keys(tags).length > 0 ? tags : undefined })
+              onUpdate(nodeId, {
+                tags: Object.keys(tags).length > 0 ? tags : undefined,
+              })
             }
           />
         )}
@@ -810,6 +826,44 @@ export function StepNodeFields({
 
               <div className="space-y-1.5">
                 <div className="space-y-0.5">
+                  <FieldLabel id="step-transport-label" htmlFor="step-transport">
+                    Device Transport
+                  </FieldLabel>
+                  <p className="text-xs text-muted-foreground">
+                    Transport plugin this step uses to reach devices. Overrides each device&apos;s
+                    own SSH transport.
+                  </p>
+                </div>
+                {readOnly ? (
+                  <ReadOnlySelectValue
+                    value={data.transport || TRANSPORT_FROM_DEVICE}
+                    options={transportSelectOptions}
+                  />
+                ) : (
+                  <Select
+                    value={data.transport || TRANSPORT_FROM_DEVICE}
+                    onValueChange={(value) =>
+                      onUpdate(nodeId, {
+                        transport: value === TRANSPORT_FROM_DEVICE ? undefined : value,
+                      })
+                    }
+                  >
+                    <SelectTrigger id="step-transport" aria-labelledby="step-transport-label">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {transportSelectOptions.map((option) => (
+                        <SelectItem key={option.value} value={option.value}>
+                          {option.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="space-y-0.5">
                   <FieldLabel id="step-execution-affinity-label" htmlFor="step-execution-affinity">
                     Execution Affinity
                   </FieldLabel>
@@ -834,7 +888,9 @@ export function StepNodeFields({
                       } else {
                         onUpdate(nodeId, {
                           execution_affinity: value as 'distributed' | 'shared' | 'explicit',
-                          ...(value !== 'explicit' && { execution_worker: undefined }),
+                          ...(value !== 'explicit' && {
+                            execution_worker: undefined,
+                          }),
                         });
                       }
                     }}
@@ -867,7 +923,9 @@ export function StepNodeFields({
                       <WorkerCombobox
                         value={data.execution_worker ?? ''}
                         onChange={(worker) =>
-                          onUpdate(nodeId, { execution_worker: worker || undefined })
+                          onUpdate(nodeId, {
+                            execution_worker: worker || undefined,
+                          })
                         }
                         triggerId="step-execution-worker"
                         triggerAriaLabelledBy="step-execution-worker-label"

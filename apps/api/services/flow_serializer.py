@@ -60,6 +60,7 @@ FLOW_DEFAULTS: dict[str, dict[str, Any]] = {
         "handler": None,
         "policy": None,
         "mounted_files": None,
+        "transport": None,
         "trigger_limit": None,
         "join_mode": None,
         "failure_policy": None,

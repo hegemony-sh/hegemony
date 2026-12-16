@@ -2456,6 +2456,7 @@ class GraphExecutionEngine:
             "policy": node.get("policy") or {},
             "target_selectors": node.get("target_selectors") or [],
             "mounted_files": node.get("mounted_files"),
+            "transport": node.get("transport"),
             # A decision node's options (None for every other node)
             "options": node.get("options") if node_type == NODE_TYPE_DECISION else None,
         }
@@ -2700,6 +2701,7 @@ class GraphExecutionEngine:
             org_slug=flow_input.org_slug,
             shared_org_slug=flow_input.shared_org_slug,
             mounted_files=step.get("mounted_files"),
+            transport=step.get("transport"),
             resolved_inputs=flow_input.resolved_inputs,
             literal_input_keys=list(flow_input.literal_input_keys),
             shared_workspace=self._resolve_step_task_queue(node_id) is not None,
@@ -2974,6 +2976,7 @@ class GraphExecutionEngine:
                 "policy": node.get("policy") or {},
                 "target_selectors": node.get("target_selectors") or [],
                 "mounted_files": node.get("mounted_files"),
+                "transport": node.get("transport"),
                 "options": node.get("options") if node_type == NODE_TYPE_DECISION else None,
             }
 

@@ -920,6 +920,9 @@ class StepInput:
     literal_input_keys: list[str] = field(default_factory=list)
     # File attachment selection (null = all, [] = none, entries = selective)
     mounted_files: list[str] | None = None
+    # Device-transport override for this step's connections (None = each
+    # device's access_config.ssh.transport, then the platform default)
+    transport: str | None = None
     # Run-scoped variables for {{ run.vars.NAME }} (workflow-authoritative copy)
     run_vars: JsonDict | None = None
     # Active loop frames for {{ loop.* }} / {{ loops.* }}: [{loop_id, index, item}]
@@ -2212,6 +2215,7 @@ async def _execute_step_scoped(step_input: StepInput) -> StepOutput:
             step_id=step_input.step_id,
             handler=step_input.handler,
             flow_version=step_input.flow_version,
+            transport=step_input.transport,
         )
 
         heartbeat_task = asyncio.create_task(_heartbeat_loop())

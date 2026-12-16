@@ -4007,6 +4007,14 @@ async def _validate_flow_definition(
                         f"Node '{node_id}' (type={node_type}): trigger_limit must be a non-negative integer, got '{trigger_limit}'"
                     )
 
+            # A device-transport override only means something on a step node,
+            # where a handler opens device connections.
+            if node.get("transport") and node_type != FlowGraphNodeType.STEP.value:
+                errors.append(
+                    f"Node '{node_id}' (type={node_type}): transport is only supported on "
+                    "step nodes"
+                )
+
             # Check input references in params
             params = node.get("params", {})
             for key, value in params.items():

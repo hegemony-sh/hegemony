@@ -2853,6 +2853,19 @@ class FlowGraphNode(BaseModel):
         ),
     )
 
+    # Device-transport override (step nodes only)
+    transport: str | None = Field(
+        None,
+        max_length=64,
+        pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+        description=(
+            "Device-transport plugin (a hegemony.device_transports id such as netmiko, "
+            "asyncssh or scrapli) this step's device connections use. Overrides each "
+            "target device's access_config.ssh.transport; null keeps the device's choice, "
+            "then the platform default (netmiko). Only valid on step nodes."
+        ),
+    )
+
     # Note: background/wait_for are obsolete in v2 graph flows.
     # - Parallelism is handled by fork/join nodes
     # - Monitor handlers are auto-detected as background by the workflow engine
