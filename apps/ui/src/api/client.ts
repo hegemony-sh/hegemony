@@ -1683,8 +1683,13 @@ export async function listInventoryObjectTypes(
 
 export async function getInventoryObjectTypeCounts(
   includeStale = false,
+  providerId?: string,
 ): Promise<Record<string, number>> {
-  const query = includeStale ? '?include_stale=true' : '';
+  const params = new URLSearchParams();
+  if (includeStale) params.set('include_stale', 'true');
+  if (providerId) params.set('provider_id', providerId);
+  const qs = params.toString();
+  const query = qs ? `?${qs}` : '';
   const response = await fetch(`${API_BASE}/inventory/object-types/counts${query}`, {
     headers: createHeaders(),
   });

@@ -275,9 +275,8 @@ export default function InventoryProviderDetail() {
   });
   const summary = summaryQuery.data?.find((item) => item.provider_id === providerId);
 
-  // Record counts are per object type across the organization; with the lists
-  // they link to filtered by provider, they say which types hold data at all.
-  const countsQuery = useInventoryObjectTypeCounts();
+  // Record counts per object type, only for what this provider synced.
+  const countsQuery = useInventoryObjectTypeCounts(false, providerId);
 
   const deleteMutation = useMutation({
     mutationFn: (id: string) => deleteInventoryProvider(id),

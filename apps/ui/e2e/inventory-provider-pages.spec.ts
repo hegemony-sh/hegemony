@@ -201,6 +201,21 @@ test.describe('Inventory provider pages', () => {
     await expect(page.getByRole('link', { name: 'VLANs' })).toBeVisible();
   });
 
+  test("record counts are this provider's own, not the organization total", async ({ page }) => {
+    await mock(page, [provider({})]);
+    // Another provider also syncs prefixes: the unscoped count is the shared total.
+    await page.route('**/api/inventory/object-types/counts*', (route) => {
+      const scoped = new URL(route.request().url()).searchParams.get('provider_id');
+      const prefixes = scoped === 'netbox:prod' ? 12 : 400;
+      return route.fulfill({ status: 200, json: { counts: { ip_prefix: prefixes } } });
+    });
+    await page.goto('/settings/inventory-providers/netbox:prod?tab=objects');
+
+    const row = page.getByRole('row', { name: /Prefixes/ });
+    await expect(row).toContainText('12', { timeout: 15000 });
+    await expect(row).not.toContainText('400');
+  });
+
   test('the configuration tab shows a secret as a reference and keeps the raw JSON', async ({
     page,
   }) => {

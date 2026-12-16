@@ -14337,7 +14337,7 @@
                     "inventory"
                 ],
                 "summary": "Get Object Type Counts",
-                "description": "How many objects of each type exist, so a caller can skip the empty ones.\n\nA plugin declares every object type it *can* serve, which is a much longer list than\nany one estate holds: a provider reads the families its config names, and the rest\nhave no rows. A navigation or landing page built from the registry alone would\ntherefore offer mostly empty pages. One grouped count, filtered exactly as the object\nlists are, is enough to show only what is there.\n\nTypes absent from the result have no objects; types present but unregistered are rows\na plugin that is no longer installed left behind, and have no page to open.\n\nCounted in the active organization, as the lists are.",
+                "description": "How many objects of each type exist, so a caller can skip the empty ones.\n\nA plugin declares every object type it *can* serve, which is a much longer list than\nany one estate holds: a provider reads the families its config names, and the rest\nhave no rows. A navigation or landing page built from the registry alone would\ntherefore offer mostly empty pages. One grouped count, filtered exactly as the object\nlists are, is enough to show only what is there.\n\nTypes absent from the result have no objects; types present but unregistered are rows\na plugin that is no longer installed left behind, and have no page to open.\n\nCounted in the active organization, as the lists are. With ``provider_id`` only that\nprovider's rows count, so a provider's page shows what it synced rather than every\nprovider's total for a type they share. An unknown id simply counts nothing.",
                 "operationId": "get_object_type_counts_inventory_object_types_counts_get",
                 "parameters": [
                     {
@@ -14351,6 +14351,24 @@
                             "title": "Include Stale"
                         },
                         "description": "Count stale provider-sourced objects too"
+                    },
+                    {
+                        "name": "provider_id",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "description": "Count only the objects this provider synced. Omit for the organization-wide counts used by inventory browse pages.",
+                            "title": "Provider Id"
+                        },
+                        "description": "Count only the objects this provider synced. Omit for the organization-wide counts used by inventory browse pages."
                     }
                 ],
                 "responses": {
