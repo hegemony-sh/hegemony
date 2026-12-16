@@ -15,13 +15,8 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-  getDevice,
-  createDevice,
-  updateDevice,
-  listSites,
-  getInstalledPlugins,
-} from '../api/client';
+import { useDeviceTransportOptions } from '@/hooks/useDeviceTransportOptions';
+import { getDevice, createDevice, updateDevice, listSites } from '../api/client';
 import type { DeviceAccessConfig, DeviceCreate, Site } from '../api/contract';
 import { apiDefaults } from '../api/contract';
 import { EmptyState } from '@/components/EmptyState';
@@ -255,14 +250,6 @@ export default function DeviceForm() {
     queryFn: () => listSites(undefined, true),
   });
 
-  // Installed device-transport plugins drive the SSH transport options
-  const { data: installedPlugins } = useQuery({
-    queryKey: ['installed-plugins'],
-    queryFn: getInstalledPlugins,
-    staleTime: 5 * 60 * 1000,
-    retry: false,
-  });
-
   // Form state
   const [attributes, setAttributes] = useState<AttributeDraft[]>([]);
   const [mgmtIps, setMgmtIps] = useState('');
@@ -306,17 +293,10 @@ export default function DeviceForm() {
   const resolvedSiteId =
     siteId || (mode !== 'create' ? (device?.site_id ?? NONE_VALUE) : NONE_VALUE);
 
-  // Options come from the installed hegemony.device_transports plugins; keep
-  // the current value selectable even if its wheel is gone from this install.
-  const transportOptions = useMemo(() => {
-    const ids = new Set<string>();
-    const group = installedPlugins?.groups.find((g) => g.group === 'hegemony.device_transports');
-    for (const t of group?.types ?? []) if (t.type_name) ids.add(t.type_name);
-    if (ids.size === 0) ids.add('netmiko');
-    // Radix Select forbids an empty-string item value, so never add ''.
-    if (sshTransport && sshTransport !== NONE_VALUE) ids.add(sshTransport);
-    return [...ids].sort();
-  }, [installedPlugins, sshTransport]);
+  // Options come from the installed hegemony.device_transports plugins.
+  const { ids: transportOptions } = useDeviceTransportOptions(
+    sshTransport !== NONE_VALUE ? sshTransport : undefined,
+  );
 
   const formSnapshot = useMemo(
     () =>

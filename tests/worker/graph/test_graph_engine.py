@@ -858,6 +858,37 @@ class TestGraphExecutionEngineStepInput:
 
         assert step_input.flow_version == 4
 
+    def test_build_step_input_carries_the_step_transport(self) -> None:
+        """A step's transport override reaches connect() only if the step gets it."""
+        flow_input = FlowInput(
+            run_id="run-123",
+            flow_name="Tests",
+            target_devices_by_role={},
+            params={},
+            graph={"nodes": [], "edges": []},
+        )
+        engine = GraphExecutionEngine(
+            wf=SimpleNamespace(_run_vars={}),  # type: ignore[arg-type]
+            runtime=object(),  # type: ignore[arg-type]
+            flow_input=flow_input,
+        )
+
+        step_input = engine._build_step_input(
+            {
+                "id": "show",
+                "step_run_id": "step-run-1",
+                "handler": "cli.show",
+                "config": {},
+                "params": {},
+                "target_selectors": [],
+                "transport": "asyncssh",
+            },
+            "show",
+            "Show",
+        )
+
+        assert step_input.transport == "asyncssh"
+
     def test_build_step_input_carries_the_literal_inputs(self) -> None:
         """A webhook's values stay unrendered only if the step learns which they are."""
         flow_input = FlowInput(

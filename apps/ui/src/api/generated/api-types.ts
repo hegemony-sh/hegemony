@@ -12323,6 +12323,11 @@ export interface components {
        */
       mounted_files?: string[] | null;
       /**
+       * Transport
+       * @description Device-transport plugin (a hegemony.device_transports id such as netmiko, asyncssh or scrapli) this step's device connections use. Overrides each target device's access_config.ssh.transport; null keeps the device's choice, then the platform default (netmiko). Only valid on step nodes.
+       */
+      transport?: string | null;
+      /**
        * Terminal Status
        * @description Final run status for terminal nodes
        */

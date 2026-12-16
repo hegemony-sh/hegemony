@@ -130,6 +130,8 @@ export interface StepNodeData extends FlowGraphNodeBaseData {
   mounted_files?: string[] | null;
   /** Trigger limit: max times node fires. Default 1, 0 = unlimited */
   trigger_limit?: number;
+  /** Device-transport override for this step. Absent = each device's own transport. */
+  transport?: string | null;
   /** Per-step worker-placement override. Absent = inherit flow default. */
   execution_affinity?: ExecutionAffinity | null;
   /** Worker id to pin this step to when execution_affinity is 'explicit'. */
@@ -434,6 +436,8 @@ export interface FlowGraphDefinition extends FlowGraphSettings {
     mounted_files?: string[] | null;
     // Step trigger limit (not valid on approval nodes)
     trigger_limit?: number;
+    // Per-step device-transport override
+    transport?: string | null;
     // Per-step execution placement override
     execution_affinity?: ExecutionAffinity | null;
     execution_worker?: string | null;
