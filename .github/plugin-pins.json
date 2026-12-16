@@ -1,7 +1,7 @@
 {
   "hegemony-inventory-plugins": {
-    "ref": "v0.11.1",
-    "commit": "0a503161b9c0613d0896d40a59d499b64c864244"
+    "ref": "v0.12.1",
+    "commit": "2da476565b79208654791a933bf4b43be25bceb5"
   },
   "hegemony-notification-plugins": {
     "ref": "v0.4.0",
