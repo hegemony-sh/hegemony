@@ -138,7 +138,7 @@ def reject_non_boolean_legacy_ssh(value: Any, path: str) -> Any:
 
 #: Keys ``access_config.winrm`` may hold (the worker's WinRM transport reads them).
 WINRM_ACCESS_KEYS = frozenset(
-    {"username_ref", "password_ref", "port", "https", "verify_tls", "ca_cert_ref", "auth"}
+    {"username_ref", "password_ref", "port", "https", "verify_tls", "auth"}
 )
 
 #: WinRM login methods the worker supports. Kerberos comes next.
@@ -173,9 +173,6 @@ def reject_invalid_winrm(value: Any, path: str) -> Any:
     # A key that is present must hold a real value: the worker applies its
     # defaults only to keys that are absent, so an explicit null would be
     # saved here and then fail every run. Leave the key out instead.
-    ca_ref = block.get("ca_cert_ref")
-    if ca_ref is not None and not isinstance(ca_ref, str):
-        raise ValueError(f"{where}.ca_cert_ref must be a string")
     for key in ("https", "verify_tls"):
         if key in block and not isinstance(block[key], bool):
             raise ValueError(f"{where}.{key} must be true or false")
