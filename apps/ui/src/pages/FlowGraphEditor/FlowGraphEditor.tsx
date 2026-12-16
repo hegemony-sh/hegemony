@@ -278,6 +278,7 @@ function cloneGraphNode(
           : undefined,
         trigger_limit: data.trigger_limit,
         mounted_files: cloneMountedFiles(data.mounted_files),
+        transport: data.transport,
       };
       break;
     case 'approval':
@@ -1341,7 +1342,10 @@ function FlowGraphEditorInner({
   const handleEdgeLabelChange = useCallback(
     (
       edgeId: string,
-      change: { label?: string | undefined; label_offset?: EdgeWaypoint | undefined },
+      change: {
+        label?: string | undefined;
+        label_offset?: EdgeWaypoint | undefined;
+      },
     ) => {
       setEdges(
         (eds) =>
@@ -2717,7 +2721,10 @@ function DeletableEdge({
         onWaypointsChange?: (id: string, waypoints: EdgeWaypoint[] | undefined) => void;
         onLabelChange?: (
           id: string,
-          change: { label?: string | undefined; label_offset?: EdgeWaypoint | undefined },
+          change: {
+            label?: string | undefined;
+            label_offset?: EdgeWaypoint | undefined;
+          },
         ) => void;
         waypoints?: EdgeWaypoint[];
         label_offset?: EdgeWaypoint;

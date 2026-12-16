@@ -2782,6 +2782,10 @@ MAX_DECISION_OPTIONS = 20
 """Most options one decision node may offer."""
 
 
+#: A step node's device-transport override: a hegemony.device_transports id.
+STEP_TRANSPORT_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+
+
 class FlowGraphNode(BaseModel):
     """A node in a flow graph.
 
@@ -2847,6 +2851,19 @@ class FlowGraphNode(BaseModel):
             "Selects which flow attachments to mount in the container workspace. "
             "null/absent = mount all, [] = mount none, "
             "entry ending with '/' = folder prefix match, otherwise exact file match."
+        ),
+    )
+
+    # Device-transport override (step nodes only)
+    transport: str | None = Field(
+        None,
+        max_length=64,
+        pattern=STEP_TRANSPORT_PATTERN,
+        description=(
+            "Device-transport plugin (a hegemony.device_transports id such as netmiko, "
+            "asyncssh or scrapli) this step's device connections use. Overrides each "
+            "target device's access_config.ssh.transport; null keeps the device's choice, "
+            "then the platform default (netmiko). Only valid on step nodes."
         ),
     )
 

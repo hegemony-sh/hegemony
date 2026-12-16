@@ -43,6 +43,8 @@ Credentials are configured as secret references, so the device stores
 - **SSH Transport** - which device-transport plugin CLI steps use;
   **Platform default (netmiko)** suits network gear, other transports
   (for example asyncssh) suit Linux hosts.
+  A step can override it for its own connections (see
+  [Device transport per step](flows.md#device-transport-per-step)).
 - **Allow legacy SSH algorithms for this device** - lets every step reach
   this device with weak SSH algorithms and small keys. Off by default. Turn
   it on only for an older device on a trusted network, while it is being

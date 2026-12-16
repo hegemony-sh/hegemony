@@ -298,6 +298,25 @@ A step whose handler reports a failure is not run again; it takes its failure
 edge. The other `policy` settings older flows may carry (`on_failure`,
 `evidence_required`, `required_artifacts`) are not used.
 
+### Device transport per step
+
+Each device names the transport plugin its CLI steps use (its **SSH
+Transport**, see [Devices](devices.md)). A step can override that for its
+own connections: open the step, then **Advanced Options** → **Device
+Transport**, and pick an installed transport such as `asyncssh` or
+`scrapli`. **Use each device's transport** (the default) keeps each
+device's choice. The order is: the step's transport, then the device's,
+then the platform default (netmiko). In the flow's definition the field is
+the step node's `transport`; only step nodes take it.
+
+The override changes only which library dials the device. Credentials,
+the jump host, host-key checks and the legacy-SSH opt-in still come from
+the device. It applies to the network-CLI steps, which connect through a
+transport plugin. Shell (`shell.execute`) and NETCONF steps open their own
+SSH sessions and ignore it, as they ignore the device's setting. Steps that
+need one particular transport, such as the NAPALM steps, keep it and ignore
+the override too.
+
 ### Commands that ask questions
 
 Some device commands stop at a question before the prompt returns, such as
