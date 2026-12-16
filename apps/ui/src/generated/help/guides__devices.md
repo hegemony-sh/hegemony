@@ -126,6 +126,12 @@ Shell steps know the host runs Windows. In `shell.execute` and
   `powershell` instead: set them under **Environment Variables**, and read
   them as `$env:NAME` in the command.
 
+`shell.file_download` (**Download File to Host**) works on a Windows host
+too: the host fetches the file with Windows PowerShell and checks its
+SHA-256 with `Get-FileHash` (PowerShell 4 or later). Set **Destination
+Directory** to a Windows path such as `C:\Windows\Temp`; the default
+`/var/tmp` is refused there.
+
 Not yet supported:
 
 - Kerberos login.
@@ -133,7 +139,6 @@ Not yet supported:
 - Per-device WinRM references from a provider's `field_map`. A provider
   carries the `winrm` section in `default_access_config` (and Git in a device
   file); see [Windows devices](inventory-providers.md#windows-devices).
-- `shell.file_download` on a Windows host.
 
 In the API (Application Programming Interface) and in configuration exchange
 files, the section is `access_config.winrm` with the keys `username_ref`,
