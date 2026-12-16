@@ -398,7 +398,7 @@
             "x_advanced": true
           },
           "image": {
-            "default": "ghcr.io/hegemony-sh/ansible-runner:0.68",
+            "default": "ghcr.io/hegemony-sh/ansible-runner:0.69",
             "description": "Container image with ansible-playbook and the collections the playbook needs. The default has ansible-core 2.19, or the series ansible-core version names; an image of your own replaces that setting, so set only one. The step output names the version that ran (ansible_version). Any Ansible execution environment image works.",
             "minLength": 1,
             "title": "Execution image",
@@ -1764,7 +1764,7 @@
             "x_advanced": true
           },
           "image": {
-            "default": "ghcr.io/hegemony-sh/git-runner:0.68",
+            "default": "ghcr.io/hegemony-sh/git-runner:0.69",
             "description": "Container image with git and /bin/sh. Change it only to pull the default image from a mirror.",
             "minLength": 1,
             "title": "Execution image",
@@ -7035,7 +7035,7 @@
     {
       "handler_id": "shell.execute",
       "display_name": "Execute Shell",
-      "description": "Run shell commands on Linux/Unix hosts (exit codes, stdout/stderr).",
+      "description": "Run shell commands on Linux, Unix and Windows hosts (exit codes, stdout/stderr).",
       "category": "Actions",
       "supported_kinds": [
         "ACTION",
@@ -7058,7 +7058,7 @@
             "x_help": "legacy-ssh-algorithms"
           },
           "commands": {
-            "description": "Each line runs as its own exec-channel command with its own exit code. A {{ }} value must end with | quote and stand outside quotes, e.g. systemctl restart {{ inputs.service | quote }}, or come in through Environment Variables. With pwsh, values only come in through Environment Variables.",
+            "description": "Each line runs as its own exec-channel command with its own exit code. A {{ }} value must end with | quote and stand outside quotes, e.g. systemctl restart {{ inputs.service | quote }}, or come in through Environment Variables. With pwsh or powershell, and with default on a Windows host, values only come in through Environment Variables.",
             "items": {
               "type": "string"
             },
@@ -7071,18 +7071,20 @@
           },
           "shell": {
             "default": "default",
-            "description": "How commands are wrapped on the remote host",
+            "description": "How commands are wrapped on the remote host. On Windows (WinRM) use default for cmd.exe lines or powershell; sh and bash are refused there",
             "enum": [
               "default",
               "sh",
               "bash",
-              "pwsh"
+              "pwsh",
+              "powershell"
             ],
             "title": "Interpreter",
             "type": "string",
             "x_option_labels": {
               "bash": "bash -c",
-              "default": "Login shell (as-is)",
+              "default": "Login shell (as-is; cmd.exe on Windows)",
+              "powershell": "Windows PowerShell (powershell -EncodedCommand)",
               "pwsh": "pwsh -NoProfile -Command",
               "sh": "sh -c"
             }
@@ -7091,7 +7093,7 @@
             "additionalProperties": {
               "type": "string"
             },
-            "description": "KEY=VALUE per line, quoted and set for every command, which reads them as \"$KEY\" ($env:KEY with pwsh). The safe way to pass run inputs or step results. Names are letters, digits and _ (not starting with a digit). Values appear on the remote command line, so use secrets elsewhere.",
+            "description": "KEY=VALUE per line, quoted and set for every command, which reads them as \"$KEY\" ($env:KEY with pwsh or powershell). The safe way to pass run inputs or step results. Names are letters, digits and _ (not starting with a digit). Values appear on the remote command line, so use secrets elsewhere.",
             "title": "Environment Variables",
             "type": "object",
             "x_col_span": 2,
@@ -7283,13 +7285,15 @@
               "default",
               "sh",
               "bash",
-              "pwsh"
+              "pwsh",
+              "powershell"
             ],
             "title": "Interpreter",
             "type": "string",
             "x_option_labels": {
               "bash": "bash -c",
-              "default": "Login shell (as-is)",
+              "default": "Login shell (as-is; cmd.exe on Windows)",
+              "powershell": "Windows PowerShell (powershell -EncodedCommand)",
               "pwsh": "pwsh -NoProfile -Command",
               "sh": "sh -c"
             }
@@ -7962,11 +7966,11 @@
           },
           "image": {
             "default": "",
-            "description": "Container image with the tool, run as root with a POSIX sh. Leave empty for the engine's default: ghcr.io/hegemony-sh/opentofu-runner:0.68 (OpenTofu 1.12, or the series OpenTofu version names) for OpenTofu, hashicorp/terraform (Terraform 1.16) for Terraform. An image replaces OpenTofu version, so set only one. The step output names the version that ran (tool_version).",
+            "description": "Container image with the tool, run as root with a POSIX sh. Leave empty for the engine's default: ghcr.io/hegemony-sh/opentofu-runner:0.69 (OpenTofu 1.12, or the series OpenTofu version names) for OpenTofu, hashicorp/terraform (Terraform 1.16) for Terraform. An image replaces OpenTofu version, so set only one. The step output names the version that ran (tool_version).",
             "title": "Image",
             "type": "string",
             "x_advanced": true,
-            "x_placeholder": "ghcr.io/hegemony-sh/opentofu-runner:0.68"
+            "x_placeholder": "ghcr.io/hegemony-sh/opentofu-runner:0.69"
           },
           "cache_image": {
             "default": true,

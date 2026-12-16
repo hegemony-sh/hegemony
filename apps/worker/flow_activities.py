@@ -1617,6 +1617,20 @@ async def _render_step_templates(
     return resolved_config, resolved_params, step_outputs
 
 
+def _config_source(handler: Any, config: JsonDict) -> dict[str, Any]:
+    """The settings ``handler`` lists in ``config_source_keys``, as the author wrote them.
+
+    The handler gets them as ``ctx.config_source`` beside the rendered
+    ``ctx.config``, to see which values came from a ``{{ }}`` template (a
+    shell step refuses a cmd.exe line that had one). Copies, so a handler
+    cannot reach back into the step's input.
+    """
+    keys = getattr(handler, "config_source_keys", None) or frozenset()
+    return {
+        key: copy.deepcopy(config[key]) for key in keys if isinstance(key, str) and key in config
+    }
+
+
 #: Context parts the expression env can fail to load, by the global a
 #: template names them with.
 _CONTEXT_GLOBALS = {"step outputs": "steps", "variables": "vars"}
@@ -2152,6 +2166,7 @@ async def _execute_step_scoped(step_input: StepInput) -> StepOutput:
         # A copy: the SDK documents ctx.tags as read-only by convention, but a
         # handler that mutates it anyway must not reach StepInput.
         ctx_kwargs["tags"] = dict(step_input.tags)
+        ctx_kwargs["config_source"] = _config_source(handler, step_input.config)
         ctx = HandlerContext(**ctx_kwargs)
 
         # Log target devices for debugging
