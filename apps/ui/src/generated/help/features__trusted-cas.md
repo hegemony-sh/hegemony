@@ -26,6 +26,10 @@ the system store **plus** that CA. Nothing in the flows has to change.
   verified against: `system+org`, `system`, or `ca_bundle`.
 - `probe.http`: HTTPS checks with Verify TLS certificate on.
 - `http.request`: requests with Verify TLS certificate on.
+- Shell steps on a device reached over
+  [WinRM](../guides/devices.md#winrm-windows-servers), with **Check the
+  host's TLS certificate** on. A failed fetch of the list fails the step
+  before it logs in.
 - The `netbox.*` steps, which send their requests through `http.request`.
 - `container.run`, when the step turns on **Trust the organization's CAs**
   (off by default; see [Container Steps](#container-steps)).

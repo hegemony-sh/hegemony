@@ -359,6 +359,22 @@ to a provider's `default_access_config` when the provider is saved, so a
 credential reference the platform would refuse per device is refused on the
 form instead.
 
+### Windows devices
+
+A device whose access config has a `winrm` section is reached over WinRM
+(Windows Remote Management) instead of SSH, as described in
+[Devices](devices.md#winrm-windows-servers). A provider sets the section in
+its `default_access_config`; the Git provider also takes it from a device
+file. Both `username_ref` and `password_ref` are required and must be
+`secret()` references, `https` and `verify_tls` take only `true` or `false`,
+and `auth` takes `ntlm`. A section that breaks these rules is refused when the
+provider is saved, or fails that record's projection.
+
+`default_access_config` applies to every device the provider brings in, so
+set `winrm` there only on a provider that reads Windows servers alone, for
+example one filtered to them. A device with both `winrm` and `jump_host` is
+refused when a step runs.
+
 A failed sync is not parked for the provider's whole interval. It retries
 after 60 seconds, then 2 minutes, then 4, doubling per consecutive failure
 and never waiting longer than the interval itself, so a rotated token or a
