@@ -24,8 +24,14 @@ resolver are replaced; both have unit tests of their own
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
+import secrets
+import shutil
+import threading
 import time
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -153,3 +159,90 @@ async def test_streaming_stops_once_the_caller_has_enough(transport):
     assert "Reply from" in result.stdout
     assert time.monotonic() - started < 30
     await _assert_ping_ends(transport, target)
+
+
+# --- shell.file_download's Windows commands -----------------------------------
+#
+# The step plugin runs these under PowerShell 7 on Linux in its own CI; here
+# they meet Windows PowerShell 5.1 and .NET Framework, through WinRM and
+# cmd.exe, as a Windows host runs them.
+
+_BODY = bytes(range(256)) * 4099  # about 1 MiB, not a multiple of a buffer size
+
+
+class _FileServer(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:  # noqa: N802 - the http.server name
+        if self.path == "/dl/token/file.bin":
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(_BODY)))
+            self.end_headers()
+            self.wfile.write(_BODY)
+        else:
+            self.send_response(404)
+            self.end_headers()
+
+    def log_message(self, format: str, *args: object) -> None:  # noqa: A002 - the base name
+        """Keep the test output quiet."""
+
+
+@pytest.fixture
+def file_server() -> Iterator[str]:
+    """A download link the Windows host reaches: the runner is the host."""
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _FileServer)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}"
+    finally:
+        server.shutdown()
+
+
+@pytest.fixture
+def drop_folder() -> Iterator[Path]:
+    """A folder the WinRM account can write to, named to trip cmd.exe and PowerShell.
+
+    Under the system drive's root, not this account's temporary folder: the
+    WinRM login is another account.
+    """
+    root = Path(os.environ.get("SYSTEMDRIVE", "C:") + "\\") / f"hegemony-dl-{secrets.token_hex(4)}"
+    folder = root / "O'Brien & [co] %TEMP% $x"
+    folder.mkdir(parents=True)
+    try:
+        yield folder
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+async def test_file_download_commands_work_on_windows(transport, file_server, drop_folder):
+    from hegemony_steps_shell.file_download import _WindowsHost
+
+    host = _WindowsHost()
+    dest = str(drop_folder / "file [1].bin")
+    part = f"{dest}.0a1b2c3d.part"
+
+    async def run(command: str):
+        return await transport.run(command, timeout=120)
+
+    assert (await run(host.is_directory(dest))).exit_code == 1
+    assert (await run(host.is_directory(str(drop_folder)))).exit_code == 0
+    fetched = await run(host.download(f"{file_server}/dl/token/file.bin", part, 60))
+    assert fetched.exit_code == 0, fetched.stderr
+    assert Path(part).read_bytes() == _BODY
+    summed = await run(host.sha256(part))
+    assert summed.stdout.split()[0] == hashlib.sha256(_BODY).hexdigest(), summed.stderr
+    moved = await run(host.move(part, dest))
+    assert moved.exit_code == 0, moved.stderr
+    assert Path(dest).read_bytes() == _BODY and not Path(part).exists()
+    assert (await run(host.is_file(dest))).exit_code == 0
+
+    # A second download replaces the file in place.
+    Path(part).write_bytes(b"new")
+    replaced = await run(host.move(part, dest))
+    assert replaced.exit_code == 0, replaced.stderr
+    assert Path(dest).read_bytes() == b"new"
+
+    # An HTTP error is one plain line, not PowerShell's serialized error record.
+    missing = await run(host.download(f"{file_server}/dl/token/missing", part, 60))
+    assert missing.exit_code == 1
+    assert "404" in missing.stderr and "CLIXML" not in missing.stderr
+    assert (await run(host.remove(part))).exit_code == 0
+    assert not Path(part).exists()
