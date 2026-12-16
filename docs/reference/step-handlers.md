@@ -968,7 +968,7 @@ Run shell commands on Linux, Unix and Windows hosts (exit codes, stdout/stderr).
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `allow_legacy_ssh` | boolean | `false` | Allow legacy SSH algorithms — Enable weak SSH algorithms and small host or login keys for older devices, including the jump host, for every device this step connects to. To allow them for one old device only, set allow_legacy_ssh in that device's SSH access configuration instead. Host-key verification remains enabled. Use only on trusted networks while upgrading the device. |
-| `commands` | array of string |  | Commands (one per line) — Each line runs as its own exec-channel command with its own exit code. A &#123;&#123; }} value must end with \| quote and stand outside quotes, e.g. systemctl restart &#123;&#123; inputs.service \| quote }}, or come in through Environment Variables. With pwsh or powershell, and with default on a Windows host, values only come in through Environment Variables. |
+| `commands` | array of string |  | Commands (one per line) — Each line runs as its own exec-channel command with its own exit code. A &#123;&#123; }} value must end with \| quote and stand outside quotes, e.g. systemctl restart &#123;&#123; inputs.service \| quote }}, or come in through Environment Variables. With pwsh or powershell, values only come in through Environment Variables, read as $env:NAME. On a Windows host, default takes no values at all: use powershell to pass them. |
 | `shell` | enum: default, sh, bash, pwsh, powershell | `"default"` | Interpreter — How commands are wrapped on the remote host. On Windows (WinRM) use default for cmd.exe lines or powershell; sh and bash are refused there |
 | `env` | object |  | Environment Variables — KEY=VALUE per line, quoted and set for every command, which reads them as "$KEY" ($env:KEY with pwsh or powershell). The safe way to pass run inputs or step results. Names are letters, digits and _ (not starting with a digit). Values appear on the remote command line, so use secrets elsewhere. |
 | `fail_fast` | boolean | `true` | Stop on first failure — Skip remaining commands on a device after a non-zero exit code |
@@ -979,16 +979,16 @@ Run shell commands on Linux, Unix and Windows hosts (exit codes, stdout/stderr).
 
 **Download File to Host** · category: Actions · kinds: `ACTION`
 
-Have each Linux/Unix host download a file-repository file with curl, through a short-lived link, and verify its checksum.
+Have each Linux/Unix or Windows host download a file-repository file through a short-lived link, and verify its checksum.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `allow_legacy_ssh` | boolean | `false` | Allow legacy SSH algorithms — Enable weak SSH algorithms and small host or login keys for older devices, including the jump host, for every device this step connects to. To allow them for one old device only, set allow_legacy_ssh in that device's SSH access configuration instead. Host-key verification remains enabled. Use only on trusted networks while upgrading the device. |
 | `file` | object / array of object / string, or empty | `null` | File — The file each host downloads. Pick a file from a file repository, or reference a run-form field such as &#123;&#123; inputs.package }}. |
 | `file_ids` | array of string |  | File by id (legacy) — The file each host downloads, by its id, as older flows store it. Leave empty when File is set. |
-| `dest_dir` | string | `"/var/tmp"` | Destination Directory — Directory on the host the file goes into, as an absolute path. It must exist and the login account must be able to write to it. Defaults to "/var/tmp". |
+| `dest_dir` | string | `"/var/tmp"` | Destination Directory — Directory on the host the file goes into, as an absolute path. It must exist and the login account must be able to write to it. Defaults to "/var/tmp"; on a Windows host use a Windows path such as C:\Windows\Temp. |
 | `dest_filename` | string | `""` | Destination Filename — File name on the host. Leave empty to keep the stored file's name. |
-| `verify_checksum` | boolean | `true` | Verify checksum — Compare the downloaded file's SHA-256 with the stored file's before it takes its place (needs sha256sum on the host). On by default. |
+| `verify_checksum` | boolean | `true` | Verify checksum — Compare the downloaded file's SHA-256 with the stored file's before it takes its place (needs sha256sum on the host, or PowerShell 4 or later on Windows). On by default. |
 | `transfer_timeout_seconds` | integer | `3600` | Transfer timeout (seconds) — How long one host's download may take before it fails. The step timeout must still cover every host. Defaults to one hour. |
 | `max_parallel_devices` | integer | `1` | Max Parallel Devices — Hosts downloading concurrently (1 = sequential) |
 

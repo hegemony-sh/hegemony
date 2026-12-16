@@ -1136,8 +1136,8 @@ requires-dist = [
     { name = "hegemony-steps-secret", marker = "extra == 'worker'", specifier = ">=0.69.1,<0.70.0" },
     { name = "hegemony-steps-servicenow", marker = "extra == 'api'", specifier = ">=0.69.1,<0.70.0" },
     { name = "hegemony-steps-servicenow", marker = "extra == 'worker'", specifier = ">=0.69.1,<0.70.0" },
-    { name = "hegemony-steps-shell", marker = "extra == 'api'", specifier = ">=0.69.1,<0.70.0" },
-    { name = "hegemony-steps-shell", marker = "extra == 'worker'", specifier = ">=0.69.1,<0.70.0" },
+    { name = "hegemony-steps-shell", marker = "extra == 'api'", specifier = ">=0.71.0,<0.72.0" },
+    { name = "hegemony-steps-shell", marker = "extra == 'worker'", specifier = ">=0.71.0,<0.72.0" },
     { name = "hegemony-steps-tf", marker = "extra == 'api'", specifier = ">=0.69.1,<0.70.0" },
     { name = "hegemony-steps-tf", marker = "extra == 'worker'", specifier = ">=0.69.1,<0.70.0" },
     { name = "hegemony-transport-asyncssh", marker = "extra == 'api'", specifier = ">=0.69.1,<0.70.0" },
@@ -1640,15 +1640,15 @@ wheels = [
 
 [[package]]
 name = "hegemony-steps-shell"
-version = "0.69.1"
+version = "0.71.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "hegemony-step-sdk" },
     { name = "jinja2" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/e4/57/5286a57c5f870b5631a38e86bb44a4ea596acdf48c9453f8a1718b82562a/hegemony_steps_shell-0.69.1.tar.gz", hash = "sha256:328433b9e4c83351b4254ed7fec4f64385d9e4cea03ddd767e74840b66404b67", size = 47925, upload-time = "2026-12-16T07:14:34.182Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/92/a3/d2c1a8041c393db97b86a8ace6889b8b92090c5d67961b23439cf20b7653/hegemony_steps_shell-0.71.0.tar.gz", hash = "sha256:50d80637e8287ef9df7e3af5964c85e229c710ee45cb1a52c6e7a2fcb15966d9", size = 51311, upload-time = "2026-12-16T17:47:34.616Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/00/03/d61910274d05b0e6a560177a5bb99f6231e42c809e0c1f92a21a862ac03c/hegemony_steps_shell-0.69.1-py3-none-any.whl", hash = "sha256:3644dc0e9f94682b950e96b59b70b482e4c8cf512bff565ff78aff1b82f595bd", size = 56727, upload-time = "2026-12-16T07:14:06.771Z" },
+    { url = "https://files.pythonhosted.org/packages/cb/b2/be8d25ded35f11739d36573d27eb954b218b795754d27844d6672ffbeef6/hegemony_steps_shell-0.71.0-py3-none-any.whl", hash = "sha256:e586c71ebc94aaefd639ba7d4eb9860f33989fd691cca8d85df050c133770174", size = 59796, upload-time = "2026-12-16T17:47:33.446Z" },
 ]
 
 [[package]]

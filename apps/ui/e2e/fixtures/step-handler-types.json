@@ -7058,7 +7058,7 @@
             "x_help": "legacy-ssh-algorithms"
           },
           "commands": {
-            "description": "Each line runs as its own exec-channel command with its own exit code. A {{ }} value must end with | quote and stand outside quotes, e.g. systemctl restart {{ inputs.service | quote }}, or come in through Environment Variables. With pwsh or powershell, and with default on a Windows host, values only come in through Environment Variables.",
+            "description": "Each line runs as its own exec-channel command with its own exit code. A {{ }} value must end with | quote and stand outside quotes, e.g. systemctl restart {{ inputs.service | quote }}, or come in through Environment Variables. With pwsh or powershell, values only come in through Environment Variables, read as $env:NAME. On a Windows host, default takes no values at all: use powershell to pass them.",
             "items": {
               "type": "string"
             },
@@ -7144,7 +7144,7 @@
     {
       "handler_id": "shell.file_download",
       "display_name": "Download File to Host",
-      "description": "Have each Linux/Unix host download a file-repository file with curl, through a short-lived link, and verify its checksum.",
+      "description": "Have each Linux/Unix or Windows host download a file-repository file through a short-lived link, and verify its checksum.",
       "category": "Actions",
       "supported_kinds": [
         "ACTION"
@@ -7203,7 +7203,7 @@
           },
           "dest_dir": {
             "default": "/var/tmp",
-            "description": "Directory on the host the file goes into, as an absolute path. It must exist and the login account must be able to write to it. Defaults to \"/var/tmp\".",
+            "description": "Directory on the host the file goes into, as an absolute path. It must exist and the login account must be able to write to it. Defaults to \"/var/tmp\"; on a Windows host use a Windows path such as C:\\Windows\\Temp.",
             "title": "Destination Directory",
             "type": "string",
             "x_placeholder": "/var/tmp"
@@ -7217,7 +7217,7 @@
           },
           "verify_checksum": {
             "default": true,
-            "description": "Compare the downloaded file's SHA-256 with the stored file's before it takes its place (needs sha256sum on the host). On by default.",
+            "description": "Compare the downloaded file's SHA-256 with the stored file's before it takes its place (needs sha256sum on the host, or PowerShell 4 or later on Windows). On by default.",
             "title": "Verify checksum",
             "type": "boolean"
           },
