@@ -276,7 +276,8 @@ async def test_open_checks_egress_before_resolving_secrets(calls):
     assert wsman.kwargs["password"] == PASSWORD
     assert wsman.kwargs["auth"] == "ntlm"
     assert wsman.kwargs["ssl"] is True
-    assert wsman.kwargs["cert_validation"] is True
+    # Checked against a CA bundle file (the system store), not the client's own.
+    assert isinstance(wsman.kwargs["cert_validation"], str)
     # The egress gate allowed this host: no proxy from the environment.
     assert wsman.kwargs["no_proxy"] is True
     assert wsman.kwargs["connection_timeout"] == 7
@@ -329,12 +330,33 @@ async def test_org_trusted_cas_join_the_system_store_and_are_removed_on_close(ca
     assert FakeWSMan.instances[0].closed
 
 
-async def test_without_org_trusted_cas_the_system_store_alone_is_used(calls):
+async def test_without_org_trusted_cas_the_system_store_alone_is_used(calls, monkeypatch):
+    """With no trusted CAs the login still checks against the worker's system store.
+
+    Passing True would let the HTTP client use its own bundle instead.
+    """
+    monkeypatch.setattr(
+        "apps.worker.winrm_transport.system_ca_pem",
+        lambda: "-----BEGIN CERTIFICATE-----\nMIIB-system\n-----END CERTIFICATE-----\n",
+    )
+    settings = winrm_settings(DEVICE)
+    assert settings is not None
+    transport = await open_winrm_transport(DEVICE, settings)
+    path = FakeWSMan.instances[0].kwargs["cert_validation"]
+    assert isinstance(path, str)
+    with open(path, encoding="utf-8") as stream:
+        assert "MIIB-system" in stream.read()
+    assert ("trusted_cas",) in calls
+    await transport.close()
+    assert not os.path.exists(path)
+
+
+async def test_an_unreadable_system_store_leaves_the_client_default(calls, monkeypatch):
+    monkeypatch.setattr("apps.worker.winrm_transport.system_ca_pem", lambda: "")
     settings = winrm_settings(DEVICE)
     assert settings is not None
     transport = await open_winrm_transport(DEVICE, settings)
     assert FakeWSMan.instances[0].kwargs["cert_validation"] is True
-    assert ("trusted_cas",) in calls
     await transport.close()
 
 

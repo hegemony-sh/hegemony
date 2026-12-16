@@ -503,10 +503,15 @@ async def open_winrm_transport(
     timeout = connect_timeout if connect_timeout is not None else DEFAULT_CONNECT_TIMEOUT
     cleanup: list[str] = []
     cert_validation: bool | str = settings.verify_tls
-    if org_pem:
-        ca_path = _write_ca_bundle(system_ca_pem() + "\n" + org_pem)
-        cleanup.append(ca_path)
-        cert_validation = ca_path
+    if settings.https and settings.verify_tls:
+        # Pass the system store as a file even when the organization has no
+        # trusted CAs: left to itself the HTTP client checks against its own
+        # bundle, not the worker's system store.
+        bundle = system_ca_pem() + "\n" + (org_pem or "")
+        if _PEM_BEGIN in bundle:
+            ca_path = _write_ca_bundle(bundle)
+            cleanup.append(ca_path)
+            cert_validation = ca_path
 
     operation_timeout = max(_POLL_SECONDS, math.ceil(timeout))
     wsman = WSMan(
