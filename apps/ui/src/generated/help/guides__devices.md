@@ -117,8 +117,10 @@ Shell steps know the host runs Windows. In `shell.execute` and
   one of these to pass values to a Windows host. An encoded line must fit a
   Windows command line: about 3000 characters of script.
 - `sh` and `bash` are refused.
-- Do not put `{{ }}` values in a `default` line meant for a Windows host:
-  they are quoted for POSIX shells, which `cmd.exe` does not understand.
+- A `default` line that has a `{{ }}` value is refused before any line
+  runs: `| quote` is POSIX quoting, which `cmd.exe` does not read, so a
+  value like `x & del *` would run a second command. Pass values with
+  `powershell` instead.
 
 Not yet supported:
 
