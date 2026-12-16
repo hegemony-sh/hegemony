@@ -127,8 +127,9 @@ Not yet supported:
 
 - Kerberos login.
 - WinRM through a jump host. A device with both is refused, never dialled directly.
-- Devices from inventory providers (NetBox, ServiceNow, Git) cannot carry a
-  `winrm` section yet. Add Windows servers as local devices.
+- Per-device WinRM references from a provider's `field_map`. A provider
+  carries the `winrm` section in `default_access_config` (and Git in a device
+  file); see [Windows devices](inventory-providers.md#windows-devices).
 - `shell.file_download` on a Windows host.
 
 In the API (Application Programming Interface) and in configuration exchange

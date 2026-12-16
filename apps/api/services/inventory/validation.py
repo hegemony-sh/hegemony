@@ -34,14 +34,21 @@ _ACCESS_CONFIG_PATHS = (
     ("jump_host", "username_ref"),
     ("jump_host", "password_ref"),
     ("jump_host", "private_key_ref"),
+    # A Windows device's WinRM login; the worker reaches a device with this
+    # scope over WinRM instead of SSH.
+    ("winrm", "username_ref"),
+    ("winrm", "password_ref"),
+    ("winrm", "ca_cert_ref"),
 )
 # Literal fields are part of the same SDK contract and must survive validation.
 _SSH_LITERAL_FIELDS = ("transport", "port", "allow_legacy_ssh")
 _JUMP_HOST_LITERAL_FIELDS = ("host", "port", "allow_legacy_ssh")
+_WINRM_LITERAL_FIELDS = ("port", "https", "verify_tls", "auth")
 _ACCESS_CONFIG_FIELDS = {
     "ssh": {"username_ref", "password_ref", "private_key_ref", *_SSH_LITERAL_FIELDS},
     "enable": {"password_ref"},
     "jump_host": {"username_ref", "password_ref", "private_key_ref", *_JUMP_HOST_LITERAL_FIELDS},
+    "winrm": {"username_ref", "password_ref", "ca_cert_ref", *_WINRM_LITERAL_FIELDS},
 }
 _PROTECTED_HELPERS = ("secret", "env", "file")
 _JINJA_CALL_RE = re.compile(r"^\s*\{\{\s*(secret|env|file)\s*\(.*\)\s*\}\}\s*$")
@@ -108,6 +115,25 @@ def _carry_ssh_literals(
     if port is not None:
         _set_path(normalized, "ssh", "port", port)
     _carry_legacy_ssh_flag(block, normalized, "ssh")
+
+
+def _carry_winrm_literals(
+    access_config: Mapping[str, object], normalized: dict[str, dict[str, Any]]
+) -> None:
+    """Preserve the winrm block's plain values (port, https, verify_tls, auth).
+
+    They are carried exactly as given: the SDK schema then refuses a text
+    flag or port, because reading ``"false"`` as a choice, or dropping it,
+    could send the login without TLS (Transport Layer Security).
+    """
+    raw_block = access_config.get("winrm")
+    if not isinstance(raw_block, Mapping):
+        return
+    block = cast(Mapping[str, object], raw_block)
+    for field in _WINRM_LITERAL_FIELDS:
+        value = block.get(field)
+        if value is not None:
+            _set_path(normalized, "winrm", field, value)
 
 
 def _carry_legacy_ssh_flag(
@@ -227,6 +253,7 @@ def validate_access_config(
         )
     _carry_ssh_literals(access_config, normalized)
     _carry_jump_host_literals(access_config, normalized)
+    _carry_winrm_literals(access_config, normalized)
     try:
         normalized = AccessConfigModel.model_validate(normalized).model_dump(exclude_none=True)
     except ValidationError as exc:
@@ -246,7 +273,46 @@ def validate_access_config(
         provider_type=provider_type,
         operation=operation,
     )
+    _require_usable_winrm(
+        normalized,
+        provider_id=provider_id,
+        provider_type=provider_type,
+        operation=operation,
+    )
     return normalized
+
+
+def _require_usable_winrm(
+    normalized: Mapping[str, Any],
+    *,
+    provider_id: str,
+    provider_type: str,
+    operation: str,
+) -> None:
+    """Refuse a winrm block the worker could not use, as a local device save does.
+
+    The worker reaches every device with this block over WinRM, so one without
+    its login, or with a login method it does not support, would fail every
+    run. The same check as ``access_config.winrm`` on a device the API saves.
+    """
+    if "winrm" not in normalized:
+        return
+    # Lazy import: the schemas module pulls in service-layer neighbours.
+    from apps.api.schemas import reject_invalid_winrm
+
+    try:
+        reject_invalid_winrm(dict(normalized), "access_config")
+    except ValueError as exc:
+        raise InventoryProviderError(
+            ProviderErrorEnvelope(
+                provider_id=provider_id,
+                provider_type=provider_type,
+                operation=operation,
+                code=ProviderErrorCode.SCHEMA_VALIDATION_FAILED,
+                message=str(exc),
+                retryable=False,
+            )
+        ) from exc
 
 
 def _require_jump_host_credentials(
@@ -351,6 +417,15 @@ def merge_access_config(
         )
         if value:
             _set_path(merged, "jump_host", field, value)
+
+    # winrm values: the first layer that sets one decides, so an explicit
+    # ``verify_tls: false`` on the device is not lost to an "or" chain.
+    for field in _WINRM_LITERAL_FIELDS:
+        for layer in (descriptor, identity, defaults):
+            value = _get_path(layer, "winrm", field)
+            if value is not None:
+                _set_path(merged, "winrm", field, value)
+                break
 
     # The legacy SSH opt-in of each hop: the first layer that says anything
     # decides, so an explicit false on the device is not turned back on by a
