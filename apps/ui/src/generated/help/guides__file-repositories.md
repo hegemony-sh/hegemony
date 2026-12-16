@@ -205,7 +205,7 @@ refused.
 
 Two steps download a repository file to a target: **Download File to Device**
 (`netcli.file_download`) for network devices and **Download File to Host**
-(`shell.file_download`) for Linux and Unix servers. Their **File** setting
+(`shell.file_download`) for Linux, Unix and Windows servers. Their **File** setting
 takes the file in one of two ways:
 
 - **Pick it in the step.** **Browse File Repositories...** opens the

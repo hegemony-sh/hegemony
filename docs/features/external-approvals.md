@@ -146,4 +146,6 @@ module `hegemony_step_sdk.approvals` for the contract.
 The Jira provider and the `jira.*` steps (create, comment, transition, get
 and wait on issues) ship in `hegemony-steps-jira`. The ServiceNow provider and
 the `servicenow.change.*` steps (create, comment, update, get and wait on
-change requests) ship in `hegemony-steps-servicenow`.
+change requests) ship in `hegemony-steps-servicenow`. The GLPI provider and
+the `glpi.change.*` steps (create, comment, update, get and wait on changes)
+ship in `hegemony-steps-glpi`.
