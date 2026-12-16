@@ -226,6 +226,126 @@ Commit an earlier step's evidence to a Git repository when it changed.
 | `image` | string | `"ghcr.io/hegemony-sh/git-runner:0.69"` | Execution image — Container image with git and /bin/sh. Change it only to pull the default image from a mirror. |
 | `cache_image` | boolean | `true` | Cache image — Keep a copy of the pulled image in the platform registry, under this organization, and use it on later runs. No effect when the platform runs no registry. |
 
+## `glpi.change.comment`
+
+**Comment on GLPI Change** · category: GLPI · kinds: `ACTION`
+
+Add a private or public followup to a GLPI change, such as a run's result or a link to it.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `change` | string |  | Change — The change's id, a whole number such as 42 (the number GLPI shows on the change), or a template such as &#123;&#123; steps.change.output.id }}. (required) |
+| `url` | string |  | GLPI URL — Address GLPI is served at, such as https://glpi.example.com or https://example.com/glpi, without /apirest.php. Change links in the output are built from it. May use templates such as &#123;&#123; vars.GLPI.url }}. (required) |
+| `auth_type` | enum: user_token, basic | `"user_token"` | Authentication — How the step opens a GLPI session. User token, the default, sends the API token of a GLPI user (My settings, API token), which can be revoked on its own. Basic sends a GLPI user's login and password. |
+| `username` | string | `""` | Login — For Basic: the GLPI user's login. May use templates. |
+| `password` | string |  | User Token or Password — The user's API token (User token) or password (Basic): a secret reference such as vault://orgs/acme/secrets/glpi/user_token, a &#123;&#123; secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user a profile with only the rights the flow needs on changes. (required) |
+| `app_token` | string | `""` | App Token — The app token of the GLPI API client (Setup, General, API) this step connects as, as a secret reference, a &#123;&#123; secret('...') }} template or literal text. Empty when that API client has none. |
+| `entity_id` | integer, or empty | `null` | Entity — The id of the GLPI entity to work in (Administration, Entities; 0 is the root entity), with the entities below it. A new change is created in it. Empty uses the user's default entity, as GLPI does at login. |
+| `allow_insecure_auth` | boolean | `false` | Allow credentials over HTTP — Send the token or password to a plain http:// GLPI URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal GLPI that offers no HTTPS. |
+| `verify_tls` | boolean | `true` | Verify TLS certificate — Validate GLPI's certificate on HTTPS. Turn off only for a test GLPI with a self-signed certificate, and prefer CA Bundle. On by default. |
+| `ca_bundle` | string | `""` | CA Bundle — PEM certificates to trust for GLPI instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a &#123;&#123; secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off. |
+| `request_timeout_seconds` | integer | `30` | Request Timeout (sec) — Time limit for each request to GLPI, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120. |
+| `comment` | string | `""` | Comment — The followup's text, as plain text. May use templates such as Run &#123;&#123; run_id }} finished. |
+| `is_private` | boolean | `true` | Private — Add a private followup (the default), which only technicians see, rather than a public one, which the requester sees too. |
+
+## `glpi.change.create`
+
+**Create GLPI Change** · category: GLPI · kinds: `ACTION`
+
+Open a GLPI change with a title, description, urgency, impact, category and other fields, ask users to approve it, and return its id and link for later steps.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `url` | string |  | GLPI URL — Address GLPI is served at, such as https://glpi.example.com or https://example.com/glpi, without /apirest.php. Change links in the output are built from it. May use templates such as &#123;&#123; vars.GLPI.url }}. (required) |
+| `auth_type` | enum: user_token, basic | `"user_token"` | Authentication — How the step opens a GLPI session. User token, the default, sends the API token of a GLPI user (My settings, API token), which can be revoked on its own. Basic sends a GLPI user's login and password. |
+| `username` | string | `""` | Login — For Basic: the GLPI user's login. May use templates. |
+| `password` | string |  | User Token or Password — The user's API token (User token) or password (Basic): a secret reference such as vault://orgs/acme/secrets/glpi/user_token, a &#123;&#123; secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user a profile with only the rights the flow needs on changes. (required) |
+| `app_token` | string | `""` | App Token — The app token of the GLPI API client (Setup, General, API) this step connects as, as a secret reference, a &#123;&#123; secret('...') }} template or literal text. Empty when that API client has none. |
+| `entity_id` | integer, or empty | `null` | Entity — The id of the GLPI entity to work in (Administration, Entities; 0 is the root entity), with the entities below it. A new change is created in it. Empty uses the user's default entity, as GLPI does at login. |
+| `allow_insecure_auth` | boolean | `false` | Allow credentials over HTTP — Send the token or password to a plain http:// GLPI URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal GLPI that offers no HTTPS. |
+| `verify_tls` | boolean | `true` | Verify TLS certificate — Validate GLPI's certificate on HTTPS. Turn off only for a test GLPI with a self-signed certificate, and prefer CA Bundle. On by default. |
+| `ca_bundle` | string | `""` | CA Bundle — PEM certificates to trust for GLPI instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a &#123;&#123; secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off. |
+| `request_timeout_seconds` | integer | `30` | Request Timeout (sec) — Time limit for each request to GLPI, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120. |
+| `name` | string |  | Title — The change's title, one line of at most 255 characters. May use templates such as Upgrade &#123;&#123; inputs.site }}. (required) |
+| `content` | string | `""` | Description — The change's description, as plain text. May use templates. The step adds a last line with its reference, so a retry finds the change it made. |
+| `urgency` | integer | `3` | Urgency — 1 (very low) to 5 (very high); GLPI works out the priority. Defaults to 3. |
+| `impact` | integer | `3` | Impact — 1 (very low) to 5 (very high). Defaults to 3. |
+| `category_id` | integer | `0` | Category — The id of the change's ITIL category (Setup, Dropdowns, ITIL categories). 0, the default, leaves it unset. |
+| `approvers` | array of integer |  | Approvers — Ids of the GLPI users asked to approve the change (Administration, Users), such as 7. Each gets an approval request, unless one is already open for them. Empty asks nobody: GLPI's rules or a person may still ask. |
+| `approval_comment` | string | `""` | Approval Request Comment — The comment sent with each approval request. May use templates. |
+| `fields` | object |  | Other Fields — More change fields as JSON, by GLPI field name, such as {"rolloutplancontent": "Upgrade one node at a time", "backoutplancontent": "Reload the old image", "locations_id": 3}. Values are text, numbers or true/false. The fields above have their own settings. |
+
+## `glpi.change.get`
+
+**Get GLPI Change** · category: GLPI · kinds: `CHECK`
+
+Read a GLPI change's status, approval and chosen fields, and optionally require a status or an approval, such as an accepted change.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `change` | string |  | Change — The change's id, a whole number such as 42 (the number GLPI shows on the change), or a template such as &#123;&#123; steps.change.output.id }}. (required) |
+| `url` | string |  | GLPI URL — Address GLPI is served at, such as https://glpi.example.com or https://example.com/glpi, without /apirest.php. Change links in the output are built from it. May use templates such as &#123;&#123; vars.GLPI.url }}. (required) |
+| `auth_type` | enum: user_token, basic | `"user_token"` | Authentication — How the step opens a GLPI session. User token, the default, sends the API token of a GLPI user (My settings, API token), which can be revoked on its own. Basic sends a GLPI user's login and password. |
+| `username` | string | `""` | Login — For Basic: the GLPI user's login. May use templates. |
+| `password` | string |  | User Token or Password — The user's API token (User token) or password (Basic): a secret reference such as vault://orgs/acme/secrets/glpi/user_token, a &#123;&#123; secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user a profile with only the rights the flow needs on changes. (required) |
+| `app_token` | string | `""` | App Token — The app token of the GLPI API client (Setup, General, API) this step connects as, as a secret reference, a &#123;&#123; secret('...') }} template or literal text. Empty when that API client has none. |
+| `entity_id` | integer, or empty | `null` | Entity — The id of the GLPI entity to work in (Administration, Entities; 0 is the root entity), with the entities below it. A new change is created in it. Empty uses the user's default entity, as GLPI does at login. |
+| `allow_insecure_auth` | boolean | `false` | Allow credentials over HTTP — Send the token or password to a plain http:// GLPI URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal GLPI that offers no HTTPS. |
+| `verify_tls` | boolean | `true` | Verify TLS certificate — Validate GLPI's certificate on HTTPS. Turn off only for a test GLPI with a self-signed certificate, and prefer CA Bundle. On by default. |
+| `ca_bundle` | string | `""` | CA Bundle — PEM certificates to trust for GLPI instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a &#123;&#123; secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off. |
+| `request_timeout_seconds` | integer | `30` | Request Timeout (sec) — Time limit for each request to GLPI, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120. |
+| `fields` | array of string |  | Fields — More fields to read, by GLPI field name, such as rolloutplancontent or time_to_resolve; later steps read steps.&lt;id&gt;.output.fields.&lt;field&gt;. A dropdown, such as locations_id, gives its name. Id, title, status, approval, urgency, impact, priority, category and entity are always read. |
+| `require_status` | array of string |  | Required Status — Statuses the change must have, by value or English name, case ignored, such as 7 (Accepted); the step fails on any other. Empty requires none. |
+| `require_approval` | array of string |  | Required Approval — Approvals the change must have: none, waiting, accepted or refused, case ignored, such as accepted; the step fails on any other. Empty requires none. |
+
+## `glpi.change.update`
+
+**Update GLPI Change** · category: GLPI · kinds: `ACTION`
+
+Move a GLPI change to a status, such as Accepted or Closed, and set other fields, such as its rollout plan.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `change` | string |  | Change — The change's id, a whole number such as 42 (the number GLPI shows on the change), or a template such as &#123;&#123; steps.change.output.id }}. (required) |
+| `url` | string |  | GLPI URL — Address GLPI is served at, such as https://glpi.example.com or https://example.com/glpi, without /apirest.php. Change links in the output are built from it. May use templates such as &#123;&#123; vars.GLPI.url }}. (required) |
+| `auth_type` | enum: user_token, basic | `"user_token"` | Authentication — How the step opens a GLPI session. User token, the default, sends the API token of a GLPI user (My settings, API token), which can be revoked on its own. Basic sends a GLPI user's login and password. |
+| `username` | string | `""` | Login — For Basic: the GLPI user's login. May use templates. |
+| `password` | string |  | User Token or Password — The user's API token (User token) or password (Basic): a secret reference such as vault://orgs/acme/secrets/glpi/user_token, a &#123;&#123; secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user a profile with only the rights the flow needs on changes. (required) |
+| `app_token` | string | `""` | App Token — The app token of the GLPI API client (Setup, General, API) this step connects as, as a secret reference, a &#123;&#123; secret('...') }} template or literal text. Empty when that API client has none. |
+| `entity_id` | integer, or empty | `null` | Entity — The id of the GLPI entity to work in (Administration, Entities; 0 is the root entity), with the entities below it. A new change is created in it. Empty uses the user's default entity, as GLPI does at login. |
+| `allow_insecure_auth` | boolean | `false` | Allow credentials over HTTP — Send the token or password to a plain http:// GLPI URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal GLPI that offers no HTTPS. |
+| `verify_tls` | boolean | `true` | Verify TLS certificate — Validate GLPI's certificate on HTTPS. Turn off only for a test GLPI with a self-signed certificate, and prefer CA Bundle. On by default. |
+| `ca_bundle` | string | `""` | CA Bundle — PEM certificates to trust for GLPI instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a &#123;&#123; secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off. |
+| `request_timeout_seconds` | integer | `30` | Request Timeout (sec) — Time limit for each request to GLPI, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120. |
+| `status` | string | `""` | Status — The status to move the change to: its value, such as 7, or its English name, such as Accepted, case ignored. A change's statuses: 1 New, 9 Evaluation, 10 Approval, 7 Accepted, 4 Pending, 11 Testing, 12 Qualification, 5 Applied, 8 Review, 6 Closed, and from GLPI 11 on 13 Refused and 14 Cancelled. A change already in it is left alone, so a re-run passes. Empty sets only Other Fields. |
+| `fields` | object |  | Other Fields — Fields to set as JSON, by GLPI field name, such as {"rolloutplancontent": "Done in two waves", "urgency": 4}. Values are text, numbers or true/false. Written before the status. |
+
+## `glpi.change.wait`
+
+**Wait For GLPI Change** · category: GLPI · kinds: `WAIT`
+
+Wait until a GLPI change reaches a status or an approval, such as accepted or Accepted, and fail early on another, such as refused or Cancelled.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `change` | string |  | Change — The change's id, a whole number such as 42 (the number GLPI shows on the change), or a template such as &#123;&#123; steps.change.output.id }}. (required) |
+| `url` | string |  | GLPI URL — Address GLPI is served at, such as https://glpi.example.com or https://example.com/glpi, without /apirest.php. Change links in the output are built from it. May use templates such as &#123;&#123; vars.GLPI.url }}. (required) |
+| `auth_type` | enum: user_token, basic | `"user_token"` | Authentication — How the step opens a GLPI session. User token, the default, sends the API token of a GLPI user (My settings, API token), which can be revoked on its own. Basic sends a GLPI user's login and password. |
+| `username` | string | `""` | Login — For Basic: the GLPI user's login. May use templates. |
+| `password` | string |  | User Token or Password — The user's API token (User token) or password (Basic): a secret reference such as vault://orgs/acme/secrets/glpi/user_token, a &#123;&#123; secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user a profile with only the rights the flow needs on changes. (required) |
+| `app_token` | string | `""` | App Token — The app token of the GLPI API client (Setup, General, API) this step connects as, as a secret reference, a &#123;&#123; secret('...') }} template or literal text. Empty when that API client has none. |
+| `entity_id` | integer, or empty | `null` | Entity — The id of the GLPI entity to work in (Administration, Entities; 0 is the root entity), with the entities below it. A new change is created in it. Empty uses the user's default entity, as GLPI does at login. |
+| `allow_insecure_auth` | boolean | `false` | Allow credentials over HTTP — Send the token or password to a plain http:// GLPI URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal GLPI that offers no HTTPS. |
+| `verify_tls` | boolean | `true` | Verify TLS certificate — Validate GLPI's certificate on HTTPS. Turn off only for a test GLPI with a self-signed certificate, and prefer CA Bundle. On by default. |
+| `ca_bundle` | string | `""` | CA Bundle — PEM certificates to trust for GLPI instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a &#123;&#123; secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off. |
+| `request_timeout_seconds` | integer | `30` | Request Timeout (sec) — Time limit for each request to GLPI, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120. |
+| `until_statuses` | array of string |  | Until Statuses — Statuses that end the wait with success, by value or English name, case ignored, such as 7 (Accepted). |
+| `until_approvals` | array of string |  | Until Approvals — Approvals that end the wait with success: none, waiting, accepted or refused, such as accepted. Give these, Until Statuses, or both. |
+| `fail_statuses` | array of string |  | Fail Statuses — Statuses that end the wait with failure at once, such as 14 (Cancelled). Empty waits until success or Max Wait. |
+| `fail_approvals` | array of string |  | Fail Approvals — Approvals that end the wait with failure at once, such as refused. |
+| `poll_interval_seconds` | integer | `60` | Poll Interval (sec) — Seconds from the start of one read of the change to the start of the next. Defaults to 60; at least 15, to spare GLPI. |
+| `max_wait_seconds` | integer | `3600` | Max Wait (sec) — Time limit for the whole step, in seconds; the step fails when the change has not reached Until Statuses or Until Approvals by then. Defaults to 3600; at most 86400 (24 hours). The step's timeout is raised to cover it. |
+
 ## `http.request`
 
 **HTTP Request** · category: Actions · kinds: `ACTION`
@@ -968,7 +1088,7 @@ Run shell commands on Linux, Unix and Windows hosts (exit codes, stdout/stderr).
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `allow_legacy_ssh` | boolean | `false` | Allow legacy SSH algorithms — Enable weak SSH algorithms and small host or login keys for older devices, including the jump host, for every device this step connects to. To allow them for one old device only, set allow_legacy_ssh in that device's SSH access configuration instead. Host-key verification remains enabled. Use only on trusted networks while upgrading the device. |
-| `commands` | array of string |  | Commands (one per line) — Each line runs as its own exec-channel command with its own exit code. A &#123;&#123; }} value must end with \| quote and stand outside quotes, e.g. systemctl restart &#123;&#123; inputs.service \| quote }}, or come in through Environment Variables. With pwsh or powershell, and with default on a Windows host, values only come in through Environment Variables. |
+| `commands` | array of string |  | Commands (one per line) — Each line runs as its own exec-channel command with its own exit code. A &#123;&#123; }} value must end with \| quote and stand outside quotes, e.g. systemctl restart &#123;&#123; inputs.service \| quote }}, or come in through Environment Variables. With pwsh or powershell, values only come in through Environment Variables, read as $env:NAME. On a Windows host, default takes no values at all: use powershell to pass them. |
 | `shell` | enum: default, sh, bash, pwsh, powershell | `"default"` | Interpreter — How commands are wrapped on the remote host. On Windows (WinRM) use default for cmd.exe lines or powershell; sh and bash are refused there |
 | `env` | object |  | Environment Variables — KEY=VALUE per line, quoted and set for every command, which reads them as "$KEY" ($env:KEY with pwsh or powershell). The safe way to pass run inputs or step results. Names are letters, digits and _ (not starting with a digit). Values appear on the remote command line, so use secrets elsewhere. |
 | `fail_fast` | boolean | `true` | Stop on first failure — Skip remaining commands on a device after a non-zero exit code |

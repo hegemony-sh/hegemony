@@ -233,6 +233,10 @@
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
+    "hegemony-steps-glpi==0.70.0": {
+      "license": "AGPL-3.0-or-later",
+      "source": "expression"
+    },
     "hegemony-steps-http==0.69.1": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
@@ -277,7 +281,7 @@
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-steps-shell==0.69.1": {
+    "hegemony-steps-shell==0.70.0": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },

@@ -1795,6 +1795,900 @@
       "run_timeout_margin_seconds": 60
     },
     {
+      "handler_id": "glpi.change.comment",
+      "display_name": "Comment on GLPI Change",
+      "description": "Add a private or public followup to a GLPI change, such as a run's result or a link to it.",
+      "category": "GLPI",
+      "supported_kinds": [
+        "ACTION"
+      ],
+      "targeting": {
+        "roles": false,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``glpi.change.comment``.",
+        "properties": {
+          "change": {
+            "description": "The change's id, a whole number such as 42 (the number GLPI shows on the change), or a template such as {{ steps.change.output.id }}.",
+            "minLength": 1,
+            "title": "Change",
+            "type": "string",
+            "x_placeholder": "{{ steps.change.output.id }}"
+          },
+          "url": {
+            "description": "Address GLPI is served at, such as https://glpi.example.com or https://example.com/glpi, without /apirest.php. Change links in the output are built from it. May use templates such as {{ vars.GLPI.url }}.",
+            "minLength": 1,
+            "title": "GLPI URL",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "https://glpi.example.com"
+          },
+          "auth_type": {
+            "default": "user_token",
+            "description": "How the step opens a GLPI session. User token, the default, sends the API token of a GLPI user (My settings, API token), which can be revoked on its own. Basic sends a GLPI user's login and password.",
+            "enum": [
+              "user_token",
+              "basic"
+            ],
+            "title": "Authentication",
+            "type": "string",
+            "x_option_labels": {
+              "basic": "Basic (login and password)",
+              "user_token": "User API token"
+            }
+          },
+          "username": {
+            "default": "",
+            "description": "For Basic: the GLPI user's login. May use templates.",
+            "title": "Login",
+            "type": "string",
+            "x_placeholder": "hegemony",
+            "x_show_when": {
+              "field": "auth_type",
+              "value": "basic"
+            }
+          },
+          "password": {
+            "description": "The user's API token (User token) or password (Basic): a secret reference such as vault://orgs/acme/secrets/glpi/user_token, a {{ secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user a profile with only the rights the flow needs on changes.",
+            "minLength": 1,
+            "title": "User Token or Password",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "vault://orgs/acme/secrets/glpi/user_token"
+          },
+          "app_token": {
+            "default": "",
+            "description": "The app token of the GLPI API client (Setup, General, API) this step connects as, as a secret reference, a {{ secret('...') }} template or literal text. Empty when that API client has none.",
+            "title": "App Token",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "vault://orgs/acme/secrets/glpi/app_token"
+          },
+          "entity_id": {
+            "anyOf": [
+              {
+                "maximum": 4294967295,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The id of the GLPI entity to work in (Administration, Entities; 0 is the root entity), with the entities below it. A new change is created in it. Empty uses the user's default entity, as GLPI does at login.",
+            "title": "Entity",
+            "x_advanced": true,
+            "x_placeholder": "0"
+          },
+          "allow_insecure_auth": {
+            "default": false,
+            "description": "Send the token or password to a plain http:// GLPI URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal GLPI that offers no HTTPS.",
+            "title": "Allow credentials over HTTP",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "verify_tls": {
+            "default": true,
+            "description": "Validate GLPI's certificate on HTTPS. Turn off only for a test GLPI with a self-signed certificate, and prefer CA Bundle. On by default.",
+            "title": "Verify TLS certificate",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "ca_bundle": {
+            "default": "",
+            "description": "PEM certificates to trust for GLPI instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a {{ secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off.",
+            "title": "CA Bundle",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_placeholder": "-----BEGIN CERTIFICATE-----",
+            "x_rows": 4,
+            "x_show_when": {
+              "field": "verify_tls",
+              "value": true
+            }
+          },
+          "request_timeout_seconds": {
+            "default": 30,
+            "description": "Time limit for each request to GLPI, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120.",
+            "maximum": 120,
+            "minimum": 1,
+            "title": "Request Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "comment": {
+            "default": "",
+            "description": "The followup's text, as plain text. May use templates such as Run {{ run_id }} finished.",
+            "title": "Comment",
+            "type": "string",
+            "x_col_span": 2,
+            "x_rows": 4
+          },
+          "is_private": {
+            "default": true,
+            "description": "Add a private followup (the default), which only technicians see, rather than a public one, which the requester sees too.",
+            "title": "Private",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "change",
+          "url",
+          "password"
+        ],
+        "title": "CommentConfig",
+        "type": "object"
+      },
+      "default_config": {
+        "is_private": true
+      },
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": null,
+      "run_timeout_margin_seconds": 60
+    },
+    {
+      "handler_id": "glpi.change.create",
+      "display_name": "Create GLPI Change",
+      "description": "Open a GLPI change with a title, description, urgency, impact, category and other fields, ask users to approve it, and return its id and link for later steps.",
+      "category": "GLPI",
+      "supported_kinds": [
+        "ACTION"
+      ],
+      "targeting": {
+        "roles": false,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``glpi.change.create``.",
+        "properties": {
+          "url": {
+            "description": "Address GLPI is served at, such as https://glpi.example.com or https://example.com/glpi, without /apirest.php. Change links in the output are built from it. May use templates such as {{ vars.GLPI.url }}.",
+            "minLength": 1,
+            "title": "GLPI URL",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "https://glpi.example.com"
+          },
+          "auth_type": {
+            "default": "user_token",
+            "description": "How the step opens a GLPI session. User token, the default, sends the API token of a GLPI user (My settings, API token), which can be revoked on its own. Basic sends a GLPI user's login and password.",
+            "enum": [
+              "user_token",
+              "basic"
+            ],
+            "title": "Authentication",
+            "type": "string",
+            "x_option_labels": {
+              "basic": "Basic (login and password)",
+              "user_token": "User API token"
+            }
+          },
+          "username": {
+            "default": "",
+            "description": "For Basic: the GLPI user's login. May use templates.",
+            "title": "Login",
+            "type": "string",
+            "x_placeholder": "hegemony",
+            "x_show_when": {
+              "field": "auth_type",
+              "value": "basic"
+            }
+          },
+          "password": {
+            "description": "The user's API token (User token) or password (Basic): a secret reference such as vault://orgs/acme/secrets/glpi/user_token, a {{ secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user a profile with only the rights the flow needs on changes.",
+            "minLength": 1,
+            "title": "User Token or Password",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "vault://orgs/acme/secrets/glpi/user_token"
+          },
+          "app_token": {
+            "default": "",
+            "description": "The app token of the GLPI API client (Setup, General, API) this step connects as, as a secret reference, a {{ secret('...') }} template or literal text. Empty when that API client has none.",
+            "title": "App Token",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "vault://orgs/acme/secrets/glpi/app_token"
+          },
+          "entity_id": {
+            "anyOf": [
+              {
+                "maximum": 4294967295,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The id of the GLPI entity to work in (Administration, Entities; 0 is the root entity), with the entities below it. A new change is created in it. Empty uses the user's default entity, as GLPI does at login.",
+            "title": "Entity",
+            "x_advanced": true,
+            "x_placeholder": "0"
+          },
+          "allow_insecure_auth": {
+            "default": false,
+            "description": "Send the token or password to a plain http:// GLPI URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal GLPI that offers no HTTPS.",
+            "title": "Allow credentials over HTTP",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "verify_tls": {
+            "default": true,
+            "description": "Validate GLPI's certificate on HTTPS. Turn off only for a test GLPI with a self-signed certificate, and prefer CA Bundle. On by default.",
+            "title": "Verify TLS certificate",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "ca_bundle": {
+            "default": "",
+            "description": "PEM certificates to trust for GLPI instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a {{ secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off.",
+            "title": "CA Bundle",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_placeholder": "-----BEGIN CERTIFICATE-----",
+            "x_rows": 4,
+            "x_show_when": {
+              "field": "verify_tls",
+              "value": true
+            }
+          },
+          "request_timeout_seconds": {
+            "default": 30,
+            "description": "Time limit for each request to GLPI, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120.",
+            "maximum": 120,
+            "minimum": 1,
+            "title": "Request Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "name": {
+            "description": "The change's title, one line of at most 255 characters. May use templates such as Upgrade {{ inputs.site }}.",
+            "minLength": 1,
+            "title": "Title",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "Upgrade {{ inputs.site }}"
+          },
+          "content": {
+            "default": "",
+            "description": "The change's description, as plain text. May use templates. The step adds a last line with its reference, so a retry finds the change it made.",
+            "title": "Description",
+            "type": "string",
+            "x_col_span": 2,
+            "x_rows": 6
+          },
+          "urgency": {
+            "default": 3,
+            "description": "1 (very low) to 5 (very high); GLPI works out the priority. Defaults to 3.",
+            "maximum": 5,
+            "minimum": 1,
+            "title": "Urgency",
+            "type": "integer"
+          },
+          "impact": {
+            "default": 3,
+            "description": "1 (very low) to 5 (very high). Defaults to 3.",
+            "maximum": 5,
+            "minimum": 1,
+            "title": "Impact",
+            "type": "integer"
+          },
+          "category_id": {
+            "default": 0,
+            "description": "The id of the change's ITIL category (Setup, Dropdowns, ITIL categories). 0, the default, leaves it unset.",
+            "minimum": 0,
+            "title": "Category",
+            "type": "integer"
+          },
+          "approvers": {
+            "description": "Ids of the GLPI users asked to approve the change (Administration, Users), such as 7. Each gets an approval request, unless one is already open for them. Empty asks nobody: GLPI's rules or a person may still ask.",
+            "items": {
+              "type": "integer"
+            },
+            "title": "Approvers",
+            "type": "array",
+            "x_placeholder": "7"
+          },
+          "approval_comment": {
+            "default": "",
+            "description": "The comment sent with each approval request. May use templates.",
+            "title": "Approval Request Comment",
+            "type": "string",
+            "x_col_span": 2,
+            "x_rows": 2
+          },
+          "fields": {
+            "additionalProperties": true,
+            "description": "More change fields as JSON, by GLPI field name, such as {\"rolloutplancontent\": \"Upgrade one node at a time\", \"backoutplancontent\": \"Reload the old image\", \"locations_id\": 3}. Values are text, numbers or true/false. The fields above have their own settings.",
+            "title": "Other Fields",
+            "type": "object",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_rows": 4
+          }
+        },
+        "required": [
+          "url",
+          "password",
+          "name"
+        ],
+        "title": "CreateChangeConfig",
+        "type": "object"
+      },
+      "default_config": {
+        "urgency": 3,
+        "impact": 3
+      },
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": null,
+      "run_timeout_margin_seconds": 60
+    },
+    {
+      "handler_id": "glpi.change.get",
+      "display_name": "Get GLPI Change",
+      "description": "Read a GLPI change's status, approval and chosen fields, and optionally require a status or an approval, such as an accepted change.",
+      "category": "GLPI",
+      "supported_kinds": [
+        "CHECK"
+      ],
+      "targeting": {
+        "roles": false,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``glpi.change.get``.",
+        "properties": {
+          "change": {
+            "description": "The change's id, a whole number such as 42 (the number GLPI shows on the change), or a template such as {{ steps.change.output.id }}.",
+            "minLength": 1,
+            "title": "Change",
+            "type": "string",
+            "x_placeholder": "{{ steps.change.output.id }}"
+          },
+          "url": {
+            "description": "Address GLPI is served at, such as https://glpi.example.com or https://example.com/glpi, without /apirest.php. Change links in the output are built from it. May use templates such as {{ vars.GLPI.url }}.",
+            "minLength": 1,
+            "title": "GLPI URL",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "https://glpi.example.com"
+          },
+          "auth_type": {
+            "default": "user_token",
+            "description": "How the step opens a GLPI session. User token, the default, sends the API token of a GLPI user (My settings, API token), which can be revoked on its own. Basic sends a GLPI user's login and password.",
+            "enum": [
+              "user_token",
+              "basic"
+            ],
+            "title": "Authentication",
+            "type": "string",
+            "x_option_labels": {
+              "basic": "Basic (login and password)",
+              "user_token": "User API token"
+            }
+          },
+          "username": {
+            "default": "",
+            "description": "For Basic: the GLPI user's login. May use templates.",
+            "title": "Login",
+            "type": "string",
+            "x_placeholder": "hegemony",
+            "x_show_when": {
+              "field": "auth_type",
+              "value": "basic"
+            }
+          },
+          "password": {
+            "description": "The user's API token (User token) or password (Basic): a secret reference such as vault://orgs/acme/secrets/glpi/user_token, a {{ secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user a profile with only the rights the flow needs on changes.",
+            "minLength": 1,
+            "title": "User Token or Password",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "vault://orgs/acme/secrets/glpi/user_token"
+          },
+          "app_token": {
+            "default": "",
+            "description": "The app token of the GLPI API client (Setup, General, API) this step connects as, as a secret reference, a {{ secret('...') }} template or literal text. Empty when that API client has none.",
+            "title": "App Token",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "vault://orgs/acme/secrets/glpi/app_token"
+          },
+          "entity_id": {
+            "anyOf": [
+              {
+                "maximum": 4294967295,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The id of the GLPI entity to work in (Administration, Entities; 0 is the root entity), with the entities below it. A new change is created in it. Empty uses the user's default entity, as GLPI does at login.",
+            "title": "Entity",
+            "x_advanced": true,
+            "x_placeholder": "0"
+          },
+          "allow_insecure_auth": {
+            "default": false,
+            "description": "Send the token or password to a plain http:// GLPI URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal GLPI that offers no HTTPS.",
+            "title": "Allow credentials over HTTP",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "verify_tls": {
+            "default": true,
+            "description": "Validate GLPI's certificate on HTTPS. Turn off only for a test GLPI with a self-signed certificate, and prefer CA Bundle. On by default.",
+            "title": "Verify TLS certificate",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "ca_bundle": {
+            "default": "",
+            "description": "PEM certificates to trust for GLPI instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a {{ secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off.",
+            "title": "CA Bundle",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_placeholder": "-----BEGIN CERTIFICATE-----",
+            "x_rows": 4,
+            "x_show_when": {
+              "field": "verify_tls",
+              "value": true
+            }
+          },
+          "request_timeout_seconds": {
+            "default": 30,
+            "description": "Time limit for each request to GLPI, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120.",
+            "maximum": 120,
+            "minimum": 1,
+            "title": "Request Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "fields": {
+            "description": "More fields to read, by GLPI field name, such as rolloutplancontent or time_to_resolve; later steps read steps.<id>.output.fields.<field>. A dropdown, such as locations_id, gives its name. Id, title, status, approval, urgency, impact, priority, category and entity are always read.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Fields",
+            "type": "array",
+            "x_placeholder": "rolloutplancontent"
+          },
+          "require_status": {
+            "description": "Statuses the change must have, by value or English name, case ignored, such as 7 (Accepted); the step fails on any other. Empty requires none.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Required Status",
+            "type": "array",
+            "x_placeholder": "Accepted"
+          },
+          "require_approval": {
+            "description": "Approvals the change must have: none, waiting, accepted or refused, case ignored, such as accepted; the step fails on any other. Empty requires none.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Required Approval",
+            "type": "array",
+            "x_placeholder": "accepted"
+          }
+        },
+        "required": [
+          "change",
+          "url",
+          "password"
+        ],
+        "title": "GetChangeConfig",
+        "type": "object"
+      },
+      "default_config": {},
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": null,
+      "run_timeout_margin_seconds": 60
+    },
+    {
+      "handler_id": "glpi.change.update",
+      "display_name": "Update GLPI Change",
+      "description": "Move a GLPI change to a status, such as Accepted or Closed, and set other fields, such as its rollout plan.",
+      "category": "GLPI",
+      "supported_kinds": [
+        "ACTION"
+      ],
+      "targeting": {
+        "roles": false,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``glpi.change.update``.",
+        "properties": {
+          "change": {
+            "description": "The change's id, a whole number such as 42 (the number GLPI shows on the change), or a template such as {{ steps.change.output.id }}.",
+            "minLength": 1,
+            "title": "Change",
+            "type": "string",
+            "x_placeholder": "{{ steps.change.output.id }}"
+          },
+          "url": {
+            "description": "Address GLPI is served at, such as https://glpi.example.com or https://example.com/glpi, without /apirest.php. Change links in the output are built from it. May use templates such as {{ vars.GLPI.url }}.",
+            "minLength": 1,
+            "title": "GLPI URL",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "https://glpi.example.com"
+          },
+          "auth_type": {
+            "default": "user_token",
+            "description": "How the step opens a GLPI session. User token, the default, sends the API token of a GLPI user (My settings, API token), which can be revoked on its own. Basic sends a GLPI user's login and password.",
+            "enum": [
+              "user_token",
+              "basic"
+            ],
+            "title": "Authentication",
+            "type": "string",
+            "x_option_labels": {
+              "basic": "Basic (login and password)",
+              "user_token": "User API token"
+            }
+          },
+          "username": {
+            "default": "",
+            "description": "For Basic: the GLPI user's login. May use templates.",
+            "title": "Login",
+            "type": "string",
+            "x_placeholder": "hegemony",
+            "x_show_when": {
+              "field": "auth_type",
+              "value": "basic"
+            }
+          },
+          "password": {
+            "description": "The user's API token (User token) or password (Basic): a secret reference such as vault://orgs/acme/secrets/glpi/user_token, a {{ secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user a profile with only the rights the flow needs on changes.",
+            "minLength": 1,
+            "title": "User Token or Password",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "vault://orgs/acme/secrets/glpi/user_token"
+          },
+          "app_token": {
+            "default": "",
+            "description": "The app token of the GLPI API client (Setup, General, API) this step connects as, as a secret reference, a {{ secret('...') }} template or literal text. Empty when that API client has none.",
+            "title": "App Token",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "vault://orgs/acme/secrets/glpi/app_token"
+          },
+          "entity_id": {
+            "anyOf": [
+              {
+                "maximum": 4294967295,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The id of the GLPI entity to work in (Administration, Entities; 0 is the root entity), with the entities below it. A new change is created in it. Empty uses the user's default entity, as GLPI does at login.",
+            "title": "Entity",
+            "x_advanced": true,
+            "x_placeholder": "0"
+          },
+          "allow_insecure_auth": {
+            "default": false,
+            "description": "Send the token or password to a plain http:// GLPI URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal GLPI that offers no HTTPS.",
+            "title": "Allow credentials over HTTP",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "verify_tls": {
+            "default": true,
+            "description": "Validate GLPI's certificate on HTTPS. Turn off only for a test GLPI with a self-signed certificate, and prefer CA Bundle. On by default.",
+            "title": "Verify TLS certificate",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "ca_bundle": {
+            "default": "",
+            "description": "PEM certificates to trust for GLPI instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a {{ secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off.",
+            "title": "CA Bundle",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_placeholder": "-----BEGIN CERTIFICATE-----",
+            "x_rows": 4,
+            "x_show_when": {
+              "field": "verify_tls",
+              "value": true
+            }
+          },
+          "request_timeout_seconds": {
+            "default": 30,
+            "description": "Time limit for each request to GLPI, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120.",
+            "maximum": 120,
+            "minimum": 1,
+            "title": "Request Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "status": {
+            "default": "",
+            "description": "The status to move the change to: its value, such as 7, or its English name, such as Accepted, case ignored. A change's statuses: 1 New, 9 Evaluation, 10 Approval, 7 Accepted, 4 Pending, 11 Testing, 12 Qualification, 5 Applied, 8 Review, 6 Closed, and from GLPI 11 on 13 Refused and 14 Cancelled. A change already in it is left alone, so a re-run passes. Empty sets only Other Fields.",
+            "title": "Status",
+            "type": "string",
+            "x_placeholder": "Accepted"
+          },
+          "fields": {
+            "additionalProperties": true,
+            "description": "Fields to set as JSON, by GLPI field name, such as {\"rolloutplancontent\": \"Done in two waves\", \"urgency\": 4}. Values are text, numbers or true/false. Written before the status.",
+            "title": "Other Fields",
+            "type": "object",
+            "x_col_span": 2,
+            "x_rows": 4
+          }
+        },
+        "required": [
+          "change",
+          "url",
+          "password"
+        ],
+        "title": "UpdateChangeConfig",
+        "type": "object"
+      },
+      "default_config": {},
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": null,
+      "run_timeout_margin_seconds": 60
+    },
+    {
+      "handler_id": "glpi.change.wait",
+      "display_name": "Wait For GLPI Change",
+      "description": "Wait until a GLPI change reaches a status or an approval, such as accepted or Accepted, and fail early on another, such as refused or Cancelled.",
+      "category": "GLPI",
+      "supported_kinds": [
+        "WAIT"
+      ],
+      "targeting": {
+        "roles": false,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``glpi.change.wait``.",
+        "properties": {
+          "change": {
+            "description": "The change's id, a whole number such as 42 (the number GLPI shows on the change), or a template such as {{ steps.change.output.id }}.",
+            "minLength": 1,
+            "title": "Change",
+            "type": "string",
+            "x_placeholder": "{{ steps.change.output.id }}"
+          },
+          "url": {
+            "description": "Address GLPI is served at, such as https://glpi.example.com or https://example.com/glpi, without /apirest.php. Change links in the output are built from it. May use templates such as {{ vars.GLPI.url }}.",
+            "minLength": 1,
+            "title": "GLPI URL",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "https://glpi.example.com"
+          },
+          "auth_type": {
+            "default": "user_token",
+            "description": "How the step opens a GLPI session. User token, the default, sends the API token of a GLPI user (My settings, API token), which can be revoked on its own. Basic sends a GLPI user's login and password.",
+            "enum": [
+              "user_token",
+              "basic"
+            ],
+            "title": "Authentication",
+            "type": "string",
+            "x_option_labels": {
+              "basic": "Basic (login and password)",
+              "user_token": "User API token"
+            }
+          },
+          "username": {
+            "default": "",
+            "description": "For Basic: the GLPI user's login. May use templates.",
+            "title": "Login",
+            "type": "string",
+            "x_placeholder": "hegemony",
+            "x_show_when": {
+              "field": "auth_type",
+              "value": "basic"
+            }
+          },
+          "password": {
+            "description": "The user's API token (User token) or password (Basic): a secret reference such as vault://orgs/acme/secrets/glpi/user_token, a {{ secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user a profile with only the rights the flow needs on changes.",
+            "minLength": 1,
+            "title": "User Token or Password",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "vault://orgs/acme/secrets/glpi/user_token"
+          },
+          "app_token": {
+            "default": "",
+            "description": "The app token of the GLPI API client (Setup, General, API) this step connects as, as a secret reference, a {{ secret('...') }} template or literal text. Empty when that API client has none.",
+            "title": "App Token",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "vault://orgs/acme/secrets/glpi/app_token"
+          },
+          "entity_id": {
+            "anyOf": [
+              {
+                "maximum": 4294967295,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The id of the GLPI entity to work in (Administration, Entities; 0 is the root entity), with the entities below it. A new change is created in it. Empty uses the user's default entity, as GLPI does at login.",
+            "title": "Entity",
+            "x_advanced": true,
+            "x_placeholder": "0"
+          },
+          "allow_insecure_auth": {
+            "default": false,
+            "description": "Send the token or password to a plain http:// GLPI URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal GLPI that offers no HTTPS.",
+            "title": "Allow credentials over HTTP",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "verify_tls": {
+            "default": true,
+            "description": "Validate GLPI's certificate on HTTPS. Turn off only for a test GLPI with a self-signed certificate, and prefer CA Bundle. On by default.",
+            "title": "Verify TLS certificate",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "ca_bundle": {
+            "default": "",
+            "description": "PEM certificates to trust for GLPI instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a {{ secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off.",
+            "title": "CA Bundle",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_placeholder": "-----BEGIN CERTIFICATE-----",
+            "x_rows": 4,
+            "x_show_when": {
+              "field": "verify_tls",
+              "value": true
+            }
+          },
+          "request_timeout_seconds": {
+            "default": 30,
+            "description": "Time limit for each request to GLPI, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120.",
+            "maximum": 120,
+            "minimum": 1,
+            "title": "Request Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "until_statuses": {
+            "description": "Statuses that end the wait with success, by value or English name, case ignored, such as 7 (Accepted).",
+            "items": {
+              "type": "string"
+            },
+            "title": "Until Statuses",
+            "type": "array",
+            "x_placeholder": "Accepted"
+          },
+          "until_approvals": {
+            "description": "Approvals that end the wait with success: none, waiting, accepted or refused, such as accepted. Give these, Until Statuses, or both.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Until Approvals",
+            "type": "array",
+            "x_placeholder": "accepted"
+          },
+          "fail_statuses": {
+            "description": "Statuses that end the wait with failure at once, such as 14 (Cancelled). Empty waits until success or Max Wait.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Fail Statuses",
+            "type": "array",
+            "x_placeholder": "Cancelled"
+          },
+          "fail_approvals": {
+            "description": "Approvals that end the wait with failure at once, such as refused.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Fail Approvals",
+            "type": "array",
+            "x_placeholder": "refused"
+          },
+          "poll_interval_seconds": {
+            "default": 60,
+            "description": "Seconds from the start of one read of the change to the start of the next. Defaults to 60; at least 15, to spare GLPI.",
+            "maximum": 3600,
+            "minimum": 15,
+            "title": "Poll Interval (sec)",
+            "type": "integer"
+          },
+          "max_wait_seconds": {
+            "default": 3600,
+            "description": "Time limit for the whole step, in seconds; the step fails when the change has not reached Until Statuses or Until Approvals by then. Defaults to 3600; at most 86400 (24 hours). The step's timeout is raised to cover it.",
+            "maximum": 86400,
+            "minimum": 1,
+            "title": "Max Wait (sec)",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "change",
+          "url",
+          "password"
+        ],
+        "title": "WaitChangeConfig",
+        "type": "object"
+      },
+      "default_config": {
+        "poll_interval_seconds": 60,
+        "max_wait_seconds": 3600
+      },
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": "max_wait_seconds",
+      "run_timeout_margin_seconds": 300
+    },
+    {
       "handler_id": "http.request",
       "display_name": "HTTP Request",
       "description": "Send an HTTP(S) request with any method, headers, body and authentication, and return the response for later steps.",
@@ -7058,7 +7952,7 @@
             "x_help": "legacy-ssh-algorithms"
           },
           "commands": {
-            "description": "Each line runs as its own exec-channel command with its own exit code. A {{ }} value must end with | quote and stand outside quotes, e.g. systemctl restart {{ inputs.service | quote }}, or come in through Environment Variables. With pwsh or powershell, and with default on a Windows host, values only come in through Environment Variables.",
+            "description": "Each line runs as its own exec-channel command with its own exit code. A {{ }} value must end with | quote and stand outside quotes, e.g. systemctl restart {{ inputs.service | quote }}, or come in through Environment Variables. With pwsh or powershell, values only come in through Environment Variables, read as $env:NAME. On a Windows host, default takes no values at all: use powershell to pass them.",
             "items": {
               "type": "string"
             },
