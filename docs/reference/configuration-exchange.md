@@ -501,6 +501,7 @@ flow_defaults:
     handler: null
     policy: null
     mounted_files: null
+    transport: null
     trigger_limit: null
     join_mode: null
     failure_policy: null

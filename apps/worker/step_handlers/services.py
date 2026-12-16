@@ -59,13 +59,15 @@ _HOST_KEY_CHECKING_TRANSPORTS = {
 _NAPALM_TRANSPORT_ID = "napalm"
 
 
-def _select_transport_id(device: dict[str, Any]) -> str:
+def _select_transport_id(device: dict[str, Any], step_transport: str | None = None) -> str:
     """Pick which ``hegemony.device_transports`` transport to use for ``device``.
 
-    Today this is always the netmiko network-CLI transport; the hook lets a
-    device's ``access_config`` request an alternative library later (e.g.
-    scrapli) without touching handler ids.
+    The step's own ``transport`` wins, so one step can reach a device with
+    another library than the device names; then the device's
+    ``access_config.ssh.transport``; then the platform default (netmiko).
     """
+    if isinstance(step_transport, str) and step_transport:
+        return step_transport
     access_config = device.get("access_config")
     if isinstance(access_config, dict):
         ssh_config = access_config.get("ssh")
@@ -100,7 +102,8 @@ class WorkerHandlerServices:
     ) -> Transport:
         """Open a device transport with host-resolved credentials.
 
-        See :meth:`_connect`; the transport is the one the device requests.
+        See :meth:`_connect`; the transport is the one the step requests,
+        else the one the device requests, else netmiko.
         """
         return self._connect(
             device,
@@ -123,15 +126,15 @@ class WorkerHandlerServices:
         """Open a device transport with host-resolved credentials.
 
         ``transport_id`` names the transport to use instead of the one the
-        device requests (:meth:`open_napalm` needs the ``napalm`` one); every
-        check below applies to it all the same.
+        step or device requests (:meth:`open_napalm` needs the ``napalm``
+        one); every check below applies to it all the same.
 
         The device — and any ``access_config.jump_host`` bastion — must pass
         the flow egress gate before any secret is touched. Credential refs are
         then resolved in the run's org context, registered for redaction from
         all step output, and handed as plain values to the transport class
-        named by :func:`_select_transport_id` (netmiko unless the device
-        requests otherwise), with the worker's connection registry injected so
+        named by :func:`_select_transport_id` (the step's ``transport``, else
+        the device's, else netmiko), with the worker's connection registry injected so
         in-flight device I/O stays cancellable. Transports that advertise
         ``supports_output_sink`` also receive a host-built live-output sink,
         and every transport gets a
@@ -208,7 +211,9 @@ class WorkerHandlerServices:
         # is refused here, before any credential is resolved: an older
         # first-party wheel, or a transport from another plugin.
         if transport_id is None:
-            transport_id = _select_transport_id(device)
+            transport_id = _select_transport_id(
+                device, bound.transport if bound is not None else None
+            )
         transport_cls = transport_registry.get_transport_class(transport_id)
         if not getattr(transport_cls, "supports_host_key_verifier", False):
             if transport_id in _HOST_KEY_CHECKING_TRANSPORTS:
