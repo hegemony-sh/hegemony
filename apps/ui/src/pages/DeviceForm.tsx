@@ -102,6 +102,13 @@ function scopedFlagOr(
   return typeof value === 'boolean' ? value : fallback;
 }
 
+/** A port number from a form field, or null when it is blank or no port. */
+function parsePort(value: string): number | null {
+  // Number(), not parseInt(): see the jump host port below.
+  const port = Number(value.trim());
+  return value.trim() && Number.isInteger(port) && port >= 1 && port <= 65535 ? port : null;
+}
+
 function hasScope(config: DeviceAccessConfig | undefined, scope: string): boolean {
   const scoped = config?.[scope];
   return !!scoped && typeof scoped === 'object' && !Array.isArray(scoped);
@@ -127,6 +134,7 @@ function buildAccessConfig(
     winrmPort: string;
     winrmHttps: boolean;
     winrmVerifyTls: boolean;
+    gnmiPort: string;
   },
   existing?: DeviceAccessConfig,
 ): DeviceAccessConfig {
@@ -204,6 +212,12 @@ function buildAccessConfig(
     accessConfig.winrm = {};
   }
 
+  // gNMI: the gnmi steps dial this port for the device instead of the step's.
+  // Clearing it drops the scope (empty scopes are removed below).
+  const gnmiPort = parsePort(values.gnmiPort);
+  if (gnmiPort !== null) scope('gnmi').port = gnmiPort;
+  else if (hasScope(accessConfig, 'gnmi')) delete scope('gnmi').port;
+
   for (const name of Object.keys(accessConfig)) {
     const scoped = accessConfig[name];
     if (
@@ -276,6 +290,7 @@ export default function DeviceForm() {
   const [winrmPort, setWinrmPort] = useState('');
   const [winrmHttps, setWinrmHttps] = useState(true);
   const [winrmVerifyTls, setWinrmVerifyTls] = useState(true);
+  const [gnmiPort, setGnmiPort] = useState('');
 
   const [formInitialized, setFormInitialized] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -325,11 +340,13 @@ export default function DeviceForm() {
         winrmPort,
         winrmHttps,
         winrmVerifyTls,
+        gnmiPort,
       }),
     [
       attributes,
       mgmtIps,
       enablePasswordRef,
+      gnmiPort,
       hostname,
       jumpAllowLegacy,
       jumpHost,
@@ -387,6 +404,7 @@ export default function DeviceForm() {
         winrmPort: '',
         winrmHttps: true,
         winrmVerifyTls: true,
+        gnmiPort: '',
       });
     }
 
@@ -424,6 +442,7 @@ export default function DeviceForm() {
       winrmPort: scopedNumber(device.access_config, 'winrm', 'port'),
       winrmHttps: scopedFlagOr(device.access_config, 'winrm', 'https', true),
       winrmVerifyTls: scopedFlagOr(device.access_config, 'winrm', 'verify_tls', true),
+      gnmiPort: scopedNumber(device.access_config, 'gnmi', 'port'),
     });
   }, [device, mode]);
 
@@ -480,6 +499,7 @@ export default function DeviceForm() {
     setWinrmPort(scopedNumber(device.access_config, 'winrm', 'port'));
     setWinrmHttps(scopedFlagOr(device.access_config, 'winrm', 'https', true));
     setWinrmVerifyTls(scopedFlagOr(device.access_config, 'winrm', 'verify_tls', true));
+    setGnmiPort(scopedNumber(device.access_config, 'gnmi', 'port'));
     setTags(tagsToChips(effectiveTags(device)));
 
     setFormInitialized(true);
@@ -553,6 +573,7 @@ export default function DeviceForm() {
             winrmPort,
             winrmHttps,
             winrmVerifyTls,
+            gnmiPort,
           },
           mode === 'create' ? undefined : device?.access_config,
         ),
@@ -1134,6 +1155,29 @@ export default function DeviceForm() {
                     </div>
                   </div>
                 )}
+              </div>
+              <div className="border-t border-border pt-4 space-y-3">
+                <h4 className="text-sm font-medium text-foreground">
+                  gNMI (gRPC Network Management Interface)
+                </h4>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="gnmiPort">gNMI Port</Label>
+                    <Input
+                      id="gnmiPort"
+                      type="number"
+                      min={1}
+                      max={65535}
+                      value={gnmiPort}
+                      onChange={(e) => setGnmiPort(e.target.value)}
+                      placeholder="The step's port (9339 by default)"
+                    />
+                  </div>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Only when this device serves gNMI on another port than the gnmi steps name, for
+                  example 57400 on Nokia SR Linux. The steps log in with the SSH settings above.
+                </p>
               </div>
             </div>
 
