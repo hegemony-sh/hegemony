@@ -939,6 +939,7 @@ api = [
     { name = "hegemony-steps-general" },
     { name = "hegemony-steps-git" },
     { name = "hegemony-steps-glpi" },
+    { name = "hegemony-steps-gnmi" },
     { name = "hegemony-steps-http" },
     { name = "hegemony-steps-inventory" },
     { name = "hegemony-steps-jira" },
@@ -995,6 +996,7 @@ worker = [
     { name = "hegemony-steps-general" },
     { name = "hegemony-steps-git" },
     { name = "hegemony-steps-glpi" },
+    { name = "hegemony-steps-gnmi" },
     { name = "hegemony-steps-http" },
     { name = "hegemony-steps-inventory" },
     { name = "hegemony-steps-jira" },
@@ -1118,6 +1120,8 @@ requires-dist = [
     { name = "hegemony-steps-git", marker = "extra == 'worker'", specifier = ">=0.72.0,<0.73.0" },
     { name = "hegemony-steps-glpi", marker = "extra == 'api'", specifier = ">=0.72.0,<0.73.0" },
     { name = "hegemony-steps-glpi", marker = "extra == 'worker'", specifier = ">=0.72.0,<0.73.0" },
+    { name = "hegemony-steps-gnmi", marker = "extra == 'api'", specifier = ">=0.72.0,<0.73.0" },
+    { name = "hegemony-steps-gnmi", marker = "extra == 'worker'", specifier = ">=0.72.0,<0.73.0" },
     { name = "hegemony-steps-http", marker = "extra == 'api'", specifier = ">=0.72.0,<0.73.0" },
     { name = "hegemony-steps-http", marker = "extra == 'worker'", specifier = ">=0.72.0,<0.73.0" },
     { name = "hegemony-steps-inventory", marker = "extra == 'api'", specifier = ">=0.69.1,<0.70.0" },
@@ -1510,6 +1514,20 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/03/1f/163b315c6ed450f7a3eda83b469a9b29fef816a4ef16d7ee40465b83a11c/hegemony_steps_glpi-0.72.0.tar.gz", hash = "sha256:85786082e9815e3146b704ad0f95171dc6542503146273b2f7d34133a1bd3844", size = 49664, upload-time = "2026-12-17T23:12:21.452Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/5f/87/50ebfc6b5e74361419b87153a05dd64065915b3cf12dd33ea7d2b43ce674/hegemony_steps_glpi-0.72.0-py3-none-any.whl", hash = "sha256:094db3c6976543b5b0a6e89a3a8118eb216a7971dd05d968d382bdd5ff7bbd20", size = 60843, upload-time = "2026-12-17T23:12:05.756Z" },
+]
+
+[[package]]
+name = "hegemony-steps-gnmi"
+version = "0.72.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "grpcio" },
+    { name = "hegemony-step-sdk" },
+    { name = "protobuf" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/b5/6b/f5dedaa11a4c63da3c0975bfa072049db39b886094b4510bf77bb372da9c/hegemony_steps_gnmi-0.72.0.tar.gz", hash = "sha256:73ad80b2f3a228d69e99e12c332eea33c987e65ef70a9f7241c40158823b6789", size = 65171, upload-time = "2026-12-17T23:12:22.258Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/56/35/1233de41365530e49b00aa1d4a574bc7c45f7675fab9ead020a06a7adfdb/hegemony_steps_gnmi-0.72.0-py3-none-any.whl", hash = "sha256:52ed4ce60131859c06f8cc533d2607f04ff4f3e1e1273bd9e55abf93e33b3648", size = 77844, upload-time = "2026-12-17T23:12:06.983Z" },
 ]
 
 [[package]]

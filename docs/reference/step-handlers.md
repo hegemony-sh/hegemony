@@ -346,6 +346,107 @@ Wait until a GLPI change reaches a status or an approval, such as accepted or Ac
 | `poll_interval_seconds` | integer | `60` | Poll Interval (sec) — Seconds from the start of one read of the change to the start of the next. Defaults to 60; at least 15, to spare GLPI. |
 | `max_wait_seconds` | integer | `3600` | Max Wait (sec) — Time limit for the whole step, in seconds; the step fails when the change has not reached Until Statuses or Until Approvals by then. Defaults to 3600; at most 86400 (24 hours). The step's timeout is raised to cover it. |
 
+## `gnmi.cancel_commit`
+
+**gNMI Cancel Commit** · category: Actions · kinds: `ACTION`, `EXECUTE`
+
+Roll back the commit an earlier gNMI Set step left pending.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `port` | integer | `9339` | Port — The gNMI port of a device whose inventory record sets none (access_config.gnmi.port, which wins). Defaults to 9339 (the IANA port); vendors differ: 6030 on Arista EOS, 57400 on Nokia SR Linux and Cisco IOS XR, 32767 on Junos. |
+| `credentials` | enum: device, step, none | `"device"` | Login — Device uses each device's SSH username and password from the inventory. Step uses Username and Password below for every device. None sends no login, for a device that authenticates by client certificate alone. |
+| `username` | string | `""` | Username — The gNMI username for every device. |
+| `password` | string | `""` | Password — The password: a secret reference such as vault://orgs/acme/secrets/gnmi/password, a &#123;&#123; secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. |
+| `use_tls` | boolean | `true` | Use TLS — Encrypt the connection and verify the device's certificate. Off sends gRPC in plaintext, for lab devices only. |
+| `ca_bundle` | string | `""` | CA Bundle — Trust only these certificates for the device, instead of the system authorities and the organization's trusted CAs: PEM text, a secret reference, or a &#123;&#123; secret('...') }} template. For a lab device with a self-signed certificate, give that certificate. Empty trusts the system authorities plus the organization's trusted CAs (Settings, Trusted CAs). |
+| `tls_server_name` | string | `""` | TLS Server Name — The name the device's certificate must carry, when it is not the device's management address. Empty checks the management address. |
+| `client_certificate` | string | `""` | Client Certificate — A certificate the step presents to the device (mutual TLS): PEM text or a secret reference. Set it with Client Key. |
+| `client_key` | string | `""` | Client Key — The private key of Client Certificate: a secret reference such as vault://orgs/acme/secrets/gnmi/client-key, or a &#123;&#123; secret('...') }} template. |
+| `allow_insecure_auth` | boolean | `false` | Allow login without TLS — Send the username and password over a plaintext connection, where anyone on the path can read them. Only for lab devices. |
+| `connect_timeout_seconds` | integer | `15` | Connect Timeout (sec) — How long connecting, the TLS handshake and the first request (Capabilities) may take. Defaults to 15. |
+| `rpc_timeout_seconds` | integer | `120` | Request Timeout (sec) — How long the device may take to answer one request. Defaults to 120. |
+| `change_step` | string | `""` | Change Step — The gnmi.set step that left the commit pending (Commit: confirm in a later step). Its output names each device's commit id. |
+| `max_parallel_devices` | integer | `10` | Max Parallel Devices — Devices worked on at the same time (1 = one after another). Defaults to 10. |
+
+## `gnmi.commit`
+
+**gNMI Confirm Commit** · category: Actions · kinds: `ACTION`, `EXECUTE`
+
+Confirm the commit an earlier gNMI Set step left pending.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `port` | integer | `9339` | Port — The gNMI port of a device whose inventory record sets none (access_config.gnmi.port, which wins). Defaults to 9339 (the IANA port); vendors differ: 6030 on Arista EOS, 57400 on Nokia SR Linux and Cisco IOS XR, 32767 on Junos. |
+| `credentials` | enum: device, step, none | `"device"` | Login — Device uses each device's SSH username and password from the inventory. Step uses Username and Password below for every device. None sends no login, for a device that authenticates by client certificate alone. |
+| `username` | string | `""` | Username — The gNMI username for every device. |
+| `password` | string | `""` | Password — The password: a secret reference such as vault://orgs/acme/secrets/gnmi/password, a &#123;&#123; secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. |
+| `use_tls` | boolean | `true` | Use TLS — Encrypt the connection and verify the device's certificate. Off sends gRPC in plaintext, for lab devices only. |
+| `ca_bundle` | string | `""` | CA Bundle — Trust only these certificates for the device, instead of the system authorities and the organization's trusted CAs: PEM text, a secret reference, or a &#123;&#123; secret('...') }} template. For a lab device with a self-signed certificate, give that certificate. Empty trusts the system authorities plus the organization's trusted CAs (Settings, Trusted CAs). |
+| `tls_server_name` | string | `""` | TLS Server Name — The name the device's certificate must carry, when it is not the device's management address. Empty checks the management address. |
+| `client_certificate` | string | `""` | Client Certificate — A certificate the step presents to the device (mutual TLS): PEM text or a secret reference. Set it with Client Key. |
+| `client_key` | string | `""` | Client Key — The private key of Client Certificate: a secret reference such as vault://orgs/acme/secrets/gnmi/client-key, or a &#123;&#123; secret('...') }} template. |
+| `allow_insecure_auth` | boolean | `false` | Allow login without TLS — Send the username and password over a plaintext connection, where anyone on the path can read them. Only for lab devices. |
+| `connect_timeout_seconds` | integer | `15` | Connect Timeout (sec) — How long connecting, the TLS handshake and the first request (Capabilities) may take. Defaults to 15. |
+| `rpc_timeout_seconds` | integer | `120` | Request Timeout (sec) — How long the device may take to answer one request. Defaults to 120. |
+| `change_step` | string | `""` | Change Step — The gnmi.set step that left the commit pending (Commit: confirm in a later step). Its output names each device's commit id. |
+| `max_parallel_devices` | integer | `10` | Max Parallel Devices — Devices worked on at the same time (1 = one after another). Defaults to 10. |
+
+## `gnmi.get`
+
+**gNMI Get** · category: Checks · kinds: `CHECK`, `EXECUTE`
+
+Read configuration or state data from devices over gNMI.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `port` | integer | `9339` | Port — The gNMI port of a device whose inventory record sets none (access_config.gnmi.port, which wins). Defaults to 9339 (the IANA port); vendors differ: 6030 on Arista EOS, 57400 on Nokia SR Linux and Cisco IOS XR, 32767 on Junos. |
+| `credentials` | enum: device, step, none | `"device"` | Login — Device uses each device's SSH username and password from the inventory. Step uses Username and Password below for every device. None sends no login, for a device that authenticates by client certificate alone. |
+| `username` | string | `""` | Username — The gNMI username for every device. |
+| `password` | string | `""` | Password — The password: a secret reference such as vault://orgs/acme/secrets/gnmi/password, a &#123;&#123; secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. |
+| `use_tls` | boolean | `true` | Use TLS — Encrypt the connection and verify the device's certificate. Off sends gRPC in plaintext, for lab devices only. |
+| `ca_bundle` | string | `""` | CA Bundle — Trust only these certificates for the device, instead of the system authorities and the organization's trusted CAs: PEM text, a secret reference, or a &#123;&#123; secret('...') }} template. For a lab device with a self-signed certificate, give that certificate. Empty trusts the system authorities plus the organization's trusted CAs (Settings, Trusted CAs). |
+| `tls_server_name` | string | `""` | TLS Server Name — The name the device's certificate must carry, when it is not the device's management address. Empty checks the management address. |
+| `client_certificate` | string | `""` | Client Certificate — A certificate the step presents to the device (mutual TLS): PEM text or a secret reference. Set it with Client Key. |
+| `client_key` | string | `""` | Client Key — The private key of Client Certificate: a secret reference such as vault://orgs/acme/secrets/gnmi/client-key, or a &#123;&#123; secret('...') }} template. |
+| `allow_insecure_auth` | boolean | `false` | Allow login without TLS — Send the username and password over a plaintext connection, where anyone on the path can read them. Only for lab devices. |
+| `connect_timeout_seconds` | integer | `15` | Connect Timeout (sec) — How long connecting, the TLS handshake and the first request (Capabilities) may take. Defaults to 15. |
+| `rpc_timeout_seconds` | integer | `120` | Request Timeout (sec) — How long the device may take to answer one request. Defaults to 120. |
+| `paths` | array of string |  | Paths (one per line) — What to read, one gNMI path per line, such as /interfaces/interface[name=Ethernet1]/state. Write origin:/path for another origin (openconfig:/system). A key value from a template is written [name=&#123;&#123; inputs.interface \| tojson }}]. |
+| `data_type` | enum: all, config, state, operational | `"all"` | Data — All reads configuration and state; Config only configuration (read-write) nodes; State only state (read-only) nodes; Operational only state nodes that are not derived from configuration. Defaults to all. |
+| `encoding` | enum: auto, json_ietf, json, proto, ascii | `"auto"` | Encoding — How the device encodes the data. Auto takes JSON_IETF, else JSON, else PROTO, whichever the device lists first in that order. |
+| `max_parallel_devices` | integer | `10` | Max Parallel Devices — Devices worked on at the same time (1 = one after another). Defaults to 10. |
+
+## `gnmi.set`
+
+**gNMI Set** · category: Actions · kinds: `EXECUTE`
+
+Change configuration on devices over gNMI: delete, replace and update paths as one transaction, with a dry run and the values before and after.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `port` | integer | `9339` | Port — The gNMI port of a device whose inventory record sets none (access_config.gnmi.port, which wins). Defaults to 9339 (the IANA port); vendors differ: 6030 on Arista EOS, 57400 on Nokia SR Linux and Cisco IOS XR, 32767 on Junos. |
+| `credentials` | enum: device, step, none | `"device"` | Login — Device uses each device's SSH username and password from the inventory. Step uses Username and Password below for every device. None sends no login, for a device that authenticates by client certificate alone. |
+| `username` | string | `""` | Username — The gNMI username for every device. |
+| `password` | string | `""` | Password — The password: a secret reference such as vault://orgs/acme/secrets/gnmi/password, a &#123;&#123; secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. |
+| `use_tls` | boolean | `true` | Use TLS — Encrypt the connection and verify the device's certificate. Off sends gRPC in plaintext, for lab devices only. |
+| `ca_bundle` | string | `""` | CA Bundle — Trust only these certificates for the device, instead of the system authorities and the organization's trusted CAs: PEM text, a secret reference, or a &#123;&#123; secret('...') }} template. For a lab device with a self-signed certificate, give that certificate. Empty trusts the system authorities plus the organization's trusted CAs (Settings, Trusted CAs). |
+| `tls_server_name` | string | `""` | TLS Server Name — The name the device's certificate must carry, when it is not the device's management address. Empty checks the management address. |
+| `client_certificate` | string | `""` | Client Certificate — A certificate the step presents to the device (mutual TLS): PEM text or a secret reference. Set it with Client Key. |
+| `client_key` | string | `""` | Client Key — The private key of Client Certificate: a secret reference such as vault://orgs/acme/secrets/gnmi/client-key, or a &#123;&#123; secret('...') }} template. |
+| `allow_insecure_auth` | boolean | `false` | Allow login without TLS — Send the username and password over a plaintext connection, where anyone on the path can read them. Only for lab devices. |
+| `connect_timeout_seconds` | integer | `15` | Connect Timeout (sec) — How long connecting, the TLS handshake and the first request (Capabilities) may take. Defaults to 15. |
+| `rpc_timeout_seconds` | integer | `120` | Request Timeout (sec) — How long the device may take to answer one request. Defaults to 120. |
+| `deletes` | array of string |  | Delete (one path per line) — Paths to delete, one per line. Applied first. |
+| `replaces` | array of string |  | Replace (PATH = JSON, one per line) — Paths whose whole content is replaced by the value, one PATH = JSON per line. Anything under the path the value leaves out is removed. Applied after the deletes. |
+| `updates` | array of string |  | Update (PATH = JSON, one per line) — Paths merged with the value, one PATH = JSON per line; what the value leaves out stays as it is. Text values are written in double quotes. A value from a template is written &#123;&#123; inputs.x \| tojson }}. Applied last. |
+| `encoding` | enum: auto, json_ietf, json | `"auto"` | Encoding — How values are sent. Auto takes JSON_IETF (RFC 7951) when the device lists it, else JSON. |
+| `dry_run` | boolean | `false` | Dry run — Connect, read the current values of the paths and show what would be sent, then stop: nothing is changed. gNMI has no device-side check of a change, so a dry run cannot tell whether the device would accept it. |
+| `commit_mode` | enum: direct, check, later | `"direct"` | Commit — Commit directly: the device applies the change at once. Confirm in this step: a confirmed commit (gNMI's commit confirmed extension), confirmed once a second gNMI connection shows the device is still manageable, else cancelled. Confirm in a later step: a confirmed commit left pending for a gnmi.commit step (or gnmi.cancel_commit), which the device rolls back after Confirm Timeout. The two confirmed modes need a device that supports the extension. Defaults to commit directly. |
+| `confirm_timeout_seconds` | integer | `600` | Confirm Timeout (sec) — How long the device waits for the confirmation before it restores the previous configuration (30-86400). Defaults to 600. |
+| `read_back` | boolean | `true` | Read before and after — Read the configuration of every changed path before the change and after it, and report which paths changed. Off sends the change alone. |
+| `max_parallel_devices` | integer | `1` | Max Parallel Devices — Devices worked on at the same time (1 = one after another). Defaults to 1. |
+
 ## `http.request`
 
 **HTTP Request** · category: Actions · kinds: `ACTION`

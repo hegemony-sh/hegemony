@@ -2689,6 +2689,841 @@
       "run_timeout_margin_seconds": 300
     },
     {
+      "handler_id": "gnmi.cancel_commit",
+      "display_name": "gNMI Cancel Commit",
+      "description": "Roll back the commit an earlier gNMI Set step left pending.",
+      "category": "Actions",
+      "supported_kinds": [
+        "ACTION",
+        "EXECUTE"
+      ],
+      "targeting": {
+        "roles": true,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``gnmi.commit`` and ``gnmi.cancel_commit``.",
+        "properties": {
+          "port": {
+            "default": 9339,
+            "description": "The gNMI port of a device whose inventory record sets none (access_config.gnmi.port, which wins). Defaults to 9339 (the IANA port); vendors differ: 6030 on Arista EOS, 57400 on Nokia SR Linux and Cisco IOS XR, 32767 on Junos.",
+            "maximum": 65535,
+            "minimum": 1,
+            "title": "Port",
+            "type": "integer"
+          },
+          "credentials": {
+            "default": "device",
+            "description": "Device uses each device's SSH username and password from the inventory. Step uses Username and Password below for every device. None sends no login, for a device that authenticates by client certificate alone.",
+            "enum": [
+              "device",
+              "step",
+              "none"
+            ],
+            "title": "Login",
+            "type": "string",
+            "x_option_labels": {
+              "device": "Device's SSH login",
+              "none": "No login (client certificate only)",
+              "step": "Username and password of this step"
+            }
+          },
+          "username": {
+            "default": "",
+            "description": "The gNMI username for every device.",
+            "title": "Username",
+            "type": "string",
+            "x_show_when": {
+              "field": "credentials",
+              "value": "step"
+            }
+          },
+          "password": {
+            "default": "",
+            "description": "The password: a secret reference such as vault://orgs/acme/secrets/gnmi/password, a {{ secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference.",
+            "title": "Password",
+            "type": "string",
+            "x_placeholder": "vault://orgs/acme/secrets/gnmi/password",
+            "x_show_when": {
+              "field": "credentials",
+              "value": "step"
+            }
+          },
+          "use_tls": {
+            "default": true,
+            "description": "Encrypt the connection and verify the device's certificate. Off sends gRPC in plaintext, for lab devices only.",
+            "title": "Use TLS",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "ca_bundle": {
+            "default": "",
+            "description": "Trust only these certificates for the device, instead of the system authorities and the organization's trusted CAs: PEM text, a secret reference, or a {{ secret('...') }} template. For a lab device with a self-signed certificate, give that certificate. Empty trusts the system authorities plus the organization's trusted CAs (Settings, Trusted CAs).",
+            "title": "CA Bundle",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_rows": 3,
+            "x_show_when": {
+              "field": "use_tls",
+              "value": true
+            },
+            "x_widget": "textarea"
+          },
+          "tls_server_name": {
+            "default": "",
+            "description": "The name the device's certificate must carry, when it is not the device's management address. Empty checks the management address.",
+            "title": "TLS Server Name",
+            "type": "string",
+            "x_advanced": true,
+            "x_show_when": {
+              "field": "use_tls",
+              "value": true
+            }
+          },
+          "client_certificate": {
+            "default": "",
+            "description": "A certificate the step presents to the device (mutual TLS): PEM text or a secret reference. Set it with Client Key.",
+            "title": "Client Certificate",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_rows": 3,
+            "x_show_when": {
+              "field": "use_tls",
+              "value": true
+            },
+            "x_widget": "textarea"
+          },
+          "client_key": {
+            "default": "",
+            "description": "The private key of Client Certificate: a secret reference such as vault://orgs/acme/secrets/gnmi/client-key, or a {{ secret('...') }} template.",
+            "title": "Client Key",
+            "type": "string",
+            "x_advanced": true,
+            "x_placeholder": "vault://orgs/acme/secrets/gnmi/client-key",
+            "x_show_when": {
+              "field": "use_tls",
+              "value": true
+            }
+          },
+          "allow_insecure_auth": {
+            "default": false,
+            "description": "Send the username and password over a plaintext connection, where anyone on the path can read them. Only for lab devices.",
+            "title": "Allow login without TLS",
+            "type": "boolean",
+            "x_advanced": true,
+            "x_show_when": {
+              "field": "use_tls",
+              "value": false
+            }
+          },
+          "connect_timeout_seconds": {
+            "default": 15,
+            "description": "How long connecting, the TLS handshake and the first request (Capabilities) may take. Defaults to 15.",
+            "maximum": 300,
+            "minimum": 1,
+            "title": "Connect Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "rpc_timeout_seconds": {
+            "default": 120,
+            "description": "How long the device may take to answer one request. Defaults to 120.",
+            "maximum": 3600,
+            "minimum": 1,
+            "title": "Request Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "change_step": {
+            "default": "",
+            "description": "The gnmi.set step that left the commit pending (Commit: confirm in a later step). Its output names each device's commit id.",
+            "title": "Change Step",
+            "type": "string",
+            "x_placeholder": "Select the change step...",
+            "x_widget": "step-select"
+          },
+          "max_parallel_devices": {
+            "default": 10,
+            "description": "Devices worked on at the same time (1 = one after another). Defaults to 10.",
+            "maximum": 32,
+            "minimum": 1,
+            "title": "Max Parallel Devices",
+            "type": "integer"
+          }
+        },
+        "title": "SettleConfig",
+        "type": "object"
+      },
+      "default_config": {},
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": null,
+      "run_timeout_margin_seconds": 60
+    },
+    {
+      "handler_id": "gnmi.commit",
+      "display_name": "gNMI Confirm Commit",
+      "description": "Confirm the commit an earlier gNMI Set step left pending.",
+      "category": "Actions",
+      "supported_kinds": [
+        "ACTION",
+        "EXECUTE"
+      ],
+      "targeting": {
+        "roles": true,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``gnmi.commit`` and ``gnmi.cancel_commit``.",
+        "properties": {
+          "port": {
+            "default": 9339,
+            "description": "The gNMI port of a device whose inventory record sets none (access_config.gnmi.port, which wins). Defaults to 9339 (the IANA port); vendors differ: 6030 on Arista EOS, 57400 on Nokia SR Linux and Cisco IOS XR, 32767 on Junos.",
+            "maximum": 65535,
+            "minimum": 1,
+            "title": "Port",
+            "type": "integer"
+          },
+          "credentials": {
+            "default": "device",
+            "description": "Device uses each device's SSH username and password from the inventory. Step uses Username and Password below for every device. None sends no login, for a device that authenticates by client certificate alone.",
+            "enum": [
+              "device",
+              "step",
+              "none"
+            ],
+            "title": "Login",
+            "type": "string",
+            "x_option_labels": {
+              "device": "Device's SSH login",
+              "none": "No login (client certificate only)",
+              "step": "Username and password of this step"
+            }
+          },
+          "username": {
+            "default": "",
+            "description": "The gNMI username for every device.",
+            "title": "Username",
+            "type": "string",
+            "x_show_when": {
+              "field": "credentials",
+              "value": "step"
+            }
+          },
+          "password": {
+            "default": "",
+            "description": "The password: a secret reference such as vault://orgs/acme/secrets/gnmi/password, a {{ secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference.",
+            "title": "Password",
+            "type": "string",
+            "x_placeholder": "vault://orgs/acme/secrets/gnmi/password",
+            "x_show_when": {
+              "field": "credentials",
+              "value": "step"
+            }
+          },
+          "use_tls": {
+            "default": true,
+            "description": "Encrypt the connection and verify the device's certificate. Off sends gRPC in plaintext, for lab devices only.",
+            "title": "Use TLS",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "ca_bundle": {
+            "default": "",
+            "description": "Trust only these certificates for the device, instead of the system authorities and the organization's trusted CAs: PEM text, a secret reference, or a {{ secret('...') }} template. For a lab device with a self-signed certificate, give that certificate. Empty trusts the system authorities plus the organization's trusted CAs (Settings, Trusted CAs).",
+            "title": "CA Bundle",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_rows": 3,
+            "x_show_when": {
+              "field": "use_tls",
+              "value": true
+            },
+            "x_widget": "textarea"
+          },
+          "tls_server_name": {
+            "default": "",
+            "description": "The name the device's certificate must carry, when it is not the device's management address. Empty checks the management address.",
+            "title": "TLS Server Name",
+            "type": "string",
+            "x_advanced": true,
+            "x_show_when": {
+              "field": "use_tls",
+              "value": true
+            }
+          },
+          "client_certificate": {
+            "default": "",
+            "description": "A certificate the step presents to the device (mutual TLS): PEM text or a secret reference. Set it with Client Key.",
+            "title": "Client Certificate",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_rows": 3,
+            "x_show_when": {
+              "field": "use_tls",
+              "value": true
+            },
+            "x_widget": "textarea"
+          },
+          "client_key": {
+            "default": "",
+            "description": "The private key of Client Certificate: a secret reference such as vault://orgs/acme/secrets/gnmi/client-key, or a {{ secret('...') }} template.",
+            "title": "Client Key",
+            "type": "string",
+            "x_advanced": true,
+            "x_placeholder": "vault://orgs/acme/secrets/gnmi/client-key",
+            "x_show_when": {
+              "field": "use_tls",
+              "value": true
+            }
+          },
+          "allow_insecure_auth": {
+            "default": false,
+            "description": "Send the username and password over a plaintext connection, where anyone on the path can read them. Only for lab devices.",
+            "title": "Allow login without TLS",
+            "type": "boolean",
+            "x_advanced": true,
+            "x_show_when": {
+              "field": "use_tls",
+              "value": false
+            }
+          },
+          "connect_timeout_seconds": {
+            "default": 15,
+            "description": "How long connecting, the TLS handshake and the first request (Capabilities) may take. Defaults to 15.",
+            "maximum": 300,
+            "minimum": 1,
+            "title": "Connect Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "rpc_timeout_seconds": {
+            "default": 120,
+            "description": "How long the device may take to answer one request. Defaults to 120.",
+            "maximum": 3600,
+            "minimum": 1,
+            "title": "Request Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "change_step": {
+            "default": "",
+            "description": "The gnmi.set step that left the commit pending (Commit: confirm in a later step). Its output names each device's commit id.",
+            "title": "Change Step",
+            "type": "string",
+            "x_placeholder": "Select the change step...",
+            "x_widget": "step-select"
+          },
+          "max_parallel_devices": {
+            "default": 10,
+            "description": "Devices worked on at the same time (1 = one after another). Defaults to 10.",
+            "maximum": 32,
+            "minimum": 1,
+            "title": "Max Parallel Devices",
+            "type": "integer"
+          }
+        },
+        "title": "SettleConfig",
+        "type": "object"
+      },
+      "default_config": {},
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": null,
+      "run_timeout_margin_seconds": 60
+    },
+    {
+      "handler_id": "gnmi.get",
+      "display_name": "gNMI Get",
+      "description": "Read configuration or state data from devices over gNMI.",
+      "category": "Checks",
+      "supported_kinds": [
+        "CHECK",
+        "EXECUTE"
+      ],
+      "targeting": {
+        "roles": true,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``gnmi.get``.",
+        "properties": {
+          "port": {
+            "default": 9339,
+            "description": "The gNMI port of a device whose inventory record sets none (access_config.gnmi.port, which wins). Defaults to 9339 (the IANA port); vendors differ: 6030 on Arista EOS, 57400 on Nokia SR Linux and Cisco IOS XR, 32767 on Junos.",
+            "maximum": 65535,
+            "minimum": 1,
+            "title": "Port",
+            "type": "integer"
+          },
+          "credentials": {
+            "default": "device",
+            "description": "Device uses each device's SSH username and password from the inventory. Step uses Username and Password below for every device. None sends no login, for a device that authenticates by client certificate alone.",
+            "enum": [
+              "device",
+              "step",
+              "none"
+            ],
+            "title": "Login",
+            "type": "string",
+            "x_option_labels": {
+              "device": "Device's SSH login",
+              "none": "No login (client certificate only)",
+              "step": "Username and password of this step"
+            }
+          },
+          "username": {
+            "default": "",
+            "description": "The gNMI username for every device.",
+            "title": "Username",
+            "type": "string",
+            "x_show_when": {
+              "field": "credentials",
+              "value": "step"
+            }
+          },
+          "password": {
+            "default": "",
+            "description": "The password: a secret reference such as vault://orgs/acme/secrets/gnmi/password, a {{ secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference.",
+            "title": "Password",
+            "type": "string",
+            "x_placeholder": "vault://orgs/acme/secrets/gnmi/password",
+            "x_show_when": {
+              "field": "credentials",
+              "value": "step"
+            }
+          },
+          "use_tls": {
+            "default": true,
+            "description": "Encrypt the connection and verify the device's certificate. Off sends gRPC in plaintext, for lab devices only.",
+            "title": "Use TLS",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "ca_bundle": {
+            "default": "",
+            "description": "Trust only these certificates for the device, instead of the system authorities and the organization's trusted CAs: PEM text, a secret reference, or a {{ secret('...') }} template. For a lab device with a self-signed certificate, give that certificate. Empty trusts the system authorities plus the organization's trusted CAs (Settings, Trusted CAs).",
+            "title": "CA Bundle",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_rows": 3,
+            "x_show_when": {
+              "field": "use_tls",
+              "value": true
+            },
+            "x_widget": "textarea"
+          },
+          "tls_server_name": {
+            "default": "",
+            "description": "The name the device's certificate must carry, when it is not the device's management address. Empty checks the management address.",
+            "title": "TLS Server Name",
+            "type": "string",
+            "x_advanced": true,
+            "x_show_when": {
+              "field": "use_tls",
+              "value": true
+            }
+          },
+          "client_certificate": {
+            "default": "",
+            "description": "A certificate the step presents to the device (mutual TLS): PEM text or a secret reference. Set it with Client Key.",
+            "title": "Client Certificate",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_rows": 3,
+            "x_show_when": {
+              "field": "use_tls",
+              "value": true
+            },
+            "x_widget": "textarea"
+          },
+          "client_key": {
+            "default": "",
+            "description": "The private key of Client Certificate: a secret reference such as vault://orgs/acme/secrets/gnmi/client-key, or a {{ secret('...') }} template.",
+            "title": "Client Key",
+            "type": "string",
+            "x_advanced": true,
+            "x_placeholder": "vault://orgs/acme/secrets/gnmi/client-key",
+            "x_show_when": {
+              "field": "use_tls",
+              "value": true
+            }
+          },
+          "allow_insecure_auth": {
+            "default": false,
+            "description": "Send the username and password over a plaintext connection, where anyone on the path can read them. Only for lab devices.",
+            "title": "Allow login without TLS",
+            "type": "boolean",
+            "x_advanced": true,
+            "x_show_when": {
+              "field": "use_tls",
+              "value": false
+            }
+          },
+          "connect_timeout_seconds": {
+            "default": 15,
+            "description": "How long connecting, the TLS handshake and the first request (Capabilities) may take. Defaults to 15.",
+            "maximum": 300,
+            "minimum": 1,
+            "title": "Connect Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "rpc_timeout_seconds": {
+            "default": 120,
+            "description": "How long the device may take to answer one request. Defaults to 120.",
+            "maximum": 3600,
+            "minimum": 1,
+            "title": "Request Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "paths": {
+            "description": "What to read, one gNMI path per line, such as /interfaces/interface[name=Ethernet1]/state. Write origin:/path for another origin (openconfig:/system). A key value from a template is written [name={{ inputs.interface | tojson }}].",
+            "items": {
+              "type": "string"
+            },
+            "title": "Paths (one per line)",
+            "type": "array",
+            "x_col_span": 2,
+            "x_placeholder": "/interfaces/interface[name=Ethernet1]/state/counters",
+            "x_rows": 4,
+            "x_widget": "commands"
+          },
+          "data_type": {
+            "default": "all",
+            "description": "All reads configuration and state; Config only configuration (read-write) nodes; State only state (read-only) nodes; Operational only state nodes that are not derived from configuration. Defaults to all.",
+            "enum": [
+              "all",
+              "config",
+              "state",
+              "operational"
+            ],
+            "title": "Data",
+            "type": "string",
+            "x_option_labels": {
+              "all": "Configuration and state",
+              "config": "Configuration",
+              "operational": "Operational state",
+              "state": "State"
+            }
+          },
+          "encoding": {
+            "default": "auto",
+            "description": "How the device encodes the data. Auto takes JSON_IETF, else JSON, else PROTO, whichever the device lists first in that order.",
+            "enum": [
+              "auto",
+              "json_ietf",
+              "json",
+              "proto",
+              "ascii"
+            ],
+            "title": "Encoding",
+            "type": "string",
+            "x_advanced": true
+          },
+          "max_parallel_devices": {
+            "default": 10,
+            "description": "Devices worked on at the same time (1 = one after another). Defaults to 10.",
+            "maximum": 32,
+            "minimum": 1,
+            "title": "Max Parallel Devices",
+            "type": "integer"
+          }
+        },
+        "title": "GnmiGetConfig",
+        "type": "object"
+      },
+      "default_config": {
+        "data_type": "all",
+        "encoding": "auto"
+      },
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": null,
+      "run_timeout_margin_seconds": 60
+    },
+    {
+      "handler_id": "gnmi.set",
+      "display_name": "gNMI Set",
+      "description": "Change configuration on devices over gNMI: delete, replace and update paths as one transaction, with a dry run and the values before and after.",
+      "category": "Actions",
+      "supported_kinds": [
+        "EXECUTE"
+      ],
+      "targeting": {
+        "roles": true,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``gnmi.set``.",
+        "properties": {
+          "port": {
+            "default": 9339,
+            "description": "The gNMI port of a device whose inventory record sets none (access_config.gnmi.port, which wins). Defaults to 9339 (the IANA port); vendors differ: 6030 on Arista EOS, 57400 on Nokia SR Linux and Cisco IOS XR, 32767 on Junos.",
+            "maximum": 65535,
+            "minimum": 1,
+            "title": "Port",
+            "type": "integer"
+          },
+          "credentials": {
+            "default": "device",
+            "description": "Device uses each device's SSH username and password from the inventory. Step uses Username and Password below for every device. None sends no login, for a device that authenticates by client certificate alone.",
+            "enum": [
+              "device",
+              "step",
+              "none"
+            ],
+            "title": "Login",
+            "type": "string",
+            "x_option_labels": {
+              "device": "Device's SSH login",
+              "none": "No login (client certificate only)",
+              "step": "Username and password of this step"
+            }
+          },
+          "username": {
+            "default": "",
+            "description": "The gNMI username for every device.",
+            "title": "Username",
+            "type": "string",
+            "x_show_when": {
+              "field": "credentials",
+              "value": "step"
+            }
+          },
+          "password": {
+            "default": "",
+            "description": "The password: a secret reference such as vault://orgs/acme/secrets/gnmi/password, a {{ secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference.",
+            "title": "Password",
+            "type": "string",
+            "x_placeholder": "vault://orgs/acme/secrets/gnmi/password",
+            "x_show_when": {
+              "field": "credentials",
+              "value": "step"
+            }
+          },
+          "use_tls": {
+            "default": true,
+            "description": "Encrypt the connection and verify the device's certificate. Off sends gRPC in plaintext, for lab devices only.",
+            "title": "Use TLS",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "ca_bundle": {
+            "default": "",
+            "description": "Trust only these certificates for the device, instead of the system authorities and the organization's trusted CAs: PEM text, a secret reference, or a {{ secret('...') }} template. For a lab device with a self-signed certificate, give that certificate. Empty trusts the system authorities plus the organization's trusted CAs (Settings, Trusted CAs).",
+            "title": "CA Bundle",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_rows": 3,
+            "x_show_when": {
+              "field": "use_tls",
+              "value": true
+            },
+            "x_widget": "textarea"
+          },
+          "tls_server_name": {
+            "default": "",
+            "description": "The name the device's certificate must carry, when it is not the device's management address. Empty checks the management address.",
+            "title": "TLS Server Name",
+            "type": "string",
+            "x_advanced": true,
+            "x_show_when": {
+              "field": "use_tls",
+              "value": true
+            }
+          },
+          "client_certificate": {
+            "default": "",
+            "description": "A certificate the step presents to the device (mutual TLS): PEM text or a secret reference. Set it with Client Key.",
+            "title": "Client Certificate",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_rows": 3,
+            "x_show_when": {
+              "field": "use_tls",
+              "value": true
+            },
+            "x_widget": "textarea"
+          },
+          "client_key": {
+            "default": "",
+            "description": "The private key of Client Certificate: a secret reference such as vault://orgs/acme/secrets/gnmi/client-key, or a {{ secret('...') }} template.",
+            "title": "Client Key",
+            "type": "string",
+            "x_advanced": true,
+            "x_placeholder": "vault://orgs/acme/secrets/gnmi/client-key",
+            "x_show_when": {
+              "field": "use_tls",
+              "value": true
+            }
+          },
+          "allow_insecure_auth": {
+            "default": false,
+            "description": "Send the username and password over a plaintext connection, where anyone on the path can read them. Only for lab devices.",
+            "title": "Allow login without TLS",
+            "type": "boolean",
+            "x_advanced": true,
+            "x_show_when": {
+              "field": "use_tls",
+              "value": false
+            }
+          },
+          "connect_timeout_seconds": {
+            "default": 15,
+            "description": "How long connecting, the TLS handshake and the first request (Capabilities) may take. Defaults to 15.",
+            "maximum": 300,
+            "minimum": 1,
+            "title": "Connect Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "rpc_timeout_seconds": {
+            "default": 120,
+            "description": "How long the device may take to answer one request. Defaults to 120.",
+            "maximum": 3600,
+            "minimum": 1,
+            "title": "Request Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "deletes": {
+            "description": "Paths to delete, one per line. Applied first.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Delete (one path per line)",
+            "type": "array",
+            "x_col_span": 2,
+            "x_placeholder": "/interfaces/interface[name=Loopback9]",
+            "x_rows": 2,
+            "x_widget": "commands"
+          },
+          "replaces": {
+            "description": "Paths whose whole content is replaced by the value, one PATH = JSON per line. Anything under the path the value leaves out is removed. Applied after the deletes.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Replace (PATH = JSON, one per line)",
+            "type": "array",
+            "x_col_span": 2,
+            "x_placeholder": "/system/ntp/config = {\"enabled\": true}",
+            "x_rows": 3,
+            "x_widget": "commands"
+          },
+          "updates": {
+            "description": "Paths merged with the value, one PATH = JSON per line; what the value leaves out stays as it is. Text values are written in double quotes. A value from a template is written {{ inputs.x | tojson }}. Applied last.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Update (PATH = JSON, one per line)",
+            "type": "array",
+            "x_col_span": 2,
+            "x_placeholder": "/interfaces/interface[name=Ethernet1]/config/description = \"uplink\"",
+            "x_rows": 4,
+            "x_widget": "commands"
+          },
+          "encoding": {
+            "default": "auto",
+            "description": "How values are sent. Auto takes JSON_IETF (RFC 7951) when the device lists it, else JSON.",
+            "enum": [
+              "auto",
+              "json_ietf",
+              "json"
+            ],
+            "title": "Encoding",
+            "type": "string",
+            "x_advanced": true
+          },
+          "dry_run": {
+            "default": false,
+            "description": "Connect, read the current values of the paths and show what would be sent, then stop: nothing is changed. gNMI has no device-side check of a change, so a dry run cannot tell whether the device would accept it.",
+            "title": "Dry run",
+            "type": "boolean"
+          },
+          "commit_mode": {
+            "default": "direct",
+            "description": "Commit directly: the device applies the change at once. Confirm in this step: a confirmed commit (gNMI's commit confirmed extension), confirmed once a second gNMI connection shows the device is still manageable, else cancelled. Confirm in a later step: a confirmed commit left pending for a gnmi.commit step (or gnmi.cancel_commit), which the device rolls back after Confirm Timeout. The two confirmed modes need a device that supports the extension. Defaults to commit directly.",
+            "enum": [
+              "direct",
+              "check",
+              "later"
+            ],
+            "title": "Commit",
+            "type": "string",
+            "x_option_labels": {
+              "check": "Confirm in this step",
+              "direct": "Commit directly",
+              "later": "Confirm in a later step"
+            }
+          },
+          "confirm_timeout_seconds": {
+            "default": 600,
+            "description": "How long the device waits for the confirmation before it restores the previous configuration (30-86400). Defaults to 600.",
+            "maximum": 86400,
+            "minimum": 30,
+            "title": "Confirm Timeout (sec)",
+            "type": "integer",
+            "x_hide_when": {
+              "field": "commit_mode",
+              "value": "direct"
+            }
+          },
+          "read_back": {
+            "default": true,
+            "description": "Read the configuration of every changed path before the change and after it, and report which paths changed. Off sends the change alone.",
+            "title": "Read before and after",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "max_parallel_devices": {
+            "default": 1,
+            "description": "Devices worked on at the same time (1 = one after another). Defaults to 1.",
+            "maximum": 32,
+            "minimum": 1,
+            "title": "Max Parallel Devices",
+            "type": "integer"
+          }
+        },
+        "title": "GnmiSetConfig",
+        "type": "object"
+      },
+      "default_config": {
+        "encoding": "auto",
+        "read_back": true,
+        "commit_mode": "direct"
+      },
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": null,
+      "run_timeout_margin_seconds": 60
+    },
+    {
       "handler_id": "http.request",
       "display_name": "HTTP Request",
       "description": "Send an HTTP(S) request with any method, headers, body and authentication, and return the response for later steps.",

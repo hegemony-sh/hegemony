@@ -113,6 +113,10 @@ api = [
     # Remote shell commands on Linux/Unix hosts over SSH (shell.execute).
     "hegemony-steps-shell>=0.71.0,<0.72.0",
     "hegemony-steps-netconf>=0.69.1,<0.70.0",
+    # gNMI reads and transactional changes (gnmi.get, gnmi.set) with confirmed
+    # commits (gnmi.commit, gnmi.cancel_commit); the steps dial the device
+    # themselves over gRPC with TLS.
+    "hegemony-steps-gnmi>=0.72.0,<0.73.0",
     # NAPALM getters and configuration changes (napalm.*); sessions open
     # through the napalm device transport below (services.open_napalm).
     "hegemony-steps-napalm>=0.69.1,<0.70.0",
@@ -193,6 +197,10 @@ worker = [
     # Remote shell commands on Linux/Unix hosts over SSH (shell.execute).
     "hegemony-steps-shell>=0.71.0,<0.72.0",
     "hegemony-steps-netconf>=0.69.1,<0.70.0",
+    # gNMI reads and transactional changes (gnmi.get, gnmi.set) with confirmed
+    # commits (gnmi.commit, gnmi.cancel_commit); the steps dial the device
+    # themselves over gRPC with TLS.
+    "hegemony-steps-gnmi>=0.72.0,<0.73.0",
     # NAPALM getters and configuration changes (napalm.*); sessions open
     # through the napalm device transport below (services.open_napalm).
     "hegemony-steps-napalm>=0.69.1,<0.70.0",
@@ -417,6 +425,7 @@ known-first-party = [
     "hegemony_steps_flow",
     "hegemony_steps_shell",
     "hegemony_steps_netconf",
+    "hegemony_steps_gnmi",
     "hegemony_steps_git",
     "hegemony_steps_monitor",
     "hegemony_steps_http",

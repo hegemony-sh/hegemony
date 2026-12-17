@@ -237,6 +237,10 @@
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
+    "hegemony-steps-gnmi==0.72.0": {
+      "license": "AGPL-3.0-or-later AND Apache-2.0",
+      "source": "expression"
+    },
     "hegemony-steps-http==0.72.0": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
