@@ -377,6 +377,17 @@ set `winrm` there only on a provider that reads Windows servers alone, for
 example one filtered to them. A device with both `winrm` and `jump_host` is
 refused when a step runs.
 
+### gNMI port
+
+A device whose access config has a `gnmi` section with a `port` is dialled on
+that port by the gnmi steps, as described in [Devices](devices.md#gnmi-port).
+A provider can set it in its `default_access_config`, for a provider whose
+devices all serve gNMI (gRPC Network Management Interface) on the same port;
+the Git provider also takes it from a device file, and a device's own port
+wins over the default. The port must be a whole number from 1 to 65535: text,
+`true` or `false`, or another key in the section is refused when the provider
+is saved, or fails that record's projection.
+
 A failed sync is not parked for the provider's whole interval. It retries
 after 60 seconds, then 2 minutes, then 4, doubling per consecutive failure
 and never waiting longer than the interval itself, so a rotated token or a

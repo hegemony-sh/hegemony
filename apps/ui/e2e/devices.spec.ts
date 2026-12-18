@@ -469,3 +469,25 @@ test('WinRM access is saved as its own scope and reloads into the form @smoke', 
   await expect(page.getByLabel('WinRM Username Ref')).toHaveValue('svc-hegemony@corp.example');
   await expect(page.getByLabel("Check the host's TLS certificate")).not.toBeChecked();
 });
+
+test('a gNMI port is saved as its own scope and reloads into the form @smoke', async ({ page }) => {
+  await setupApiMocks(page);
+  await page.goto('/devices/new');
+  await page.getByLabel('Device Name *').fill('srl-1');
+  await page.getByLabel('Management Host *').fill('192.0.2.50');
+  // The browser refuses a port out of range, so nothing is sent.
+  await page.getByLabel('gNMI Port').fill('70000');
+  await page.getByRole('button', { name: 'Create Device', exact: true }).click();
+  expect(
+    await page.getByLabel('gNMI Port').evaluate((input: HTMLInputElement) => input.validity.valid),
+  ).toBe(false);
+  await expect(page).toHaveURL(/\/devices\/new$/);
+  await page.getByLabel('gNMI Port').fill('57400');
+  const saved = page.waitForRequest(
+    (request) => request.method() === 'POST' && request.url().endsWith('/devices'),
+  );
+  await page.getByRole('button', { name: 'Create Device', exact: true }).click();
+  expect((await saved).postDataJSON().access_config.gnmi).toEqual({ port: 57400 });
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await expect(page.getByLabel('gNMI Port')).toHaveValue('57400');
+});

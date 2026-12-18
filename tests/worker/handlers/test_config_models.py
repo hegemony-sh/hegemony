@@ -313,6 +313,17 @@ EXAMPLE_CONFIGS: dict[str, dict] = {
         "poll_interval_seconds": 60,
         "max_wait_seconds": 3600,
     },
+    "gnmi.get": {
+        "paths": ["/interfaces/interface[name=ethernet-1/1]/state"],
+    },
+    "gnmi.set": {
+        "replaces": ['/system/ntp/config = {"enabled": true}'],
+        "updates": ['/system/config/hostname = "edge-01"'],
+        "commit_mode": "later",
+        "confirm_timeout_seconds": 300,
+    },
+    "gnmi.commit": {"change_step": "set_config"},
+    "gnmi.cancel_commit": {"change_step": "set_config"},
     "netconf.get": {
         "source": "running",
         "filter_type": "subtree",

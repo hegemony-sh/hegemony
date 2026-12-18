@@ -145,6 +145,20 @@ files, the section is `access_config.winrm` with the keys `username_ref`,
 `password_ref`, `port`, `https`, `verify_tls` and `auth`
 (`ntlm`). Unknown keys and wrong types are refused when the device is saved.
 
+### gNMI port
+
+The gnmi steps (`gnmi.get`, `gnmi.set`, `gnmi.commit`, `gnmi.cancel_commit`)
+dial the port each step names, 9339 by default. Set **gNMI Port** on a device
+that serves gNMI (gRPC Network Management Interface) on another port, for
+example 57400 on Nokia SR Linux, so one step can reach devices of several
+vendors. The steps log in with the device's SSH username and password refs
+and verify its TLS certificate against the worker's trust store and the
+organization's Trusted CAs.
+
+In the API and in configuration exchange files the section is
+`access_config.gnmi` with the one key `port`, a whole number from 1 to 65535.
+Unknown keys and a text port are refused when the device is saved.
+
 ### Host keys
 
 Shell and network-CLI steps check the SSH host key of the device and of its
