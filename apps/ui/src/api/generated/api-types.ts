@@ -236,7 +236,8 @@ export interface paths {
      *     not match, so a filtered export does not read them again.
      *
      *     When ``X-Hegemony-Oldest-Seq`` is above ``after_seq + 1``, retention has
-     *     removed entries this client never read.
+     *     removed entries this client never read. ``X-Hegemony-Export-Complete`` is
+     *     false while a page is full or entries are still waiting for a number.
      */
     get: operations['export_audit_logs_audit_logs_export_get'];
     put?: never;

@@ -12,6 +12,11 @@ only to entries that have committed, under one lock, each pass continuing from
 the highest number already given. Once a reader has seen ``seq`` N, every entry
 numbered N or lower is already there, so resuming after N misses nothing.
 
+The highest number given is kept in ``audit_log_sequence``, not derived from
+the entries: retention may delete the highest-numbered ones, and a number
+must never be given twice. Locking that row is also what makes passes take
+turns.
+
 The order of ``seq`` is the order entries were numbered, which is close to
 commit order; ``ts`` may go backwards by the length of a slow transaction.
 
@@ -21,36 +26,61 @@ pass from its own loop.
 
 from __future__ import annotations
 
-from sqlalchemy import func, select, text, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..models import AuditLog
+from ..models import AuditLog, AuditLogSequence
 
-# One lock for every API process: two passes at once would hand out the same numbers.
-SEQUENCE_LOCK_KEY = "hegemony.audit_log.sequence"
+#: The id of the one row of ``audit_log_sequence``.
+SEQUENCE_ROW_ID = 1
 
 #: How many entries one pass numbers at most, so a backlog never holds the lock long.
 SEQUENCE_BATCH_SIZE = 10_000
 
 
+async def _lock_highest(db: AsyncSession) -> int:
+    """Lock the high-water mark row and return the highest number given so far.
+
+    Under READ COMMITTED a ``FOR UPDATE`` that waited reads the row as the
+    pass before it committed it, and each later statement sees that pass's
+    numbers. The row is created on first use where the migration did not
+    (the SQLite test schema), from the entries numbered so far.
+    """
+    statement = (
+        select(AuditLogSequence.last_seq)
+        .where(AuditLogSequence.id == SEQUENCE_ROW_ID)
+        .with_for_update()
+    )
+    highest = (await db.execute(statement)).scalar_one_or_none()
+    if highest is None:
+        start = (await db.execute(select(func.coalesce(func.max(AuditLog.seq), 0)))).scalar_one()
+        db.add(AuditLogSequence(id=SEQUENCE_ROW_ID, last_seq=start))
+        await db.flush()
+        highest = (await db.execute(statement)).scalar_one()
+    return highest
+
+
+async def highest_audit_seq(db: AsyncSession) -> int:
+    """The highest number given so far, without the lock; 0 before the first."""
+    highest = (
+        await db.execute(
+            select(AuditLogSequence.last_seq).where(AuditLogSequence.id == SEQUENCE_ROW_ID)
+        )
+    ).scalar_one_or_none()
+    return highest or 0
+
+
 async def sequence_audit_entries(db: AsyncSession, *, batch_size: int = SEQUENCE_BATCH_SIZE) -> int:
     """Number up to ``batch_size`` committed entries that have no ``seq`` yet.
 
-    Oldest first, by (ts, id). Returns how many were numbered. Nothing is
-    committed here: the caller commits, which also releases the lock. The new
-    numbers are visible to other readers only after that commit.
+    Oldest first, by (ts, id). Returns how many were numbered; a full batch
+    means more may be waiting. Nothing is committed here: the caller commits,
+    which also releases the lock. The new numbers are visible to other
+    readers only after that commit.
     """
     if batch_size < 1:
         raise ValueError("batch_size must be at least 1")
-    bind = db.bind
-    if bind is not None and bind.dialect.name == "postgresql":
-        # Under READ COMMITTED each statement after this one sees the commit of
-        # the pass that held the lock before, so max(seq) below is current.
-        await db.execute(
-            text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
-            {"key": SEQUENCE_LOCK_KEY},
-        )
-    highest = (await db.execute(select(func.coalesce(func.max(AuditLog.seq), 0)))).scalar_one()
+    highest = await _lock_highest(db)
     ids = (
         (
             await db.execute(
@@ -67,5 +97,10 @@ async def sequence_audit_entries(db: AsyncSession, *, batch_size: int = SEQUENCE
         await db.execute(
             update(AuditLog),
             [{"id": entry_id, "seq": highest + n} for n, entry_id in enumerate(ids, start=1)],
+        )
+        await db.execute(
+            update(AuditLogSequence)
+            .where(AuditLogSequence.id == SEQUENCE_ROW_ID)
+            .values(last_seq=highest + len(ids))
         )
     return len(ids)

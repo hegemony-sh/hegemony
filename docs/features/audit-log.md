@@ -313,7 +313,7 @@ The response headers carry the cursor:
 | Header | Meaning |
 | --- | --- |
 | `X-Hegemony-Next-After-Seq` | The `after_seq` to ask with next time. Keep it. |
-| `X-Hegemony-Export-Complete` | `true` when the call reached the newest entry, `false` when more are waiting. |
+| `X-Hegemony-Export-Complete` | `true` when the call reached the newest entry, `false` when more are waiting, either past a full page or still to be numbered. |
 | `X-Hegemony-Oldest-Seq` | The lowest `seq` still kept. Above `after_seq + 1`, retention removed entries this client never read. |
 
 The filters `start_date`, `end_date`, `actions`, `outcomes`,

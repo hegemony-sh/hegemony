@@ -21,7 +21,12 @@ other column, is refused as before.
 
 Entries that exist are numbered here, oldest first by (ts, id).
 
+The highest number given is kept in ``audit_log_sequence`` (one row), apart
+from the entries: retention may delete the highest-numbered entries, and the
+next number must still follow the highest ever given.
+
 Adds:
+- table audit_log_sequence (one row: the highest seq given)
 - column audit_logs.seq (BIGINT, nullable)
 - unique index ix_audit_logs_seq
 - partial index ix_audit_logs_unsequenced on (ts, id) WHERE seq IS NULL
@@ -85,8 +90,21 @@ FROM (
 WHERE entry.id = numbered.id
 """
 
+SEED_SQL = """
+INSERT INTO audit_log_sequence (id, last_seq)
+SELECT 1, COALESCE(MAX(seq), 0) FROM audit_logs
+"""
+
 
 def upgrade() -> None:
+    # === Tables ===
+    op.create_table(
+        "audit_log_sequence",
+        sa.Column("id", sa.Integer(), primary_key=True),
+        sa.Column("last_seq", sa.BigInteger(), nullable=False, server_default=sa.text("0")),
+        sa.CheckConstraint("id = 1", name="ck_audit_log_sequence_single_row"),
+    )
+
     # === Columns ===
     op.add_column("audit_logs", sa.Column("seq", sa.BigInteger(), nullable=True))
 
@@ -97,6 +115,7 @@ def upgrade() -> None:
 
     # === Data ===
     op.execute(sa.text(BACKFILL_SQL))
+    op.execute(sa.text(SEED_SQL))
 
     # === Indexes ===
     op.create_index("ix_audit_logs_seq", "audit_logs", ["seq"], unique=True)
@@ -113,3 +132,4 @@ def downgrade() -> None:
     op.drop_index("ix_audit_logs_seq", table_name="audit_logs")
     op.execute(sa.text(TRIGGER_FUNCTION_BASELINE))
     op.drop_column("audit_logs", "seq")
+    op.drop_table("audit_log_sequence")

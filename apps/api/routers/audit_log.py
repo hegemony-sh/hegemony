@@ -36,7 +36,11 @@ from ..schemas import (
     CleanupResult,
 )
 from ..services import audit_export
-from ..services.audit_sequence import sequence_audit_entries
+from ..services.audit_sequence import (
+    SEQUENCE_BATCH_SIZE,
+    highest_audit_seq,
+    sequence_audit_entries,
+)
 from ..tenancy import OrgContext
 from ..utils.http_content import attachment_content_disposition
 
@@ -355,17 +359,23 @@ async def export_audit_logs(
     not match, so a filtered export does not read them again.
 
     When ``X-Hegemony-Oldest-Seq`` is above ``after_seq + 1``, retention has
-    removed entries this client never read.
+    removed entries this client never read. ``X-Hegemony-Export-Complete`` is
+    false while a page is full or entries are still waiting for a number.
     """
     # Number what has committed since the last pass, and make the numbers
-    # visible, before reading by them.
-    await sequence_audit_entries(db)
+    # visible, before reading by them. A full batch may leave more waiting.
+    batch = SEQUENCE_BATCH_SIZE
+    backlog = await sequence_audit_entries(db, batch_size=batch) == batch
     await db.commit()
 
     # Every entry numbered up to here is already committed: the sequencer
     # hands out numbers only under its lock, continuing from the highest.
-    highest = (await db.execute(select(func.coalesce(func.max(AuditLogModel.seq), 0)))).scalar_one()
-    oldest = (await db.execute(select(func.coalesce(func.min(AuditLogModel.seq), 0)))).scalar_one()
+    highest = await highest_audit_seq(db)
+    # With every numbered entry deleted by retention, the next one kept is
+    # the one after the highest.
+    oldest = (await db.execute(select(func.min(AuditLogModel.seq)))).scalar_one()
+    if oldest is None:
+        oldest = highest + 1
 
     filters = _org_scope_filters(org) + _entry_filters(
         start_date=start_date,
@@ -395,9 +405,11 @@ async def export_audit_logs(
     entries = [AuditLogEntry.model_validate(row) for row in rows]
 
     # A full page may have more behind it; a short one read everything up to
-    # `highest`, matching or not, so the next call starts after that.
-    complete = len(entries) < limit
-    next_after = max(after_seq, highest) if complete else (entries[-1].seq or after_seq)
+    # `highest`, matching or not, so the next call starts after that. It is
+    # complete only if nothing committed is still waiting for a number.
+    short = len(entries) < limit
+    next_after = max(after_seq, highest) if short else (entries[-1].seq or after_seq)
+    complete = short and not backlog
 
     logger.info(
         "Audit log exported",

@@ -2126,6 +2126,26 @@ class AuditLog(Base):
     )
 
 
+class AuditLogSequence(Base):
+    """The highest ``seq`` the sequencer has given, kept apart from the entries.
+
+    One row (``id`` 1). Retention may delete the entries with the highest
+    numbers; deriving the next number from what remains would give out a
+    number a reader has already passed. The sequencer locks this row, reads
+    it, numbers entries after it and stores the new highest in the same
+    transaction (``apps/api/services/audit_sequence.py``).
+    """
+
+    __tablename__ = "audit_log_sequence"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    last_seq: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default=text("0")
+    )
+
+    __table_args__ = (CheckConstraint("id = 1", name="ck_audit_log_sequence_single_row"),)
+
+
 # ============================================================
 # Configuration Exchange Models
 # ============================================================

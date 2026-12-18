@@ -14,12 +14,12 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.auth.org_scope import classify_route
 from apps.api.auth.permissions import lookup_permission
-from apps.api.models import AuditLog
+from apps.api.models import AuditLog, AuditLogSequence
 from apps.api.services import audit_export
 from apps.api.services.audit_sequence import sequence_audit_entries
 from tests.tenancy_helpers import DEFAULT_ORG_ID, org_ctx
@@ -117,6 +117,29 @@ async def test_a_pass_numbers_at_most_one_batch(db_session: AsyncSession) -> Non
 
 
 @pytest.mark.asyncio
+async def test_numbers_are_never_given_twice_after_retention_deletes_the_highest(
+    db_session: AsyncSession,
+) -> None:
+    """Retention can delete the highest-numbered entries; the next keeps counting up."""
+    db_session.add_all([_entry(0), _entry(1)])
+    await db_session.commit()
+    await sequence_audit_entries(db_session)
+    await db_session.commit()
+
+    # What retention does (SQLite has no append-only trigger).
+    await db_session.execute(delete(AuditLog))
+    await db_session.commit()
+    db_session.add(_entry(2))
+    await db_session.commit()
+    await sequence_audit_entries(db_session)
+    await db_session.commit()
+
+    assert await _seqs(db_session) == [(2, 3)]
+    highest = await db_session.execute(select(AuditLogSequence.last_seq))
+    assert highest.scalar_one() == 3
+
+
+@pytest.mark.asyncio
 async def test_the_export_writes_hegemony_v1_lines_in_journal_order(
     api_client, db_session: AsyncSession
 ) -> None:
@@ -176,6 +199,28 @@ async def test_a_client_pages_through_and_resumes_after_late_entries(
     page = await api_client.get(URL, params={"after_seq": "6"})
     assert page.text == ""
     assert page.headers["x-hegemony-next-after-seq"] == "6"
+    assert page.headers["x-hegemony-export-complete"] == "true"
+
+
+@pytest.mark.asyncio
+async def test_the_export_is_not_complete_while_entries_wait_for_a_number(
+    api_client, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One call numbers one batch; a short page is not the end while more wait."""
+    from apps.api.routers import audit_log as audit_log_router
+
+    monkeypatch.setattr(audit_log_router, "SEQUENCE_BATCH_SIZE", 2)
+    db_session.add_all([_entry(0, action="create"), _entry(1, action="create")])
+    db_session.add(_entry(2, action="update"))
+    await db_session.commit()
+
+    page = await api_client.get(URL, params={"actions": "update"})
+    assert page.text == ""
+    assert page.headers["x-hegemony-next-after-seq"] == "2"
+    assert page.headers["x-hegemony-export-complete"] == "false"
+
+    page = await api_client.get(URL, params={"actions": "update", "after_seq": "2"})
+    assert [line["seq"] for line in _lines(page)] == [3]
     assert page.headers["x-hegemony-export-complete"] == "true"
 
 

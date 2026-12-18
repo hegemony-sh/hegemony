@@ -37,8 +37,11 @@ drift in production.
 `ts` is set when `emit_audit_log` builds the row, not when the transaction
 commits, so it cannot order the log for a reader that resumes. `seq` does:
 the sequencer (`apps/api/services/audit_sequence.py`) numbers committed
-entries 1, 2, 3, ... with no gaps, under a PostgreSQL advisory lock, each pass
-continuing from the highest number given. An entry still in an open
+entries 1, 2, 3, ... with no gaps. Each pass locks the one row of
+`audit_log_sequence`, which holds the highest number ever given, continues
+from it and stores the new highest in the same transaction. The mark is kept
+apart from the entries because retention may delete the highest-numbered
+ones, and a number is never given twice. An entry still in an open
 transaction is not visible to it, so it gets the next number once it commits.
 A reader that has seen `seq` N has therefore seen every entry up to N.
 

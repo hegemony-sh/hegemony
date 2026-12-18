@@ -10,7 +10,9 @@
 - the append-only trigger lets an UPDATE set ``seq`` once on an entry that has
   none, and refuses every other UPDATE as before;
 - the sequencer numbers only committed entries, and two passes at once never
-  hand out the same number or leave a gap.
+  hand out the same number or leave a gap;
+- after retention deletes the highest-numbered entries, numbering continues
+  above them.
 
 Builds an empty database of its own on the server ``HEGEMONY_TEST_DATABASE_URL``
 names and drops it afterwards; the test skips without one.
@@ -90,6 +92,9 @@ async def test_the_upgrade_numbers_existing_entries_and_the_downgrade_drops_seq(
 
     await _migrate(engine, _REVISION)
     assert await _numbered(engine) == [("first", 1), ("second", 2), ("third", 3)]
+    async with engine.connect() as connection:
+        mark = await connection.execute(text("SELECT id, last_seq FROM audit_log_sequence"))
+        assert mark.all() == [(1, 3)]
 
     await _migrate(engine, _BEFORE, downgrade=True)
     async with engine.connect() as connection:
@@ -177,3 +182,25 @@ async def test_passes_at_once_hand_out_each_number_once(engine: AsyncEngine) -> 
     assert all(seq is not None for _, seq in numbered)
     seqs = sorted(seq for _, seq in numbered if seq is not None)
     assert seqs == list(range(1, 201))
+
+
+@pytest.mark.asyncio
+async def test_numbering_continues_above_entries_retention_deleted(engine: AsyncEngine) -> None:
+    await _migrate(engine, "head")
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    async with engine.begin() as connection:
+        for age in (30, 20):
+            await connection.execute(text(_INSERT), {"action": "old", "age": age})
+    async with sessions() as db:
+        await sequence_audit_entries(db)
+        await db.commit()
+
+    async with engine.begin() as connection:
+        await connection.execute(text("SET LOCAL hegemony.audit_maintenance = 'on'"))
+        await connection.execute(text("DELETE FROM audit_logs"))
+        await connection.execute(text(_INSERT), {"action": "new", "age": 0})
+    async with sessions() as db:
+        await sequence_audit_entries(db)
+        await db.commit()
+
+    assert await _numbered(engine) == [("new", 3)]
