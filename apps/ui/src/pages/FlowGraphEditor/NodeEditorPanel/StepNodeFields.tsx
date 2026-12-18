@@ -55,11 +55,26 @@ import {
   ProtoGroup,
   ProtoNav,
   ProtoPanelGroup,
+  ProtoPlainGroups,
   ProtoProblemBar,
   ProtoSection,
   protoVariant,
 } from './StepPanelProto';
 import { FolderOpen, Gauge, Puzzle, Shield, Tag } from 'lucide-react';
+
+// UX prototype: each step's values as they were when it was first opened here,
+// standing in for the last saved version.
+const PROTO_BASELINE = new Map<string, { params: Record<string, unknown>; timeout?: number }>();
+// UX prototype: what an empty box really means, shown as faded text in the box.
+const PROTO_EFFECTIVE: Record<string, string> = {
+  memory: 'No limit',
+  cpus: 'No limit',
+  entrypoint: "The image's own entrypoint",
+  timeout_seconds: 'Same as the step timeout',
+  network_mode: 'Docker default network',
+  pid_mode: 'Its own process namespace',
+  working_dir: '/workspace (default)',
+};
 
 // Labelled once so the editor's dropdown and the read-only badge agree.
 const EXECUTION_AFFINITY_LABELS = [
@@ -663,6 +678,20 @@ export function StepNodeFields({
       ? `This step's own time limit (${handlerSchema.runTimeout.field}) gives it at least ${ownTimeLimitTimeout}s.`
       : null;
 
+  const protoAffinityLabels =
+    protoVariant() === 'Q'
+      ? EXECUTION_AFFINITY_LABELS.map((o) =>
+          o.value === 'inherit'
+            ? {
+                ...o,
+                label: `From the flow: ${
+                  EXECUTION_AFFINITY_LABELS.find((x) => x.value === flowExecutionAffinity)?.label ??
+                  flowExecutionAffinity
+                }`,
+              }
+            : o,
+        )
+      : EXECUTION_AFFINITY_LABELS;
   const timeoutField = (
     <>
       <div className="space-y-1.5">
@@ -696,7 +725,17 @@ export function StepNodeFields({
               });
             }}
             placeholder={
-              flowStepTimeoutSeconds != null ? String(flowStepTimeoutSeconds) : 'Use flow/default'
+              protoVariant() === 'Q'
+                ? flowStepTimeoutSeconds != null
+                  ? `From the flow: ${flowStepTimeoutSeconds}s`
+                  : handlerDefaultTimeout != null
+                    ? `Handler default: ${handlerDefaultTimeout}s`
+                    : ownTimeLimitTimeout != null
+                      ? `At least ${ownTimeLimitTimeout}s (the handler's own limit)`
+                      : 'Platform default'
+                : flowStepTimeoutSeconds != null
+                  ? String(flowStepTimeoutSeconds)
+                  : 'Use flow/default'
             }
           />
         )}
@@ -731,7 +770,7 @@ export function StepNodeFields({
                     : undefined,
               });
             }}
-            placeholder="1 (default)"
+            placeholder={protoVariant() === 'Q' ? 'Once (default)' : '1 (default)'}
           />
         )}
         {!readOnly && (data.trigger_limit ?? 1) === 1 && (
@@ -757,7 +796,7 @@ export function StepNodeFields({
         {readOnly ? (
           <ReadOnlySelectValue
             value={data.execution_affinity ?? 'inherit'}
-            options={EXECUTION_AFFINITY_LABELS}
+            options={protoAffinityLabels}
           />
         ) : (
           <Select
@@ -783,7 +822,7 @@ export function StepNodeFields({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {EXECUTION_AFFINITY_LABELS.map((option) => (
+              {protoAffinityLabels.map((option) => (
                 <SelectItem key={option.value} value={option.value}>
                   {option.label}
                 </SelectItem>
@@ -1021,7 +1060,28 @@ export function StepNodeFields({
     affinityLabel,
   ].join(' · ');
 
-  const polish = variant.startsWith('P');
+  const q = variant === 'Q';
+  const polish = variant.startsWith('P') || q;
+  if (!PROTO_BASELINE.has(nodeId)) {
+    PROTO_BASELINE.set(nodeId, {
+      params: structuredClone(data.params ?? {}),
+      timeout: data.policy?.timeout_sec ?? undefined,
+    });
+  }
+  const baseline = PROTO_BASELINE.get(nodeId)!;
+  const fmtValue = (v: unknown) => {
+    if (v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0))
+      return 'empty';
+    if (Array.isArray(v)) return v.join(', ');
+    if (typeof v === 'object')
+      return Object.entries(v as Record<string, unknown>)
+        .map(([k, x]) => `${k}=${String(x)}`)
+        .join(', ');
+    return String(v);
+  };
+  const isEditedKey = (k: string) =>
+    JSON.stringify(data.params?.[k] ?? null) !== JSON.stringify(baseline.params[k] ?? null);
+  const timeoutEdited = q && (data.policy?.timeout_sec ?? null) !== (baseline.timeout ?? null);
   const fieldMode = variant.includes('+f') || polish;
   const isChangedField = (f: (typeof protoHandlerFields)[number]) => {
     const v = data.params?.[f.key];
@@ -1050,7 +1110,69 @@ export function StepNodeFields({
     'Environment & secrets': 'what it can read',
     Resources: 'limits',
   };
+  const ghosted = (f: (typeof protoHandlerFields)[number]) =>
+    PROTO_EFFECTIVE[f.key]
+      ? {
+          ...f,
+          placeholder: PROTO_EFFECTIVE[f.key],
+          helperText: f.placeholder
+            ? `Example: ${f.placeholder}. ${f.helperText ?? ''}`
+            : f.helperText,
+        }
+      : f.placeholder
+        ? { ...f, placeholder: `e.g. ${f.placeholder}` }
+        : f;
+  const qField = (f: (typeof protoHandlerFields)[number]) => {
+    const g = ghosted(f);
+    return (
+      <ProtoFieldCalm
+        key={f.key}
+        id={f.key}
+        changed={isChangedField(f)}
+        missing={Boolean(f.required) && isEmptyParam(data.params?.[f.key])}
+        helpText={g.helperText}
+        edited={
+          isEditedKey(f.key)
+            ? {
+                was: fmtValue(baseline.params[f.key]),
+                onUndo: () => handleParamsPatch({ [f.key]: baseline.params[f.key] }),
+              }
+            : undefined
+        }
+        onReset={() => handleParamsPatch({ [f.key]: undefined })}
+      >
+        {renderSchemaFields([g])}
+      </ProtoFieldCalm>
+    );
+  };
+  const handlerEdited = q ? protoHandlerFields.filter((f) => isEditedKey(f.key)).length : 0;
   const groupedHandlerFields = () => {
+    if (q) {
+      const groups = new Map<string, typeof protoHandlerFields>();
+      const rest: typeof protoHandlerFields = [];
+      for (const f of protoHandlerFields) {
+        const g = containerBacked ? PROTO_GROUPS[f.key] : undefined;
+        if (g) groups.set(g, [...(groups.get(g) ?? []), f]);
+        else if (!f.advanced) groups.set('Settings', [...(groups.get('Settings') ?? []), f]);
+        else rest.push(f);
+      }
+      return (
+        <ProtoPlainGroups
+          groups={[...groups.entries()].map(([title, list]) => ({
+            title,
+            hint: GROUP_HINTS[title],
+            set: list.filter(isChangedField).length,
+            edited: list.filter((f) => isEditedKey(f.key)).length,
+            items: list.map(qField),
+          }))}
+          more={{
+            count: rest.length,
+            set: rest.filter(isChangedField).length,
+            items: rest.map(qField),
+          }}
+        />
+      );
+    }
     if (polish) {
       return (
         <ProtoAddableFields
@@ -1206,7 +1328,7 @@ export function StepNodeFields({
       icon={Puzzle}
       title="Handler"
       summary={selectedHandlerLabel}
-      status={{ missing: missingHandler, changed: handlerChanged }}
+      status={{ missing: missingHandler, changed: handlerChanged, edited: handlerEdited }}
     >
       {handlerHeader}
       {handlerSchema && groupedHandlerFields()}
@@ -1247,24 +1369,62 @@ export function StepNodeFields({
       icon={Gauge}
       title="Execution"
       summary={execSummary}
-      status={{ changed: execChanged }}
+      status={{ changed: execChanged, edited: timeoutEdited ? 1 : 0 }}
       defaultOpen={variant.startsWith('B')}
     >
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xs text-muted-foreground">Step timeout</span>
-        <InheritHint
-          overridden={timeoutOverridden}
-          inheritedLabel={inheritedTimeout}
-          onReset={() =>
-            onUpdate(nodeId, {
-              policy: buildStepPolicyWithTimeoutOverride(data.policy, undefined),
-            })
-          }
-        />
-      </div>
-      {timeoutField}
-      {triggerField}
-      {affinityField}
+      {!q && (
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs text-muted-foreground">Step timeout</span>
+          <InheritHint
+            overridden={timeoutOverridden}
+            inheritedLabel={inheritedTimeout}
+            onReset={() =>
+              onUpdate(nodeId, {
+                policy: buildStepPolicyWithTimeoutOverride(data.policy, undefined),
+              })
+            }
+          />
+        </div>
+      )}
+      {q ? (
+        <div className="-my-1 divide-y divide-border/60">
+          <ProtoFieldCalm
+            id="step-timeout"
+            helpText={[stepTimeoutHelperText, ownTimeLimitNote].filter(Boolean).join(' ')}
+            edited={
+              timeoutEdited
+                ? {
+                    was: fmtValue(baseline.timeout),
+                    onUndo: () =>
+                      onUpdate(nodeId, {
+                        policy: buildStepPolicyWithTimeoutOverride(data.policy, baseline.timeout),
+                      }),
+                  }
+                : undefined
+            }
+          >
+            {timeoutField}
+          </ProtoFieldCalm>
+          <ProtoFieldCalm
+            id="trigger-limit"
+            helpText="How many times this step may run when several paths reach it. Once by default; 0 means no limit."
+          >
+            {triggerField}
+          </ProtoFieldCalm>
+          <ProtoFieldCalm
+            id="affinity"
+            helpText="Which worker runs this step. With no choice of its own, the step follows the flow's setting."
+          >
+            {affinityField}
+          </ProtoFieldCalm>
+        </div>
+      ) : (
+        <>
+          {timeoutField}
+          {triggerField}
+          {affinityField}
+        </>
+      )}
     </ProtoSection>
   );
 
@@ -1291,7 +1451,7 @@ export function StepNodeFields({
       {
         id: 'handler',
         label: 'Handler',
-        status: { missing: missingHandler, changed: handlerChanged },
+        status: { missing: missingHandler, changed: handlerChanged, edited: handlerEdited },
       },
       ...(filesSection ? [{ id: 'files', label: 'Files' }] : []),
       ...(networkSection
@@ -1303,7 +1463,11 @@ export function StepNodeFields({
             },
           ]
         : []),
-      { id: 'execution', label: 'Execution', status: { changed: execChanged } },
+      {
+        id: 'execution',
+        label: 'Execution',
+        status: { changed: execChanged, edited: timeoutEdited ? 1 : 0 },
+      },
       { id: 'step', label: 'Step' },
     ];
     const dialog = !readOnly && (
@@ -1381,7 +1545,7 @@ export function StepNodeFields({
               </code>
             )}
           </div>
-          {polish && stepSummary && (
+          {polish && !q && stepSummary && (
             <p className="truncate text-xs text-muted-foreground">{stepSummary}</p>
           )}
           <ProtoNav items={nav} />

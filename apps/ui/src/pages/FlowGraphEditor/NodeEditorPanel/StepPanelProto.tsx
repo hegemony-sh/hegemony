@@ -38,10 +38,13 @@ export function protoVariant(): string {
 
 export interface SectionStatus {
   missing?: number;
+  /** Fields with a value of their own ("set"). */
   changed?: number;
+  /** Fields edited since the last save. */
+  edited?: number;
 }
 
-function StatusBadges({ missing, changed }: SectionStatus) {
+function StatusBadges({ missing, changed, edited }: SectionStatus) {
   return (
     <>
       {missing ? (
@@ -52,7 +55,13 @@ function StatusBadges({ missing, changed }: SectionStatus) {
       ) : null}
       {changed ? (
         <Badge variant="secondary" className="px-1.5 py-0 text-[11px] font-medium">
-          {changed} changed
+          {changed} set
+        </Badge>
+      ) : null}
+      {edited ? (
+        <Badge variant="outline" className="gap-1 px-1.5 py-0 text-[11px] font-medium">
+          <span className="h-1.5 w-1.5 rounded-full bg-primary" aria-hidden />
+          {edited} edited
         </Badge>
       ) : null}
     </>
@@ -188,6 +197,11 @@ export function ProtoNav({ items }: { items: NavItem[] }) {
           {item.label}
           {item.status?.missing ? (
             <span className="h-1.5 w-1.5 rounded-full bg-destructive" aria-label="has problems" />
+          ) : item.status?.edited ? (
+            <span
+              className="h-1.5 w-1.5 rounded-full bg-primary ring-2 ring-primary/30"
+              aria-label="edited since last save"
+            />
           ) : item.status?.changed ? (
             <span className="h-1.5 w-1.5 rounded-full bg-primary" aria-label="changed" />
           ) : null}
@@ -210,7 +224,7 @@ export function InheritHint({
   return overridden ? (
     <span className="inline-flex items-center gap-1.5">
       <Badge variant="default" className="px-1.5 py-0 text-[11px] font-medium">
-        Overridden
+        Set
       </Badge>
       {onReset && (
         <Button
@@ -379,6 +393,7 @@ export function ProtoFieldCalm({
   changed,
   missing,
   helpText,
+  edited,
   onReset,
   children,
 }: {
@@ -386,6 +401,7 @@ export function ProtoFieldCalm({
   changed?: boolean;
   missing?: boolean;
   helpText?: string;
+  edited?: { was: string; onUndo: () => void };
   onReset?: () => void;
   children: ReactNode;
 }) {
@@ -404,11 +420,26 @@ export function ProtoFieldCalm({
         aria-hidden
         className={cn(
           'absolute inset-y-3 left-0 w-0.5 rounded-full',
-          missing ? 'bg-destructive' : 'bg-transparent',
+          missing ? 'bg-destructive' : edited ? 'bg-primary' : 'bg-transparent',
         )}
       />
       {children}
-      <div className="mt-1 flex min-h-4 items-center gap-3 text-xs">
+      <div className="mt-1 flex min-h-4 flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+        {edited && (
+          <span className="inline-flex min-w-0 items-center gap-1.5">
+            <span className="font-medium">Edited</span>
+            <span className="truncate text-muted-foreground">
+              · was <code className="font-mono">{edited.was}</code>
+            </span>
+            <button
+              type="button"
+              className="font-medium underline-offset-2 hover:underline"
+              onClick={edited.onUndo}
+            >
+              Undo
+            </button>
+          </span>
+        )}
         {missing && <span className="font-medium text-destructive">Required — enter a value</span>}
         {helpText && !missing && (
           <Popover>
@@ -581,6 +612,62 @@ export function ProtoProblemBar({
       >
         Go to {label}
       </button>
+    </div>
+  );
+}
+
+/** Plain groups: bold title, hint, "N set"; rarely used options folded at the end. */
+export function ProtoPlainGroups({
+  groups,
+  more,
+}: {
+  groups: Array<{ title: string; hint?: string; set: number; edited: number; items: ReactNode }>;
+  more?: { count: number; set: number; items: ReactNode };
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="space-y-4">
+      {groups.map((g) => (
+        <section key={g.title}>
+          <div className="flex items-baseline gap-2 pb-0.5">
+            <h4 className="text-[13px] font-semibold">{g.title}</h4>
+            {g.hint && <span className="text-xs text-muted-foreground">{g.hint}</span>}
+            <span className="ml-auto flex items-center gap-2 text-[11px] text-muted-foreground">
+              {g.edited > 0 && (
+                <span className="inline-flex items-center gap-1 text-foreground">
+                  <span className="h-1.5 w-1.5 rounded-full bg-primary" aria-hidden />
+                  {g.edited} edited
+                </span>
+              )}
+              {g.set > 0 && <span>{g.set} set</span>}
+            </span>
+          </div>
+          <div className="divide-y divide-border/60">{g.items}</div>
+        </section>
+      ))}
+      {more && more.count > 0 && (
+        <section className="border-t border-border pt-3">
+          <button
+            type="button"
+            onClick={() => setOpen(!open)}
+            aria-expanded={open}
+            className="flex w-full items-center gap-2 text-left"
+          >
+            <span className="text-[13px] font-semibold">More options</span>
+            <span className="text-xs text-muted-foreground">
+              {more.count} rarely used{more.set ? ` · ${more.set} set` : ' · all default'}
+            </span>
+            <ChevronDown
+              className={cn(
+                'ml-auto h-4 w-4 text-muted-foreground transition-transform',
+                !open && '-rotate-90',
+              )}
+              aria-hidden
+            />
+          </button>
+          {open && <div className="mt-1 divide-y divide-border/60">{more.items}</div>}
+        </section>
+      )}
     </div>
   );
 }
