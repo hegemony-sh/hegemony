@@ -5,11 +5,27 @@
 
 /** UX prototype only: section card, nav chips and hints for the step panel. */
 import { useState, type ReactNode } from 'react';
-import { ChevronDown, CircleAlert, RotateCcw, type LucideIcon } from 'lucide-react';
+import {
+  ChevronDown,
+  CircleAlert,
+  CircleHelp,
+  Plus,
+  RotateCcw,
+  type LucideIcon,
+} from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from '@/components/ui/command';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 
 export function protoVariant(): string {
@@ -352,5 +368,219 @@ export function ProtoFieldFilter<T>({
       </div>
       {render(onlyChanged ? items.filter(isChanged) : items)}
     </>
+  );
+}
+
+// ---- Polish round (variant "P") ---------------------------------------
+
+/** Field frame with help on demand: shown while the field has focus, or by "Help". */
+export function ProtoFieldCalm({
+  id,
+  changed,
+  missing,
+  helpText,
+  onReset,
+  children,
+}: {
+  id: string;
+  changed?: boolean;
+  missing?: boolean;
+  helpText?: string;
+  onReset?: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      id={`proto-field-${id}`}
+      className={cn(
+        'group/field relative scroll-mt-28 py-3 pl-3 pr-1',
+        '[&_[aria-label^=Insert]]:opacity-0 group-hover/field:[&_[aria-label^=Insert]]:opacity-100 focus-within:[&_[aria-label^=Insert]]:opacity-100',
+        '[&_input::placeholder]:italic [&_textarea::placeholder]:italic [&_input::placeholder]:opacity-50 [&_textarea::placeholder]:opacity-50',
+        !missing && '[&_p.text-xs.text-muted-foreground]:hidden',
+        missing && 'bg-destructive/5',
+      )}
+    >
+      <span
+        aria-hidden
+        className={cn(
+          'absolute inset-y-3 left-0 w-0.5 rounded-full',
+          missing ? 'bg-destructive' : 'bg-transparent',
+        )}
+      />
+      {children}
+      <div className="mt-1 flex min-h-4 items-center gap-3 text-xs">
+        {missing && <span className="font-medium text-destructive">Required — enter a value</span>}
+        {helpText && !missing && (
+          <Popover>
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                className="inline-flex items-center gap-1 text-muted-foreground/70 hover:text-foreground data-[state=open]:text-foreground"
+              >
+                <CircleHelp className="h-3 w-3" aria-hidden />
+                Help
+              </button>
+            </PopoverTrigger>
+            <PopoverContent align="start" className="w-80 text-xs leading-relaxed">
+              {helpText}
+            </PopoverContent>
+          </Popover>
+        )}
+        {changed && onReset && (
+          <button
+            type="button"
+            className="ml-auto inline-flex items-center gap-1 text-muted-foreground opacity-0 transition-opacity hover:text-foreground group-hover/field:opacity-100 focus:opacity-100"
+            onClick={onReset}
+          >
+            <RotateCcw className="h-3 w-3" aria-hidden />
+            Reset
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+interface AddableField {
+  key: string;
+  label: string;
+  helperText?: string;
+}
+
+/**
+ * Shows required and filled-in fields; the rest wait behind "Add setting",
+ * a searchable list (cmdk, as in the variable picker) grouped like the card.
+ */
+export function ProtoAddableFields<F extends AddableField>({
+  fields,
+  initiallyShown,
+  groupOf,
+  hints,
+  isChanged,
+  renderField,
+}: {
+  fields: F[];
+  initiallyShown: (f: F) => boolean;
+  groupOf: (f: F) => string;
+  hints: Record<string, string>;
+  isChanged: (f: F) => boolean;
+  renderField: (f: F) => ReactNode;
+}) {
+  const [added, setAdded] = useState<string[]>([]);
+  const [showAll, setShowAll] = useState(false);
+  const [open, setOpen] = useState(false);
+  const shown = fields.filter((f) => showAll || initiallyShown(f) || added.includes(f.key));
+  const hidden = fields.filter((f) => !shown.includes(f));
+  const order = [...new Set(fields.map(groupOf))];
+  const byGroup = (list: F[]) =>
+    order
+      .map((g) => [g, list.filter((f) => groupOf(f) === g)] as const)
+      .filter(([, l]) => l.length > 0);
+  return (
+    <div className="space-y-4">
+      {byGroup(shown).map(([group, list]) => (
+        <section key={group}>
+          <div className="flex items-baseline gap-2 pb-0.5">
+            <h4 className="text-[13px] font-semibold">{group}</h4>
+            {hints[group] && <span className="text-xs text-muted-foreground">{hints[group]}</span>}
+            {list.some(isChanged) && (
+              <span className="ml-auto text-[11px] text-muted-foreground">
+                {list.filter(isChanged).length} set
+              </span>
+            )}
+          </div>
+          <div className="divide-y divide-border/60">{list.map(renderField)}</div>
+        </section>
+      ))}
+      <div className="flex items-center gap-3 border-t border-border pt-3">
+        {hidden.length > 0 && (
+          <Popover open={open} onOpenChange={setOpen}>
+            <PopoverTrigger asChild>
+              <Button type="button" variant="outline" size="sm" className="gap-1.5">
+                <Plus className="h-3.5 w-3.5" aria-hidden />
+                Add setting
+                <span className="text-muted-foreground">({hidden.length})</span>
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="start" className="w-[360px] p-0">
+              <Command>
+                <CommandInput placeholder="Search settings…" />
+                <CommandList className="max-h-80">
+                  <CommandEmpty>No matching setting.</CommandEmpty>
+                  {byGroup(hidden).map(([group, list]) => (
+                    <CommandGroup key={group} heading={group}>
+                      {list.map((f) => (
+                        <CommandItem
+                          key={f.key}
+                          value={`${f.label} ${f.key}`}
+                          onSelect={() => {
+                            setAdded((a) => [...a, f.key]);
+                            setOpen(false);
+                            window.setTimeout(
+                              () =>
+                                document
+                                  .getElementById(`proto-field-${f.key}`)
+                                  ?.scrollIntoView({ block: 'center' }),
+                              50,
+                            );
+                          }}
+                          className="flex flex-col items-start gap-0"
+                        >
+                          <span className="text-sm">{f.label}</span>
+                          {f.helperText && (
+                            <span className="line-clamp-1 text-xs text-muted-foreground">
+                              {f.helperText}
+                            </span>
+                          )}
+                        </CommandItem>
+                      ))}
+                    </CommandGroup>
+                  ))}
+                </CommandList>
+              </Command>
+            </PopoverContent>
+          </Popover>
+        )}
+        <button
+          type="button"
+          className="text-xs text-muted-foreground underline-offset-2 hover:underline"
+          onClick={() => setShowAll(!showAll)}
+        >
+          {showAll ? 'Show only used settings' : `Show all ${fields.length} settings`}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Thin bar under the header: what is wrong, and a jump to the first problem. */
+export function ProtoProblemBar({
+  count,
+  label,
+  targetId,
+}: {
+  count: number;
+  label: string;
+  targetId: string;
+}) {
+  if (!count) return null;
+  return (
+    <div className="flex items-center gap-2 rounded-md border border-destructive/50 bg-destructive/10 px-2.5 py-1.5 text-xs">
+      <CircleAlert className="h-3.5 w-3.5 shrink-0 text-destructive" aria-hidden />
+      <span className="flex-1">
+        {count === 1 ? '1 required field is empty' : `${count} required fields are empty`}
+      </span>
+      <button
+        type="button"
+        className="font-medium underline-offset-2 hover:underline"
+        onClick={() => {
+          const el = document.getElementById(targetId);
+          el?.scrollIntoView({ block: 'center' });
+          el?.querySelector<HTMLElement>('input, textarea, button')?.focus();
+        }}
+      >
+        Go to {label}
+      </button>
+    </div>
   );
 }

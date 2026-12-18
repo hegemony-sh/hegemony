@@ -48,11 +48,14 @@ import {
 import { TagList } from '@/components/TagBadge';
 import {
   InheritHint,
+  ProtoAddableFields,
   ProtoField,
+  ProtoFieldCalm,
   ProtoFieldFilter,
   ProtoGroup,
   ProtoNav,
   ProtoPanelGroup,
+  ProtoProblemBar,
   ProtoSection,
   protoVariant,
 } from './StepPanelProto';
@@ -1018,7 +1021,8 @@ export function StepNodeFields({
     affinityLabel,
   ].join(' · ');
 
-  const fieldMode = variant.includes('+f');
+  const polish = variant.startsWith('P');
+  const fieldMode = variant.includes('+f') || polish;
   const isChangedField = (f: (typeof protoHandlerFields)[number]) => {
     const v = data.params?.[f.key];
     return !isEmptyParam(v) && JSON.stringify(v) !== JSON.stringify(f.defaultValue);
@@ -1047,6 +1051,32 @@ export function StepNodeFields({
     Resources: 'limits',
   };
   const groupedHandlerFields = () => {
+    if (polish) {
+      return (
+        <ProtoAddableFields
+          fields={protoHandlerFields}
+          initiallyShown={(f) => Boolean(f.required) || !isEmptyParam(data.params?.[f.key])}
+          groupOf={(f) =>
+            (containerBacked ? PROTO_GROUPS[f.key] : undefined) ??
+            (f.advanced ? 'Container runtime' : 'Settings')
+          }
+          hints={{ ...GROUP_HINTS, 'Container runtime': 'network, privileges, mounts' }}
+          isChanged={isChangedField}
+          renderField={(f) => (
+            <ProtoFieldCalm
+              key={f.key}
+              id={f.key}
+              changed={isChangedField(f)}
+              missing={Boolean(f.required) && isEmptyParam(data.params?.[f.key])}
+              helpText={f.helperText}
+              onReset={() => handleParamsPatch({ [f.key]: undefined })}
+            >
+              {renderSchemaFields([f])}
+            </ProtoFieldCalm>
+          )}
+        />
+      );
+    }
     const build = (list: typeof protoHandlerFields) => {
       const groups = new Map<string, typeof protoHandlerFields>();
       const rest: typeof protoHandlerFields = [];
@@ -1188,7 +1218,11 @@ export function StepNodeFields({
       id="network"
       icon={Shield}
       title="Network access"
-      summary={egressMode ? `${egressMode} · ${egressRules} rules` : 'Inherits the flow policy'}
+      summary={
+        egressMode
+          ? `${egressMode} · ${egressRules} ${egressRules === 1 ? 'rule' : 'rules'}`
+          : 'Inherits the flow policy'
+      }
       status={{ changed: egressMode ? 1 : 0 }}
       defaultOpen={variant.startsWith('B')}
     >
@@ -1234,6 +1268,24 @@ export function StepNodeFields({
     </ProtoSection>
   );
 
+  const firstMissing = protoHandlerFields.find(
+    (f) => f.required && isEmptyParam(data.params?.[f.key]),
+  );
+  const paramText = (k: string) => {
+    const v = data.params?.[k];
+    if (Array.isArray(v)) return v.length ? String(v[0]) : '';
+    return v == null ? '' : String(v);
+  };
+  const stepSummary = containerBacked
+    ? [
+        paramText('image') ? `Runs ${paramText('image')}` : 'No image yet',
+        paramText('command') && `“${paramText('command')}”`,
+        paramText('timeout_seconds') && `up to ${paramText('timeout_seconds')}s`,
+        `network ${egressMode || 'as the flow'}`,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : (selectedHandler?.description ?? '');
   const renderProto = (v: string) => {
     const nav = [
       {
@@ -1329,7 +1381,17 @@ export function StepNodeFields({
               </code>
             )}
           </div>
+          {polish && stepSummary && (
+            <p className="truncate text-xs text-muted-foreground">{stepSummary}</p>
+          )}
           <ProtoNav items={nav} />
+          {polish && firstMissing && (
+            <ProtoProblemBar
+              count={missingHandler}
+              label={firstMissing.label}
+              targetId={`proto-field-${firstMissing.key}`}
+            />
+          )}
         </div>
         {handlerSection}
         {filesSection}
