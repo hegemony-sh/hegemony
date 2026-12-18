@@ -93,7 +93,7 @@ async function openSleepStepHandler(page: Page, onSave: (request: SavedFlowReque
   await openStepHandlerTab(page);
 
   return getGraphEditorRegion(page)
-    .getByRole('tabpanel', { name: 'Handler' })
+    .getByRole('region', { name: 'Handler', exact: true })
     .getByLabel('Duration (seconds)');
 }
 

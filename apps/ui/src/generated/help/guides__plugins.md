@@ -95,7 +95,7 @@ readable; install the wheel on the API before editing it.
   [step handler reference](../reference/step-handlers.md); a handler whose
   wheel ships a documentation page renders it in the Help drawer's
   **Installed Handlers** topic, clearly framed as the plugin's own content;
-  the step editor's Handler tab links straight to it.
+  the step editor's Handler card links straight to it.
 - Inventory provider types appear when creating a provider under
   **Settings → Inventory Providers**.
 - Notification transport types appear when creating a destination on the

@@ -13,7 +13,7 @@
  */
 import { test, expect } from './fixtures/base';
 import type { Page } from '@playwright/test';
-import { getGraphEditorRegion } from './helpers/graph-editor';
+import { getGraphEditorRegion, openStepSection } from './helpers/graph-editor';
 import { setupApiMocks } from './mocks/api';
 import { createFlow, createStoredFile, mockData } from './mocks/factories';
 import type { StoredFileSummary } from '../src/api/contract';
@@ -180,9 +180,9 @@ async function openNestedChildHandler(
   }).toPass({ timeout: 15000 });
   await editButton.click();
   await expect(page.getByRole('heading', { name: /Edit step/i })).toBeVisible({ timeout: 5000 });
-  await page.getByRole('tab', { name: 'Handler' }).click();
+  await openStepSection(page, 'Handler');
 
-  return getGraphEditorRegion(page).getByRole('tabpanel', { name: 'Handler' });
+  return getGraphEditorRegion(page).getByRole('region', { name: 'Handler', exact: true });
 }
 
 test.describe('flow.run child flow reference', () => {
