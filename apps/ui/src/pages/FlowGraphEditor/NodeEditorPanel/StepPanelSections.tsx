@@ -280,7 +280,7 @@ export function FieldFrame({
       data-missing={missing ? 'true' : undefined}
       className={cn(
         'group/field relative scroll-mt-28 py-3 pl-3 pr-1',
-        '[&_[aria-label^=Insert]]:opacity-0 group-hover/field:[&_[aria-label^=Insert]]:opacity-100 focus-within:[&_[aria-label^=Insert]]:opacity-100',
+        '[&_[aria-label^=Insert]]:opacity-0 hover:[&_[aria-label^=Insert]]:opacity-100 focus-within:[&_[aria-label^=Insert]]:opacity-100',
         '[&_input::placeholder]:italic [&_textarea::placeholder]:italic',
         missing && 'bg-destructive/5',
       )}
