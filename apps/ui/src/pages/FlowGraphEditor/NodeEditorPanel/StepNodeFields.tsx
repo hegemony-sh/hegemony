@@ -142,6 +142,19 @@ function paramStringList(value: unknown): string[] {
     : [];
 }
 
+function paramString(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+/** The step ids of a legacy mount_step_artifacts list. */
+function legacyMountSteps(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const steps = value.flatMap((entry) =>
+    entry && typeof entry === 'object' ? [paramString((entry as { step?: unknown }).step)] : [],
+  );
+  return [...new Set(steps.filter(Boolean))];
+}
+
 interface ArtifactSourceNodePreview extends NodeSummary {
   handler?: string;
   params?: Record<string, unknown>;
@@ -686,25 +699,92 @@ export function StepNodeFields({
   const baseline = !readOnly && savedData && savedData.handler === data.handler ? savedData : null;
   const isFieldShown = (field: FieldSchema) =>
     isSchemaFieldVisible(data, 'params', field, allHandlerFields);
-  const isFieldMissing = (field: FieldSchema) =>
-    !readOnly &&
-    Boolean(field.required) &&
-    isFieldShown(field) &&
-    isEmptyValue(
-      field.special ? data.target_selectors : storedSchemaFieldValue(data, 'params', field),
-    );
+  // Most fields keep one value in params. A few do not: the evidence-output
+  // control writes two params, the attachment picker writes the node's
+  // mounted_files, and artifact mounts may still sit in a legacy list. For
+  // the mount pickers an empty list means "none" and no value means the
+  // default, so those two must not be read as the same.
+  const keepsEmptyList = (field: FieldSchema) =>
+    field.type === 'mounted-artifacts' ||
+    field.type === 'mounted-step-outputs' ||
+    field.type === 'mounted-files';
+  const fieldParamKeys = (field: FieldSchema): string[] =>
+    field.type === 'evidence-output-select'
+      ? ['target_role', 'command']
+      : [
+          field.key,
+          ...(field.legacyKeys ?? []),
+          ...(field.key === 'mounted_artifacts' ? ['mount_step_artifacts'] : []),
+        ];
+  // Everything a field stores, as the save writes it; null means no value.
+  const fieldSnapshot = (source: StepNodeData, field: FieldSchema) =>
+    field.type === 'mounted-files'
+      ? { mounted_files: source.mounted_files ?? undefined }
+      : Object.fromEntries(fieldParamKeys(field).map((key) => [key, source.params?.[key]]));
+  // The value a person sees, for empty, set and "was …".
+  const fieldValue = (source: StepNodeData, field: FieldSchema): unknown => {
+    if (field.type === 'mounted-files') return source.mounted_files ?? undefined;
+    if (field.type === 'evidence-output-select') {
+      const target = paramString(source.params?.target_role);
+      const command = paramString(source.params?.command);
+      return target || command ? `${target || '—'} / ${command || '—'}` : undefined;
+    }
+    const value = storedSchemaFieldValue(source, 'params', field);
+    if (field.key === 'mounted_artifacts' && value === undefined) {
+      const legacy = legacyMountSteps(source.params?.mount_step_artifacts);
+      return legacy.length > 0 ? legacy : undefined;
+    }
+    return value;
+  };
+  const sameField = (field: FieldSchema, a: StepNodeData, b: StepNodeData) =>
+    keepsEmptyList(field) || field.type === 'evidence-output-select'
+      ? JSON.stringify(fieldSnapshot(a, field)) === JSON.stringify(fieldSnapshot(b, field))
+      : sameValue(fieldValue(a, field), fieldValue(b, field));
+  const isFieldMissing = (field: FieldSchema) => {
+    if (readOnly || !field.required || !isFieldShown(field)) return false;
+    if (field.special) return isEmptyValue(data.target_selectors);
+    // The evidence output needs both its target and its command.
+    if (field.type === 'evidence-output-select') {
+      return !paramString(data.params?.target_role) || !paramString(data.params?.command);
+    }
+    return isEmptyValue(fieldValue(data, field));
+  };
   const isFieldSet = (field: FieldSchema) => {
     if (field.special) return false;
-    const value = storedSchemaFieldValue(data, 'params', field);
+    const value = fieldValue(data, field);
+    if (keepsEmptyList(field)) return value !== undefined;
     return !isEmptyValue(value) && !sameValue(value, field.defaultValue);
+  };
+  // Put back exactly what the last save held for this field.
+  const restoreSaved = (field: FieldSchema, saved: StepNodeData) => {
+    if (field.type === 'mounted-files') {
+      onUpdate(nodeId, { mounted_files: saved.mounted_files ?? null });
+      return;
+    }
+    const next = { ...latestParamsRef.current } as Record<string, unknown>;
+    for (const key of fieldParamKeys(field)) {
+      if (saved.params?.[key] === undefined) delete next[key];
+      else next[key] = saved.params[key];
+    }
+    writeParams(next);
+  };
+  const resetField = (field: FieldSchema) => {
+    if (field.type === 'mounted-files') onUpdate(nodeId, { mounted_files: null });
+    else
+      handleParamsPatch(Object.fromEntries(fieldParamKeys(field).map((key) => [key, undefined])));
   };
   const fieldEdit = (field: FieldSchema): FieldEdit | undefined => {
     if (!baseline || field.special) return undefined;
-    const saved = storedSchemaFieldValue(baseline, 'params', field);
-    if (sameValue(storedSchemaFieldValue(data, 'params', field), saved)) return undefined;
+    if (sameField(field, data, baseline)) return undefined;
+    const saved = fieldValue(baseline, field);
     return {
-      was: formatValue(saved),
-      onUndo: () => handleParamsPatch({ [field.key]: saved }),
+      was:
+        keepsEmptyList(field) && saved === undefined
+          ? 'the default'
+          : Array.isArray(saved) && saved.length === 0
+            ? 'none'
+            : formatValue(saved),
+      onUndo: () => restoreSaved(field, baseline),
     };
   };
   const countFields = (fields: FieldSchema[]): SectionStatus => {
@@ -741,9 +821,7 @@ export function StepNodeFields({
         helpText={help}
         missing={isFieldMissing(field)}
         edited={fieldEdit(field)}
-        onReset={
-          isFieldSet(field) ? () => handleParamsPatch({ [field.key]: undefined }) : undefined
-        }
+        onReset={isFieldSet(field) ? () => resetField(field) : undefined}
       >
         {renderSchemaFields([shownField])}
       </FieldFrame>
@@ -867,12 +945,18 @@ export function StepNodeFields({
       ? { ...option, label: `From the flow: ${flowAffinityLabel}` }
       : option,
   );
+  // The worker never gives the step less than the handler's own limit, so a
+  // shorter timeout reads with the floor that applies.
+  const withFloor = (seconds: number) =>
+    ownTimeLimitTimeout != null && ownTimeLimitTimeout > seconds
+      ? `${seconds}s, raised to ${ownTimeLimitTimeout}s by the handler's own limit`
+      : `${seconds}s`;
   // What an empty timeout box means, most specific source first.
   const timeoutEmptyText =
     flowStepTimeoutSeconds != null
-      ? `From the flow: ${flowStepTimeoutSeconds}s`
+      ? `From the flow: ${withFloor(flowStepTimeoutSeconds)}`
       : handlerDefaultTimeout != null
-        ? `Handler default: ${handlerDefaultTimeout}s`
+        ? `Handler default: ${withFloor(handlerDefaultTimeout)}`
         : ownTimeLimitTimeout != null
           ? `At least ${ownTimeLimitTimeout}s (the handler's own limit)`
           : 'Platform default';
@@ -914,7 +998,7 @@ export function StepNodeFields({
 
   const execSummary = [
     data.policy?.timeout_sec != null
-      ? `Timeout ${data.policy.timeout_sec}s`
+      ? `Timeout ${withFloor(data.policy.timeout_sec)}`
       : `Timeout: ${timeoutEmptyText}`,
     data.trigger_limit === 0
       ? 'Runs every time'

@@ -151,6 +151,21 @@ test.describe('Step editor params', () => {
     await expect(picker).toHaveText('core / show version');
   });
 
+  test('a picked evidence output fills its required field', async ({ page }) => {
+    await openFlowEditor(page, { artifact_step_id: 'check-router' });
+    await openStep(page, 'Assert Version');
+    await openStepSection(page, 'Handler');
+
+    // The control writes target_role and command, not a key of its own.
+    const frame = page.getByTestId('step-field-_evidence_output');
+    await expect(frame).toHaveAttribute('data-missing', 'true');
+    const picker = page.getByRole('combobox', { name: 'Evidence Output' });
+    await picker.click();
+    await page.getByRole('option', { name: 'core / show version' }).click();
+    await expect(frame).not.toHaveAttribute('data-missing', 'true');
+    await expect(page.getByRole('button', { name: 'Go to Evidence Output' })).toHaveCount(0);
+  });
+
   test('drops every link to a deleted evidence step', async ({ page }) => {
     await openFlowEditor(page, {
       artifact_step_id: 'check-router',

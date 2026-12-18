@@ -292,8 +292,8 @@ unless the handler asks for more), whatever the override or the flow default
 says, so the step ends on its own limit and still saves its output. The limit
 is the one the step sets, also under an earlier name of the field, or the
 field's default when the step sets none.
-The step editor then says, in the **Step timeout** help and its empty box, how long the step
-gets, and flow validation warns about an override shorter than that. A limit
+The step editor then says, in the **Step timeout** help, its empty box and the closed
+**Execution** card, how long the step gets, and flow validation warns about an override shorter than that. A limit
 set to one of the run's inputs (`{{ inputs.wait }}`, also with `| int`) is
 read from that input's value when the run starts, and raises the timeout the
 same way. Any other template (a variable, a loop item, an earlier step's

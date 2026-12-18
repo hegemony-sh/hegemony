@@ -1040,6 +1040,59 @@ test.describe('Step panel cards', () => {
     await expect(insert).toHaveCSS('opacity', '1');
   });
 
+  test('Undo puts saved mounts back as saved: "none" and the legacy artifact list', async ({
+    page,
+  }) => {
+    await openContainerFlowEditor(page, {
+      mounted_step_outputs: [],
+      mount_step_artifacts: [{ step: 'prep-step' }],
+    });
+    await openContainerStepEditor(page);
+    await openStepSection(page, 'Files');
+
+    // An empty list means no step outputs; Undo must not turn it into the default.
+    const outputs = page.getByTestId('step-field-mounted_step_outputs');
+    await expect(outputs.getByText('No step outputs')).toBeVisible();
+    await outputs.getByRole('button', { name: 'All', exact: true }).click();
+    await expect(outputs).toHaveAttribute('data-edited', 'true');
+    await expect(outputs.getByText('was none')).toBeVisible();
+    await outputs.getByRole('button', { name: 'Undo' }).click();
+    await expect(outputs.getByText('No step outputs')).toBeVisible();
+    await expect(outputs).not.toHaveAttribute('data-edited', 'true');
+
+    // Mounts saved only in the legacy list come back from that list.
+    const artifacts = page.getByTestId('step-field-mounted_artifacts');
+    await expect(artifacts.getByText('1 selected')).toBeVisible();
+    await artifacts.getByRole('button', { name: 'None', exact: true }).click();
+    await expect(artifacts.getByText('was prep-step')).toBeVisible();
+    await artifacts.getByRole('button', { name: 'Undo' }).click();
+    await expect(artifacts.getByText('1 selected')).toBeVisible();
+    await expect(artifacts).not.toHaveAttribute('data-edited', 'true');
+  });
+
+  test('the closed Files card counts an attachment selection of none', async ({ page }) => {
+    await openContainerFlowEditor(page, {}, [], 'distributed', {}, { mounted_files: [] });
+    await openContainerStepEditor(page);
+
+    // The selection lives on the node, not in params.
+    const files = page.getByRole('region', { name: 'Files & mounts', exact: true });
+    await expect(files.getByRole('button', { name: /^Files & mounts/ })).toContainText('1 set');
+    await expect(files.getByText('Default mounts')).toHaveCount(0);
+  });
+
+  test("the Execution summary shows the handler's floor over a shorter timeout", async ({
+    page,
+  }) => {
+    // container.run's own limit (timeout_seconds 300) keeps the step at 360s or more.
+    await openContainerFlowEditor(page, {}, [], 'distributed', {}, { policy: { timeout_sec: 30 } });
+    await openContainerStepEditor(page);
+
+    const execution = page.getByRole('region', { name: 'Execution', exact: true });
+    await expect(execution.getByRole('button', { name: /^Execution/ })).toContainText(
+      "Timeout 30s, raised to 360s by the handler's own limit",
+    );
+  });
+
   test("a handler's x_group keyword sets the group titles of its settings", async ({ page }) => {
     await openContainerFlowEditor(page);
     const catalog = structuredClone(stepHandlerTypesFixture) as unknown as {
