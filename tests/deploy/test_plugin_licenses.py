@@ -388,6 +388,16 @@ def test_the_vendored_list_is_per_repository(tmp_path):
             "pyproject.toml: Apache-2.0 is not a plugin package licence",
         ),
         (
+            f"{GNMI}/pyproject.toml",
+            '[project]\nlicense = "Apache-2.0"\n',
+            f"{GNMI}/pyproject.toml: a package that ships vendored Apache-2.0 files must declare",
+        ),
+        (
+            f"{GNMI}/pyproject.toml",
+            '[project]\nlicense = "AGPL-3.0-or-later OR Apache-2.0"\n',
+            f"{GNMI}/pyproject.toml: a package that ships vendored Apache-2.0 files must declare",
+        ),
+        (
             f"{GNMI}/REUSE.toml",
             'version = 1\n[[annotations]]\npath = "src/**"\nSPDX-License-Identifier = "Apache-2.0"\n',
             f"{GNMI}/REUSE.toml: an annotation for Apache-2.0 must cover only paths under tests/",
@@ -407,6 +417,19 @@ def test_the_vendored_list_reaches_only_the_files_it_names(tmp_path, path, conte
     result = _run(tmp_path, {STEPS: STEPS_PIN})
     assert result.returncode == 1
     assert f"{STEPS}: {message}" in result.stderr
+
+
+def test_a_vendored_licence_without_its_text_fails(tmp_path):
+    """Removing the licence text must not switch the vendored checks off."""
+    repo = _vendored_gnmi(tmp_path)
+    (repo / "LICENSES" / "Apache-2.0.txt").unlink()
+    (repo / GNMI_SRC / "_descriptors.py").unlink()
+    result = _run(tmp_path, {STEPS: STEPS_PIN})
+    assert result.returncode == 1
+    assert "VENDORED_FILES lists Apache-2.0 files, but LICENSES/Apache-2.0.txt is missing" in (
+        result.stderr
+    )
+    assert f"{GNMI_SRC}/_descriptors.py: is listed in VENDORED_FILES" in result.stderr
 
 
 def test_a_listed_vendored_file_that_is_gone_fails(tmp_path):

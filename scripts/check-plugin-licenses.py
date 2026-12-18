@@ -219,8 +219,18 @@ def check_test_only_licence(
                 )
         if path.name == "pyproject.toml":
             declared = tomllib.loads(text).get("project", {}).get("license", "")
-            if licence in str(declared) and relative.parent.as_posix() not in shipping_dirs:
-                failures.append(f"{relative}: {licence} is not a plugin package licence")
+            if licence in str(declared):
+                if relative.parent.as_posix() not in shipping_dirs:
+                    failures.append(f"{relative}: {licence} is not a plugin package licence")
+                elif " OR " in f" {declared} " or not FIRST_PARTY_LICENCES & set(
+                    re.findall(r"[\w.+-]+", str(declared))
+                ):
+                    # It ships first-party code too, under the project's licence,
+                    # so both apply: "AGPL-3.0-or-later AND Apache-2.0".
+                    failures.append(
+                        f"{relative}: a package that ships vendored {licence} files must declare "
+                        f"its own licence AND {licence}"
+                    )
         if path.name == "REUSE.toml":
             # Annotation paths are relative to the REUSE.toml that holds them.
             base = relative.parent.as_posix()
@@ -313,12 +323,20 @@ def check_repository(
         failures.append(f"{name}: has no approved first-party code licence text in LICENSES/.")
     if "CC-BY-4.0" in licences:
         failures.extend(f"{name}: {problem}" for problem in check_conduct_licence(checkout))
+    vendored = VENDORED_FILES.get(name, {})
+    for licence in sorted(set(vendored.values()) - licences):
+        failures.append(
+            f"{name}: VENDORED_FILES lists {licence} files, but LICENSES/{licence}.txt is missing"
+        )
+        failures.extend(
+            f"{name}: {problem}"
+            for problem in check_test_only_licence(checkout, licence, vendored, templates)
+            if "is listed in VENDORED_FILES" in problem
+        )
     for licence in sorted((licences - FIRST_PARTY_LICENCES) & THIRD_PARTY_TEST_LICENCES):
         failures.extend(
             f"{name}: {problem}"
-            for problem in check_test_only_licence(
-                checkout, licence, VENDORED_FILES.get(name), templates
-            )
+            for problem in check_test_only_licence(checkout, licence, vendored, templates)
         )
     allowed = FIRST_PARTY_LICENCES | THIRD_PARTY_TEST_LICENCES | {"CC-BY-4.0"}
     for licence in sorted(licences - allowed):
