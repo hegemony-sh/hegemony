@@ -1052,6 +1052,9 @@ test.describe('Step panel cards', () => {
     if (!run) throw new Error('container.run is missing from the handler fixture');
     run.config_schema.properties.image.x_group = 'Image';
     run.config_schema.properties.command.x_group = ' Command ';
+    // A blank or non-string group is ignored, so those fields stay under Settings.
+    run.config_schema.properties.entrypoint.x_group = '   ';
+    run.config_schema.properties.timeout_seconds.x_group = 42;
     run.config_schema.properties.memory.x_empty_text = 'No limit';
     await page.route('**/api/flows/step-handler-types', (route) =>
       route.fulfill({ status: 200, json: catalog }),
@@ -1067,6 +1070,10 @@ test.describe('Step panel cards', () => {
     await expect(
       handler.getByRole('region', { name: 'Image' }).getByLabel(/Docker Image/i),
     ).toBeVisible();
+    await expect(handler.getByRole('heading', { level: 4 })).toHaveCount(3);
+    const settings = handler.getByRole('region', { name: 'Settings' });
+    await expect(settings.getByLabel(/Entrypoint override/i)).toBeVisible();
+    await expect(settings.getByLabel(/Timeout \(seconds\)/i)).toBeVisible();
 
     // x_empty_text says what an empty box means; the example moves into the help.
     await expandHandlerAdvanced(page);
