@@ -20,6 +20,7 @@ import {
   createFlow,
   createFlowDefinitionJson,
 } from './mocks/factories';
+import { openStepSection } from './helpers/graph-editor';
 
 const FLOW_ID = 'flow-rolling-change';
 
@@ -103,7 +104,7 @@ async function openEditor(page: Page, nodes = ROLLING_CHANGE_NODES) {
   await expect(graphNode(page, 'change')).toBeVisible({ timeout: 15000 });
   await graphNode(page, 'change').click({ position: { x: 30, y: 10 } });
   await page.getByRole('button', { name: 'Edit node' }).click();
-  await page.getByRole('tab', { name: 'Handler' }).click();
+  await openStepSection(page, 'Handler');
 }
 
 test.describe('step targets one device of a role per pass', () => {

@@ -226,6 +226,25 @@ function isDisabled(
   return false;
 }
 
+/** Whether a field shows at all: the step panel frames only the fields that do. */
+export function isSchemaFieldVisible(
+  data: StepNodeData,
+  bag: 'params' | 'config',
+  field: FieldSchema,
+  allFields: FieldSchema[],
+): boolean {
+  return isVisible(data, bag, field, allFields);
+}
+
+/** A field's stored value, read through its legacy keys, without the schema default. */
+export function storedSchemaFieldValue(
+  data: StepNodeData,
+  bag: 'params' | 'config',
+  field: FieldSchema,
+): unknown {
+  return getValue(data, bag, field.key, field.legacyKeys, undefined);
+}
+
 /**
  * Render a schema field for the graph editor node panel
  */

@@ -9,6 +9,7 @@ import {
   expandHandlerAdvanced,
   getGraphEditorRegion,
   openStepHandlerTab,
+  openStepSection,
 } from './helpers/graph-editor';
 import { setupApiMocks } from './mocks/api';
 import { mockData } from './mocks/factories';
@@ -201,7 +202,7 @@ test.describe('Legacy SSH opt-in', () => {
     await page.getByRole('button', { name: 'Edit node' }).click();
     await openStepHandlerTab(page);
 
-    const handler = page.getByRole('tabpanel', { name: 'Handler' });
+    const handler = page.getByRole('region', { name: 'Handler', exact: true });
     const setting = handler.getByRole('radiogroup', { name: 'Allow legacy SSH algorithms' });
     await expect(setting.getByRole('radio', { name: 'No' })).toBeChecked();
 
@@ -252,7 +253,7 @@ test.describe('Answers to the questions a CLI command asks', () => {
     await prepNode.click({ force: true });
     await page.getByRole('button', { name: 'Edit node' }).click();
     await openStepHandlerTab(page);
-    const handler = page.getByRole('tabpanel', { name: 'Handler' });
+    const handler = page.getByRole('region', { name: 'Handler', exact: true });
 
     // The saved entries, one row each, never as "[object Object]" text.
     await expect(handler.getByText('[object Object]')).toHaveCount(0);
@@ -314,7 +315,7 @@ test.describe('Git sources picker', () => {
     await page.reload();
     await openContainerStepEditor(page);
     await expandHandlerAdvanced(page);
-    const handler = page.getByRole('tabpanel', { name: 'Handler' });
+    const handler = page.getByRole('region', { name: 'Handler', exact: true });
 
     await expect(handler.getByText('[object Object]')).toHaveCount(0);
     await expect(handler.getByLabel('Repository for source 1')).toHaveText('Infra Configs');
@@ -356,7 +357,7 @@ test.describe('Git sources picker', () => {
     await page.reload();
     await openContainerStepEditor(page);
     await expandHandlerAdvanced(page);
-    const handler = page.getByRole('tabpanel', { name: 'Handler' });
+    const handler = page.getByRole('region', { name: 'Handler', exact: true });
 
     await expect(handler.getByLabel('Type of source 1')).toHaveText('File Repository');
     await expect(handler.getByLabel('Repository for source 1')).toHaveText('Golden Artifacts');
@@ -397,7 +398,7 @@ test.describe('Git sources picker', () => {
     await page.reload();
     await openContainerStepEditor(page);
     await expandHandlerAdvanced(page);
-    const handler = page.getByRole('tabpanel', { name: 'Handler' });
+    const handler = page.getByRole('region', { name: 'Handler', exact: true });
 
     await expect(handler.getByText('Could not load Git repositories.')).toBeVisible({
       timeout: 15000,
@@ -432,7 +433,7 @@ test.describe('Container Handler @smoke', () => {
     await openContainerStepEditor(page);
     await expect(
       getGraphEditorRegion(page)
-        .getByRole('tabpanel', { name: 'General' })
+        .getByRole('region', { name: 'Handler', exact: true })
         .getByRole('button', { name: /^Handler \*/ }),
     ).toBeVisible({ timeout: 5000 });
     await openStepHandlerTab(page);
@@ -440,12 +441,14 @@ test.describe('Container Handler @smoke', () => {
     // The node editor panel should show handler-specific fields
     await expect(page.getByLabel(/Docker Image/i)).toBeVisible({ timeout: 5000 });
     await expect(page.getByLabel(/Entrypoint override/i)).toBeVisible({ timeout: 5000 });
+    // A field's help waits behind its Help link.
+    await page.getByTestId('step-field-entrypoint').getByRole('button', { name: 'Help' }).click();
     await expect(
       page.getByText(/Optional Docker --entrypoint\. Leave empty to use the image entrypoint/i),
     ).toBeVisible();
   });
 
-  test('handler tab keeps empty state when no handler is selected', async ({ page }) => {
+  test('the handler card asks for a handler when none is selected', async ({ page }) => {
     await openContainerFlowEditor(
       page,
       {},
@@ -467,15 +470,15 @@ test.describe('Container Handler @smoke', () => {
 
     await expect(
       getGraphEditorRegion(page)
-        .getByRole('tabpanel', { name: 'General' })
+        .getByRole('region', { name: 'Handler', exact: true })
         .getByRole('button', { name: /^Handler \*/ }),
     ).toBeVisible({ timeout: 5000 });
 
-    await openStepHandlerTab(page);
-
+    await expect(page.locator('#step-handler')).toContainText('Choose a handler…');
     await expect(
-      page.getByText('Select a handler in General to configure step behavior.'),
+      page.getByRole('status').filter({ hasText: '1 required field is empty' }),
     ).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Go to Handler' })).toBeVisible();
   });
 
   test('container step defaults network access to enabled when unset', async ({ page }) => {
@@ -519,7 +522,7 @@ test.describe('Container Handler @smoke', () => {
     // Open node editor panel for the container step
     await openContainerStepEditor(page);
     const graphEditor = getGraphEditorRegion(page);
-    await graphEditor.getByRole('tab', { name: 'Files' }).click();
+    await openStepSection(page, 'Files');
 
     await expect(graphEditor.getByText('Container filesystem view')).toBeVisible({
       timeout: 5000,
@@ -605,7 +608,7 @@ test.describe('Container Handler @smoke', () => {
 
     await openContainerStepEditor(page);
     const graphEditor = getGraphEditorRegion(page);
-    await graphEditor.getByRole('tab', { name: 'Files' }).click();
+    await openStepSection(page, 'Files');
 
     await expect(graphEditor.getByText('/mnt').first()).toBeVisible();
     await expect(
@@ -626,7 +629,7 @@ test.describe('Container Handler @smoke', () => {
 
     await openContainerStepEditor(page);
     const graphEditor = getGraphEditorRegion(page);
-    await graphEditor.getByRole('tab', { name: 'Files' }).click();
+    await openStepSection(page, 'Files');
 
     await expect(graphEditor.getByText('/not_artifacts').first()).toBeVisible();
     await expect(
@@ -654,7 +657,7 @@ test.describe('Container Handler @smoke', () => {
 
     await openContainerStepEditor(page);
     const graphEditor = getGraphEditorRegion(page);
-    await graphEditor.getByRole('tab', { name: 'Files' }).click();
+    await openStepSection(page, 'Files');
 
     await expect(graphEditor.getByText('/artifacts').first()).toBeVisible();
     await expect(graphEditor.getByText('container_output_prep-step')).toBeVisible();
@@ -708,7 +711,7 @@ test.describe('Container Handler @smoke', () => {
 
     await openContainerStepEditor(page);
     const graphEditor = getGraphEditorRegion(page);
-    await graphEditor.getByRole('tab', { name: 'Files' }).click();
+    await openStepSection(page, 'Files');
 
     const renderFileRow = graphEditor.getByRole('button', { name: 'render.sh', exact: true });
     await renderFileRow.hover();
@@ -761,7 +764,10 @@ test.describe('Container step role targets', () => {
     await openContainerFlowEditor(page, {}, [], 'distributed', {}, ROLE_TARGETS);
     await openContainerStepEditor(page);
     await openStepHandlerTab(page);
-    const handlerPanel = getGraphEditorRegion(page).getByRole('tabpanel', { name: 'Handler' });
+    const handlerPanel = getGraphEditorRegion(page).getByRole('region', {
+      name: 'Handler',
+      exact: true,
+    });
     const removeButtons = handlerPanel.getByRole('button', { name: /^Remove target / });
 
     await expect(handlerPanel.getByText(NOTE)).toBeVisible();
@@ -790,7 +796,10 @@ test.describe('Container step role targets', () => {
       timeout: 5000,
     });
     await openStepHandlerTab(page);
-    const handlerPanel = getGraphEditorRegion(page).getByRole('tabpanel', { name: 'Handler' });
+    const handlerPanel = getGraphEditorRegion(page).getByRole('region', {
+      name: 'Handler',
+      exact: true,
+    });
 
     await expect(handlerPanel.getByText(NOTE)).toBeVisible();
     await expect(handlerPanel.getByText('core', { exact: true })).toBeVisible();
@@ -905,9 +914,9 @@ test.describe('Bulk Upload @smoke', () => {
   });
 });
 
-test.describe('Tool Step Files Tab', () => {
+test.describe('Tool Step Files card', () => {
   // tf.plan, tf.apply and ansible.playbook run in a container too: their
-  // attachment picker belongs in Files, not under Handler > Advanced.
+  // attachment picker belongs in Files, not among the handler's settings.
   test('a tf.plan step shows its attachments and layout in Files', async ({ page }) => {
     await openContainerFlowEditor(
       page,
@@ -923,7 +932,7 @@ test.describe('Tool Step Files Tab', () => {
 
     await openContainerStepEditor(page);
     const graphEditor = getGraphEditorRegion(page);
-    await graphEditor.getByRole('tab', { name: 'Files' }).click();
+    await openStepSection(page, 'Files');
 
     const layout = graphEditor.getByTestId('tool-step-file-layout');
     await expect(layout).toBeVisible({ timeout: 5000 });
@@ -934,10 +943,196 @@ test.describe('Tool Step Files Tab', () => {
       graphEditor.getByText('This handler does not expose a container filesystem view.'),
     ).toHaveCount(0);
 
-    await expandHandlerAdvanced(page);
-    await expect(graphEditor.getByText('Container Egress Policy')).toBeVisible();
+    // Its egress policy has a card of its own, with the rule in its help.
+    const network = await openStepSection(page, 'Network');
+    await network.getByRole('button', { name: 'Help' }).click();
+    await expect(page.getByText(/Narrows the flow's egress policy/)).toBeVisible();
     // tf.plan has no host-access options to conflict with.
-    await expect(graphEditor.getByText(/Cannot be combined with host-access/)).toHaveCount(0);
-    await expect(graphEditor.getByText('Files & Mounts')).toHaveCount(0);
+    await expect(page.getByText(/Cannot be combined with host-access/)).toHaveCount(0);
+  });
+});
+
+// The step panel is one column of cards: a bar names the first empty
+// required field, a field edited since the last save says what it was, and
+// a handler's x_group keyword sets the group titles its settings sit under.
+test.describe('Step panel cards', () => {
+  test('the problem bar takes you to the first empty required field', async ({ page }) => {
+    await openContainerFlowEditor(page, { image: '' });
+    await openContainerStepEditor(page);
+
+    const bar = page.getByRole('status').filter({ hasText: '1 required field is empty' });
+    await expect(bar).toBeVisible();
+    const image = page.getByTestId('step-field-image');
+    await expect(image).toHaveAttribute('data-missing', 'true');
+    await expect(image.getByText('Required — enter a value')).toBeVisible();
+
+    // Folding the card hides the field; Go to opens it again and focuses the box.
+    await page
+      .getByRole('region', { name: 'Handler', exact: true })
+      .getByRole('button', { name: /^Handler/ })
+      .first()
+      .click();
+    await expect(image).toHaveCount(0);
+    await bar.getByRole('button', { name: 'Go to Docker Image' }).click();
+    await expect(page.getByLabel(/Docker Image/i)).toBeFocused();
+
+    await page.getByLabel(/Docker Image/i).fill('alpine:3.20');
+    await page.getByLabel(/Docker Image/i).blur();
+    await expect(bar).toHaveCount(0);
+    await expect(image).not.toHaveAttribute('data-missing', 'true');
+  });
+
+  test('an edited field says what it was, and Undo puts it back', async ({ page }) => {
+    await openContainerFlowEditor(page, { timeout_seconds: 300 });
+    await openContainerStepEditor(page);
+
+    const timeout = page.getByTestId('step-field-timeout_seconds');
+    await expect(timeout).not.toHaveAttribute('data-edited', 'true');
+    await page.getByRole('spinbutton', { name: 'Timeout (seconds)' }).fill('600');
+    await page.getByRole('spinbutton', { name: 'Timeout (seconds)' }).blur();
+
+    await expect(timeout).toHaveAttribute('data-edited', 'true');
+    await expect(timeout.getByText('was 300')).toBeVisible();
+    const handler = page.getByRole('region', { name: 'Handler', exact: true });
+    await expect(handler.getByText('1 edited').first()).toBeVisible();
+
+    await timeout.getByRole('button', { name: 'Undo' }).click();
+    await expect(page.getByRole('spinbutton', { name: 'Timeout (seconds)' })).toHaveValue('300');
+    await expect(timeout).not.toHaveAttribute('data-edited', 'true');
+  });
+
+  test('a step timeout edit is marked in the Execution card', async ({ page }) => {
+    await openContainerFlowEditor(page);
+    await openContainerStepEditor(page);
+    const execution = await openStepSection(page, 'Execution');
+
+    // An empty box says what applies instead.
+    const box = page.locator('#step-timeout-override');
+    await expect(box).toHaveAttribute(
+      'placeholder',
+      /Handler default|From the flow|At least|Platform/,
+    );
+    await box.fill('45');
+    const frame = page.getByTestId('step-field-timeout');
+    await expect(frame).toHaveAttribute('data-edited', 'true');
+    await expect(frame.getByText('was empty')).toBeVisible();
+    await expect(execution.getByText('1 edited').first()).toBeVisible();
+  });
+
+  test('help waits behind its link, and the insert-variable button shows on hover', async ({
+    page,
+  }) => {
+    await openContainerFlowEditor(page);
+    await openContainerStepEditor(page);
+
+    const entrypoint = page.getByTestId('step-field-entrypoint');
+    const help = /Optional Docker --entrypoint/i;
+    await expect(page.getByText(help)).toHaveCount(0);
+    await entrypoint.getByRole('button', { name: 'Help' }).click();
+    await expect(page.getByText(help)).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    const command = page.getByTestId('step-field-command');
+    const insert = command.getByRole('button', { name: /^Insert/ }).first();
+    await page.getByRole('heading', { name: /Edit step/i }).hover();
+    await expect(insert).toHaveCSS('opacity', '0');
+    await command.hover();
+    await expect(insert).toHaveCSS('opacity', '1');
+  });
+
+  test('Undo puts saved mounts back as saved: "none" and the legacy artifact list', async ({
+    page,
+  }) => {
+    await openContainerFlowEditor(page, {
+      mounted_step_outputs: [],
+      mount_step_artifacts: [{ step: 'prep-step' }],
+    });
+    await openContainerStepEditor(page);
+    await openStepSection(page, 'Files');
+
+    // An empty list means no step outputs; Undo must not turn it into the default.
+    const outputs = page.getByTestId('step-field-mounted_step_outputs');
+    await expect(outputs.getByText('No step outputs')).toBeVisible();
+    await outputs.getByRole('button', { name: 'All', exact: true }).click();
+    await expect(outputs).toHaveAttribute('data-edited', 'true');
+    await expect(outputs.getByText('was none')).toBeVisible();
+    await outputs.getByRole('button', { name: 'Undo' }).click();
+    await expect(outputs.getByText('No step outputs')).toBeVisible();
+    await expect(outputs).not.toHaveAttribute('data-edited', 'true');
+
+    // Mounts saved only in the legacy list come back from that list.
+    const artifacts = page.getByTestId('step-field-mounted_artifacts');
+    await expect(artifacts.getByText('1 selected')).toBeVisible();
+    await artifacts.getByRole('button', { name: 'None', exact: true }).click();
+    await expect(artifacts.getByText('was prep-step')).toBeVisible();
+    await artifacts.getByRole('button', { name: 'Undo' }).click();
+    await expect(artifacts.getByText('1 selected')).toBeVisible();
+    await expect(artifacts).not.toHaveAttribute('data-edited', 'true');
+  });
+
+  test('the closed Files card counts an attachment selection of none', async ({ page }) => {
+    await openContainerFlowEditor(page, {}, [], 'distributed', {}, { mounted_files: [] });
+    await openContainerStepEditor(page);
+
+    // The selection lives on the node, not in params.
+    const files = page.getByRole('region', { name: 'Files & mounts', exact: true });
+    await expect(files.getByRole('button', { name: /^Files & mounts/ })).toContainText('1 set');
+    await expect(files.getByText('Default mounts')).toHaveCount(0);
+  });
+
+  test("the Execution summary shows the handler's floor over a shorter timeout", async ({
+    page,
+  }) => {
+    // container.run's own limit (timeout_seconds 300) keeps the step at 360s or more.
+    await openContainerFlowEditor(page, {}, [], 'distributed', {}, { policy: { timeout_sec: 30 } });
+    await openContainerStepEditor(page);
+
+    const execution = page.getByRole('region', { name: 'Execution', exact: true });
+    await expect(execution.getByRole('button', { name: /^Execution/ })).toContainText(
+      "Timeout 30s, raised to 360s by the handler's own limit",
+    );
+  });
+
+  test("a handler's x_group keyword sets the group titles of its settings", async ({ page }) => {
+    await openContainerFlowEditor(page);
+    const catalog = structuredClone(stepHandlerTypesFixture) as unknown as {
+      items: Array<{
+        handler_id: string;
+        config_schema: { properties: Record<string, Record<string, unknown>> };
+      }>;
+    };
+    const run = catalog.items.find((item) => item.handler_id === 'container.run');
+    if (!run) throw new Error('container.run is missing from the handler fixture');
+    run.config_schema.properties.image.x_group = 'Image';
+    run.config_schema.properties.command.x_group = ' Command ';
+    // A blank or non-string group is ignored, so those fields stay under Settings.
+    run.config_schema.properties.entrypoint.x_group = '   ';
+    run.config_schema.properties.timeout_seconds.x_group = 42;
+    run.config_schema.properties.memory.x_empty_text = 'No limit';
+    await page.route('**/api/flows/step-handler-types', (route) =>
+      route.fulfill({ status: 200, json: catalog }),
+    );
+    await page.reload();
+    await expect(page.getByText('Run Container').first()).toBeVisible({ timeout: 30000 });
+    await openContainerStepEditor(page);
+
+    const handler = page.getByRole('region', { name: 'Handler', exact: true });
+    for (const title of ['Image', 'Command', 'Settings']) {
+      await expect(handler.getByRole('heading', { name: title, level: 4 })).toBeVisible();
+    }
+    await expect(
+      handler.getByRole('region', { name: 'Image' }).getByLabel(/Docker Image/i),
+    ).toBeVisible();
+    await expect(handler.getByRole('heading', { level: 4 })).toHaveCount(3);
+    const settings = handler.getByRole('region', { name: 'Settings' });
+    await expect(settings.getByLabel(/Entrypoint override/i)).toBeVisible();
+    await expect(settings.getByLabel(/Timeout \(seconds\)/i)).toBeVisible();
+
+    // x_empty_text says what an empty box means; the example moves into the help.
+    await expandHandlerAdvanced(page);
+    const memory = page.getByTestId('step-field-memory');
+    await expect(memory.getByRole('textbox')).toHaveAttribute('placeholder', 'No limit');
+    await memory.getByRole('button', { name: 'Help' }).click();
+    await expect(page.getByText('Example: 512m')).toBeVisible();
   });
 });

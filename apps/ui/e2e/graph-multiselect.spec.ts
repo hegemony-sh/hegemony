@@ -10,7 +10,7 @@
  */
 import { test, expect } from './fixtures/base';
 import type { Page } from '@playwright/test';
-import { getGraphEditorRegion } from './helpers/graph-editor';
+import { getGraphEditorRegion, openStepSection } from './helpers/graph-editor';
 import { setupApiMocks } from './mocks/api';
 import { mockData } from './mocks/factories';
 
@@ -429,6 +429,7 @@ test.describe('Graph editor multi-selection', () => {
     }).toPass({ timeout: 15000 });
     await page.getByRole('button', { name: 'Edit node' }).click();
     await expect(page.getByRole('heading', { name: /Edit step/i })).toBeVisible({ timeout: 5000 });
+    await openStepSection(page, 'Step');
     const editorInput = page.locator('#step-tags');
     await expect(editorInput).toBeVisible();
 
