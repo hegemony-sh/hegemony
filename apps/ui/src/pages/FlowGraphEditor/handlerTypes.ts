@@ -100,8 +100,10 @@ export interface FieldSchema {
   special?: 'target-selectors-ip' | 'target-selectors-roles';
   /** For the target picker: list only the roles the step carries, each removable, and add none. */
   removeOnly?: boolean;
-  /** Render this field under the collapsible "Advanced Options" section instead of the main Step Configuration. */
+  /** Fold this field under "More options" at the end of its card in the step panel. */
   advanced?: boolean;
+  /** Group title (the schema's `x_group`): the step panel lists fields under it, in schema order. */
+  group?: string;
   /** Only render this field for users with the `admin` role. Used to hide capabilities that can escape the worker sandbox (host socket, --privileged, host PID/mounts, etc.). */
   adminOnly?: boolean;
   /** VariablePicker context for text/textarea fields. Defaults to the flow step
@@ -249,6 +251,7 @@ function fieldSchemaFrom(key: string, rawProp: JsonRecord, required: boolean): F
   }
   if (required) field.required = true;
   if (prop.x_advanced === true) field.advanced = true;
+  if (typeof prop.x_group === 'string' && prop.x_group.trim()) field.group = prop.x_group.trim();
   if (prop.x_admin_only === true) field.adminOnly = true;
   if (typeof prop.x_step_handler_filter === 'string') {
     field.stepHandlerFilter = prop.x_step_handler_filter;
