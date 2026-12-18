@@ -43,11 +43,14 @@ _ACCESS_CONFIG_PATHS = (
 _SSH_LITERAL_FIELDS = ("transport", "port", "allow_legacy_ssh")
 _JUMP_HOST_LITERAL_FIELDS = ("host", "port", "allow_legacy_ssh")
 _WINRM_LITERAL_FIELDS = ("port", "https", "verify_tls", "auth")
+# The device's own gNMI port, which the gnmi steps dial instead of the step's Port.
+_GNMI_LITERAL_FIELDS = ("port",)
 _ACCESS_CONFIG_FIELDS = {
     "ssh": {"username_ref", "password_ref", "private_key_ref", *_SSH_LITERAL_FIELDS},
     "enable": {"password_ref"},
     "jump_host": {"username_ref", "password_ref", "private_key_ref", *_JUMP_HOST_LITERAL_FIELDS},
     "winrm": {"username_ref", "password_ref", *_WINRM_LITERAL_FIELDS},
+    "gnmi": {*_GNMI_LITERAL_FIELDS},
 }
 _PROTECTED_HELPERS = ("secret", "env", "file")
 _JINJA_CALL_RE = re.compile(r"^\s*\{\{\s*(secret|env|file)\s*\(.*\)\s*\}\}\s*$")
@@ -137,6 +140,23 @@ def _carry_winrm_literals(
         value = block.get(field)
         if value is not None:
             _set_path(normalized, "winrm", field, value)
+
+
+def _carry_gnmi_literals(
+    access_config: Mapping[str, object], normalized: dict[str, dict[str, Any]]
+) -> None:
+    """Preserve the gnmi block's port exactly as given.
+
+    The SDK schema then refuses a text, boolean or out-of-range port, as a
+    local device save does, rather than the gnmi steps failing on every run.
+    """
+    raw_block = access_config.get("gnmi")
+    if not isinstance(raw_block, Mapping):
+        return
+    block = cast(Mapping[str, object], raw_block)
+    for field in _GNMI_LITERAL_FIELDS:
+        if field in block:
+            _set_path(normalized, "gnmi", field, block[field])
 
 
 def _carry_legacy_ssh_flag(
@@ -257,6 +277,7 @@ def validate_access_config(
     _carry_ssh_literals(access_config, normalized)
     _carry_jump_host_literals(access_config, normalized)
     _carry_winrm_literals(access_config, normalized)
+    _carry_gnmi_literals(access_config, normalized)
     try:
         normalized = AccessConfigModel.model_validate(normalized).model_dump(exclude_none=True)
     except ValidationError as exc:
@@ -428,6 +449,14 @@ def merge_access_config(
             value = _get_path(layer, "winrm", field)
             if value is not None:
                 _set_path(merged, "winrm", field, value)
+                break
+
+    # The gNMI port: the first layer that sets one decides, like winrm's.
+    for field in _GNMI_LITERAL_FIELDS:
+        for layer in (descriptor, identity, defaults):
+            value = _get_path(layer, "gnmi", field)
+            if value is not None:
+                _set_path(merged, "gnmi", field, value)
                 break
 
     # The legacy SSH opt-in of each hop: the first layer that says anything
