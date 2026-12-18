@@ -148,7 +148,7 @@ that is intentionally common.
 | Postgres database | Shared | `org_id` column + session-level query net + explicit `org_filter()` |
 | Temporal namespace + task queue | Shared | `workflow_id` prefixed `‹slug›--‹run_id›`; `org_id`/`org_slug` in workflow memo; the `runs` row is org-scoped |
 | Secret store (OpenBao) | Shared backend | Secret paths namespaced `orgs/‹slug›/secrets/…`; paths outside `orgs/` belong to the default org; browse/discovery filters foreign namespaces |
-| Object storage (S3) | Shared bucket | Each org gets an org-scoped `file_repositories` row pointing at the shared bucket, provisioned automatically on org creation; non-default orgs get an isolated key prefix `‹s3_prefix›/orgs/‹slug›/…`. Objects also hang off org-scoped rows (`stored_files`, `run_artifacts`) |
+| Object storage (S3) | Shared bucket | Each org gets an org-scoped `file_repositories` row pointing at the shared bucket, provisioned automatically on org creation; non-default orgs get an isolated key prefix `‹s3_prefix›/orgs/‹slug›/…`. Objects also hang off org-scoped rows (`stored_files`, `run_artifacts`, `run_sources`) |
 | Worker pool / scheduler | Shared | Execution infra is org-agnostic; each run carries its org context |
 
 Explicitly **not** per-tenant (by design): per-org Keycloak realms, per-org

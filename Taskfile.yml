@@ -128,6 +128,11 @@ tasks:
     cmds:
       - npm --prefix apps/ui run shots
 
+  docs:screenshots:drop-noise:
+    desc: Restore regenerated screenshots that differ from HEAD by fewer than 500 pixels (anti-aliasing noise)
+    cmds:
+      - python3 scripts/screenshot_drift.py --min-pixels 500
+
   docs:generate:
     desc: Regenerate the docs index, docs/reference/ pages, and the UI help-content module
     cmds:
@@ -316,10 +321,37 @@ tasks:
         uv run pytest -n ${PYTEST_WORKERS:-auto} --dist loadfile
         --cov=apps --cov=packages --cov-report=term-missing
 
+  test:e2e:flows:
+    desc: "Run real flows on a throwaway stack (API, Temporal, worker with the pinned step plugins); CI flow-e2e"
+    # Builds the images, starts the load-test stack under its own project,
+    # runs tests/e2e and removes the stack. Arguments after -- go to the
+    # script (--keep, --api-url URL) and, after a second --, to pytest.
+    # See docs/development/flow-e2e-tests.md.
+    cmds:
+      - uv run python -m scripts.e2e.run_flows {{.CLI_ARGS}}
+
+  test:winrm:
+    desc: "Run the WinRM round trip against a real Windows host (HEGEMONY_TEST_WINRM_*); CI winrm-roundtrip"
+    # The host, username, password and CA file come from
+    # HEGEMONY_TEST_WINRM_HOST, _USERNAME, _PASSWORD and _CA_FILE;
+    # scripts/ci/enable-winrm.ps1 sets up a Windows machine and writes them.
+    # The run fails, instead of skipping, when no host is set.
+    # --noconftest: the shared conftest files set up the API database.
+    env:
+      HEGEMONY_TEST_WINRM_REQUIRED: "1"
+    cmds:
+      - >-
+        uv run pytest tests/integration/test_winrm_roundtrip.py
+        -v --tb=short -p no:randomly --noconftest -rs
+
+  # The fuzz tasks run in .venv-fuzz on Python 3.12: atheris refuses any
+  # Python after 3.12, and the project's own environment is on a newer one.
   fuzz:replay:
     desc: Replay every fuzz target's seed corpus once, no fuzzing (CI Lint & Test (Python))
+    env:
+      UV_PROJECT_ENVIRONMENT: .venv-fuzz
     cmds:
-      - uv run --frozen --all-extras --group fuzz python fuzz/run_campaign.py --seconds 0
+      - uv run --python 3.12 --frozen --all-extras --group fuzz python fuzz/run_campaign.py --seconds 0
 
   fuzz:run:
     desc: "Fuzz locally, then minimize and replay under coverage (usage: task fuzz:run TARGET=egress_rule_fuzzer FUZZ_SECONDS=60)"
@@ -327,15 +359,19 @@ tasks:
     # FUZZ_SECONDS=720. Without TARGET every fuzz/*_fuzzer.py runs in turn.
     vars:
       FUZZ_SECONDS: '{{.FUZZ_SECONDS | default "60"}}'
+    env:
+      UV_PROJECT_ENVIRONMENT: .venv-fuzz
     cmds:
       - >-
-        uv run --frozen --all-extras --group fuzz python fuzz/run_campaign.py
+        uv run --python 3.12 --frozen --all-extras --group fuzz python fuzz/run_campaign.py
         --seconds {{.FUZZ_SECONDS}} {{if .TARGET}}--target {{.TARGET}}{{end}}
 
   fuzz:typecheck:
     desc: Type check the fuzz harnesses strictly (needs the fuzz group, which plain `ty check` leaves out)
+    env:
+      UV_PROJECT_ENVIRONMENT: .venv-fuzz
     cmds:
-      - uv run --frozen --all-extras --group fuzz ty check --error-on-warning fuzz/*.py
+      - uv run --python 3.12 --frozen --all-extras --group fuzz ty check --error-on-warning fuzz/*.py
 
   test:cron-compat:
     desc: Test cron expression compatibility between cronsim (backend) and cronstrue (frontend)
@@ -356,10 +392,11 @@ tasks:
       - scripts/perf/stack.sh up
 
   perf:run:
-    desc: "Run a load profile against the perf stack (PROFILE=tiny|smoke|stress|ramp, default smoke)"
+    desc: "Run a load profile against the perf stack (PROFILE=tiny|smoke|stress|ramp, default smoke; HEGEMONY_PERF_API_PORT as for perf:up)"
     cmds:
       - >-
         uv run python -m scripts.perf.load --profile {{.PROFILE | default "smoke"}}
+        --base-url "http://127.0.0.1:${HEGEMONY_PERF_API_PORT:-18000}"
         --out .perf/results.json {{.CLI_ARGS}}
 
   perf:down:
@@ -913,6 +950,15 @@ tasks:
     cmds:
       - python3 scripts/release/build-release-manifest.py --check
       - python3 scripts/release/sync-plugin-floors.py --check
+
+  release:plugins:wheels:
+    desc: Verify every pinned plugin dependency has a wheel for the images' Python (needs the sibling checkouts and the package index)
+    # Operators install plugins the images do not bundle, with their
+    # dependencies, as wheels: an offline install builds nothing. CI runs this
+    # in License Compliance and the release gate; see
+    # docs/development/release-process.md.
+    cmds:
+      - python3 scripts/release/check-plugin-wheels.py
 
   release:lock:check:
     desc: Verify uv.lock matches pyproject.toml

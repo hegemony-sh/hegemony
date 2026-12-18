@@ -25,8 +25,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  PYTHON_VERSION: "3.12"
-  NODE_VERSION: "24"
+  PYTHON_VERSION: "3.14"
+  NODE_VERSION: "26"
 
 # Runner selection: the CI_RUNNER repository/organization variable names the
 # runner label (e.g. `self-hosted`); unset, jobs fall back to GitHub-hosted
@@ -84,6 +84,7 @@ jobs:
       ui_audit: ${{ (steps.filter.outcome == 'failure' || (github.base_ref != '' && github.base_ref != 'main')) && 'true' || steps.filter.outputs.ui_audit }}
       objectstore: ${{ steps.filter.outcome == 'failure' && 'true' || steps.filter.outputs.objectstore }}
       registry: ${{ steps.filter.outcome == 'failure' && 'true' || steps.filter.outputs.registry }}
+      flow_e2e: ${{ steps.filter.outcome == 'failure' && 'true' || steps.filter.outputs.flow_e2e }}
       prod_auth: ${{ steps.filter.outcome == 'failure' && 'true' || steps.filter.outputs.prod_auth }}
       winrm: ${{ steps.filter.outcome == 'failure' && 'true' || steps.filter.outputs.winrm }}
     steps:
@@ -136,6 +137,7 @@ jobs:
               - 'deploy/compose/dc.sh'
               - 'deploy/compose/Taskfile.yml'
               - 'deploy/compose/docker-compose.*.yml'
+              - 'deploy/compose/logging/*.yml'
               # The shell scripts under scripts/ and deploy/ are held by tests
               # in tests/ too: the object store backup to dc.sh's file list and
               # the sandbox by tests/deploy/test_objectstore_backup.py, every
@@ -237,6 +239,23 @@ jobs:
               - '.github/workflows/ci-heavy.yml'
               - 'pyproject.toml'
               - 'uv.lock'
+            # The flow engine, the worker and what it installs (the plugin
+            # pins and the lockfile that holds the plugin wheels), the image
+            # and stack they run in, and the flow end-to-end tests themselves.
+            flow_e2e:
+              - 'apps/worker/**'
+              - 'apps/api/routers/internal.py'
+              - 'apps/api/routers/runs.py'
+              - 'apps/api/routers/approvals.py'
+              - 'apps/api/services/flow_outputs.py'
+              - '.github/plugin-pins.json'
+              - 'pyproject.toml'
+              - 'uv.lock'
+              - 'deploy/compose/Dockerfile.worker'
+              - 'deploy/compose/docker-compose.perf.yml'
+              - 'scripts/perf/stack.sh'
+              - 'scripts/e2e/**'
+              - 'tests/e2e/**'
             # The WinRM transport, the shell entry point that picks it, the
             # live test, the runner setup and the client library's pin.
             winrm:
@@ -340,6 +359,8 @@ jobs:
               # reads the pins, re-runs it.
               - '.github/plugin-pins.json'
               - 'scripts/check-plugin-licenses.py'
+              - 'scripts/release/check-plugin-wheels.py'
+              - 'scripts/release/wheels.py'
               - 'scripts/license_policy.py'
               # The plugin repositories' own licence check reads them through
               # the composite action at the pinned commits, so the action can
@@ -666,6 +687,15 @@ jobs:
       - name: Check the pinned plugin repositories
         run: python3 scripts/check-plugin-licenses.py
 
+      # Operators install plugins the images do not bundle (the 1Password
+      # secret backend, for one) with their dependencies, as wheels, and
+      # nothing builds a missing one. So a pin, or a move of the images'
+      # Python, that leaves a plugin dependency without a wheel for that
+      # Python fails here. It needs the package index, so it runs where the
+      # dependency set changes and on every push, not on every pull request.
+      - name: Check the pinned plugins have wheels for the images' Python
+        run: python3 scripts/release/check-plugin-wheels.py
+
   # The security scanners on the way in. Bandit
   # and pip-audit used to run only in ci-heavy, gitleaks and zizmor only as
   # local pre-commit hooks, which nothing enforces. They run on every pull
@@ -844,12 +874,20 @@ jobs:
       # fuzzing (fuzz_nightly.yml) covers, and this keeps the harnesses working
       # between nights. A few seconds; adds the fuzz group (Atheris) to the
       # environment, so it runs after everything else that uses it.
+      #
+      # In an environment of its own on Python 3.12, as fuzz_nightly.yml runs:
+      # atheris refuses any Python after 3.12, and the job's own environment is
+      # on PYTHON_VERSION. The same commands as task fuzz:replay / fuzz:typecheck.
       - name: Replay the fuzz seed corpus
-        run: uv run --frozen --all-extras --group fuzz python fuzz/run_campaign.py --seconds 0
+        env:
+          UV_PROJECT_ENVIRONMENT: .venv-fuzz
+        run: uv run --python 3.12 --frozen --all-extras --group fuzz python fuzz/run_campaign.py --seconds 0
 
       # Plain `ty check` leaves fuzz/ out: it needs the fuzz group to resolve.
       - name: Type check the fuzz harnesses (ty)
-        run: uv run --frozen --all-extras --group fuzz ty check --error-on-warning fuzz/*.py
+        env:
+          UV_PROJECT_ENVIRONMENT: .venv-fuzz
+        run: uv run --python 3.12 --frozen --all-extras --group fuzz ty check --error-on-warning fuzz/*.py
 
       # The egress kernel tests skip themselves without NET_ADMIN (and the
       # forged-packet ones without iproute2), so the run above cannot vouch
@@ -1214,7 +1252,7 @@ jobs:
             -p "127.0.0.1:${zot_port}:5000" \
             -v "$RUNNER_TEMP/registry-zot-config.json:/etc/zot/config.json:ro" \
             -v "$RUNNER_TEMP/registry-token-public.pem:/etc/zot/token/public.pem:ro" \
-            ghcr.io/project-zot/zot:v2.1.21
+            ghcr.io/project-zot/zot:v2.1.23
           # Up means: anonymous requests get the bearer challenge. Then one
           # full round by hand, a token from the stub accepted by zot, so a
           # key or realm mix-up is told apart from a failing test.
@@ -1266,7 +1304,7 @@ jobs:
             -p "127.0.0.1:${REGISTRY_ZOT_PORT}:5000" \
             -v "$RUNNER_TEMP/registry-zot-config.json:/etc/zot/config.json:ro" \
             -v "$RUNNER_TEMP/registry-token-public.pem:/etc/zot/token/public.pem:ro" \
-            ghcr.io/project-zot/zot:v2.1.21
+            ghcr.io/project-zot/zot:v2.1.23
           for _ in $(seq 1 30); do
             if [ "$(curl -sS -o /dev/null -w '%{http_code}' "$HEGEMONY_TEST_REGISTRY_URL/v2/")" = "401" ]; then break; fi
             sleep 2
@@ -1325,6 +1363,72 @@ jobs:
             fi
           done
 
+  flow-e2e:
+    name: Flow End-to-End (API, Temporal, worker with the pinned step plugins)
+    # Docker in Docker and images built from the checkout: always a hosted
+    # runner, never CI_RUNNER, so pull request code never reaches a machine
+    # that outlives the job.
+    runs-on: ubuntu-latest
+    # Building the images is most of it.
+    timeout-minutes: 60
+    needs: [changes]
+    # Pull requests that change the engine, the worker or the plugins it
+    # installs (the pins, the lockfile); ci-heavy.yml runs it on every push
+    # to main, weekly and on demand.
+    if: ${{ !cancelled() && needs.changes.outputs.flow_e2e == 'true' }}
+    # Real flows through the whole stack for the step plugins that need no
+    # outside system (general, flow, evidence, monitor): fork and join, a
+    # child flow, evidence assert and compare, failure edges and join
+    # policies, an approval decided through the API and a count monitor.
+    # scripts/e2e/run_flows.py starts the load-test stack (scripts/perf/
+    # stack.sh) under its own project, runs tests/e2e and removes it;
+    # `task test:e2e:flows` runs the same. See
+    # docs/development/flow-e2e-tests.md.
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      # Hosted runners start with about 14 GB free; the images need more.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
+        with:
+          version: "0.13.15"
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      # The tests skip themselves without a stack, so a skip here means the
+      # runner did not hand them one: count it as a failure.
+      - name: Flow end-to-end tests
+        run: |
+          set -euo pipefail
+          log="${RUNNER_TEMP:-/tmp}/flow-e2e.log"
+          uv run --frozen python -m scripts.e2e.run_flows -- -rs | tee "$log"
+          if grep -qiE "[0-9]+ skipped" "$log"; then
+            echo "::error::flow end-to-end tests were skipped; the stack was not picked up"
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: failure()
+        with:
+          name: flow-e2e-compose-logs
+          path: .e2e-flows/compose-logs.txt
+          if-no-files-found: ignore
+          retention-days: 7
+
   winrm-roundtrip:
     name: WinRM Round-Trip (Windows runner)
     # A GitHub-hosted Windows runner whatever CI_RUNNER says: the target is
@@ -1364,7 +1468,8 @@ jobs:
       - name: Enable the WinRM HTTPS listener
         run: ./scripts/ci/enable-winrm.ps1
 
-      # --noconftest: the shared conftest files set up the API database.
+      # The same run as `task test:winrm` (Task is not installed on this
+      # runner). --noconftest: the shared conftest files set up the API database.
       - name: WinRM round-trip tests
         env:
           HEGEMONY_TEST_WINRM_REQUIRED: "1"
@@ -1496,7 +1601,10 @@ jobs:
             tests/db/test_internal_idempotency_postgresql.py \
             tests/api/test_approval_decision_race.py \
             tests/db/test_flow_yaml_apply_race_postgresql.py \
+            tests/db/test_file_upload_claim_race_postgresql.py \
+            tests/db/test_file_upload_expiry_postgresql.py \
             tests/db/test_run_tree_postgresql.py \
+            tests/db/test_inventory_references_postgresql.py \
             tests/db/test_migration_baseline_postgresql.py \
             tests/db/test_stored_file_fields_migration_postgresql.py \
             tests/db/test_ticket_store_settings_migration_postgresql.py \
@@ -1947,7 +2055,6 @@ jobs:
         lint-and-test,
         objectstore-compat,
         registry-compat,
-        winrm-roundtrip,
         postgres-tests,
         valkey-tests,
         typecheck-ui,
@@ -1958,6 +2065,8 @@ jobs:
         openbao-tls-lifecycle,
         e2e-ui,
         e2e-ui-coverage,
+        flow-e2e,
+        winrm-roundtrip,
       ]
     if: always()
     permissions: {}

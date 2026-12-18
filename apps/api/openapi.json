@@ -3,7 +3,7 @@
     "info": {
         "title": "Hegemony API",
         "description": "Hegemony is a self-hosted orchestration platform for long-running network and\ninfrastructure changes. The web UI is built on this API, so a script can do\nwhat a person does there: manage flows, start and follow runs, decide\napprovals, and administer devices, sites, secrets and the platform itself.\n\n## Base URL\n\nEvery Hegemony instance serves this API itself. Behind the web UI's reverse\nproxy the API lives under `/api`, so the address is\n`https://<your-instance>/api`, and the paths in this reference follow it:\n`GET /flows` is `https://<your-instance>/api/flows`. An API container reached\ndirectly, without the proxy, serves the same paths without the `/api` prefix.\n\nEach instance also serves this reference for its own version: Swagger UI at\n`/api/docs`, ReDoc at `/api/redoc`, and the contract at `/api/openapi.json`.\n\n## How to authenticate\n\nThere is no login endpoint. Every request carries a credential in the\n`Authorization` header:\n\n```text\nAuthorization: Bearer <token>\n```\n\nTwo kinds of token are accepted:\n\n- **API token** (personal access token), for scripts and other automation. An\n  administrator creates one in the web UI under **Settings \u2192 API Tokens**. It\n  starts with `hgm_pat_`, is shown once, and acts as the user who created it,\n  in the organization and with the scopes chosen for it.\n- **Keycloak access token**, for people. Users sign in through Keycloak\n  (OpenID Connect, Authorization Code with PKCE), as the web UI and the\n  **Authorize** button of Swagger UI do. `GET /auth/config` returns the\n  issuer and client ID of the instance.\n\nWith the token in the `HEGEMONY_TOKEN` environment variable:\n\n```bash\ncurl -H \"Authorization: Bearer $HEGEMONY_TOKEN\" \\\n  https://hegemony.example.com/api/flows\n```\n\n`GET /auth/me` shows who the token acts as, and `GET /auth/capabilities`\nshows what it may do. A few endpoints need no token: the health probes,\n`GET /auth/config`, and `POST /hooks/{path_token}`, which checks the\nwebhook's own secret (a signature or a shared token).\n\n## Organizations\n\nBusiness data (flows, runs, devices, sites, secrets and so on) belongs to an\norganization, and every request to such data runs in exactly one. The\norganization is chosen in this order:\n\n1. An API token bound to an organization always acts in that organization.\n2. Otherwise the `X-Org-Id` request header selects it. The value is the\n   organization's ID or its slug.\n3. Without the header, a user who belongs to exactly one organization acts\n   in that one.\n4. A platform administrator who sends no header and is not a member of\n   exactly one organization acts in the instance's default organization\n   (slug `default` unless the instance configures another).\n\nAnyone else who belongs to several organizations and sends no header gets\n`400`. Naming an organization the caller is not a member of gives `403`. An\nitem that belongs to another organization reads as `404`.\n\n```bash\ncurl -H \"Authorization: Bearer $HEGEMONY_TOKEN\" -H \"X-Org-Id: default\" \\\n  https://hegemony.example.com/api/devices/search\n```\n\n## Roles\n\nWhat a caller may do depends on their role in the organization: `viewer`,\n`auditor`, `approver`, `operator`, `editor` or `admin`. The scopes of an API\ntoken are role names with the same meaning. Administering the platform\nitself, for example its settings, needs a platform administrator.\n\n## Lists\n\nEndpoints that return many items share these query parameters. Each endpoint\ndocuments which of them it takes.\n\n- **Pages.** `page` (from 1) and `per_page` (default 50). The response holds\n  `items`, `total`, `page`, `per_page` and `total_pages`.\n- **Limit and offset.** Some simpler lists take `limit`, and some of those\n  also `offset`, instead of pages.\n- **Sorting.** `sort_by` names the column and `sort_dir` is `asc` or `desc`.\n- **Deleted items.** Most resources are soft-deleted: a deleted item is kept\n  and can be restored. Lists hide deleted items by default.\n  `include_deleted=true` returns active and deleted items;\n  `deleted_only=true` returns only deleted items and wins when both are set.\n\n## Errors\n\nErrors use standard HTTP status codes. The body is JSON with a `detail`\nfield that says what went wrong, most often as a message:\n\n```json\n{\"detail\": \"Flow not found\"}\n```\n\n| Status | Meaning |\n|--------|---------|\n| `400` | The request cannot be processed as sent. |\n| `401` | The token is missing, invalid or expired. |\n| `403` | The token is valid, but its role does not allow the operation. |\n| `404` | The item does not exist, or belongs to another organization. |\n| `409` | The request conflicts with the current state of the item. |\n| `422` | The request failed validation. For a malformed parameter or body, `detail` is a list with one entry per invalid field. Some endpoints return a message or an object instead, as their own documentation says. |\n| `503` | A service the request depends on is not available. Try again later. |\n\n## Version\n\n`info.version` is the Hegemony release the contract was generated from. The\nvalue `0.0.0` marks a development build made between releases.\n",
-        "version": "1.0.3"
+        "version": "1.1.0-rc.4"
     },
     "paths": {
         "/health": {
@@ -9350,6 +9350,96 @@
                 ]
             }
         },
+        "/runs/{run_id}/sources": {
+            "get": {
+                "tags": [
+                    "runs"
+                ],
+                "summary": "List Run Sources",
+                "description": "The sources the run pinned when it started, oldest first.\n\nOne entry per Git repository, ref and folder its steps name, with the\ncommit the run pinned it to, and per file-repository folder or file, with\nhow many files the run pinned, so every step read the same files. The\npinned files themselves are not listed. Empty for a run\nwhose steps name no source. Readable exactly where ``GET /runs/{run_id}``\nis: a run of another organization reads as 404.",
+                "operationId": "list_run_sources_runs__run_id__sources_get",
+                "parameters": [
+                    {
+                        "name": "run_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid",
+                            "title": "Run Id"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/RunSourceInfo"
+                                    },
+                                    "title": "Response List Run Sources Runs  Run Id  Sources Get"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Run not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized - Missing or invalid authentication token",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden - Insufficient permissions for this operation",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    },
+                    {
+                        "OAuth2": [
+                            "openid",
+                            "profile",
+                            "email"
+                        ]
+                    }
+                ]
+            }
+        },
         "/runs/{run_id}/events": {
             "get": {
                 "tags": [
@@ -13306,6 +13396,146 @@
                 "x-internal": true
             }
         },
+        "/internal/runs/{run_id}/sources": {
+            "get": {
+                "tags": [
+                    "internal"
+                ],
+                "summary": "List Run Sources Internal",
+                "description": "The sources the run pinned when it started, for the worker to match a step's.\n\nA file-repository source lists its pinned files, which a step takes by\ndownload link by their ids.",
+                "operationId": "list_run_sources_internal_internal_runs__run_id__sources_get",
+                "parameters": [
+                    {
+                        "name": "run_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid",
+                            "title": "Run Id"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/RunSourceInfo"
+                                    },
+                                    "title": "Response List Run Sources Internal Internal Runs  Run Id  Sources Get"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Run not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "ServiceToken": []
+                    }
+                ],
+                "x-internal": true
+            }
+        },
+        "/internal/runs/{run_id}/sources/{source_id}/archive": {
+            "get": {
+                "tags": [
+                    "internal"
+                ],
+                "summary": "Download Run Source Internal",
+                "description": "Stream a run source's tar archive from object storage to the worker.\n\nThe ``X-Hegemony-Sha256`` header carries the archive's SHA-256, which the\nworker checks before it gives the files to a step.",
+                "operationId": "download_run_source_internal_internal_runs__run_id__sources__source_id__archive_get",
+                "parameters": [
+                    {
+                        "name": "run_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid",
+                            "title": "Run Id"
+                        }
+                    },
+                    {
+                        "name": "source_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid",
+                            "title": "Source Id"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "The source's tar archive",
+                        "content": {
+                            "application/x-tar": {}
+                        }
+                    },
+                    "404": {
+                        "description": "Run source not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "Object storage is not reachable",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "ServiceToken": []
+                    }
+                ],
+                "x-internal": true
+            }
+        },
         "/internal/runs/{run_id}/attachments": {
             "get": {
                 "tags": [
@@ -14107,7 +14337,7 @@
                     "inventory"
                 ],
                 "summary": "Get Object Type Counts",
-                "description": "How many objects of each type exist, so a caller can skip the empty ones.\n\nA plugin declares every object type it *can* serve, which is a much longer list than\nany one estate holds: a provider reads the families its config names, and the rest\nhave no rows. A navigation or landing page built from the registry alone would\ntherefore offer mostly empty pages. One grouped count, filtered exactly as the object\nlists are, is enough to show only what is there.\n\nTypes absent from the result have no objects; types present but unregistered are rows\na plugin that is no longer installed left behind, and have no page to open.\n\nCounted in the active organization, as the lists are.",
+                "description": "How many objects of each type exist, so a caller can skip the empty ones.\n\nA plugin declares every object type it *can* serve, which is a much longer list than\nany one estate holds: a provider reads the families its config names, and the rest\nhave no rows. A navigation or landing page built from the registry alone would\ntherefore offer mostly empty pages. One grouped count, filtered exactly as the object\nlists are, is enough to show only what is there.\n\nTypes absent from the result have no objects; types present but unregistered are rows\na plugin that is no longer installed left behind, and have no page to open.\n\nCounted in the active organization, as the lists are. With ``provider_id`` only that\nprovider's rows count, so a provider's page shows what it synced rather than every\nprovider's total for a type they share. An unknown id simply counts nothing.",
                 "operationId": "get_object_type_counts_inventory_object_types_counts_get",
                 "parameters": [
                     {
@@ -14121,6 +14351,24 @@
                             "title": "Include Stale"
                         },
                         "description": "Count stale provider-sourced objects too"
+                    },
+                    {
+                        "name": "provider_id",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "description": "Count only the objects this provider synced. Omit for the organization-wide counts used by inventory browse pages.",
+                            "title": "Provider Id"
+                        },
+                        "description": "Count only the objects this provider synced. Omit for the organization-wide counts used by inventory browse pages."
                     }
                 ],
                 "responses": {
@@ -15699,6 +15947,250 @@
                             "application/json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/InventoryProviderSyncHistoryResponse"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized - Missing or invalid authentication token",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden - Insufficient permissions for this operation",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Provider config not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    },
+                    {
+                        "OAuth2": [
+                            "openid",
+                            "profile",
+                            "email"
+                        ]
+                    }
+                ]
+            }
+        },
+        "/inventory/objects/{object_type}/{object_id}/referenced-by": {
+            "get": {
+                "tags": [
+                    "inventory"
+                ],
+                "summary": "Get Inventory Object Referenced By",
+                "description": "Count the objects that point at this one, by their type and relationship.\n\nThe reverse of ``relationships``: a tenant's devices, a site's prefixes. Only\nactive objects of the same provider count. Read one group with\n``GET /inventory/objects/{object_type}/{object_id}/referenced-by/{source_object_type}``.",
+                "operationId": "get_inventory_object_referenced_by_inventory_objects__object_type___object_id__referenced_by_get",
+                "parameters": [
+                    {
+                        "name": "object_type",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "title": "Object Type"
+                        }
+                    },
+                    {
+                        "name": "object_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid",
+                            "title": "Object Id"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InventoryReferencedBy"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized - Missing or invalid authentication token",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden - Insufficient permissions for this operation",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Provider config not found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    },
+                    {
+                        "OAuth2": [
+                            "openid",
+                            "profile",
+                            "email"
+                        ]
+                    }
+                ]
+            }
+        },
+        "/inventory/objects/{object_type}/{object_id}/referenced-by/{source_object_type}": {
+            "get": {
+                "tags": [
+                    "inventory"
+                ],
+                "summary": "List Inventory Object Referenced By",
+                "description": "One page, by name, of the ``source_object_type`` objects pointing at this one.\n\nEach item names the device or site projected from it, so a list of a tenant's\ndevices links to the device pages.",
+                "operationId": "list_inventory_object_referenced_by_inventory_objects__object_type___object_id__referenced_by__source_object_type__get",
+                "parameters": [
+                    {
+                        "name": "object_type",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "title": "Object Type"
+                        }
+                    },
+                    {
+                        "name": "object_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid",
+                            "title": "Object Id"
+                        }
+                    },
+                    {
+                        "name": "source_object_type",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "title": "Source Object Type"
+                        }
+                    },
+                    {
+                        "name": "rel",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "description": "Only objects pointing here through this relationship",
+                            "title": "Rel"
+                        },
+                        "description": "Only objects pointing here through this relationship"
+                    },
+                    {
+                        "name": "page",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "description": "Page number (1-based)",
+                            "default": 1,
+                            "title": "Page"
+                        },
+                        "description": "Page number (1-based)"
+                    },
+                    {
+                        "name": "per_page",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "maximum": 500,
+                            "minimum": 1,
+                            "description": "Items per page",
+                            "default": 25,
+                            "title": "Per Page"
+                        },
+                        "description": "Items per page"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/InventoryReferencingListResponse"
                                 }
                             }
                         }
@@ -17966,6 +18458,16 @@
                             }
                         }
                     },
+                    "409": {
+                        "description": "Conflict - another file in the folder has this name",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ConflictDetail"
+                                }
+                            }
+                        }
+                    },
                     "422": {
                         "description": "Validation Error",
                         "content": {
@@ -18052,6 +18554,16 @@
                             }
                         }
                     },
+                    "409": {
+                        "description": "Conflict - another file in the folder has this name",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ConflictDetail"
+                                }
+                            }
+                        }
+                    },
                     "422": {
                         "description": "Validation Error",
                         "content": {
@@ -18063,6 +18575,359 @@
                         }
                     }
                 }
+            }
+        },
+        "/file-repositories/{file_repository_id}/uploads": {
+            "post": {
+                "tags": [
+                    "file-repositories"
+                ],
+                "summary": "Create File Upload",
+                "description": "Start a resumable upload (tus creation).\n\n``Upload-Length`` is the file's size in bytes. ``Upload-Metadata`` carries\n``filename`` (required), ``folder_path``, ``tags`` and ``attributes``\n(JSON objects), ``file_type`` and ``content_type``. Tags and attributes too\nlarge for a request header may instead come as a JSON body\n(``Content-Type: application/json``, ``{\"tags\": {...}, \"attributes\": {...}}``),\nwhich wins over the header's. A name another file in\nthe folder has is refused at once unless that file is the same size (it\nmay be the same content, which the finished upload returns as it is).",
+                "operationId": "create_file_upload_file_repositories__file_repository_id__uploads_post",
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    },
+                    {
+                        "OAuth2": [
+                            "openid",
+                            "profile",
+                            "email"
+                        ]
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "file_repository_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid",
+                            "title": "File Repository Id"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/FileUploadStatus"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized - Missing or invalid authentication token",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden - Insufficient permissions for this operation",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict - another file in the folder has this name",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ConflictDetail"
+                                }
+                            }
+                        }
+                    },
+                    "412": {
+                        "description": "Tus-Resumable 1.0.0 is required"
+                    },
+                    "413": {
+                        "description": "The file is larger than the repository allows"
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/file-repositories/{file_repository_id}/uploads/{upload_id}": {
+            "get": {
+                "tags": [
+                    "file-repositories"
+                ],
+                "summary": "Get File Upload",
+                "description": "How much of an upload arrived; the stored file once it is finished.",
+                "operationId": "get_file_upload_file_repositories__file_repository_id__uploads__upload_id__get",
+                "parameters": [
+                    {
+                        "name": "file_repository_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid",
+                            "title": "File Repository Id"
+                        }
+                    },
+                    {
+                        "name": "upload_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid",
+                            "title": "Upload Id"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/FileUploadStatus"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized - Missing or invalid authentication token",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden - Insufficient permissions for this operation",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    },
+                    {
+                        "OAuth2": [
+                            "openid",
+                            "profile",
+                            "email"
+                        ]
+                    }
+                ]
+            },
+            "patch": {
+                "tags": [
+                    "file-repositories"
+                ],
+                "summary": "Append File Upload",
+                "description": "Send the next chunk (tus core). The last one stores the file.\n\n``Upload-Offset`` must be the offset the upload is at (``HEAD``). Every\nchunk but the last must be at least 5 MiB. The answer carries the new\n``Upload-Offset``; after the last chunk also ``Hegemony-Stored-File-Id``.\nAn empty chunk at the end of an upload whose file was not stored yet (the\nAPI stopped, or the store was unreachable, after the last chunk arrived)\nstores it now.",
+                "operationId": "append_file_upload_file_repositories__file_repository_id__uploads__upload_id__patch",
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    },
+                    {
+                        "OAuth2": [
+                            "openid",
+                            "profile",
+                            "email"
+                        ]
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "file_repository_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid",
+                            "title": "File Repository Id"
+                        }
+                    },
+                    {
+                        "name": "upload_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid",
+                            "title": "Upload Id"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "Successful Response"
+                    },
+                    "401": {
+                        "description": "Unauthorized - Missing or invalid authentication token",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden - Insufficient permissions for this operation",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Upload-Offset is not where the upload is, or the name is taken"
+                    },
+                    "412": {
+                        "description": "Tus-Resumable 1.0.0 is required"
+                    },
+                    "413": {
+                        "description": "The chunk goes past Upload-Length"
+                    },
+                    "415": {
+                        "description": "The chunk must be sent as application/offset+octet-stream"
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "tags": [
+                    "file-repositories"
+                ],
+                "summary": "Delete File Upload",
+                "description": "Cancel an upload (tus termination): its parts are discarded.\n\nA finished upload's file stays; only the record of the upload goes. Once\nevery byte arrived the upload cannot be cancelled (409): its file is being\nstored.",
+                "operationId": "delete_file_upload_file_repositories__file_repository_id__uploads__upload_id__delete",
+                "parameters": [
+                    {
+                        "name": "file_repository_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid",
+                            "title": "File Repository Id"
+                        }
+                    },
+                    {
+                        "name": "upload_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid",
+                            "title": "Upload Id"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "Successful Response"
+                    },
+                    "401": {
+                        "description": "Unauthorized - Missing or invalid authentication token",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden - Insufficient permissions for this operation",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Every byte arrived: the file is being stored"
+                    },
+                    "412": {
+                        "description": "Tus-Resumable 1.0.0 is required"
+                    },
+                    "503": {
+                        "description": "The store did not discard the parts; try again later"
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    },
+                    {
+                        "OAuth2": [
+                            "openid",
+                            "profile",
+                            "email"
+                        ]
+                    }
+                ]
             }
         },
         "/files": {
@@ -18322,7 +19187,7 @@
                     "files"
                 ],
                 "summary": "Update File",
-                "description": "Edit a file's tags and attributes, field by field.\n\nOnly the keys the request names change: ``remove_tags`` and\n``remove_attributes`` drop keys (a key the file lacks is ignored), then\n``tags`` and ``attributes`` add or overwrite keys. Two people editing\ndifferent keys at the same time both keep their change.\n\nThe stored object is not touched: tags and attributes live only in the\ncatalog. The folder changes with ``POST /files/{file_id}/move``. Strict\nown-org lookup: shared-org files are read-only for tenants.",
+                "description": "Rename a file, or edit its tags and attributes field by field.\n\nOnly the keys the request names change: ``remove_tags`` and\n``remove_attributes`` drop keys (a key the file lacks is ignored), then\n``tags`` and ``attributes`` add or overwrite keys. Two people editing\ndifferent keys at the same time both keep their change.\n\n``filename`` renames the file in its folder. It is refused (409) when\nanother file in the folder has that name, when a flow names the file by\nits path (as a move is), or while a running step holds a download link to\nit (the link carries the name).\n\nThe stored object is not touched: the name, tags and attributes live only\nin the catalog. The folder changes with ``POST /files/{file_id}/move``.\nStrict own-org lookup: shared-org files are read-only for tenants.",
                 "operationId": "update_file_files__file_id__patch",
                 "security": [
                     {
@@ -18389,12 +19254,32 @@
                             }
                         }
                     },
+                    "400": {
+                        "description": "The new filename is not one path segment",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
                     "404": {
                         "description": "File not found",
                         "content": {
                             "application/json": {
                                 "schema": {
                                     "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict - a file with the new name already exists in the folder, a flow names the file by its path, or a running step is downloading it",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ConflictDetail"
                                 }
                             }
                         }
@@ -39966,6 +40851,79 @@
                 "title": "FileRepositoryUpdate",
                 "description": "Request schema for updating a file repository.\n\n``kind`` is immutable and the default flag is switched exclusively via\nthe set-default endpoint, so neither is accepted here."
             },
+            "FileUploadStatus": {
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "title": "Id"
+                    },
+                    "file_repository_id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "title": "File Repository Id"
+                    },
+                    "filename": {
+                        "type": "string",
+                        "title": "Filename"
+                    },
+                    "folder_path": {
+                        "type": "string",
+                        "title": "Folder Path",
+                        "description": "Logical folder the file is listed under; empty for the repository root",
+                        "default": ""
+                    },
+                    "length": {
+                        "type": "integer",
+                        "title": "Length",
+                        "description": "The file's size in bytes (Upload-Length)"
+                    },
+                    "received": {
+                        "type": "integer",
+                        "title": "Received",
+                        "description": "Bytes stored so far (Upload-Offset)"
+                    },
+                    "expires_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "title": "Expires At",
+                        "description": "When the upload is discarded if no chunk arrives before"
+                    },
+                    "completed_at": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "format": "date-time"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Completed At"
+                    },
+                    "stored_file": {
+                        "anyOf": [
+                            {
+                                "$ref": "#/components/schemas/StoredFile"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ]
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "id",
+                    "file_repository_id",
+                    "filename",
+                    "length",
+                    "received",
+                    "expires_at"
+                ],
+                "title": "FileUploadStatus",
+                "description": "A resumable upload into a file repository: how much of it arrived.\n\n``received`` is the tus ``Upload-Offset``: the next chunk starts there.\n``stored_file`` is set once the last chunk arrived and the file is stored."
+            },
             "FileUsageResponse": {
                 "properties": {
                     "flows": {
@@ -41387,6 +42345,20 @@
                         ],
                         "title": "Mounted Files",
                         "description": "Selects which flow attachments to mount in the container workspace. null/absent = mount all, [] = mount none, entry ending with '/' = folder prefix match, otherwise exact file match."
+                    },
+                    "transport": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "maxLength": 64,
+                                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Transport",
+                        "description": "Device-transport plugin (a hegemony.device_transports id such as netmiko, asyncssh or scrapli) this step's device connections use. Overrides each target device's access_config.ssh.transport; null keeps the device's choice, then the platform default (netmiko). Only valid on step nodes."
                     },
                     "terminal_status": {
                         "anyOf": [
@@ -46071,6 +47043,236 @@
                 ],
                 "title": "InventoryProviderTypesResponse",
                 "description": "The inventory provider types this instance can create."
+            },
+            "InventoryReferenceGroup": {
+                "properties": {
+                    "object_type": {
+                        "type": "string",
+                        "title": "Object Type",
+                        "description": "Type of the objects that carry the edge"
+                    },
+                    "rel": {
+                        "type": "string",
+                        "title": "Rel",
+                        "description": "The relationship name on those objects"
+                    },
+                    "count": {
+                        "type": "integer",
+                        "minimum": 0.0,
+                        "title": "Count",
+                        "description": "How many active objects carry it"
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "object_type",
+                    "rel",
+                    "count"
+                ],
+                "title": "InventoryReferenceGroup",
+                "description": "Objects of one type that point at a target through one relationship."
+            },
+            "InventoryReferencedBy": {
+                "properties": {
+                    "groups": {
+                        "items": {
+                            "$ref": "#/components/schemas/InventoryReferenceGroup"
+                        },
+                        "type": "array",
+                        "title": "Groups"
+                    },
+                    "total": {
+                        "type": "integer",
+                        "minimum": 0.0,
+                        "title": "Total",
+                        "description": "Distinct active objects pointing at the target"
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "groups",
+                    "total"
+                ],
+                "title": "InventoryReferencedBy",
+                "description": "What points at one inventory object, grouped by source type and relationship."
+            },
+            "InventoryReferencingListResponse": {
+                "properties": {
+                    "items": {
+                        "items": {
+                            "$ref": "#/components/schemas/InventoryReferencingObject"
+                        },
+                        "type": "array",
+                        "title": "Items"
+                    },
+                    "total": {
+                        "type": "integer",
+                        "minimum": 0.0,
+                        "title": "Total"
+                    },
+                    "page": {
+                        "type": "integer",
+                        "minimum": 1.0,
+                        "title": "Page"
+                    },
+                    "per_page": {
+                        "type": "integer",
+                        "maximum": 500.0,
+                        "minimum": 1.0,
+                        "title": "Per Page"
+                    },
+                    "total_pages": {
+                        "type": "integer",
+                        "minimum": 0.0,
+                        "title": "Total Pages"
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "items",
+                    "total",
+                    "page",
+                    "per_page",
+                    "total_pages"
+                ],
+                "title": "InventoryReferencingListResponse",
+                "description": "One page of the objects of one type that point at a target."
+            },
+            "InventoryReferencingObject": {
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "title": "Id"
+                    },
+                    "object_type": {
+                        "type": "string",
+                        "title": "Object Type"
+                    },
+                    "provider_id": {
+                        "type": "string",
+                        "title": "Provider Id"
+                    },
+                    "external_id": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "External Id"
+                    },
+                    "name": {
+                        "type": "string",
+                        "title": "Name"
+                    },
+                    "display_name": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Display Name"
+                    },
+                    "attributes": {
+                        "additionalProperties": true,
+                        "type": "object",
+                        "title": "Attributes"
+                    },
+                    "descriptive": {
+                        "additionalProperties": true,
+                        "type": "object",
+                        "title": "Descriptive"
+                    },
+                    "relationships": {
+                        "items": {
+                            "additionalProperties": true,
+                            "type": "object"
+                        },
+                        "type": "array",
+                        "title": "Relationships"
+                    },
+                    "sync_status": {
+                        "type": "string",
+                        "title": "Sync Status"
+                    },
+                    "maintenance_state": {
+                        "type": "string",
+                        "title": "Maintenance State"
+                    },
+                    "last_seen_at": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "format": "date-time"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Last Seen At"
+                    },
+                    "created_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "title": "Created At"
+                    },
+                    "updated_at": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "format": "date-time"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Updated At"
+                    },
+                    "device_id": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "format": "uuid"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Device Id",
+                        "description": "The device projected from this object, if any"
+                    },
+                    "site_id": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "format": "uuid"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Site Id",
+                        "description": "The site projected from this object, if any"
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "id",
+                    "object_type",
+                    "provider_id",
+                    "name",
+                    "sync_status",
+                    "maintenance_state",
+                    "created_at"
+                ],
+                "title": "InventoryReferencingObject",
+                "description": "An object pointing at the target, with the device or site projected from it."
             },
             "InventorySyncHealth": {
                 "properties": {
@@ -53547,6 +54749,108 @@
                 "title": "RunOutputsInternalResponse",
                 "description": "Evaluated flow outputs for a completed run."
             },
+            "RunSourceFile": {
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "title": "Id"
+                    },
+                    "path": {
+                        "type": "string",
+                        "title": "Path"
+                    },
+                    "size_bytes": {
+                        "type": "integer",
+                        "title": "Size Bytes"
+                    },
+                    "sha256": {
+                        "type": "string",
+                        "title": "Sha256"
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "id",
+                    "path",
+                    "size_bytes",
+                    "sha256"
+                ],
+                "title": "RunSourceFile",
+                "description": "A file-repository file a run pinned as part of a source.\n\n``path`` is relative to the source's folder (the file's name for a\none-file source). A step's download link for it names ``id``; the worker\nchecks the link's SHA-256 against ``sha256``."
+            },
+            "RunSourceInfo": {
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "title": "Id"
+                    },
+                    "kind": {
+                        "type": "string",
+                        "title": "Kind"
+                    },
+                    "repository": {
+                        "type": "string",
+                        "title": "Repository"
+                    },
+                    "ref": {
+                        "type": "string",
+                        "title": "Ref"
+                    },
+                    "path": {
+                        "type": "string",
+                        "title": "Path"
+                    },
+                    "resolved_ref": {
+                        "type": "string",
+                        "title": "Resolved Ref"
+                    },
+                    "commit_sha": {
+                        "type": "string",
+                        "title": "Commit Sha"
+                    },
+                    "size_bytes": {
+                        "type": "integer",
+                        "title": "Size Bytes"
+                    },
+                    "sha256": {
+                        "type": "string",
+                        "title": "Sha256"
+                    },
+                    "file_count": {
+                        "type": "integer",
+                        "title": "File Count"
+                    },
+                    "archived": {
+                        "type": "boolean",
+                        "title": "Archived",
+                        "default": true
+                    },
+                    "files": {
+                        "items": {
+                            "$ref": "#/components/schemas/RunSourceFile"
+                        },
+                        "type": "array",
+                        "title": "Files"
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "id",
+                    "kind",
+                    "repository",
+                    "ref",
+                    "path",
+                    "resolved_ref",
+                    "commit_sha",
+                    "size_bytes",
+                    "sha256",
+                    "file_count"
+                ],
+                "title": "RunSourceInfo",
+                "description": "A source a run pinned when it started: a Git folder or a file-repository folder or file.\n\nServed to the worker (``GET /internal/runs/{run_id}/sources``) and to the\nrun page (``GET /runs/{run_id}/sources``).\n\n``kind`` is ``git`` or ``file``. ``repository``, ``ref`` and ``path`` are\nas the step names the source (``ref`` \"\" for the repository's own branch,\nand always \"\" for a file repository; ``path`` \"\" for the root).\n``resolved_ref`` and ``commit_sha`` are what the run pinned for a Git\nsource (\"\" for a file repository). The archive\n(``GET /internal/runs/{run_id}/sources/{id}/archive``) is a tar of the\nfolder's regular files, ``size_bytes`` long, with SHA-256 ``sha256``;\n``archived`` is false for a file-repository source that steps take by\ndownload link only, which has no archive (``size_bytes`` is then the\nfiles' total and ``sha256`` \"\"). ``files`` lists a file-repository\nsource's pinned files for the worker; the run page gets it empty."
+            },
             "RunStatus": {
                 "type": "string",
                 "enum": [
@@ -55639,6 +56943,31 @@
                         ],
                         "title": "Last Seen At"
                     },
+                    "source_object_id": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "format": "uuid"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Source Object Id",
+                        "description": "The stored inventory object this site was projected from, if any."
+                    },
+                    "source_object_type": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Source Object Type",
+                        "description": "That object's type. Set on the single-site read only."
+                    },
                     "shared": {
                         "type": "boolean",
                         "title": "Shared",
@@ -57660,6 +58989,20 @@
             },
             "StoredFileUpdate": {
                 "properties": {
+                    "filename": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "maxLength": 255,
+                                "minLength": 1
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Filename",
+                        "description": "New name of the file in its folder; one path segment (no '/', '\\' or NUL). The stored object keeps its key: the name lives in the catalog."
+                    },
                     "tags": {
                         "anyOf": [
                             {
@@ -57712,7 +59055,7 @@
                 "additionalProperties": false,
                 "type": "object",
                 "title": "StoredFileUpdate",
-                "description": "Field-by-field edit of a stored file's tags and attributes.\n\nOnly the keys named change. ``remove_tags`` and ``remove_attributes`` go\nfirst, then ``tags`` and ``attributes`` set their keys; every other key\nkeeps its value. A key may not be both set and removed in one edit."
+                "description": "Field-by-field edit of a stored file's name, tags and attributes.\n\nOnly the keys named change. ``remove_tags`` and ``remove_attributes`` go\nfirst, then ``tags`` and ``attributes`` set their keys; every other key\nkeeps its value. A key may not be both set and removed in one edit.\n``filename`` renames the file in its folder."
             },
             "SyncMode": {
                 "type": "string",

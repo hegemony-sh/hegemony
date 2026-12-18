@@ -45,7 +45,7 @@ trace collectors.
 | [Audit log](#audit-log) | `audit_logs` | Forever: `HEGEMONY_AUDIT_RETENTION_DAYS` is unset |
 | [Who created or changed an object](#actor-columns) | Actor columns on most tables | As long as the row |
 | [Approvals, comments and run events](#approvals-comments-and-run-events) | `approval_requests`, `step_runs`, `run_events` | With the run; run event pruning is off |
-| [Run inputs, output and evidence](#run-inputs-output-and-evidence) | `runs`, `step_runs`, `run_events`, `run_artifacts`, object store | Until the run is permanently deleted |
+| [Run inputs, output and evidence](#run-inputs-output-and-evidence) | `runs`, `step_runs`, `run_events`, `run_artifacts`, `run_sources`, object store | Until the run is permanently deleted |
 | [Free text](#free-text) | `flow_definition_versions`, `ssh_host_keys`, `ssh_host_key_exemptions`, `variables`, `description` columns | As long as the row |
 | [Notification recipients](#notification-recipients) | `notification_destinations` | Until the destination is permanently deleted |
 | [Webhook source addresses](#webhook-deliveries) | `webhook_deliveries` | Until the endpoint is permanently deleted |
@@ -140,7 +140,7 @@ person's subject ID or username. Actors that are not people appear as `system`,
 | --- | --- |
 | `created_by`, `updated_by`, `deleted_by` | `sites`, `devices`, `inventory_objects`, `inventory_provider_configs`, `variables`, `flow_definitions`, `runs`, `schedules`, `git_repositories`, `platform_sync_profiles`, `webhook_endpoints` |
 | `created_by`, `updated_by` | `tf_states`, `secrets`, `secrets_backends` |
-| `created_by` | `flow_definition_versions`, `flow_attachments`, `flow_attachment_versions`, `ssh_host_keys` (for an accepted key, the member who accepted it), `ssh_host_key_exemptions`, `trusted_cas`, `tf_state_versions` |
+| `created_by` | `flow_definition_versions`, `flow_attachments`, `flow_attachment_versions`, `ssh_host_keys` (for an accepted key, the member who accepted it), `ssh_host_key_exemptions`, `trusted_cas`, `tf_state_versions`, `file_uploads` (removed with the upload: cancelled, or eligible for removal `HEGEMONY_FILE_UPLOAD_EXPIRY_HOURS` after its last chunk or its finish, after which the `file_upload_expiry` maintenance job removes it once a pass picks it up and its cleanup in the object store succeeds) |
 | `updated_by`, a username | `permission_overrides`, `permission_action_overrides`, `permission_step_up_overrides`, `platform_extensions`, `platform_setting_overrides` |
 | `decided_by`, a username | `approval_requests` |
 | `requested_by` | `git_sync_history`, `platform_sync_runs` |
@@ -193,6 +193,11 @@ person's subject ID or username. Actors that are not people appear as `system`,
     database, files in the object store). They hold whatever devices and steps
     print: configurations with local user accounts, session listings, log
     lines, interface descriptions, container output.
+  - Sources: the Git and file-repository folders a run's steps named,
+    pinned at run start (`run_sources`, archives in the object store). They
+    hold whatever those folders held at that commit, or the files as they
+    were when the run started. A source steps take by download link keeps
+    only each file's id, path, size and checksum, not the file.
 - **Why:** the run's history and evidence of the change it made.
 - **How long:** until the run is permanently deleted, which also deletes its
   files from the object store. A binary artifact's file can be purged earlier

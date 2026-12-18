@@ -26,6 +26,7 @@ import importlib
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -863,3 +864,36 @@ async def test_a_wait_in_one_branch_does_not_hold_the_other(
     # WAITING_WINDOW only after the other branch had nothing left to do.
     assert windows.run_statuses == [RunStatus.WAITING_WINDOW.value, RunStatus.RUNNING.value]
     await _replay(handle)
+
+
+class _DeadEndRuntime(_Runtime):
+    """A wait node with no edge for any outcome."""
+
+    def get_next_nodes_with_tokens(self, node_id: str, outcome: str, token: Any):
+        return []
+
+
+@pytest.mark.parametrize(("outcome", "noted"), [("failure", "wait"), ("success", None)])
+async def test_a_wait_that_fails_with_no_edge_is_the_step_the_run_failed_at(
+    harness, outcome, noted
+):
+    """A missed or cancelled window with no failure edge names the wait as the
+    failed step; a window that opened with no edge names nothing."""
+    h = harness(_W)
+    engine = GraphExecutionEngine(wf=h.wf, runtime=_DeadEndRuntime(), flow_input=h.flow_input)  # type: ignore[arg-type]
+    state = GraphExecutionState()
+    wait = SimpleNamespace(step={"step_id": "wait"}, token=None)
+    state.pending_window_waits["sr-1"] = wait
+
+    async def no_signals(_pending: Any) -> None:
+        return None
+
+    async def settle_due(_pending: Any, _before: Any) -> list[tuple[Any, str]]:
+        return [(wait, outcome)]
+
+    engine._windows.apply_signals = no_signals  # type: ignore[method-assign]
+    engine._windows.settle_due = settle_due  # type: ignore[method-assign]
+
+    await engine._process_window_waits(state)
+
+    assert state.unrouted_failure_step_id == noted

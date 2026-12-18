@@ -30,6 +30,7 @@ wheels/
 
 # Virtual environments
 .venv/
+.venv-fuzz/
 venv/
 ENV/
 env/
@@ -124,6 +125,8 @@ deploy/compose/.local/
 
 # Load-test stack env file and results (scripts/perf/stack.sh)
 .perf/
+# Flow end-to-end stack env file (scripts/e2e/run_flows.py)
+.e2e-flows/
 
 # Demo plugin wheels (fetched from releases or built from sibling checkouts)
 deploy/compose/plugin-wheels/

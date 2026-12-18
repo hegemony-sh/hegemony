@@ -443,3 +443,101 @@ async def test_an_api_before_tags_gives_its_metadata_as_the_attributes(monkeypat
     async with WorkerHandlerServices().open_file_download(FILE_ID) as download:
         assert download.attributes == {"version": "17.6.1"}
         assert download.tags == {}
+
+
+# ── Links for a file-repository source's pinned files ────────────────────────
+
+SECOND_ID = "7a1c2e33-1d2f-4c55-8f0e-0d4b1f2a3c44"
+SECOND_TOKEN = "hgm_run_c2Vjb25kLXRva2VuLWZvci10aGUtc2Vjb25kLWZpbGUtMDEy"
+SECOND_LINK_ID = "6e1f3b64-8d2c-4a1b-9e0f-3a8f1d9e7b22"
+PINNED = [
+    {"id": FILE_ID, "path": FILENAME, "size_bytes": 1024, "sha256": "ab" * 32},
+    {"id": SECOND_ID, "path": "17.9/b.bin", "size_bytes": 4, "sha256": "ef" * 32},
+]
+
+
+def _grant_each(request: httpx.Request) -> httpx.Response:
+    """Grant a link for whichever file is asked; revoke any."""
+    if request.method == "DELETE":
+        return httpx.Response(204)
+    if json.loads(request.content)["file_id"] == SECOND_ID:
+        path = f"/dl/{SECOND_TOKEN}/b.bin"
+        return httpx.Response(
+            200,
+            json={
+                **GRANT,
+                "token_id": SECOND_LINK_ID,
+                "path": path,
+                "file_id": SECOND_ID,
+                "filename": "b.bin",
+                "size_bytes": 4,
+                "sha256": "ef" * 32,
+            },
+        )
+    return httpx.Response(200, json=GRANT)
+
+
+@pytest.mark.asyncio
+async def test_a_sources_files_get_links_on_the_address_containers_reach_the_api_at(
+    monkeypatch, step
+):
+    seen = _api(monkeypatch, _grant_each)
+    monkeypatch.setattr(get_settings(), "sandbox_api_base_url", "http://10.0.0.5:8000/")
+
+    async with WorkerHandlerServices().open_source_links(PINNED, ttl_seconds=900) as links:
+        assert [(link.path, link.url) for link in links.links] == [
+            (FILENAME, f"http://10.0.0.5:8000{PATH}"),
+            ("17.9/b.bin", f"http://10.0.0.5:8000/dl/{SECOND_TOKEN}/b.bin"),
+        ]
+        assert [link.sha256 for link in links.links] == ["ab" * 32, "ef" * 32]
+        # An address needs no /etc/hosts entry.
+        assert links.extra_hosts == {}
+        # Both tokens are secrets of the step before the handler sees a link.
+        assert {TOKEN, SECOND_TOKEN} <= (current_step_secrets() or set())
+        assert TOKEN not in repr(links)
+        assert [json.loads(r.content)["ttl_seconds"] for r in seen] == [900, 900]
+
+    assert sorted(r.url.path for r in seen if r.method == "DELETE") == sorted(
+        [
+            f"/internal/runs/run-1/file-links/{LINK_ID}",
+            f"/internal/runs/run-1/file-links/{SECOND_LINK_ID}",
+        ]
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_file_that_changed_since_the_run_started_fails_and_its_links_are_revoked(
+    monkeypatch, step
+):
+    seen = _api(monkeypatch, _grant_each)
+    changed = [PINNED[0], {**PINNED[1], "sha256": "00" * 32}]
+
+    with pytest.raises(RuntimeError, match="changed since the run started"):
+        async with WorkerHandlerServices().open_source_links(changed):
+            pytest.fail("no links for a run whose files changed")
+
+    # The links already issued, the changed file's included, are revoked.
+    assert len([r for r in seen if r.method == "DELETE"]) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_pinned_file_that_is_gone_is_a_runtime_error(monkeypatch, step):
+    _api(monkeypatch, lambda request: httpx.Response(404, json={"detail": "No file x"}))
+
+    with pytest.raises(RuntimeError, match="no longer in its repository"):
+        async with WorkerHandlerServices().open_source_links(PINNED[:1]):
+            pytest.fail("no link for a deleted file")
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [{"id": "not-a-uuid", "path": "a", "sha256": "ab"}, {"id": FILE_ID, "sha256": "ab"}, "x"],
+)
+@pytest.mark.asyncio
+async def test_a_malformed_pinned_file_is_refused_before_the_api_is_asked(monkeypatch, step, entry):
+    seen = _api(monkeypatch, _grant_each)
+
+    with pytest.raises(ValueError):
+        async with WorkerHandlerServices().open_source_links([entry]):
+            pass
+    assert seen == []

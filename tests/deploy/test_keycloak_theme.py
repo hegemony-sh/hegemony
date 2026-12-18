@@ -41,8 +41,10 @@ def test_hegemony_keycloak_theme_reuses_stacked_logo_assets() -> None:
     assert "logo-stacked@3x.png" in theme_css
     assert "--hegemony-login-background: #000" in theme_css
     assert "flex-direction: column" in theme_css
-    assert "#kc-form-login .input-group" in theme_css
-    assert "#kc-form-login .pf-c-input-group" in theme_css
+    # Field groups are styled on every page (sign-in, password update, ...),
+    # not only inside the sign-in form.
+    assert "#kc-content-wrapper .input-group" in theme_css
+    assert "#kc-content-wrapper .pf-c-input-group" in theme_css
     for density_suffix in ["", "@2x", "@3x"]:
         assert (
             KEYCLOAK_THEME_DIR / "login" / "resources" / "img" / f"logo-stacked{density_suffix}.png"

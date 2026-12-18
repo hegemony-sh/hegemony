@@ -24,14 +24,50 @@ Repository names follow the platform's
 
 ## Browse and organize
 
-Pick a repository from the **File Repository** selector (the default one
-is preselected) and navigate folders through the breadcrumb bar. Each file
-row shows its size, tags, truncated SHA-256, source (upload or URL import),
-and creation time. Click a file to open its detail page with full checksums,
-content type, folder, storage location, tags and attributes.
+Pick a repository from the selector in the page header (the default one
+is preselected). The folder tree on the left shows every folder and how many
+files it holds; click one to open it, or use the breadcrumb bar above the
+list. Drag the edge between the tree and the list to resize them. Each file
+row shows its size, tags and creation date (hover the date for the exact
+time). Click a file to open its detail page with its SHA-256 checksum,
+source (upload or URL import), content type, folder, storage location, tags
+and attributes.
 
-Folder tools sit in the browser toolbar: create a folder, rename the
-current one, or delete it once it is empty.
+Folder tools sit in the browser toolbar: **New folder**, **Rename folder**
+for the current one, and **Delete folder** once it is empty. **Import from
+URL** and **Upload** sit beside them. The line under the list says how many
+files are shown and where.
+
+### Work with files
+
+Each file row has a **…** menu, which also opens when you right-click the
+row:
+
+- **Details** - open the file's detail page.
+- **Download** - open the file's download link.
+- **Copy file reference** - copy `{"repository": "…", "path": "folder/file"}`,
+  the form a flow takes (see
+  [Use repository files in flows](#use-repository-files-in-flows)).
+- **Copy file ID** - copy the file's ID.
+- **Edit tags…** - remove tags or add and change them.
+- **Rename…** - give the file a new name in its folder. A name another
+  file in the folder has is refused, and so is renaming a file a flow names
+  by its path (change the flow first) or one a running step is downloading
+  (rename it after the run).
+- **Move…** - pick the destination in a folder tree.
+- **Delete** - asks first; this cannot be undone.
+
+Tick files to change several at once. The bar above the list offers
+**Move…**, **Edit tags…** and **Delete** for all ticked files; the box in
+the header ticks every file shown. If some files fail, the page names them
+and the reason, and keeps just those ticked so you can try again. The
+ticks clear when you open another folder, repository or search.
+
+You can also drag a file onto a folder, in the tree or in the list (**..**
+too), to move it there. Dragging a ticked file moves every ticked file. A
+shared repository is read-only, so its files cannot be dragged.
+
+Bulk download is not offered yet.
 
 The search box above the list finds files by name. **This folder** searches
 the folder you are in; **Whole repository** searches every folder and adds a
@@ -42,20 +78,60 @@ Repositories...**) is the same browser, with the same search and paging.
 
 ## Add files
 
-- **Upload** - pick a local file, optionally with tags (`role=firmware`)
-  and attributes as JSON (`{"platform": "iosxe", "version": "17.09.01"}`).
+Files go into the folder that is open.
+
+- **Drag files from your computer** onto the list to upload them into the
+  open folder, or onto a folder in the tree to upload them there. A dropped
+  folder keeps its structure: its subfolders are created under the target.
+- **Upload** - pick one or more local files, optionally with tags
+  (`role=firmware`) and attributes as JSON
+  (`{"platform": "iosxe", "version": "17.09.01"}`).
 - **Import from URL** - have the platform download the file from an
   HTTP(S) URL. You can override the filename, supply an expected
   SHA-256 (the import fails if the downloaded content does not match), and
   add tags and attributes as for an upload.
 
-New files land in the repository root - use the row's **Move** action to
-file them into a folder afterwards.
+Uploads show in a panel at the bottom right: each file with its progress,
+two at a time while the rest wait. **Cancel all** stops the batch; each file
+can be cancelled on its own, and a failed one shows the reason and can be
+retried. **Tags for this batch** sets tags on every file of the batch,
+including the ones already uploaded; if saving them fails, the file says
+so and can save them again. Leaving the page stops the uploads, so
+the page asks first; changing folder or repository does not stop them.
+
+Files go up in chunks of 16 MiB. When the connection drops, the browser
+waits a moment, asks the API how much arrived and sends the rest; reloading
+the page and adding the same file to the same folder again goes on from
+where it stopped too. An upload left unfinished for
+`HEGEMONY_FILE_UPLOAD_EXPIRY_HOURS` (24 by default) expires, and the
+`file_upload_expiry` maintenance job removes what arrived of it. The job
+also aborts any multipart upload in a repository's `.uploads/` staging prefix
+that is older than that and that no upload record names (one whose record was
+never saved, when the database failed as it started), so the store keeps no
+parts nobody can resume. Each chunk
+goes through the API to the store, so the browser never needs access to the
+store itself. Scripts can use the same routes with any client of the
+[tus protocol](https://tus.io/protocols/resumable-upload) (version 1.0.0):
+`POST /file-repositories/{id}/uploads` starts an upload, `HEAD` on the
+address it returns says the offset, `PATCH` sends the next chunk (at least
+5 MiB, except the last) and `DELETE` cancels it (until every byte arrived:
+then the file is being stored, and cancelling answers `409`). Upload-Metadata carries
+`filename`, `folder_path`, `tags` and `attributes`; tags and attributes too
+large for a header can instead go in a JSON body of the `POST`
+(`{"tags": {...}, "attributes": {...}}`). When every chunk arrived but the
+file could not be stored yet (the object store was unreachable), an empty
+`PATCH` at the end of the upload stores it. A plain one-request upload
+(`POST /file-repositories/{id}/files/upload`) still works.
+
+A file whose content is already stored is not stored again: the panel says
+where it already is. A different file under a name the folder already has is
+refused (`409 Conflict`); rename one of them or pick another folder.
 
 A file can be up to 4 GiB (`HEGEMONY_IMAGE_REPO_MAX_IMAGE_SIZE_BYTES`). The
 UI's web server passes uploads of up to 8 GiB straight to the API, so an
 administrator can raise that setting up to 8 GiB. A reverse proxy of your
-own in front of the platform must allow uploads of the same size.
+own in front of the platform must allow uploads of the same size, and chunks
+of resumable uploads of at least 16 MiB.
 
 Managing files (upload, import, move, edit, delete, folder operations)
 requires the admin role; browsing and downloading is open to all users.
@@ -77,6 +153,12 @@ changes them: add, change or remove one tag or attribute at a time. Saving
 sends only the keys you changed, so someone editing other keys of the same
 file at the same time keeps their change. The stored file itself is not
 touched. The folder changes with **Move**, not here.
+
+Renaming works through the same edit: `{"filename": "new-name.bin"}`. The
+object in storage keeps its key; only the catalog name changes. The name
+must be one path segment (no `/` or `\`), and the API answers 409 when the
+folder already has a file of that name, a flow names the file by its path,
+or a running step holds a download link to it (the link carries the name).
 
 The file list's **Tags** column can be filtered by text. Through the API,
 `GET /files?tags[role]=firmware&tags[stage]=golden` lists the files that
@@ -121,7 +203,7 @@ refused.
 
 Two steps download a repository file to a target: **Download File to Device**
 (`netcli.file_download`) for network devices and **Download File to Host**
-(`shell.file_download`) for Linux and Unix servers. Their **File** setting
+(`shell.file_download`) for Linux, Unix and Windows servers. Their **File** setting
 takes the file in one of two ways:
 
 - **Pick it in the step.** **Browse File Repositories...** opens the

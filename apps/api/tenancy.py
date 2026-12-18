@@ -207,6 +207,7 @@ ORG_SCOPED_DERIVED: frozenset[str] = frozenset(
         "step_runs",  # via runs
         "run_events",  # via runs
         "run_artifacts",  # via runs
+        "run_sources",  # via runs
         "monitors",  # via runs
         "monitor_samples",  # via runs
         "webhook_deliveries",  # via webhook_endpoints
@@ -214,6 +215,7 @@ ORG_SCOPED_DERIVED: frozenset[str] = frozenset(
         "platform_sync_runs",  # via platform_sync_profiles
         "tf_state_versions",  # via tf_states
         "tf_state_events",  # via tf_states
+        "file_uploads",  # via file_repositories
         "run_access_tokens",  # via runs
     }
 )

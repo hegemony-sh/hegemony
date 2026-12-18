@@ -338,7 +338,7 @@ def split_reference(raw: str) -> tuple[str, str, str]:
     Either of the last two may be empty. Unlike :func:`repository_of` this keeps
     what it strips, because the tag and digest are the version information an
     SBOM component needs. A digest is preferred over a tag by every consumer of
-    the result: a tag is mutable, so ``python:3.12-slim`` names different bytes
+    the result: a tag is mutable, so ``python:3.14-slim`` names different bytes
     over time, while a digest names exactly one image forever.
     """
     ref = raw.strip().strip("\"'").split(" #", 1)[0].strip()
@@ -451,7 +451,7 @@ _DEPRECATED_SPDX = {
 def allowlist_keys(reference: Reference) -> tuple[str, ...]:
     """The allowlist keys that may govern one reference, most specific first.
 
-    A repository is not always one licence. ``python:3.12-slim`` is a Debian
+    A repository is not always one licence. ``python:3.14-slim`` is a Debian
     userland and ``python:3.13-alpine`` is an Alpine one: different libc, different
     package manager, different copyleft. Keyed on the bare repository they collapse
     into one row, and whichever distribution the row was written for is asserted of

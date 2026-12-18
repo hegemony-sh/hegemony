@@ -98,6 +98,26 @@
             "x_rows": 3,
             "x_widget": "commands"
           },
+          "sources": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Folders of registered Git repositories and file repositories, copied read-only into the container. One entry per folder: kind (git or file), repository (its name on the platform), ref (Git only: branch, tag or commit; blank for the repository's branch), path (folder, or one file of a file repository; blank for the whole tree) and mount (absolute path in the container; defaults to /sources/<repository>). A file source with delivery link is not copied: the container gets a links.json at the mount with one short-lived download link per file, for large files such as software images. The run pins each branch to one commit and each file to its checksum when it starts, so every step sees the same files.",
+            "title": "Sources",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_widget": "git-sources"
+          },
           "mounted_files": {
             "anyOf": [
               {
@@ -118,7 +138,7 @@
             "x_widget": "mounted-files"
           },
           "playbook": {
-            "description": "Path of the playbook among the flow attachments, e.g. site.yml or ansible/site.yml. It runs from its own folder, so roles/, group_vars/ and ansible.cfg next to it are picked up.",
+            "description": "Path of the playbook among the flow attachments, e.g. site.yml or ansible/site.yml, or an absolute path inside a Git source, e.g. /sources/playbooks/site.yml. It runs from its own folder, so roles/, group_vars/ and ansible.cfg next to it are picked up.",
             "minLength": 1,
             "title": "Playbook",
             "type": "string",
@@ -142,6 +162,13 @@
             "description": "Run with --diff so changed files and configuration show before/after.",
             "title": "Show differences",
             "type": "boolean"
+          },
+          "syntax_check": {
+            "default": false,
+            "description": "Run with --syntax-check: parse the playbook, its roles and included files without connecting to any host, as a cheap gate before a real run. The step fails when the playbook does not parse.",
+            "title": "Syntax check only",
+            "type": "boolean",
+            "x_advanced": true
           },
           "tags": {
             "description": "Only run tasks with these tags (--tags), one per line.",
@@ -176,6 +203,18 @@
             "x_placeholder": "service_name={{ inputs.service_name }}",
             "x_rows": 3,
             "x_widget": "env-vars"
+          },
+          "extra_vars_files": {
+            "description": "YAML or JSON files of variables, one per line, passed as -e @file: attachment paths, or absolute paths inside a Git source. Extra variables above win over them.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Extra variables files",
+            "type": "array",
+            "x_advanced": true,
+            "x_placeholder": "vars/prod.yml",
+            "x_rows": 2,
+            "x_widget": "commands"
           },
           "secrets": {
             "additionalProperties": {
@@ -267,6 +306,13 @@
             "type": "boolean",
             "x_advanced": true
           },
+          "become_with_login_password": {
+            "default": false,
+            "description": "Give Ansible each device's login password as its become (sudo) password, for servers where the login user may sudo with its own password. The playbook still decides where to become. Network devices keep their enable password.",
+            "title": "Use the login password for sudo",
+            "type": "boolean",
+            "x_advanced": true
+          },
           "host_key_checking": {
             "default": "accept_new",
             "description": "accept_new trusts a host's key on first contact within the run and rejects a change; strict needs the keys in the image's known_hosts; off disables checking.",
@@ -286,6 +332,32 @@
             "type": "string",
             "x_advanced": true,
             "x_placeholder": "requirements.yml"
+          },
+          "galaxy_servers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "NAME=https URL, one per line, of the Galaxy or Automation Hub servers the requirements file installs from, tried in this order instead of the configured ones, e.g. hub=https://hub.example.com/api/galaxy/.",
+            "title": "Galaxy servers",
+            "type": "object",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_placeholder": "hub=https://hub.example.com/api/galaxy/",
+            "x_rows": 2,
+            "x_widget": "env-vars"
+          },
+          "galaxy_tokens": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "NAME=secret reference, one per line: the API token for the Galaxy server of that name. Kept out of the play's environment: ansible-galaxy reads it from a file, and it is redacted from output.",
+            "title": "Galaxy tokens",
+            "type": "object",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_placeholder": "hub=vault://orgs/acme/secrets/ansible/hub-token",
+            "x_rows": 2,
+            "x_widget": "env-vars"
           },
           "forks": {
             "anyOf": [
@@ -326,7 +398,7 @@
             "x_advanced": true
           },
           "image": {
-            "default": "ghcr.io/hegemony-sh/ansible-runner:0.61",
+            "default": "ghcr.io/hegemony-sh/ansible-runner:0.72",
             "description": "Container image with ansible-playbook and the collections the playbook needs. The default has ansible-core 2.19, or the series ansible-core version names; an image of your own replaces that setting, so set only one. The step output names the version that ran (ansible_version). Any Ansible execution environment image works.",
             "minLength": 1,
             "title": "Execution image",
@@ -401,6 +473,26 @@
             "title": "Build context folder",
             "type": "string",
             "x_placeholder": "images/netbox-sync"
+          },
+          "sources": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Build from a folder of a registered Git repository or a file repository instead of the flow attachments: one entry with kind (git or file), repository, ref (Git only; blank for the repository's branch) and path. The run pins it to one commit, or each file to its checksum, when it starts. The build context folder is then a folder inside it.",
+            "title": "Source",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_widget": "git-sources"
           },
           "dockerfile": {
             "default": "Dockerfile",
@@ -792,6 +884,26 @@
             "x_col_span": 2,
             "x_widget": "mounted-step-outputs"
           },
+          "sources": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Folders of registered Git repositories and file repositories, copied read-only into the container. One entry per folder: kind (git or file), repository (its name on the platform), ref (Git only: branch, tag or commit; blank for the repository's branch), path (folder, or one file of a file repository; blank for the whole tree) and mount (absolute path in the container; defaults to /sources/<repository>). A file source with delivery link is not copied: the container gets a links.json at the mount with one short-lived download link per file, for large files such as software images. The run pins each branch to one commit and each file to its checksum when it starts, so every step sees the same files.",
+            "title": "Sources",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_widget": "git-sources"
+          },
           "mounted_files": {
             "anyOf": [
               {
@@ -855,6 +967,13 @@
             "x_advanced": true,
             "x_col_span": 2,
             "x_placeholder": "/shared"
+          },
+          "shared_read_only": {
+            "default": false,
+            "description": "Mount the shared run workspace read-only, so this step can read what earlier steps left there (a saved plan, say) but cannot change it.",
+            "title": "Shared workspace read-only",
+            "type": "boolean",
+            "x_advanced": true
           }
         },
         "required": [
@@ -1523,6 +1642,26 @@
             "x_rows": 3,
             "x_widget": "commands"
           },
+          "sources": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Folders of registered Git repositories and file repositories, copied read-only into the container. One entry per folder: kind (git or file), repository (its name on the platform), ref (Git only: branch, tag or commit; blank for the repository's branch), path (folder, or one file of a file repository; blank for the whole tree) and mount (absolute path in the container; defaults to /sources/<repository>). A file source with delivery link is not copied: the container gets a links.json at the mount with one short-lived download link per file, for large files such as software images. The run pins each branch to one commit and each file to its checksum when it starts, so every step sees the same files.",
+            "title": "Sources",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_widget": "git-sources"
+          },
           "mounted_files": {
             "anyOf": [
               {
@@ -1625,7 +1764,7 @@
             "x_advanced": true
           },
           "image": {
-            "default": "ghcr.io/hegemony-sh/git-runner:0.61",
+            "default": "ghcr.io/hegemony-sh/git-runner:0.72",
             "description": "Container image with git and /bin/sh. Change it only to pull the default image from a mirror.",
             "minLength": 1,
             "title": "Execution image",
@@ -1653,6 +1792,1735 @@
       "container_backed": true,
       "default_timeout_seconds": null,
       "run_timeout_field": "timeout_seconds",
+      "run_timeout_margin_seconds": 60
+    },
+    {
+      "handler_id": "glpi.change.comment",
+      "display_name": "Comment on GLPI Change",
+      "description": "Add a private or public followup to a GLPI change, such as a run's result or a link to it.",
+      "category": "GLPI",
+      "supported_kinds": [
+        "ACTION"
+      ],
+      "targeting": {
+        "roles": false,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``glpi.change.comment``.",
+        "properties": {
+          "change": {
+            "description": "The change's id, a whole number such as 42 (the number GLPI shows on the change), or a template such as {{ steps.change.output.id }}.",
+            "minLength": 1,
+            "title": "Change",
+            "type": "string",
+            "x_placeholder": "{{ steps.change.output.id }}"
+          },
+          "url": {
+            "description": "Address GLPI is served at, such as https://glpi.example.com or https://example.com/glpi, without /apirest.php. Change links in the output are built from it. May use templates such as {{ vars.GLPI.url }}.",
+            "minLength": 1,
+            "title": "GLPI URL",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "https://glpi.example.com"
+          },
+          "auth_type": {
+            "default": "user_token",
+            "description": "How the step opens a GLPI session. User token, the default, sends the API token of a GLPI user (My settings, API token), which can be revoked on its own. Basic sends a GLPI user's login and password.",
+            "enum": [
+              "user_token",
+              "basic"
+            ],
+            "title": "Authentication",
+            "type": "string",
+            "x_option_labels": {
+              "basic": "Basic (login and password)",
+              "user_token": "User API token"
+            }
+          },
+          "username": {
+            "default": "",
+            "description": "For Basic: the GLPI user's login. May use templates.",
+            "title": "Login",
+            "type": "string",
+            "x_placeholder": "hegemony",
+            "x_show_when": {
+              "field": "auth_type",
+              "value": "basic"
+            }
+          },
+          "password": {
+            "description": "The user's API token (User token) or password (Basic): a secret reference such as vault://orgs/acme/secrets/glpi/user_token, a {{ secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user a profile with only the rights the flow needs on changes.",
+            "minLength": 1,
+            "title": "User Token or Password",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "vault://orgs/acme/secrets/glpi/user_token"
+          },
+          "app_token": {
+            "default": "",
+            "description": "The app token of the GLPI API client (Setup, General, API) this step connects as, as a secret reference, a {{ secret('...') }} template or literal text. Empty when that API client has none.",
+            "title": "App Token",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "vault://orgs/acme/secrets/glpi/app_token"
+          },
+          "entity_id": {
+            "anyOf": [
+              {
+                "maximum": 4294967295,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The id of the GLPI entity to work in (Administration, Entities; 0 is the root entity), with the entities below it. A new change is created in it. Empty uses the user's default entity, as GLPI does at login.",
+            "title": "Entity",
+            "x_advanced": true,
+            "x_placeholder": "0"
+          },
+          "allow_insecure_auth": {
+            "default": false,
+            "description": "Send the token or password to a plain http:// GLPI URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal GLPI that offers no HTTPS.",
+            "title": "Allow credentials over HTTP",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "verify_tls": {
+            "default": true,
+            "description": "Validate GLPI's certificate on HTTPS. Turn off only for a test GLPI with a self-signed certificate, and prefer CA Bundle. On by default.",
+            "title": "Verify TLS certificate",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "ca_bundle": {
+            "default": "",
+            "description": "PEM certificates to trust for GLPI instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a {{ secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off.",
+            "title": "CA Bundle",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_placeholder": "-----BEGIN CERTIFICATE-----",
+            "x_rows": 4,
+            "x_show_when": {
+              "field": "verify_tls",
+              "value": true
+            }
+          },
+          "request_timeout_seconds": {
+            "default": 30,
+            "description": "Time limit for each request to GLPI, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120.",
+            "maximum": 120,
+            "minimum": 1,
+            "title": "Request Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "comment": {
+            "default": "",
+            "description": "The followup's text, as plain text. May use templates such as Run {{ run_id }} finished.",
+            "title": "Comment",
+            "type": "string",
+            "x_col_span": 2,
+            "x_rows": 4
+          },
+          "is_private": {
+            "default": true,
+            "description": "Add a private followup (the default), which only technicians see, rather than a public one, which the requester sees too.",
+            "title": "Private",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "change",
+          "url",
+          "password"
+        ],
+        "title": "CommentConfig",
+        "type": "object"
+      },
+      "default_config": {
+        "is_private": true
+      },
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": null,
+      "run_timeout_margin_seconds": 60
+    },
+    {
+      "handler_id": "glpi.change.create",
+      "display_name": "Create GLPI Change",
+      "description": "Open a GLPI change with a title, description, urgency, impact, category and other fields, ask users to approve it, and return its id and link for later steps.",
+      "category": "GLPI",
+      "supported_kinds": [
+        "ACTION"
+      ],
+      "targeting": {
+        "roles": false,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``glpi.change.create``.",
+        "properties": {
+          "url": {
+            "description": "Address GLPI is served at, such as https://glpi.example.com or https://example.com/glpi, without /apirest.php. Change links in the output are built from it. May use templates such as {{ vars.GLPI.url }}.",
+            "minLength": 1,
+            "title": "GLPI URL",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "https://glpi.example.com"
+          },
+          "auth_type": {
+            "default": "user_token",
+            "description": "How the step opens a GLPI session. User token, the default, sends the API token of a GLPI user (My settings, API token), which can be revoked on its own. Basic sends a GLPI user's login and password.",
+            "enum": [
+              "user_token",
+              "basic"
+            ],
+            "title": "Authentication",
+            "type": "string",
+            "x_option_labels": {
+              "basic": "Basic (login and password)",
+              "user_token": "User API token"
+            }
+          },
+          "username": {
+            "default": "",
+            "description": "For Basic: the GLPI user's login. May use templates.",
+            "title": "Login",
+            "type": "string",
+            "x_placeholder": "hegemony",
+            "x_show_when": {
+              "field": "auth_type",
+              "value": "basic"
+            }
+          },
+          "password": {
+            "description": "The user's API token (User token) or password (Basic): a secret reference such as vault://orgs/acme/secrets/glpi/user_token, a {{ secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user a profile with only the rights the flow needs on changes.",
+            "minLength": 1,
+            "title": "User Token or Password",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "vault://orgs/acme/secrets/glpi/user_token"
+          },
+          "app_token": {
+            "default": "",
+            "description": "The app token of the GLPI API client (Setup, General, API) this step connects as, as a secret reference, a {{ secret('...') }} template or literal text. Empty when that API client has none.",
+            "title": "App Token",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "vault://orgs/acme/secrets/glpi/app_token"
+          },
+          "entity_id": {
+            "anyOf": [
+              {
+                "maximum": 4294967295,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The id of the GLPI entity to work in (Administration, Entities; 0 is the root entity), with the entities below it. A new change is created in it. Empty uses the user's default entity, as GLPI does at login.",
+            "title": "Entity",
+            "x_advanced": true,
+            "x_placeholder": "0"
+          },
+          "allow_insecure_auth": {
+            "default": false,
+            "description": "Send the token or password to a plain http:// GLPI URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal GLPI that offers no HTTPS.",
+            "title": "Allow credentials over HTTP",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "verify_tls": {
+            "default": true,
+            "description": "Validate GLPI's certificate on HTTPS. Turn off only for a test GLPI with a self-signed certificate, and prefer CA Bundle. On by default.",
+            "title": "Verify TLS certificate",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "ca_bundle": {
+            "default": "",
+            "description": "PEM certificates to trust for GLPI instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a {{ secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off.",
+            "title": "CA Bundle",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_placeholder": "-----BEGIN CERTIFICATE-----",
+            "x_rows": 4,
+            "x_show_when": {
+              "field": "verify_tls",
+              "value": true
+            }
+          },
+          "request_timeout_seconds": {
+            "default": 30,
+            "description": "Time limit for each request to GLPI, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120.",
+            "maximum": 120,
+            "minimum": 1,
+            "title": "Request Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "name": {
+            "description": "The change's title, one line of at most 255 characters. May use templates such as Upgrade {{ inputs.site }}.",
+            "minLength": 1,
+            "title": "Title",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "Upgrade {{ inputs.site }}"
+          },
+          "content": {
+            "default": "",
+            "description": "The change's description, as plain text. May use templates. The step adds a last line with its reference, so a retry finds the change it made.",
+            "title": "Description",
+            "type": "string",
+            "x_col_span": 2,
+            "x_rows": 6
+          },
+          "urgency": {
+            "default": 3,
+            "description": "1 (very low) to 5 (very high); GLPI works out the priority. Defaults to 3.",
+            "maximum": 5,
+            "minimum": 1,
+            "title": "Urgency",
+            "type": "integer"
+          },
+          "impact": {
+            "default": 3,
+            "description": "1 (very low) to 5 (very high). Defaults to 3.",
+            "maximum": 5,
+            "minimum": 1,
+            "title": "Impact",
+            "type": "integer"
+          },
+          "category_id": {
+            "default": 0,
+            "description": "The id of the change's ITIL category (Setup, Dropdowns, ITIL categories). 0, the default, leaves it unset.",
+            "minimum": 0,
+            "title": "Category",
+            "type": "integer"
+          },
+          "approvers": {
+            "description": "Ids of the GLPI users asked to approve the change (Administration, Users), such as 7. Each gets an approval request, unless one is already open for them. Empty asks nobody: GLPI's rules or a person may still ask.",
+            "items": {
+              "type": "integer"
+            },
+            "title": "Approvers",
+            "type": "array",
+            "x_placeholder": "7"
+          },
+          "approval_comment": {
+            "default": "",
+            "description": "The comment sent with each approval request. May use templates.",
+            "title": "Approval Request Comment",
+            "type": "string",
+            "x_col_span": 2,
+            "x_rows": 2
+          },
+          "fields": {
+            "additionalProperties": true,
+            "description": "More change fields as JSON, by GLPI field name, such as {\"rolloutplancontent\": \"Upgrade one node at a time\", \"backoutplancontent\": \"Reload the old image\", \"locations_id\": 3}. Values are text, numbers or true/false. The fields above have their own settings.",
+            "title": "Other Fields",
+            "type": "object",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_rows": 4
+          }
+        },
+        "required": [
+          "url",
+          "password",
+          "name"
+        ],
+        "title": "CreateChangeConfig",
+        "type": "object"
+      },
+      "default_config": {
+        "urgency": 3,
+        "impact": 3
+      },
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": null,
+      "run_timeout_margin_seconds": 60
+    },
+    {
+      "handler_id": "glpi.change.get",
+      "display_name": "Get GLPI Change",
+      "description": "Read a GLPI change's status, approval and chosen fields, and optionally require a status or an approval, such as an accepted change.",
+      "category": "GLPI",
+      "supported_kinds": [
+        "CHECK"
+      ],
+      "targeting": {
+        "roles": false,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``glpi.change.get``.",
+        "properties": {
+          "change": {
+            "description": "The change's id, a whole number such as 42 (the number GLPI shows on the change), or a template such as {{ steps.change.output.id }}.",
+            "minLength": 1,
+            "title": "Change",
+            "type": "string",
+            "x_placeholder": "{{ steps.change.output.id }}"
+          },
+          "url": {
+            "description": "Address GLPI is served at, such as https://glpi.example.com or https://example.com/glpi, without /apirest.php. Change links in the output are built from it. May use templates such as {{ vars.GLPI.url }}.",
+            "minLength": 1,
+            "title": "GLPI URL",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "https://glpi.example.com"
+          },
+          "auth_type": {
+            "default": "user_token",
+            "description": "How the step opens a GLPI session. User token, the default, sends the API token of a GLPI user (My settings, API token), which can be revoked on its own. Basic sends a GLPI user's login and password.",
+            "enum": [
+              "user_token",
+              "basic"
+            ],
+            "title": "Authentication",
+            "type": "string",
+            "x_option_labels": {
+              "basic": "Basic (login and password)",
+              "user_token": "User API token"
+            }
+          },
+          "username": {
+            "default": "",
+            "description": "For Basic: the GLPI user's login. May use templates.",
+            "title": "Login",
+            "type": "string",
+            "x_placeholder": "hegemony",
+            "x_show_when": {
+              "field": "auth_type",
+              "value": "basic"
+            }
+          },
+          "password": {
+            "description": "The user's API token (User token) or password (Basic): a secret reference such as vault://orgs/acme/secrets/glpi/user_token, a {{ secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user a profile with only the rights the flow needs on changes.",
+            "minLength": 1,
+            "title": "User Token or Password",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "vault://orgs/acme/secrets/glpi/user_token"
+          },
+          "app_token": {
+            "default": "",
+            "description": "The app token of the GLPI API client (Setup, General, API) this step connects as, as a secret reference, a {{ secret('...') }} template or literal text. Empty when that API client has none.",
+            "title": "App Token",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "vault://orgs/acme/secrets/glpi/app_token"
+          },
+          "entity_id": {
+            "anyOf": [
+              {
+                "maximum": 4294967295,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The id of the GLPI entity to work in (Administration, Entities; 0 is the root entity), with the entities below it. A new change is created in it. Empty uses the user's default entity, as GLPI does at login.",
+            "title": "Entity",
+            "x_advanced": true,
+            "x_placeholder": "0"
+          },
+          "allow_insecure_auth": {
+            "default": false,
+            "description": "Send the token or password to a plain http:// GLPI URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal GLPI that offers no HTTPS.",
+            "title": "Allow credentials over HTTP",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "verify_tls": {
+            "default": true,
+            "description": "Validate GLPI's certificate on HTTPS. Turn off only for a test GLPI with a self-signed certificate, and prefer CA Bundle. On by default.",
+            "title": "Verify TLS certificate",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "ca_bundle": {
+            "default": "",
+            "description": "PEM certificates to trust for GLPI instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a {{ secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off.",
+            "title": "CA Bundle",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_placeholder": "-----BEGIN CERTIFICATE-----",
+            "x_rows": 4,
+            "x_show_when": {
+              "field": "verify_tls",
+              "value": true
+            }
+          },
+          "request_timeout_seconds": {
+            "default": 30,
+            "description": "Time limit for each request to GLPI, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120.",
+            "maximum": 120,
+            "minimum": 1,
+            "title": "Request Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "fields": {
+            "description": "More fields to read, by GLPI field name, such as rolloutplancontent or time_to_resolve; later steps read steps.<id>.output.fields.<field>. A dropdown, such as locations_id, gives its name. Id, title, status, approval, urgency, impact, priority, category and entity are always read.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Fields",
+            "type": "array",
+            "x_placeholder": "rolloutplancontent"
+          },
+          "require_status": {
+            "description": "Statuses the change must have, by value or English name, case ignored, such as 7 (Accepted); the step fails on any other. Empty requires none.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Required Status",
+            "type": "array",
+            "x_placeholder": "Accepted"
+          },
+          "require_approval": {
+            "description": "Approvals the change must have: none, waiting, accepted or refused, case ignored, such as accepted; the step fails on any other. Empty requires none.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Required Approval",
+            "type": "array",
+            "x_placeholder": "accepted"
+          }
+        },
+        "required": [
+          "change",
+          "url",
+          "password"
+        ],
+        "title": "GetChangeConfig",
+        "type": "object"
+      },
+      "default_config": {},
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": null,
+      "run_timeout_margin_seconds": 60
+    },
+    {
+      "handler_id": "glpi.change.update",
+      "display_name": "Update GLPI Change",
+      "description": "Move a GLPI change to a status, such as Accepted or Closed, and set other fields, such as its rollout plan.",
+      "category": "GLPI",
+      "supported_kinds": [
+        "ACTION"
+      ],
+      "targeting": {
+        "roles": false,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``glpi.change.update``.",
+        "properties": {
+          "change": {
+            "description": "The change's id, a whole number such as 42 (the number GLPI shows on the change), or a template such as {{ steps.change.output.id }}.",
+            "minLength": 1,
+            "title": "Change",
+            "type": "string",
+            "x_placeholder": "{{ steps.change.output.id }}"
+          },
+          "url": {
+            "description": "Address GLPI is served at, such as https://glpi.example.com or https://example.com/glpi, without /apirest.php. Change links in the output are built from it. May use templates such as {{ vars.GLPI.url }}.",
+            "minLength": 1,
+            "title": "GLPI URL",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "https://glpi.example.com"
+          },
+          "auth_type": {
+            "default": "user_token",
+            "description": "How the step opens a GLPI session. User token, the default, sends the API token of a GLPI user (My settings, API token), which can be revoked on its own. Basic sends a GLPI user's login and password.",
+            "enum": [
+              "user_token",
+              "basic"
+            ],
+            "title": "Authentication",
+            "type": "string",
+            "x_option_labels": {
+              "basic": "Basic (login and password)",
+              "user_token": "User API token"
+            }
+          },
+          "username": {
+            "default": "",
+            "description": "For Basic: the GLPI user's login. May use templates.",
+            "title": "Login",
+            "type": "string",
+            "x_placeholder": "hegemony",
+            "x_show_when": {
+              "field": "auth_type",
+              "value": "basic"
+            }
+          },
+          "password": {
+            "description": "The user's API token (User token) or password (Basic): a secret reference such as vault://orgs/acme/secrets/glpi/user_token, a {{ secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user a profile with only the rights the flow needs on changes.",
+            "minLength": 1,
+            "title": "User Token or Password",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "vault://orgs/acme/secrets/glpi/user_token"
+          },
+          "app_token": {
+            "default": "",
+            "description": "The app token of the GLPI API client (Setup, General, API) this step connects as, as a secret reference, a {{ secret('...') }} template or literal text. Empty when that API client has none.",
+            "title": "App Token",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "vault://orgs/acme/secrets/glpi/app_token"
+          },
+          "entity_id": {
+            "anyOf": [
+              {
+                "maximum": 4294967295,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The id of the GLPI entity to work in (Administration, Entities; 0 is the root entity), with the entities below it. A new change is created in it. Empty uses the user's default entity, as GLPI does at login.",
+            "title": "Entity",
+            "x_advanced": true,
+            "x_placeholder": "0"
+          },
+          "allow_insecure_auth": {
+            "default": false,
+            "description": "Send the token or password to a plain http:// GLPI URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal GLPI that offers no HTTPS.",
+            "title": "Allow credentials over HTTP",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "verify_tls": {
+            "default": true,
+            "description": "Validate GLPI's certificate on HTTPS. Turn off only for a test GLPI with a self-signed certificate, and prefer CA Bundle. On by default.",
+            "title": "Verify TLS certificate",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "ca_bundle": {
+            "default": "",
+            "description": "PEM certificates to trust for GLPI instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a {{ secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off.",
+            "title": "CA Bundle",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_placeholder": "-----BEGIN CERTIFICATE-----",
+            "x_rows": 4,
+            "x_show_when": {
+              "field": "verify_tls",
+              "value": true
+            }
+          },
+          "request_timeout_seconds": {
+            "default": 30,
+            "description": "Time limit for each request to GLPI, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120.",
+            "maximum": 120,
+            "minimum": 1,
+            "title": "Request Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "status": {
+            "default": "",
+            "description": "The status to move the change to: its value, such as 7, or its English name, such as Accepted, case ignored. A change's statuses: 1 New, 9 Evaluation, 10 Approval, 7 Accepted, 4 Pending, 11 Testing, 12 Qualification, 5 Applied, 8 Review, 6 Closed, and from GLPI 11 on 13 Refused and 14 Cancelled. A change already in it is left alone, so a re-run passes. Empty sets only Other Fields.",
+            "title": "Status",
+            "type": "string",
+            "x_placeholder": "Accepted"
+          },
+          "fields": {
+            "additionalProperties": true,
+            "description": "Fields to set as JSON, by GLPI field name, such as {\"rolloutplancontent\": \"Done in two waves\", \"urgency\": 4}. Values are text, numbers or true/false. Written before the status.",
+            "title": "Other Fields",
+            "type": "object",
+            "x_col_span": 2,
+            "x_rows": 4
+          }
+        },
+        "required": [
+          "change",
+          "url",
+          "password"
+        ],
+        "title": "UpdateChangeConfig",
+        "type": "object"
+      },
+      "default_config": {},
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": null,
+      "run_timeout_margin_seconds": 60
+    },
+    {
+      "handler_id": "glpi.change.wait",
+      "display_name": "Wait For GLPI Change",
+      "description": "Wait until a GLPI change reaches a status or an approval, such as accepted or Accepted, and fail early on another, such as refused or Cancelled.",
+      "category": "GLPI",
+      "supported_kinds": [
+        "WAIT"
+      ],
+      "targeting": {
+        "roles": false,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``glpi.change.wait``.",
+        "properties": {
+          "change": {
+            "description": "The change's id, a whole number such as 42 (the number GLPI shows on the change), or a template such as {{ steps.change.output.id }}.",
+            "minLength": 1,
+            "title": "Change",
+            "type": "string",
+            "x_placeholder": "{{ steps.change.output.id }}"
+          },
+          "url": {
+            "description": "Address GLPI is served at, such as https://glpi.example.com or https://example.com/glpi, without /apirest.php. Change links in the output are built from it. May use templates such as {{ vars.GLPI.url }}.",
+            "minLength": 1,
+            "title": "GLPI URL",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "https://glpi.example.com"
+          },
+          "auth_type": {
+            "default": "user_token",
+            "description": "How the step opens a GLPI session. User token, the default, sends the API token of a GLPI user (My settings, API token), which can be revoked on its own. Basic sends a GLPI user's login and password.",
+            "enum": [
+              "user_token",
+              "basic"
+            ],
+            "title": "Authentication",
+            "type": "string",
+            "x_option_labels": {
+              "basic": "Basic (login and password)",
+              "user_token": "User API token"
+            }
+          },
+          "username": {
+            "default": "",
+            "description": "For Basic: the GLPI user's login. May use templates.",
+            "title": "Login",
+            "type": "string",
+            "x_placeholder": "hegemony",
+            "x_show_when": {
+              "field": "auth_type",
+              "value": "basic"
+            }
+          },
+          "password": {
+            "description": "The user's API token (User token) or password (Basic): a secret reference such as vault://orgs/acme/secrets/glpi/user_token, a {{ secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user a profile with only the rights the flow needs on changes.",
+            "minLength": 1,
+            "title": "User Token or Password",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "vault://orgs/acme/secrets/glpi/user_token"
+          },
+          "app_token": {
+            "default": "",
+            "description": "The app token of the GLPI API client (Setup, General, API) this step connects as, as a secret reference, a {{ secret('...') }} template or literal text. Empty when that API client has none.",
+            "title": "App Token",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "vault://orgs/acme/secrets/glpi/app_token"
+          },
+          "entity_id": {
+            "anyOf": [
+              {
+                "maximum": 4294967295,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The id of the GLPI entity to work in (Administration, Entities; 0 is the root entity), with the entities below it. A new change is created in it. Empty uses the user's default entity, as GLPI does at login.",
+            "title": "Entity",
+            "x_advanced": true,
+            "x_placeholder": "0"
+          },
+          "allow_insecure_auth": {
+            "default": false,
+            "description": "Send the token or password to a plain http:// GLPI URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal GLPI that offers no HTTPS.",
+            "title": "Allow credentials over HTTP",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "verify_tls": {
+            "default": true,
+            "description": "Validate GLPI's certificate on HTTPS. Turn off only for a test GLPI with a self-signed certificate, and prefer CA Bundle. On by default.",
+            "title": "Verify TLS certificate",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "ca_bundle": {
+            "default": "",
+            "description": "PEM certificates to trust for GLPI instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a {{ secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off.",
+            "title": "CA Bundle",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_placeholder": "-----BEGIN CERTIFICATE-----",
+            "x_rows": 4,
+            "x_show_when": {
+              "field": "verify_tls",
+              "value": true
+            }
+          },
+          "request_timeout_seconds": {
+            "default": 30,
+            "description": "Time limit for each request to GLPI, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120.",
+            "maximum": 120,
+            "minimum": 1,
+            "title": "Request Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "until_statuses": {
+            "description": "Statuses that end the wait with success, by value or English name, case ignored, such as 7 (Accepted).",
+            "items": {
+              "type": "string"
+            },
+            "title": "Until Statuses",
+            "type": "array",
+            "x_placeholder": "Accepted"
+          },
+          "until_approvals": {
+            "description": "Approvals that end the wait with success: none, waiting, accepted or refused, such as accepted. Give these, Until Statuses, or both.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Until Approvals",
+            "type": "array",
+            "x_placeholder": "accepted"
+          },
+          "fail_statuses": {
+            "description": "Statuses that end the wait with failure at once, such as 14 (Cancelled). Empty waits until success or Max Wait.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Fail Statuses",
+            "type": "array",
+            "x_placeholder": "Cancelled"
+          },
+          "fail_approvals": {
+            "description": "Approvals that end the wait with failure at once, such as refused.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Fail Approvals",
+            "type": "array",
+            "x_placeholder": "refused"
+          },
+          "poll_interval_seconds": {
+            "default": 60,
+            "description": "Seconds from the start of one read of the change to the start of the next. Defaults to 60; at least 15, to spare GLPI.",
+            "maximum": 3600,
+            "minimum": 15,
+            "title": "Poll Interval (sec)",
+            "type": "integer"
+          },
+          "max_wait_seconds": {
+            "default": 3600,
+            "description": "Time limit for the whole step, in seconds; the step fails when the change has not reached Until Statuses or Until Approvals by then. Defaults to 3600; at most 86400 (24 hours). The step's timeout is raised to cover it.",
+            "maximum": 86400,
+            "minimum": 1,
+            "title": "Max Wait (sec)",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "change",
+          "url",
+          "password"
+        ],
+        "title": "WaitChangeConfig",
+        "type": "object"
+      },
+      "default_config": {
+        "poll_interval_seconds": 60,
+        "max_wait_seconds": 3600
+      },
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": "max_wait_seconds",
+      "run_timeout_margin_seconds": 300
+    },
+    {
+      "handler_id": "gnmi.cancel_commit",
+      "display_name": "gNMI Cancel Commit",
+      "description": "Roll back the commit an earlier gNMI Set step left pending.",
+      "category": "Actions",
+      "supported_kinds": [
+        "ACTION",
+        "EXECUTE"
+      ],
+      "targeting": {
+        "roles": true,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``gnmi.commit`` and ``gnmi.cancel_commit``.",
+        "properties": {
+          "port": {
+            "default": 9339,
+            "description": "The gNMI port of a device whose inventory record sets none (access_config.gnmi.port, which wins). Defaults to 9339 (the IANA port); vendors differ: 6030 on Arista EOS, 57400 on Nokia SR Linux and Cisco IOS XR, 32767 on Junos.",
+            "maximum": 65535,
+            "minimum": 1,
+            "title": "Port",
+            "type": "integer"
+          },
+          "credentials": {
+            "default": "device",
+            "description": "Device uses each device's SSH username and password from the inventory. Step uses Username and Password below for every device. None sends no login, for a device that authenticates by client certificate alone.",
+            "enum": [
+              "device",
+              "step",
+              "none"
+            ],
+            "title": "Login",
+            "type": "string",
+            "x_option_labels": {
+              "device": "Device's SSH login",
+              "none": "No login (client certificate only)",
+              "step": "Username and password of this step"
+            }
+          },
+          "username": {
+            "default": "",
+            "description": "The gNMI username for every device.",
+            "title": "Username",
+            "type": "string",
+            "x_show_when": {
+              "field": "credentials",
+              "value": "step"
+            }
+          },
+          "password": {
+            "default": "",
+            "description": "The password: a secret reference such as vault://orgs/acme/secrets/gnmi/password, a {{ secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference.",
+            "title": "Password",
+            "type": "string",
+            "x_placeholder": "vault://orgs/acme/secrets/gnmi/password",
+            "x_show_when": {
+              "field": "credentials",
+              "value": "step"
+            }
+          },
+          "use_tls": {
+            "default": true,
+            "description": "Encrypt the connection and verify the device's certificate. Off sends gRPC in plaintext, for lab devices only.",
+            "title": "Use TLS",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "ca_bundle": {
+            "default": "",
+            "description": "Trust only these certificates for the device, instead of the system authorities and the organization's trusted CAs: PEM text, a secret reference, or a {{ secret('...') }} template. For a lab device with a self-signed certificate, give that certificate. Empty trusts the system authorities plus the organization's trusted CAs (Settings, Trusted CAs).",
+            "title": "CA Bundle",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_rows": 3,
+            "x_show_when": {
+              "field": "use_tls",
+              "value": true
+            },
+            "x_widget": "textarea"
+          },
+          "tls_server_name": {
+            "default": "",
+            "description": "The name the device's certificate must carry, when it is not the device's management address. Empty checks the management address.",
+            "title": "TLS Server Name",
+            "type": "string",
+            "x_advanced": true,
+            "x_show_when": {
+              "field": "use_tls",
+              "value": true
+            }
+          },
+          "client_certificate": {
+            "default": "",
+            "description": "A certificate the step presents to the device (mutual TLS): PEM text or a secret reference. Set it with Client Key.",
+            "title": "Client Certificate",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_rows": 3,
+            "x_show_when": {
+              "field": "use_tls",
+              "value": true
+            },
+            "x_widget": "textarea"
+          },
+          "client_key": {
+            "default": "",
+            "description": "The private key of Client Certificate: a secret reference such as vault://orgs/acme/secrets/gnmi/client-key, or a {{ secret('...') }} template.",
+            "title": "Client Key",
+            "type": "string",
+            "x_advanced": true,
+            "x_placeholder": "vault://orgs/acme/secrets/gnmi/client-key",
+            "x_show_when": {
+              "field": "use_tls",
+              "value": true
+            }
+          },
+          "allow_insecure_auth": {
+            "default": false,
+            "description": "Send the username and password over a plaintext connection, where anyone on the path can read them. Only for lab devices.",
+            "title": "Allow login without TLS",
+            "type": "boolean",
+            "x_advanced": true,
+            "x_show_when": {
+              "field": "use_tls",
+              "value": false
+            }
+          },
+          "connect_timeout_seconds": {
+            "default": 15,
+            "description": "How long connecting, the TLS handshake and the first request (Capabilities) may take. Defaults to 15.",
+            "maximum": 300,
+            "minimum": 1,
+            "title": "Connect Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "rpc_timeout_seconds": {
+            "default": 120,
+            "description": "How long the device may take to answer one request. Defaults to 120.",
+            "maximum": 3600,
+            "minimum": 1,
+            "title": "Request Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "change_step": {
+            "default": "",
+            "description": "The gnmi.set step that left the commit pending (Commit: confirm in a later step). Its output names each device's commit id.",
+            "title": "Change Step",
+            "type": "string",
+            "x_placeholder": "Select the change step...",
+            "x_widget": "step-select"
+          },
+          "max_parallel_devices": {
+            "default": 10,
+            "description": "Devices worked on at the same time (1 = one after another). Defaults to 10.",
+            "maximum": 32,
+            "minimum": 1,
+            "title": "Max Parallel Devices",
+            "type": "integer"
+          }
+        },
+        "title": "SettleConfig",
+        "type": "object"
+      },
+      "default_config": {},
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": null,
+      "run_timeout_margin_seconds": 60
+    },
+    {
+      "handler_id": "gnmi.commit",
+      "display_name": "gNMI Confirm Commit",
+      "description": "Confirm the commit an earlier gNMI Set step left pending.",
+      "category": "Actions",
+      "supported_kinds": [
+        "ACTION",
+        "EXECUTE"
+      ],
+      "targeting": {
+        "roles": true,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``gnmi.commit`` and ``gnmi.cancel_commit``.",
+        "properties": {
+          "port": {
+            "default": 9339,
+            "description": "The gNMI port of a device whose inventory record sets none (access_config.gnmi.port, which wins). Defaults to 9339 (the IANA port); vendors differ: 6030 on Arista EOS, 57400 on Nokia SR Linux and Cisco IOS XR, 32767 on Junos.",
+            "maximum": 65535,
+            "minimum": 1,
+            "title": "Port",
+            "type": "integer"
+          },
+          "credentials": {
+            "default": "device",
+            "description": "Device uses each device's SSH username and password from the inventory. Step uses Username and Password below for every device. None sends no login, for a device that authenticates by client certificate alone.",
+            "enum": [
+              "device",
+              "step",
+              "none"
+            ],
+            "title": "Login",
+            "type": "string",
+            "x_option_labels": {
+              "device": "Device's SSH login",
+              "none": "No login (client certificate only)",
+              "step": "Username and password of this step"
+            }
+          },
+          "username": {
+            "default": "",
+            "description": "The gNMI username for every device.",
+            "title": "Username",
+            "type": "string",
+            "x_show_when": {
+              "field": "credentials",
+              "value": "step"
+            }
+          },
+          "password": {
+            "default": "",
+            "description": "The password: a secret reference such as vault://orgs/acme/secrets/gnmi/password, a {{ secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference.",
+            "title": "Password",
+            "type": "string",
+            "x_placeholder": "vault://orgs/acme/secrets/gnmi/password",
+            "x_show_when": {
+              "field": "credentials",
+              "value": "step"
+            }
+          },
+          "use_tls": {
+            "default": true,
+            "description": "Encrypt the connection and verify the device's certificate. Off sends gRPC in plaintext, for lab devices only.",
+            "title": "Use TLS",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "ca_bundle": {
+            "default": "",
+            "description": "Trust only these certificates for the device, instead of the system authorities and the organization's trusted CAs: PEM text, a secret reference, or a {{ secret('...') }} template. For a lab device with a self-signed certificate, give that certificate. Empty trusts the system authorities plus the organization's trusted CAs (Settings, Trusted CAs).",
+            "title": "CA Bundle",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_rows": 3,
+            "x_show_when": {
+              "field": "use_tls",
+              "value": true
+            },
+            "x_widget": "textarea"
+          },
+          "tls_server_name": {
+            "default": "",
+            "description": "The name the device's certificate must carry, when it is not the device's management address. Empty checks the management address.",
+            "title": "TLS Server Name",
+            "type": "string",
+            "x_advanced": true,
+            "x_show_when": {
+              "field": "use_tls",
+              "value": true
+            }
+          },
+          "client_certificate": {
+            "default": "",
+            "description": "A certificate the step presents to the device (mutual TLS): PEM text or a secret reference. Set it with Client Key.",
+            "title": "Client Certificate",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_rows": 3,
+            "x_show_when": {
+              "field": "use_tls",
+              "value": true
+            },
+            "x_widget": "textarea"
+          },
+          "client_key": {
+            "default": "",
+            "description": "The private key of Client Certificate: a secret reference such as vault://orgs/acme/secrets/gnmi/client-key, or a {{ secret('...') }} template.",
+            "title": "Client Key",
+            "type": "string",
+            "x_advanced": true,
+            "x_placeholder": "vault://orgs/acme/secrets/gnmi/client-key",
+            "x_show_when": {
+              "field": "use_tls",
+              "value": true
+            }
+          },
+          "allow_insecure_auth": {
+            "default": false,
+            "description": "Send the username and password over a plaintext connection, where anyone on the path can read them. Only for lab devices.",
+            "title": "Allow login without TLS",
+            "type": "boolean",
+            "x_advanced": true,
+            "x_show_when": {
+              "field": "use_tls",
+              "value": false
+            }
+          },
+          "connect_timeout_seconds": {
+            "default": 15,
+            "description": "How long connecting, the TLS handshake and the first request (Capabilities) may take. Defaults to 15.",
+            "maximum": 300,
+            "minimum": 1,
+            "title": "Connect Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "rpc_timeout_seconds": {
+            "default": 120,
+            "description": "How long the device may take to answer one request. Defaults to 120.",
+            "maximum": 3600,
+            "minimum": 1,
+            "title": "Request Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "change_step": {
+            "default": "",
+            "description": "The gnmi.set step that left the commit pending (Commit: confirm in a later step). Its output names each device's commit id.",
+            "title": "Change Step",
+            "type": "string",
+            "x_placeholder": "Select the change step...",
+            "x_widget": "step-select"
+          },
+          "max_parallel_devices": {
+            "default": 10,
+            "description": "Devices worked on at the same time (1 = one after another). Defaults to 10.",
+            "maximum": 32,
+            "minimum": 1,
+            "title": "Max Parallel Devices",
+            "type": "integer"
+          }
+        },
+        "title": "SettleConfig",
+        "type": "object"
+      },
+      "default_config": {},
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": null,
+      "run_timeout_margin_seconds": 60
+    },
+    {
+      "handler_id": "gnmi.get",
+      "display_name": "gNMI Get",
+      "description": "Read configuration or state data from devices over gNMI.",
+      "category": "Checks",
+      "supported_kinds": [
+        "CHECK",
+        "EXECUTE"
+      ],
+      "targeting": {
+        "roles": true,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``gnmi.get``.",
+        "properties": {
+          "port": {
+            "default": 9339,
+            "description": "The gNMI port of a device whose inventory record sets none (access_config.gnmi.port, which wins). Defaults to 9339 (the IANA port); vendors differ: 6030 on Arista EOS, 57400 on Nokia SR Linux and Cisco IOS XR, 32767 on Junos.",
+            "maximum": 65535,
+            "minimum": 1,
+            "title": "Port",
+            "type": "integer"
+          },
+          "credentials": {
+            "default": "device",
+            "description": "Device uses each device's SSH username and password from the inventory. Step uses Username and Password below for every device. None sends no login, for a device that authenticates by client certificate alone.",
+            "enum": [
+              "device",
+              "step",
+              "none"
+            ],
+            "title": "Login",
+            "type": "string",
+            "x_option_labels": {
+              "device": "Device's SSH login",
+              "none": "No login (client certificate only)",
+              "step": "Username and password of this step"
+            }
+          },
+          "username": {
+            "default": "",
+            "description": "The gNMI username for every device.",
+            "title": "Username",
+            "type": "string",
+            "x_show_when": {
+              "field": "credentials",
+              "value": "step"
+            }
+          },
+          "password": {
+            "default": "",
+            "description": "The password: a secret reference such as vault://orgs/acme/secrets/gnmi/password, a {{ secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference.",
+            "title": "Password",
+            "type": "string",
+            "x_placeholder": "vault://orgs/acme/secrets/gnmi/password",
+            "x_show_when": {
+              "field": "credentials",
+              "value": "step"
+            }
+          },
+          "use_tls": {
+            "default": true,
+            "description": "Encrypt the connection and verify the device's certificate. Off sends gRPC in plaintext, for lab devices only.",
+            "title": "Use TLS",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "ca_bundle": {
+            "default": "",
+            "description": "Trust only these certificates for the device, instead of the system authorities and the organization's trusted CAs: PEM text, a secret reference, or a {{ secret('...') }} template. For a lab device with a self-signed certificate, give that certificate. Empty trusts the system authorities plus the organization's trusted CAs (Settings, Trusted CAs).",
+            "title": "CA Bundle",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_rows": 3,
+            "x_show_when": {
+              "field": "use_tls",
+              "value": true
+            },
+            "x_widget": "textarea"
+          },
+          "tls_server_name": {
+            "default": "",
+            "description": "The name the device's certificate must carry, when it is not the device's management address. Empty checks the management address.",
+            "title": "TLS Server Name",
+            "type": "string",
+            "x_advanced": true,
+            "x_show_when": {
+              "field": "use_tls",
+              "value": true
+            }
+          },
+          "client_certificate": {
+            "default": "",
+            "description": "A certificate the step presents to the device (mutual TLS): PEM text or a secret reference. Set it with Client Key.",
+            "title": "Client Certificate",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_rows": 3,
+            "x_show_when": {
+              "field": "use_tls",
+              "value": true
+            },
+            "x_widget": "textarea"
+          },
+          "client_key": {
+            "default": "",
+            "description": "The private key of Client Certificate: a secret reference such as vault://orgs/acme/secrets/gnmi/client-key, or a {{ secret('...') }} template.",
+            "title": "Client Key",
+            "type": "string",
+            "x_advanced": true,
+            "x_placeholder": "vault://orgs/acme/secrets/gnmi/client-key",
+            "x_show_when": {
+              "field": "use_tls",
+              "value": true
+            }
+          },
+          "allow_insecure_auth": {
+            "default": false,
+            "description": "Send the username and password over a plaintext connection, where anyone on the path can read them. Only for lab devices.",
+            "title": "Allow login without TLS",
+            "type": "boolean",
+            "x_advanced": true,
+            "x_show_when": {
+              "field": "use_tls",
+              "value": false
+            }
+          },
+          "connect_timeout_seconds": {
+            "default": 15,
+            "description": "How long connecting, the TLS handshake and the first request (Capabilities) may take. Defaults to 15.",
+            "maximum": 300,
+            "minimum": 1,
+            "title": "Connect Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "rpc_timeout_seconds": {
+            "default": 120,
+            "description": "How long the device may take to answer one request. Defaults to 120.",
+            "maximum": 3600,
+            "minimum": 1,
+            "title": "Request Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "paths": {
+            "description": "What to read, one gNMI path per line, such as /interfaces/interface[name=Ethernet1]/state. Write origin:/path for another origin (openconfig:/system). A key value from a template is written [name={{ inputs.interface | tojson }}].",
+            "items": {
+              "type": "string"
+            },
+            "title": "Paths (one per line)",
+            "type": "array",
+            "x_col_span": 2,
+            "x_placeholder": "/interfaces/interface[name=Ethernet1]/state/counters",
+            "x_rows": 4,
+            "x_widget": "commands"
+          },
+          "data_type": {
+            "default": "all",
+            "description": "All reads configuration and state; Config only configuration (read-write) nodes; State only state (read-only) nodes; Operational only state nodes that are not derived from configuration. Defaults to all.",
+            "enum": [
+              "all",
+              "config",
+              "state",
+              "operational"
+            ],
+            "title": "Data",
+            "type": "string",
+            "x_option_labels": {
+              "all": "Configuration and state",
+              "config": "Configuration",
+              "operational": "Operational state",
+              "state": "State"
+            }
+          },
+          "encoding": {
+            "default": "auto",
+            "description": "How the device encodes the data. Auto takes JSON_IETF, else JSON, else PROTO, whichever the device lists first in that order.",
+            "enum": [
+              "auto",
+              "json_ietf",
+              "json",
+              "proto",
+              "ascii"
+            ],
+            "title": "Encoding",
+            "type": "string",
+            "x_advanced": true
+          },
+          "max_parallel_devices": {
+            "default": 10,
+            "description": "Devices worked on at the same time (1 = one after another). Defaults to 10.",
+            "maximum": 32,
+            "minimum": 1,
+            "title": "Max Parallel Devices",
+            "type": "integer"
+          }
+        },
+        "title": "GnmiGetConfig",
+        "type": "object"
+      },
+      "default_config": {
+        "data_type": "all",
+        "encoding": "auto"
+      },
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": null,
+      "run_timeout_margin_seconds": 60
+    },
+    {
+      "handler_id": "gnmi.set",
+      "display_name": "gNMI Set",
+      "description": "Change configuration on devices over gNMI: delete, replace and update paths as one transaction, with a dry run and the values before and after.",
+      "category": "Actions",
+      "supported_kinds": [
+        "EXECUTE"
+      ],
+      "targeting": {
+        "roles": true,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``gnmi.set``.",
+        "properties": {
+          "port": {
+            "default": 9339,
+            "description": "The gNMI port of a device whose inventory record sets none (access_config.gnmi.port, which wins). Defaults to 9339 (the IANA port); vendors differ: 6030 on Arista EOS, 57400 on Nokia SR Linux and Cisco IOS XR, 32767 on Junos.",
+            "maximum": 65535,
+            "minimum": 1,
+            "title": "Port",
+            "type": "integer"
+          },
+          "credentials": {
+            "default": "device",
+            "description": "Device uses each device's SSH username and password from the inventory. Step uses Username and Password below for every device. None sends no login, for a device that authenticates by client certificate alone.",
+            "enum": [
+              "device",
+              "step",
+              "none"
+            ],
+            "title": "Login",
+            "type": "string",
+            "x_option_labels": {
+              "device": "Device's SSH login",
+              "none": "No login (client certificate only)",
+              "step": "Username and password of this step"
+            }
+          },
+          "username": {
+            "default": "",
+            "description": "The gNMI username for every device.",
+            "title": "Username",
+            "type": "string",
+            "x_show_when": {
+              "field": "credentials",
+              "value": "step"
+            }
+          },
+          "password": {
+            "default": "",
+            "description": "The password: a secret reference such as vault://orgs/acme/secrets/gnmi/password, a {{ secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference.",
+            "title": "Password",
+            "type": "string",
+            "x_placeholder": "vault://orgs/acme/secrets/gnmi/password",
+            "x_show_when": {
+              "field": "credentials",
+              "value": "step"
+            }
+          },
+          "use_tls": {
+            "default": true,
+            "description": "Encrypt the connection and verify the device's certificate. Off sends gRPC in plaintext, for lab devices only.",
+            "title": "Use TLS",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "ca_bundle": {
+            "default": "",
+            "description": "Trust only these certificates for the device, instead of the system authorities and the organization's trusted CAs: PEM text, a secret reference, or a {{ secret('...') }} template. For a lab device with a self-signed certificate, give that certificate. Empty trusts the system authorities plus the organization's trusted CAs (Settings, Trusted CAs).",
+            "title": "CA Bundle",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_rows": 3,
+            "x_show_when": {
+              "field": "use_tls",
+              "value": true
+            },
+            "x_widget": "textarea"
+          },
+          "tls_server_name": {
+            "default": "",
+            "description": "The name the device's certificate must carry, when it is not the device's management address. Empty checks the management address.",
+            "title": "TLS Server Name",
+            "type": "string",
+            "x_advanced": true,
+            "x_show_when": {
+              "field": "use_tls",
+              "value": true
+            }
+          },
+          "client_certificate": {
+            "default": "",
+            "description": "A certificate the step presents to the device (mutual TLS): PEM text or a secret reference. Set it with Client Key.",
+            "title": "Client Certificate",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_rows": 3,
+            "x_show_when": {
+              "field": "use_tls",
+              "value": true
+            },
+            "x_widget": "textarea"
+          },
+          "client_key": {
+            "default": "",
+            "description": "The private key of Client Certificate: a secret reference such as vault://orgs/acme/secrets/gnmi/client-key, or a {{ secret('...') }} template.",
+            "title": "Client Key",
+            "type": "string",
+            "x_advanced": true,
+            "x_placeholder": "vault://orgs/acme/secrets/gnmi/client-key",
+            "x_show_when": {
+              "field": "use_tls",
+              "value": true
+            }
+          },
+          "allow_insecure_auth": {
+            "default": false,
+            "description": "Send the username and password over a plaintext connection, where anyone on the path can read them. Only for lab devices.",
+            "title": "Allow login without TLS",
+            "type": "boolean",
+            "x_advanced": true,
+            "x_show_when": {
+              "field": "use_tls",
+              "value": false
+            }
+          },
+          "connect_timeout_seconds": {
+            "default": 15,
+            "description": "How long connecting, the TLS handshake and the first request (Capabilities) may take. Defaults to 15.",
+            "maximum": 300,
+            "minimum": 1,
+            "title": "Connect Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "rpc_timeout_seconds": {
+            "default": 120,
+            "description": "How long the device may take to answer one request. Defaults to 120.",
+            "maximum": 3600,
+            "minimum": 1,
+            "title": "Request Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "deletes": {
+            "description": "Paths to delete, one per line. Applied first.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Delete (one path per line)",
+            "type": "array",
+            "x_col_span": 2,
+            "x_placeholder": "/interfaces/interface[name=Loopback9]",
+            "x_rows": 2,
+            "x_widget": "commands"
+          },
+          "replaces": {
+            "description": "Paths whose whole content is replaced by the value, one PATH = JSON per line. Anything under the path the value leaves out is removed. Applied after the deletes.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Replace (PATH = JSON, one per line)",
+            "type": "array",
+            "x_col_span": 2,
+            "x_placeholder": "/system/ntp/config = {\"enabled\": true}",
+            "x_rows": 3,
+            "x_widget": "commands"
+          },
+          "updates": {
+            "description": "Paths merged with the value, one PATH = JSON per line; what the value leaves out stays as it is. Text values are written in double quotes. A value from a template is written {{ inputs.x | tojson }}. Applied last.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Update (PATH = JSON, one per line)",
+            "type": "array",
+            "x_col_span": 2,
+            "x_placeholder": "/interfaces/interface[name=Ethernet1]/config/description = \"uplink\"",
+            "x_rows": 4,
+            "x_widget": "commands"
+          },
+          "encoding": {
+            "default": "auto",
+            "description": "How values are sent. Auto takes JSON_IETF (RFC 7951) when the device lists it, else JSON.",
+            "enum": [
+              "auto",
+              "json_ietf",
+              "json"
+            ],
+            "title": "Encoding",
+            "type": "string",
+            "x_advanced": true
+          },
+          "dry_run": {
+            "default": false,
+            "description": "Connect, read the current values of the paths and show what would be sent, then stop: nothing is changed. gNMI has no device-side check of a change, so a dry run cannot tell whether the device would accept it.",
+            "title": "Dry run",
+            "type": "boolean"
+          },
+          "commit_mode": {
+            "default": "direct",
+            "description": "Commit directly: the device applies the change at once. Confirm in this step: a confirmed commit (gNMI's commit confirmed extension), confirmed once a second gNMI connection shows the device is still manageable, else cancelled. Confirm in a later step: a confirmed commit left pending for a gnmi.commit step (or gnmi.cancel_commit), which the device rolls back after Confirm Timeout. The two confirmed modes need a device that supports the extension. Defaults to commit directly.",
+            "enum": [
+              "direct",
+              "check",
+              "later"
+            ],
+            "title": "Commit",
+            "type": "string",
+            "x_option_labels": {
+              "check": "Confirm in this step",
+              "direct": "Commit directly",
+              "later": "Confirm in a later step"
+            }
+          },
+          "confirm_timeout_seconds": {
+            "default": 600,
+            "description": "How long the device waits for the confirmation before it restores the previous configuration (30-86400). Defaults to 600.",
+            "maximum": 86400,
+            "minimum": 30,
+            "title": "Confirm Timeout (sec)",
+            "type": "integer",
+            "x_hide_when": {
+              "field": "commit_mode",
+              "value": "direct"
+            }
+          },
+          "read_back": {
+            "default": true,
+            "description": "Read the configuration of every changed path before the change and after it, and report which paths changed. Off sends the change alone.",
+            "title": "Read before and after",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "max_parallel_devices": {
+            "default": 1,
+            "description": "Devices worked on at the same time (1 = one after another). Defaults to 1.",
+            "maximum": 32,
+            "minimum": 1,
+            "title": "Max Parallel Devices",
+            "type": "integer"
+          }
+        },
+        "title": "GnmiSetConfig",
+        "type": "object"
+      },
+      "default_config": {
+        "encoding": "auto",
+        "read_back": true,
+        "commit_mode": "direct"
+      },
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": null,
       "run_timeout_margin_seconds": 60
     },
     {
@@ -2875,6 +4743,257 @@
         "schedule_mode": "count",
         "count": 10
       },
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": null,
+      "run_timeout_margin_seconds": 60
+    },
+    {
+      "handler_id": "napalm.config",
+      "display_name": "NAPALM Config",
+      "description": "Change device configuration with NAPALM: merge or replace, diff, dry run and confirmed commit.",
+      "category": "Actions",
+      "supported_kinds": [
+        "ACTION",
+        "EXECUTE"
+      ],
+      "targeting": {
+        "roles": true,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``napalm.config``.",
+        "properties": {
+          "connect_timeout_seconds": {
+            "default": 15,
+            "description": "How long logging in to the device may take. Defaults to 15.",
+            "maximum": 300,
+            "minimum": 1,
+            "title": "Connect Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "command_timeout_seconds": {
+            "default": 120,
+            "description": "How long the device may take to answer one NAPALM operation (a large configuration, a commit). Defaults to 120.",
+            "maximum": 3600,
+            "minimum": 1,
+            "title": "Command Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "allow_legacy_ssh": {
+            "default": false,
+            "description": "Accept weak SSH algorithms and small keys for this step, for old devices. Off: the platform's SSH policy applies.",
+            "title": "Allow legacy SSH",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "config": {
+            "description": "The configuration in the device's own syntax. Templates such as {{ inputs.service_address }} are filled in before it is sent.",
+            "minLength": 1,
+            "title": "Configuration",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "interface Loopback100\n ip address 192.0.2.1 255.255.255.255",
+            "x_rows": 10,
+            "x_widget": "textarea"
+          },
+          "mode": {
+            "default": "merge",
+            "description": "Merge adds the lines to the running configuration. Replace makes the text the whole configuration: anything it leaves out is removed. Cisco NX-OS supports merge only. Defaults to merge.",
+            "enum": [
+              "merge",
+              "replace"
+            ],
+            "title": "Mode",
+            "type": "string",
+            "x_option_labels": {
+              "merge": "Merge into running",
+              "replace": "Replace running"
+            }
+          },
+          "dry_run": {
+            "default": false,
+            "description": "Only show the difference, then discard it: nothing on the device changes. Use it before an approval, and commit in a later step.",
+            "title": "Dry run",
+            "type": "boolean"
+          },
+          "revert_in_seconds": {
+            "default": 0,
+            "description": "0 commits at once. Otherwise a confirmed commit: the device rolls the change back by itself after this long unless the step confirms it, which it does once a new session shows the device can still be managed. A multiple of 60, from 60 to 86340 (23 h 59 min) on Arista EOS, and to 7200 (2 h) on Cisco IOS, which also needs the archive feature. Cisco NX-OS does not support it.",
+            "maximum": 86340,
+            "minimum": 0,
+            "title": "Confirm Within (sec)",
+            "type": "integer"
+          },
+          "max_parallel_devices": {
+            "default": 1,
+            "description": "Devices worked on at the same time (1 = one after another). Defaults to 1.",
+            "maximum": 32,
+            "minimum": 1,
+            "title": "Max Parallel Devices",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "config"
+        ],
+        "title": "NapalmConfigConfig",
+        "type": "object"
+      },
+      "default_config": {
+        "mode": "merge",
+        "dry_run": false,
+        "revert_in_seconds": 0
+      },
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": null,
+      "run_timeout_margin_seconds": 60
+    },
+    {
+      "handler_id": "napalm.get",
+      "display_name": "NAPALM Get",
+      "description": "Read vendor-neutral structured data (facts, interfaces, BGP, ...) with NAPALM.",
+      "category": "Checks",
+      "supported_kinds": [
+        "CHECK",
+        "EXECUTE"
+      ],
+      "targeting": {
+        "roles": true,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``napalm.get``.",
+        "properties": {
+          "connect_timeout_seconds": {
+            "default": 15,
+            "description": "How long logging in to the device may take. Defaults to 15.",
+            "maximum": 300,
+            "minimum": 1,
+            "title": "Connect Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "command_timeout_seconds": {
+            "default": 120,
+            "description": "How long the device may take to answer one NAPALM operation (a large configuration, a commit). Defaults to 120.",
+            "maximum": 3600,
+            "minimum": 1,
+            "title": "Command Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "allow_legacy_ssh": {
+            "default": false,
+            "description": "Accept weak SSH algorithms and small keys for this step, for old devices. Off: the platform's SSH policy applies.",
+            "title": "Allow legacy SSH",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "getters": {
+            "description": "What to read, one getter per line, such as facts, interfaces or bgp_neighbors. Each gives the same data shape on every platform. Defaults to facts.",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Getters",
+            "type": "array",
+            "x_placeholder": "facts",
+            "x_rows": 3,
+            "x_widget": "commands"
+          },
+          "max_parallel_devices": {
+            "default": 10,
+            "description": "Devices worked on at the same time (1 = one after another). Defaults to 10.",
+            "maximum": 32,
+            "minimum": 1,
+            "title": "Max Parallel Devices",
+            "type": "integer"
+          }
+        },
+        "title": "NapalmGetConfig",
+        "type": "object"
+      },
+      "default_config": {
+        "getters": [
+          "facts"
+        ]
+      },
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": null,
+      "run_timeout_margin_seconds": 60
+    },
+    {
+      "handler_id": "napalm.rollback",
+      "display_name": "NAPALM Rollback",
+      "description": "Return devices to the configuration before the last NAPALM commit.",
+      "category": "Actions",
+      "supported_kinds": [
+        "ACTION",
+        "EXECUTE"
+      ],
+      "targeting": {
+        "roles": true,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``napalm.rollback``.",
+        "properties": {
+          "connect_timeout_seconds": {
+            "default": 15,
+            "description": "How long logging in to the device may take. Defaults to 15.",
+            "maximum": 300,
+            "minimum": 1,
+            "title": "Connect Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "command_timeout_seconds": {
+            "default": 120,
+            "description": "How long the device may take to answer one NAPALM operation (a large configuration, a commit). Defaults to 120.",
+            "maximum": 3600,
+            "minimum": 1,
+            "title": "Command Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "allow_legacy_ssh": {
+            "default": false,
+            "description": "Accept weak SSH algorithms and small keys for this step, for old devices. Off: the platform's SSH policy applies.",
+            "title": "Allow legacy SSH",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "max_parallel_devices": {
+            "default": 1,
+            "description": "Devices worked on at the same time (1 = one after another). Defaults to 1.",
+            "maximum": 32,
+            "minimum": 1,
+            "title": "Max Parallel Devices",
+            "type": "integer"
+          }
+        },
+        "title": "NapalmRollbackConfig",
+        "type": "object"
+      },
+      "default_config": {},
       "hidden": false,
       "has_docs": true,
       "container_backed": false,
@@ -5863,9 +7982,789 @@
       "run_timeout_margin_seconds": 60
     },
     {
+      "handler_id": "servicenow.change.comment",
+      "display_name": "Comment on ServiceNow Change",
+      "description": "Add a work note or an additional comment to a ServiceNow change request, such as a run's result or a link to it.",
+      "category": "ServiceNow",
+      "supported_kinds": [
+        "ACTION"
+      ],
+      "targeting": {
+        "roles": false,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``servicenow.change.comment``.",
+        "properties": {
+          "change": {
+            "description": "The change request's sys_id, or its number such as CHG0030001. Prefer the sys_id, such as {{ steps.change.output.sys_id }}: a number can be shared by more than one change, and then the step fails.",
+            "minLength": 1,
+            "title": "Change",
+            "type": "string",
+            "x_placeholder": "{{ steps.change.output.sys_id }}"
+          },
+          "url": {
+            "description": "Address of the ServiceNow instance, such as https://acme.service-now.com, without /api. Record links in the output are built from it. May use templates such as {{ vars.SERVICENOW.url }}.",
+            "minLength": 1,
+            "title": "Instance URL",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "https://acme.service-now.com"
+          },
+          "auth_type": {
+            "default": "basic",
+            "description": "How the step signs in. Basic, the default, sends a ServiceNow user's name and password. Bearer sends Password as Authorization: Bearer, for an OAuth access token.",
+            "enum": [
+              "basic",
+              "bearer"
+            ],
+            "title": "Authentication",
+            "type": "string",
+            "x_option_labels": {
+              "basic": "Basic (user name and password)",
+              "bearer": "Bearer (OAuth access token)"
+            }
+          },
+          "username": {
+            "default": "",
+            "description": "For Basic: the ServiceNow user's name (user_name). May use templates.",
+            "title": "Username",
+            "type": "string",
+            "x_placeholder": "hegemony.integration",
+            "x_show_when": {
+              "field": "auth_type",
+              "value": "basic"
+            }
+          },
+          "password": {
+            "description": "The user's password (Basic) or an OAuth access token (Bearer): a secret reference such as vault://orgs/acme/secrets/servicenow/password, a {{ secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user only the roles the flow needs, such as itil.",
+            "minLength": 1,
+            "title": "Password or Token",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "vault://orgs/acme/secrets/servicenow/password"
+          },
+          "allow_insecure_auth": {
+            "default": false,
+            "description": "Send the password or token to a plain http:// instance URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal instance that offers no HTTPS.",
+            "title": "Allow password over HTTP",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "verify_tls": {
+            "default": true,
+            "description": "Validate the instance's certificate on HTTPS. Turn off only for a test instance with a self-signed certificate, and prefer CA Bundle. On by default.",
+            "title": "Verify TLS certificate",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "ca_bundle": {
+            "default": "",
+            "description": "PEM certificates to trust for the instance instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a {{ secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off.",
+            "title": "CA Bundle",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_placeholder": "-----BEGIN CERTIFICATE-----",
+            "x_rows": 4,
+            "x_show_when": {
+              "field": "verify_tls",
+              "value": true
+            }
+          },
+          "request_timeout_seconds": {
+            "default": 30,
+            "description": "Time limit for each request to ServiceNow, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120.",
+            "maximum": 120,
+            "minimum": 1,
+            "title": "Request Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "comment": {
+            "default": "",
+            "description": "The text to add, as plain text. May use templates such as Run {{ run_id }} finished.",
+            "title": "Comment",
+            "type": "string",
+            "x_col_span": 2,
+            "x_rows": 4
+          },
+          "journal_field": {
+            "default": "work_notes",
+            "description": "Where the text goes: a work note (work_notes, the default), which only fulfillers see, or an additional comment (comments), which the caller sees too.",
+            "enum": [
+              "work_notes",
+              "comments"
+            ],
+            "title": "Add As",
+            "type": "string",
+            "x_option_labels": {
+              "comments": "Additional comment",
+              "work_notes": "Work note"
+            }
+          }
+        },
+        "required": [
+          "change",
+          "url",
+          "password"
+        ],
+        "title": "CommentConfig",
+        "type": "object"
+      },
+      "default_config": {
+        "journal_field": "work_notes"
+      },
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": null,
+      "run_timeout_margin_seconds": 60
+    },
+    {
+      "handler_id": "servicenow.change.create",
+      "display_name": "Create ServiceNow Change",
+      "description": "Open a ServiceNow change request with a short description, type, assignment group, configuration item, planned dates and other fields, and return its number and link for later steps.",
+      "category": "ServiceNow",
+      "supported_kinds": [
+        "ACTION"
+      ],
+      "targeting": {
+        "roles": false,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``servicenow.change.create``.",
+        "properties": {
+          "url": {
+            "description": "Address of the ServiceNow instance, such as https://acme.service-now.com, without /api. Record links in the output are built from it. May use templates such as {{ vars.SERVICENOW.url }}.",
+            "minLength": 1,
+            "title": "Instance URL",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "https://acme.service-now.com"
+          },
+          "auth_type": {
+            "default": "basic",
+            "description": "How the step signs in. Basic, the default, sends a ServiceNow user's name and password. Bearer sends Password as Authorization: Bearer, for an OAuth access token.",
+            "enum": [
+              "basic",
+              "bearer"
+            ],
+            "title": "Authentication",
+            "type": "string",
+            "x_option_labels": {
+              "basic": "Basic (user name and password)",
+              "bearer": "Bearer (OAuth access token)"
+            }
+          },
+          "username": {
+            "default": "",
+            "description": "For Basic: the ServiceNow user's name (user_name). May use templates.",
+            "title": "Username",
+            "type": "string",
+            "x_placeholder": "hegemony.integration",
+            "x_show_when": {
+              "field": "auth_type",
+              "value": "basic"
+            }
+          },
+          "password": {
+            "description": "The user's password (Basic) or an OAuth access token (Bearer): a secret reference such as vault://orgs/acme/secrets/servicenow/password, a {{ secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user only the roles the flow needs, such as itil.",
+            "minLength": 1,
+            "title": "Password or Token",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "vault://orgs/acme/secrets/servicenow/password"
+          },
+          "allow_insecure_auth": {
+            "default": false,
+            "description": "Send the password or token to a plain http:// instance URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal instance that offers no HTTPS.",
+            "title": "Allow password over HTTP",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "verify_tls": {
+            "default": true,
+            "description": "Validate the instance's certificate on HTTPS. Turn off only for a test instance with a self-signed certificate, and prefer CA Bundle. On by default.",
+            "title": "Verify TLS certificate",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "ca_bundle": {
+            "default": "",
+            "description": "PEM certificates to trust for the instance instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a {{ secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off.",
+            "title": "CA Bundle",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_placeholder": "-----BEGIN CERTIFICATE-----",
+            "x_rows": 4,
+            "x_show_when": {
+              "field": "verify_tls",
+              "value": true
+            }
+          },
+          "request_timeout_seconds": {
+            "default": 30,
+            "description": "Time limit for each request to ServiceNow, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120.",
+            "maximum": 120,
+            "minimum": 1,
+            "title": "Request Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "short_description": {
+            "description": "The change request's one-line title, at most 160 characters. May use templates such as Upgrade {{ inputs.site }}.",
+            "minLength": 1,
+            "title": "Short Description",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "Upgrade {{ inputs.site }}"
+          },
+          "description": {
+            "default": "",
+            "description": "The change request's description, as plain text. May use templates.",
+            "title": "Description",
+            "type": "string",
+            "x_col_span": 2,
+            "x_rows": 6
+          },
+          "type": {
+            "default": "normal",
+            "description": "The change's type: normal (the default), standard or emergency.",
+            "enum": [
+              "normal",
+              "standard",
+              "emergency"
+            ],
+            "title": "Type",
+            "type": "string",
+            "x_option_labels": {
+              "emergency": "Emergency",
+              "normal": "Normal",
+              "standard": "Standard"
+            }
+          },
+          "assignment_group": {
+            "default": "",
+            "description": "The group the change is assigned to: its name, such as Network, or its sys_id. Empty leaves it unset. A name ServiceNow cannot match is kept as written, without a group, so prefer the sys_id.",
+            "title": "Assignment Group",
+            "type": "string",
+            "x_placeholder": "Network"
+          },
+          "cmdb_ci": {
+            "default": "",
+            "description": "The configuration item the change is about: its name or sys_id. Empty leaves it unset. May use templates such as {{ device.name }}.",
+            "title": "Configuration Item",
+            "type": "string",
+            "x_placeholder": "core-1"
+          },
+          "start_date": {
+            "default": "",
+            "description": "When the change is planned to start: 2026-12-20 01:00:00 (UTC) or ISO 8601 with an offset, such as 2026-12-20T02:00:00+01:00. Empty leaves it unset.",
+            "title": "Planned Start",
+            "type": "string",
+            "x_placeholder": "2026-12-20 01:00:00"
+          },
+          "end_date": {
+            "default": "",
+            "description": "When the change is planned to end, in the form of Planned Start. Empty leaves it unset.",
+            "title": "Planned End",
+            "type": "string",
+            "x_placeholder": "2026-12-20 03:00:00"
+          },
+          "fields": {
+            "additionalProperties": true,
+            "description": "More change request fields as JSON, by field name, such as {\"risk\": \"3\", \"justification\": \"Firmware fix\"}. Values are text, numbers or true/false. The fields above have their own settings.",
+            "title": "Other Fields",
+            "type": "object",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_rows": 4
+          }
+        },
+        "required": [
+          "url",
+          "password",
+          "short_description"
+        ],
+        "title": "CreateChangeConfig",
+        "type": "object"
+      },
+      "default_config": {
+        "type": "normal"
+      },
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": null,
+      "run_timeout_margin_seconds": 60
+    },
+    {
+      "handler_id": "servicenow.change.get",
+      "display_name": "Get ServiceNow Change",
+      "description": "Read a ServiceNow change request's state, approval and chosen fields, and optionally require a state or an approval, such as an approved change.",
+      "category": "ServiceNow",
+      "supported_kinds": [
+        "CHECK"
+      ],
+      "targeting": {
+        "roles": false,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``servicenow.change.get``.",
+        "properties": {
+          "change": {
+            "description": "The change request's sys_id, or its number such as CHG0030001. Prefer the sys_id, such as {{ steps.change.output.sys_id }}: a number can be shared by more than one change, and then the step fails.",
+            "minLength": 1,
+            "title": "Change",
+            "type": "string",
+            "x_placeholder": "{{ steps.change.output.sys_id }}"
+          },
+          "url": {
+            "description": "Address of the ServiceNow instance, such as https://acme.service-now.com, without /api. Record links in the output are built from it. May use templates such as {{ vars.SERVICENOW.url }}.",
+            "minLength": 1,
+            "title": "Instance URL",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "https://acme.service-now.com"
+          },
+          "auth_type": {
+            "default": "basic",
+            "description": "How the step signs in. Basic, the default, sends a ServiceNow user's name and password. Bearer sends Password as Authorization: Bearer, for an OAuth access token.",
+            "enum": [
+              "basic",
+              "bearer"
+            ],
+            "title": "Authentication",
+            "type": "string",
+            "x_option_labels": {
+              "basic": "Basic (user name and password)",
+              "bearer": "Bearer (OAuth access token)"
+            }
+          },
+          "username": {
+            "default": "",
+            "description": "For Basic: the ServiceNow user's name (user_name). May use templates.",
+            "title": "Username",
+            "type": "string",
+            "x_placeholder": "hegemony.integration",
+            "x_show_when": {
+              "field": "auth_type",
+              "value": "basic"
+            }
+          },
+          "password": {
+            "description": "The user's password (Basic) or an OAuth access token (Bearer): a secret reference such as vault://orgs/acme/secrets/servicenow/password, a {{ secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user only the roles the flow needs, such as itil.",
+            "minLength": 1,
+            "title": "Password or Token",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "vault://orgs/acme/secrets/servicenow/password"
+          },
+          "allow_insecure_auth": {
+            "default": false,
+            "description": "Send the password or token to a plain http:// instance URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal instance that offers no HTTPS.",
+            "title": "Allow password over HTTP",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "verify_tls": {
+            "default": true,
+            "description": "Validate the instance's certificate on HTTPS. Turn off only for a test instance with a self-signed certificate, and prefer CA Bundle. On by default.",
+            "title": "Verify TLS certificate",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "ca_bundle": {
+            "default": "",
+            "description": "PEM certificates to trust for the instance instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a {{ secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off.",
+            "title": "CA Bundle",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_placeholder": "-----BEGIN CERTIFICATE-----",
+            "x_rows": 4,
+            "x_show_when": {
+              "field": "verify_tls",
+              "value": true
+            }
+          },
+          "request_timeout_seconds": {
+            "default": 30,
+            "description": "Time limit for each request to ServiceNow, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120.",
+            "maximum": 120,
+            "minimum": 1,
+            "title": "Request Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "fields": {
+            "description": "More fields to read, by field name, such as risk, start_date or cmdb_ci; later steps read steps.<id>.output.fields.<field>.value and .display_value. Number, state, approval, short description, type and assignment group are always read.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Fields",
+            "type": "array",
+            "x_placeholder": "risk"
+          },
+          "require_state": {
+            "description": "States the change must be in, by value or name, case ignored, such as -2 (Scheduled) or -1 (Implement); the step fails when it is in any other. Names follow the account's language; values do not. Empty requires none.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Required State",
+            "type": "array",
+            "x_placeholder": "-2"
+          },
+          "require_approval": {
+            "description": "Approval values the change must have, case ignored, such as approved; the step fails on any other. Empty requires none.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Required Approval",
+            "type": "array",
+            "x_placeholder": "approved"
+          }
+        },
+        "required": [
+          "change",
+          "url",
+          "password"
+        ],
+        "title": "GetChangeConfig",
+        "type": "object"
+      },
+      "default_config": {},
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": null,
+      "run_timeout_margin_seconds": 60
+    },
+    {
+      "handler_id": "servicenow.change.update",
+      "display_name": "Update ServiceNow Change",
+      "description": "Move a ServiceNow change request to a state, such as Implement or Closed, and set other fields, such as close notes.",
+      "category": "ServiceNow",
+      "supported_kinds": [
+        "ACTION"
+      ],
+      "targeting": {
+        "roles": false,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``servicenow.change.update``.",
+        "properties": {
+          "change": {
+            "description": "The change request's sys_id, or its number such as CHG0030001. Prefer the sys_id, such as {{ steps.change.output.sys_id }}: a number can be shared by more than one change, and then the step fails.",
+            "minLength": 1,
+            "title": "Change",
+            "type": "string",
+            "x_placeholder": "{{ steps.change.output.sys_id }}"
+          },
+          "url": {
+            "description": "Address of the ServiceNow instance, such as https://acme.service-now.com, without /api. Record links in the output are built from it. May use templates such as {{ vars.SERVICENOW.url }}.",
+            "minLength": 1,
+            "title": "Instance URL",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "https://acme.service-now.com"
+          },
+          "auth_type": {
+            "default": "basic",
+            "description": "How the step signs in. Basic, the default, sends a ServiceNow user's name and password. Bearer sends Password as Authorization: Bearer, for an OAuth access token.",
+            "enum": [
+              "basic",
+              "bearer"
+            ],
+            "title": "Authentication",
+            "type": "string",
+            "x_option_labels": {
+              "basic": "Basic (user name and password)",
+              "bearer": "Bearer (OAuth access token)"
+            }
+          },
+          "username": {
+            "default": "",
+            "description": "For Basic: the ServiceNow user's name (user_name). May use templates.",
+            "title": "Username",
+            "type": "string",
+            "x_placeholder": "hegemony.integration",
+            "x_show_when": {
+              "field": "auth_type",
+              "value": "basic"
+            }
+          },
+          "password": {
+            "description": "The user's password (Basic) or an OAuth access token (Bearer): a secret reference such as vault://orgs/acme/secrets/servicenow/password, a {{ secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user only the roles the flow needs, such as itil.",
+            "minLength": 1,
+            "title": "Password or Token",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "vault://orgs/acme/secrets/servicenow/password"
+          },
+          "allow_insecure_auth": {
+            "default": false,
+            "description": "Send the password or token to a plain http:// instance URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal instance that offers no HTTPS.",
+            "title": "Allow password over HTTP",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "verify_tls": {
+            "default": true,
+            "description": "Validate the instance's certificate on HTTPS. Turn off only for a test instance with a self-signed certificate, and prefer CA Bundle. On by default.",
+            "title": "Verify TLS certificate",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "ca_bundle": {
+            "default": "",
+            "description": "PEM certificates to trust for the instance instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a {{ secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off.",
+            "title": "CA Bundle",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_placeholder": "-----BEGIN CERTIFICATE-----",
+            "x_rows": 4,
+            "x_show_when": {
+              "field": "verify_tls",
+              "value": true
+            }
+          },
+          "request_timeout_seconds": {
+            "default": 30,
+            "description": "Time limit for each request to ServiceNow, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120.",
+            "maximum": 120,
+            "minimum": 1,
+            "title": "Request Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "state": {
+            "default": "",
+            "description": "The state to move the change to: its name as ServiceNow shows it, such as Implement or Closed (ServiceNow matches the case), or its value, such as -1. A change already in it is left alone, so a re-run passes. Empty sets only Other Fields.",
+            "title": "State",
+            "type": "string",
+            "x_placeholder": "Implement"
+          },
+          "fields": {
+            "additionalProperties": true,
+            "description": "Fields to set as JSON, by field name, such as {\"close_code\": \"successful\", \"close_notes\": \"Done\"}. Values are text, numbers or true/false. Written before the state.",
+            "title": "Other Fields",
+            "type": "object",
+            "x_col_span": 2,
+            "x_rows": 4
+          }
+        },
+        "required": [
+          "change",
+          "url",
+          "password"
+        ],
+        "title": "UpdateChangeConfig",
+        "type": "object"
+      },
+      "default_config": {},
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": null,
+      "run_timeout_margin_seconds": 60
+    },
+    {
+      "handler_id": "servicenow.change.wait",
+      "display_name": "Wait For ServiceNow Change",
+      "description": "Wait until a ServiceNow change request reaches a state or an approval, such as approved or Scheduled, and fail early on another, such as rejected or Canceled.",
+      "category": "ServiceNow",
+      "supported_kinds": [
+        "WAIT"
+      ],
+      "targeting": {
+        "roles": false,
+        "ips": false,
+        "multi_role": true
+      },
+      "config_schema": {
+        "additionalProperties": true,
+        "description": "Config for ``servicenow.change.wait``.",
+        "properties": {
+          "change": {
+            "description": "The change request's sys_id, or its number such as CHG0030001. Prefer the sys_id, such as {{ steps.change.output.sys_id }}: a number can be shared by more than one change, and then the step fails.",
+            "minLength": 1,
+            "title": "Change",
+            "type": "string",
+            "x_placeholder": "{{ steps.change.output.sys_id }}"
+          },
+          "url": {
+            "description": "Address of the ServiceNow instance, such as https://acme.service-now.com, without /api. Record links in the output are built from it. May use templates such as {{ vars.SERVICENOW.url }}.",
+            "minLength": 1,
+            "title": "Instance URL",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "https://acme.service-now.com"
+          },
+          "auth_type": {
+            "default": "basic",
+            "description": "How the step signs in. Basic, the default, sends a ServiceNow user's name and password. Bearer sends Password as Authorization: Bearer, for an OAuth access token.",
+            "enum": [
+              "basic",
+              "bearer"
+            ],
+            "title": "Authentication",
+            "type": "string",
+            "x_option_labels": {
+              "basic": "Basic (user name and password)",
+              "bearer": "Bearer (OAuth access token)"
+            }
+          },
+          "username": {
+            "default": "",
+            "description": "For Basic: the ServiceNow user's name (user_name). May use templates.",
+            "title": "Username",
+            "type": "string",
+            "x_placeholder": "hegemony.integration",
+            "x_show_when": {
+              "field": "auth_type",
+              "value": "basic"
+            }
+          },
+          "password": {
+            "description": "The user's password (Basic) or an OAuth access token (Bearer): a secret reference such as vault://orgs/acme/secrets/servicenow/password, a {{ secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user only the roles the flow needs, such as itil.",
+            "minLength": 1,
+            "title": "Password or Token",
+            "type": "string",
+            "x_col_span": 2,
+            "x_placeholder": "vault://orgs/acme/secrets/servicenow/password"
+          },
+          "allow_insecure_auth": {
+            "default": false,
+            "description": "Send the password or token to a plain http:// instance URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal instance that offers no HTTPS.",
+            "title": "Allow password over HTTP",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "verify_tls": {
+            "default": true,
+            "description": "Validate the instance's certificate on HTTPS. Turn off only for a test instance with a self-signed certificate, and prefer CA Bundle. On by default.",
+            "title": "Verify TLS certificate",
+            "type": "boolean",
+            "x_advanced": true
+          },
+          "ca_bundle": {
+            "default": "",
+            "description": "PEM certificates to trust for the instance instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a {{ secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off.",
+            "title": "CA Bundle",
+            "type": "string",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_placeholder": "-----BEGIN CERTIFICATE-----",
+            "x_rows": 4,
+            "x_show_when": {
+              "field": "verify_tls",
+              "value": true
+            }
+          },
+          "request_timeout_seconds": {
+            "default": 30,
+            "description": "Time limit for each request to ServiceNow, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120.",
+            "maximum": 120,
+            "minimum": 1,
+            "title": "Request Timeout (sec)",
+            "type": "integer",
+            "x_advanced": true
+          },
+          "until_states": {
+            "description": "States that end the wait with success, by value or name, case ignored, such as -2 (Scheduled) or -1 (Implement). Names follow the account's language; values do not.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Until States",
+            "type": "array",
+            "x_placeholder": "-2"
+          },
+          "until_approvals": {
+            "description": "Approval values that end the wait with success, case ignored, such as approved. Give these, Until States, or both.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Until Approvals",
+            "type": "array",
+            "x_placeholder": "approved"
+          },
+          "fail_states": {
+            "description": "States that end the wait with failure at once, such as 4 (Canceled). Empty waits until success or Max Wait.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Fail States",
+            "type": "array",
+            "x_placeholder": "4"
+          },
+          "fail_approvals": {
+            "description": "Approval values that end the wait with failure at once, such as rejected.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Fail Approvals",
+            "type": "array",
+            "x_placeholder": "rejected"
+          },
+          "poll_interval_seconds": {
+            "default": 60,
+            "description": "Seconds from the start of one read of the change to the start of the next. Defaults to 60; at least 15, to spare the instance.",
+            "maximum": 3600,
+            "minimum": 15,
+            "title": "Poll Interval (sec)",
+            "type": "integer"
+          },
+          "max_wait_seconds": {
+            "default": 3600,
+            "description": "Time limit for the whole step, in seconds; the step fails when the change has not reached Until States or Until Approvals by then. Defaults to 3600; at most 86400 (24 hours). The step's timeout is raised to cover it.",
+            "maximum": 86400,
+            "minimum": 1,
+            "title": "Max Wait (sec)",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "change",
+          "url",
+          "password"
+        ],
+        "title": "WaitChangeConfig",
+        "type": "object"
+      },
+      "default_config": {
+        "poll_interval_seconds": 60,
+        "max_wait_seconds": 3600
+      },
+      "hidden": false,
+      "has_docs": true,
+      "container_backed": false,
+      "default_timeout_seconds": null,
+      "run_timeout_field": "max_wait_seconds",
+      "run_timeout_margin_seconds": 180
+    },
+    {
       "handler_id": "shell.execute",
       "display_name": "Execute Shell",
-      "description": "Run shell commands on Linux/Unix hosts (exit codes, stdout/stderr).",
+      "description": "Run shell commands on Linux, Unix and Windows hosts (exit codes, stdout/stderr).",
       "category": "Actions",
       "supported_kinds": [
         "ACTION",
@@ -5888,7 +8787,7 @@
             "x_help": "legacy-ssh-algorithms"
           },
           "commands": {
-            "description": "Each line runs as its own exec-channel command with its own exit code. A {{ }} value must end with | quote and stand outside quotes, e.g. systemctl restart {{ inputs.service | quote }}, or come in through Environment Variables. With pwsh, values only come in through Environment Variables.",
+            "description": "Each line runs as its own exec-channel command with its own exit code. A {{ }} value must end with | quote and stand outside quotes, e.g. systemctl restart {{ inputs.service | quote }}, or come in through Environment Variables. With pwsh or powershell, values only come in through Environment Variables, read as $env:NAME. On a Windows host, default takes no values at all: use powershell to pass them.",
             "items": {
               "type": "string"
             },
@@ -5901,18 +8800,20 @@
           },
           "shell": {
             "default": "default",
-            "description": "How commands are wrapped on the remote host",
+            "description": "How commands are wrapped on the remote host. On Windows (WinRM) use default for cmd.exe lines or powershell; sh and bash are refused there",
             "enum": [
               "default",
               "sh",
               "bash",
-              "pwsh"
+              "pwsh",
+              "powershell"
             ],
             "title": "Interpreter",
             "type": "string",
             "x_option_labels": {
               "bash": "bash -c",
-              "default": "Login shell (as-is)",
+              "default": "Login shell (as-is; cmd.exe on Windows)",
+              "powershell": "Windows PowerShell (powershell -EncodedCommand)",
               "pwsh": "pwsh -NoProfile -Command",
               "sh": "sh -c"
             }
@@ -5921,7 +8822,7 @@
             "additionalProperties": {
               "type": "string"
             },
-            "description": "KEY=VALUE per line, quoted and set for every command, which reads them as \"$KEY\" ($env:KEY with pwsh). The safe way to pass run inputs or step results. Names are letters, digits and _ (not starting with a digit). Values appear on the remote command line, so use secrets elsewhere.",
+            "description": "KEY=VALUE per line, quoted and set for every command, which reads them as \"$KEY\" ($env:KEY with pwsh or powershell). The safe way to pass run inputs or step results. Names are letters, digits and _ (not starting with a digit). Values appear on the remote command line, so use secrets elsewhere.",
             "title": "Environment Variables",
             "type": "object",
             "x_col_span": 2,
@@ -5972,7 +8873,7 @@
     {
       "handler_id": "shell.file_download",
       "display_name": "Download File to Host",
-      "description": "Have each Linux/Unix host download a file-repository file with curl, through a short-lived link, and verify its checksum.",
+      "description": "Have each Linux/Unix or Windows host download a file-repository file through a short-lived link, and verify its checksum.",
       "category": "Actions",
       "supported_kinds": [
         "ACTION"
@@ -6031,7 +8932,7 @@
           },
           "dest_dir": {
             "default": "/var/tmp",
-            "description": "Directory on the host the file goes into, as an absolute path. It must exist and the login account must be able to write to it. Defaults to \"/var/tmp\".",
+            "description": "Directory on the host the file goes into, as an absolute path. It must exist and the login account must be able to write to it. Defaults to \"/var/tmp\"; on a Windows host use a Windows path such as C:\\Windows\\Temp.",
             "title": "Destination Directory",
             "type": "string",
             "x_placeholder": "/var/tmp"
@@ -6045,7 +8946,7 @@
           },
           "verify_checksum": {
             "default": true,
-            "description": "Compare the downloaded file's SHA-256 with the stored file's before it takes its place (needs sha256sum on the host). On by default.",
+            "description": "Compare the downloaded file's SHA-256 with the stored file's before it takes its place (needs sha256sum on the host, or PowerShell 4 or later on Windows). On by default.",
             "title": "Verify checksum",
             "type": "boolean"
           },
@@ -6113,13 +9014,15 @@
               "default",
               "sh",
               "bash",
-              "pwsh"
+              "pwsh",
+              "powershell"
             ],
             "title": "Interpreter",
             "type": "string",
             "x_option_labels": {
               "bash": "bash -c",
-              "default": "Login shell (as-is)",
+              "default": "Login shell (as-is; cmd.exe on Windows)",
+              "powershell": "Windows PowerShell (powershell -EncodedCommand)",
               "pwsh": "pwsh -NoProfile -Command",
               "sh": "sh -c"
             }
@@ -6332,6 +9235,26 @@
             "x_rows": 3,
             "x_widget": "commands"
           },
+          "sources": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Folders of registered Git repositories and file repositories, copied read-only into the container. One entry per folder: kind (git or file), repository (its name on the platform), ref (Git only: branch, tag or commit; blank for the repository's branch), path (folder, or one file of a file repository; blank for the whole tree) and mount (absolute path in the container; defaults to /sources/<repository>). A file source with delivery link is not copied: the container gets a links.json at the mount with one short-lived download link per file, for large files such as software images. The run pins each branch to one commit and each file to its checksum when it starts, so every step sees the same files.",
+            "title": "Sources",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_widget": "git-sources"
+          },
           "mounted_files": {
             "anyOf": [
               {
@@ -6371,6 +9294,14 @@
             "x_placeholder": "AWS_SECRET_ACCESS_KEY=vault://orgs/acme/secrets/aws/secret-key",
             "x_rows": 2,
             "x_widget": "env-vars"
+          },
+          "trusted_cas": {
+            "default": false,
+            "description": "Let the tool and its providers trust the organization's CAs (Settings, Trusted CAs) next to the worker's system trust store, for a private module or provider registry, a provider mirror or a provider API behind an internal CA. The combined bundle is a read-only file, /hegemony/ca/ca-bundle.pem, and SSL_CERT_FILE points at it; it replaces the image's own trust store, so it is off by default. A variable set in Environment Variables wins. No effect when the organization trusts no extra CA.",
+            "title": "Trust the organization's CAs",
+            "type": "boolean",
+            "x_advanced": true,
+            "x_col_span": 2
           },
           "plan_step": {
             "description": "The tf.plan step whose saved plan to apply. It must have run in this run.",
@@ -6510,6 +9441,26 @@
             "x_rows": 3,
             "x_widget": "commands"
           },
+          "sources": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Folders of registered Git repositories and file repositories, copied read-only into the container. One entry per folder: kind (git or file), repository (its name on the platform), ref (Git only: branch, tag or commit; blank for the repository's branch), path (folder, or one file of a file repository; blank for the whole tree) and mount (absolute path in the container; defaults to /sources/<repository>). A file source with delivery link is not copied: the container gets a links.json at the mount with one short-lived download link per file, for large files such as software images. The run pins each branch to one commit and each file to its checksum when it starts, so every step sees the same files.",
+            "title": "Sources",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_widget": "git-sources"
+          },
           "mounted_files": {
             "anyOf": [
               {
@@ -6550,6 +9501,14 @@
             "x_rows": 2,
             "x_widget": "env-vars"
           },
+          "trusted_cas": {
+            "default": false,
+            "description": "Let the tool and its providers trust the organization's CAs (Settings, Trusted CAs) next to the worker's system trust store, for a private module or provider registry, a provider mirror or a provider API behind an internal CA. The combined bundle is a read-only file, /hegemony/ca/ca-bundle.pem, and SSL_CERT_FILE points at it; it replaces the image's own trust store, so it is off by default. A variable set in Environment Variables wins. No effect when the organization trusts no extra CA.",
+            "title": "Trust the organization's CAs",
+            "type": "boolean",
+            "x_advanced": true,
+            "x_col_span": 2
+          },
           "engine": {
             "default": "opentofu",
             "description": "opentofu (default) or terraform. The apply step uses the same one.",
@@ -6562,7 +9521,7 @@
           },
           "source_dir": {
             "default": "",
-            "description": "Folder among the flow attachments holding the .tf files, e.g. terraform/network. Leave empty for the attachments root. Commit its .terraform.lock.hcl.",
+            "description": "Folder among the flow attachments holding the .tf files, e.g. terraform/network, or an absolute folder inside a Git source, e.g. /sources/infra/network. Leave empty for the attachments root. Commit its .terraform.lock.hcl.",
             "title": "Configuration folder",
             "type": "string",
             "x_placeholder": "terraform/network"
@@ -6580,7 +9539,7 @@
           },
           "state_name": {
             "default": "",
-            "description": "Name of the managed state in this organization, e.g. network-core. Every flow and laptop using the same name shares one state (and its lock).",
+            "description": "Name of the managed state in this organization, e.g. network-core. Every flow and laptop using the same name shares one state (and its lock). May use a template, such as network-{{ inputs.site }}, to keep one state per site or environment; the rendered name must follow the same rules. Anyone who can start the run can then pick any state the template can render to, so prefer a choice input over free text.",
             "title": "State name",
             "type": "string",
             "x_placeholder": "network-core",
@@ -6598,6 +9557,13 @@
               "field": "state",
               "value": "managed"
             }
+          },
+          "keep_json_plan": {
+            "default": false,
+            "description": "Also leave the plan as JSON (plan.json) in the working directory, for a container.run step that checks it before tf.apply (a policy or scanner step). It holds every value in the plan, secrets included, in clear text: only this run's steps can read it, and it is deleted when the run ends. Needs a shared workspace, like tf.apply.",
+            "title": "Keep the JSON plan",
+            "type": "boolean",
+            "x_advanced": true
           },
           "backend_config": {
             "additionalProperties": {
@@ -6638,7 +9604,7 @@
             "x_widget": "env-vars"
           },
           "var_files": {
-            "description": "Attachment paths of .tfvars or .tfvars.json files, one per line.",
+            "description": "Attachment paths of .tfvars or .tfvars.json files, one per line, or absolute paths inside a Git source.",
             "items": {
               "type": "string"
             },
@@ -6684,6 +9650,19 @@
             "x_rows": 2,
             "x_widget": "commands"
           },
+          "git_credentials": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "HOST=secret reference, one per line, for modules from private Git repositories over HTTPS, such as git::https://git.example.com/net/mod.git. The secret is a token; the user name is x-access-token unless the entry names one, as in deploy@git.example.com. Used only while init fetches modules, and redacted from output.",
+            "title": "Git HTTPS credentials",
+            "type": "object",
+            "x_advanced": true,
+            "x_col_span": 2,
+            "x_placeholder": "git.example.com=vault://orgs/acme/secrets/git/token",
+            "x_rows": 2,
+            "x_widget": "env-vars"
+          },
           "lock_timeout": {
             "default": "300s",
             "description": "How long to wait for the state lock (-lock-timeout), e.g. 300s or 5m.",
@@ -6716,11 +9695,11 @@
           },
           "image": {
             "default": "",
-            "description": "Container image with the tool, run as root with a POSIX sh. Leave empty for the engine's default: ghcr.io/hegemony-sh/opentofu-runner:0.61 (OpenTofu 1.12, or the series OpenTofu version names) for OpenTofu, hashicorp/terraform (Terraform 1.16) for Terraform. An image replaces OpenTofu version, so set only one. The step output names the version that ran (tool_version).",
+            "description": "Container image with the tool, run as root with a POSIX sh. Leave empty for the engine's default: ghcr.io/hegemony-sh/opentofu-runner:0.72 (OpenTofu 1.12, or the series OpenTofu version names) for OpenTofu, hashicorp/terraform (Terraform 1.16) for Terraform. An image replaces OpenTofu version, so set only one. The step output names the version that ran (tool_version).",
             "title": "Image",
             "type": "string",
             "x_advanced": true,
-            "x_placeholder": "ghcr.io/hegemony-sh/opentofu-runner:0.61"
+            "x_placeholder": "ghcr.io/hegemony-sh/opentofu-runner:0.72"
           },
           "cache_image": {
             "default": true,

@@ -265,3 +265,18 @@ async def test_validate_flow_rejects_pause_node_without_handler(db_session: Asyn
 
     assert validation.valid is False
     assert any("Invalid handler format" in error for error in validation.errors)
+
+
+@pytest.mark.asyncio
+async def test_validate_flow_rejects_transport_on_pause_node(db_session: AsyncSession):
+    """A transport override only applies where a handler opens device connections."""
+    flow = _make_flow(db_session, _pause_graph({"transport": "asyncssh"}))
+    await db_session.commit()
+
+    validation = await validate_flow(flow.id, db_session)
+
+    assert validation.valid is False
+    assert any(
+        "transport is only supported on step nodes" in error and "pause-1" in error
+        for error in validation.errors
+    )

@@ -118,6 +118,8 @@ internal:monitor_callbacks:
 internal:resolve:
   - GET /internal/flows/{flow_id}/attachments
   - GET /internal/runs/{run_id}/attachments
+  - GET /internal/runs/{run_id}/sources
+  - GET /internal/runs/{run_id}/sources/{source_id}/archive
   - GET /internal/runs/{run_id}/registry-credentials
   # The CAs a run's steps trust beyond the system store (the run org's own).
   - GET /internal/runs/{run_id}/trusted-cas
@@ -205,6 +207,8 @@ inventory_object:view:
   - GET /inventory/objects/{object_type}
   - GET /inventory/objects/{object_type}/resolve
   - GET /inventory/objects/{object_type}/{object_id}
+  - GET /inventory/objects/{object_type}/{object_id}/referenced-by
+  - GET /inventory/objects/{object_type}/{object_id}/referenced-by/{source_object_type}
 inventory_provider:view:
   - GET /inventory/provider-inventory
   - GET /inventory/providers
@@ -311,6 +315,7 @@ run:view:
   - GET /runs/filter-options
   - GET /runs/{run_id}
   - GET /runs/{run_id}/tree
+  - GET /runs/{run_id}/sources
   - GET /runs/{run_id}/events
   - GET /runs/{run_id}/artifacts/{artifact_id}/download
   - GET /runs/{run_id}/artifacts/download-all
@@ -514,6 +519,10 @@ file:link_download:
 file:manage:
   - POST /file-repositories/{file_repository_id}/files/upload
   - POST /file-repositories/{file_repository_id}/files/import
+  - POST /file-repositories/{file_repository_id}/uploads
+  - GET /file-repositories/{file_repository_id}/uploads/{upload_id}
+  - PATCH /file-repositories/{file_repository_id}/uploads/{upload_id}
+  - DELETE /file-repositories/{file_repository_id}/uploads/{upload_id}
   - POST /file-repositories/{file_repository_id}/folders
   - POST /file-repositories/{file_repository_id}/folders/rename
   - DELETE /file-repositories/{file_repository_id}/folders

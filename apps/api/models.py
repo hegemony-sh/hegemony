@@ -176,6 +176,14 @@ class Site(TimestampMixin, AuditMixin, SoftDeleteMixin, OrgScopedMixin, Base):
         String(16), nullable=False, default="active", server_default=text("'active'")
     )
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTimeTZ, nullable=True)
+    # The stored object this site was projected from, as for a device. It is what a
+    # site's "referenced by" list reads from: the objects whose edges point at it.
+    source_object_id: Mapped[UUIDType | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("inventory_objects.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
 
     # Relationships
     parent: Mapped["Site | None"] = relationship(
@@ -497,6 +505,13 @@ class InventoryObject(TimestampMixin, AuditMixin, SoftDeleteMixin, OrgScopedMixi
         Index("ix_inventory_objects_type_provider", "object_type", "provider_id"),
         Index("ix_inventory_objects_provider_external", "provider_id", "external_id"),
         Index("ix_inventory_objects_attributes_gin", "attributes", postgresql_using="gin"),
+        # Serves the "referenced by" read: which objects carry an edge to this one.
+        Index(
+            "ix_inventory_objects_relationships_gin",
+            "relationships",
+            postgresql_using="gin",
+            postgresql_ops={"relationships": "jsonb_path_ops"},
+        ),
     )
 
 
@@ -1552,6 +1567,69 @@ class RunArtifact(Base):
     device: Mapped["Device | None"] = relationship("Device")
 
 
+class RunSource(Base):
+    """One run source: files a run's steps take from a repository, pinned for the run.
+
+    The API resolves every source a flow's steps name when the run starts. A
+    Git source (``kind`` "git"): the ref to one commit, that commit's folder to
+    a tar archive in the platform object store. A file-repository source
+    (``kind`` "file"): a folder or one file, each file pinned by id and SHA-256
+    in ``files``, and a tar archive of them when a step copies them into its
+    container (``object_key`` "" when steps only take them by download link).
+    Every step and every retry of the run then reads the same files, even
+    after the branch moves or a file is uploaded again. One row per distinct
+    kind, repository, ref and folder; steps that name the same one share it.
+    """
+
+    __tablename__ = "run_sources"
+    __table_args__ = (
+        # Leads with run_id, so it also serves the foreign key and the
+        # per-run listing the worker reads.
+        UniqueConstraint(
+            "run_id", "kind", "repository_name", "ref", "path", name="uq_run_sources_spec"
+        ),
+        Index("ix_run_sources_git_repository_id", "git_repository_id"),
+        Index("ix_run_sources_file_repository_id", "file_repository_id"),
+    )
+
+    id: Mapped[UUIDType] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    run_id: Mapped[UUIDType] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("runs.id", ondelete="CASCADE"), nullable=False
+    )
+    # "git" or "file" (a file repository).
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    git_repository_id: Mapped[UUIDType | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("git_repositories.id", ondelete="SET NULL"), nullable=True
+    )
+    file_repository_id: Mapped[UUIDType | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("file_repositories.id", ondelete="SET NULL"), nullable=True
+    )
+    # As the step names it: the repository's name, the ref ("" for the
+    # repository's own branch; always "" for a file repository) and the
+    # folder ("" for the root) or, for a file repository, one file.
+    repository_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    ref: Mapped[str] = mapped_column(String(255), nullable=False)
+    path: Mapped[str] = mapped_column(String(1024), nullable=False)
+    # What the run pinned: the ref fetched and the commit it named ("" for
+    # a file repository).
+    resolved_ref: Mapped[str] = mapped_column(String(255), nullable=False)
+    commit_sha: Mapped[str] = mapped_column(String(64), nullable=False)
+    # A file repository's files as the run pinned them, one
+    # {"id", "path", "size_bytes", "sha256"} each, path relative to the
+    # source's folder; [] for a Git source.
+    files: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, nullable=False)
+    # The archive in the object store ("" for a file-repository source that
+    # no step copies; size_bytes is then the files' total and sha256 "").
+    object_bucket: Mapped[str] = mapped_column(String(255), nullable=False)
+    object_key: Mapped[str] = mapped_column(String(500), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    file_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTimeTZ, default=lambda: datetime.now(UTC), nullable=False
+    )
+
+
 # ============================================================
 # Connectivity Monitor Models
 # ============================================================
@@ -2511,6 +2589,54 @@ class StoredFile(OrgScopedMixin, Base):
         Index("ix_stored_files_repository_folder", "file_repository_id", "folder_path"),
         Index("ix_stored_files_tags_gin", "tags", postgresql_using="gin"),
     )
+
+
+class FileUpload(Base):
+    """A resumable upload into a file repository that is not finished yet.
+
+    The browser sends the file in chunks (``/file-repositories/{id}/uploads``,
+    the tus protocol). Each chunk becomes one part of an S3 multipart upload
+    at ``staging_key``; when the last one arrives the object is hashed, stored
+    under its usual key and recorded as a ``StoredFile`` (``stored_file_id``).
+    A row whose ``expires_at`` has passed is discarded, with its parts, by the
+    ``file_upload_expiry`` maintenance job. The org comes from the repository.
+    """
+
+    __tablename__ = "file_uploads"
+
+    id: Mapped[UUIDType] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    file_repository_id: Mapped[UUIDType] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("file_repositories.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    # What the stored file will be: as for a one-request upload.
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    file_type: Mapped[str] = mapped_column(String(50), nullable=False, default="file")
+    content_type: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    folder_path: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    tags: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    attributes: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    # Upload-Length and Upload-Offset in the tus protocol.
+    length: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    received: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    staging_key: Mapped[str] = mapped_column(String(500), nullable=False)
+    multipart_upload_id: Mapped[str] = mapped_column(String(1024), nullable=False)
+    # The parts sent so far, in order: [{"number": n, "etag": e, "size": s}].
+    parts: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, nullable=False)
+    stored_file_id: Mapped[UUIDType | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("stored_files.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    created_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTimeTZ, default=lambda: datetime.now(UTC), nullable=False
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(DateTimeTZ, nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTimeTZ, nullable=False, index=True)
 
 
 # ============================================================

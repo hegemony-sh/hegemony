@@ -139,6 +139,8 @@ export function apiToReactFlow(definition: FlowGraphDefinition): {
       ...('trigger_limit' in apiNode && {
         trigger_limit: apiNode.trigger_limit,
       }),
+      // Per-step device-transport override (absent = each device's own)
+      ...(apiNode.transport && { transport: apiNode.transport }),
       // Per-step worker-placement override (absent = inherit flow default)
       ...('execution_affinity' in apiNode &&
         apiNode.execution_affinity != null && {
@@ -161,7 +163,9 @@ export function apiToReactFlow(definition: FlowGraphDefinition): {
       ...(apiNode.cases && { cases: apiNode.cases }),
       ...(apiNode.value_expr && { value_expr: apiNode.value_expr }),
       // Decision node fields
-      ...(apiNode.options && { options: apiNode.options.map((o) => ({ ...o })) }),
+      ...(apiNode.options && {
+        options: apiNode.options.map((o) => ({ ...o })),
+      }),
       // Loop node fields
       ...(apiNode.loop_mode && { loop_mode: apiNode.loop_mode }),
       ...(apiNode.condition && { condition: apiNode.condition }),
@@ -266,7 +270,10 @@ export function apiToReactFlow(definition: FlowGraphDefinition): {
           waypoints: apiEdge.waypoints.map((w) => ({ x: w.x, y: w.y })),
         }),
         ...(apiEdge.label_offset && {
-          label_offset: { x: apiEdge.label_offset.x, y: apiEdge.label_offset.y },
+          label_offset: {
+            x: apiEdge.label_offset.x,
+            y: apiEdge.label_offset.y,
+          },
         }),
         // Shown when no label is stored; never written back (see edgeLabels.ts).
         // The editor recomputes it from the live node, so renames show at once.
@@ -432,6 +439,7 @@ export function reactFlowToApi(
         target_selectors: data.target_selectors,
         mounted_files: data.mounted_files,
         ...('trigger_limit' in data && { trigger_limit: data.trigger_limit }),
+        ...(data.transport && { transport: data.transport }),
         ...(data.execution_affinity != null && {
           execution_affinity: data.execution_affinity,
         }),

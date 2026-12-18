@@ -370,6 +370,7 @@ def test_build_default_registry_includes_platform_sync_jobs() -> None:
         maintenance_audit_log_retention_interval_seconds=310,
         maintenance_inventory_sync_history_retention_interval_seconds=311,
         maintenance_internal_idempotency_key_pruning_interval_seconds=312,
+        maintenance_file_upload_expiry_interval_seconds=313,
     )
 
     registry = maintenance_registry.build_default_registry(settings=cast(Settings, settings))
@@ -418,6 +419,10 @@ def test_build_default_registry_includes_platform_sync_jobs() -> None:
     assert "inventory_sync_history_retention" in registry
     assert registry["inventory_sync_history_retention"].interval_seconds == 311
     assert registry["internal_idempotency_key_pruning"].interval_seconds == 312
+    from apps.api.services.maintenance.jobs.file_upload_expiry import run as file_upload_expiry
+
+    assert registry["file_upload_expiry"].interval_seconds == 313
+    assert registry["file_upload_expiry"].handler is file_upload_expiry
     assert registry["audit_log_retention"].lease_seconds == 777
     assert registry["audit_log_retention"].handler is audit_log_retention
     assert (

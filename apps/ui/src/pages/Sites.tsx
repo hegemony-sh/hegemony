@@ -13,7 +13,16 @@
 import { usePermissions } from '@/auth';
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ChevronDown, ChevronRight, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  ChevronDown,
+  ChevronRight,
+  Plus,
+  RotateCcw,
+  Trash2,
+} from 'lucide-react';
 import {
   getSiteTree,
   deleteSite,
@@ -70,9 +79,45 @@ function subtreeDeviceCount(node: SiteTreeNode): number {
   );
 }
 
-function flattenTree(nodes: SiteTreeNode[], expandedIds: Set<string>, depth = 0): FlattenedSite[] {
+type SiteSortKey = 'name' | 'description' | 'location' | 'devices';
+type SiteSort = { key: SiteSortKey; dir: 'asc' | 'desc' };
+
+/** The count the Devices column shows: an aggregation node shows its whole subtree. */
+function shownDeviceCount(node: SiteTreeNode): number {
+  return siteNodeType(node) ? subtreeDeviceCount(node) : (node.device_count ?? 0);
+}
+
+function siteSortValue(node: SiteTreeNode, key: SiteSortKey): string | number {
+  if (key === 'devices') return shownDeviceCount(node);
+  return (node[key] ?? '').toLowerCase();
+}
+
+/**
+ * Siblings in the requested order. The tree is kept: a site stays under its parent and
+ * only the sites sharing a parent are reordered, so sorting never splits a subtree.
+ * Ties fall back to the name, so the order is stable whatever the column.
+ */
+function sortSiblings(nodes: SiteTreeNode[], sort: SiteSort): SiteTreeNode[] {
+  const direction = sort.dir === 'asc' ? 1 : -1;
+  return [...nodes].sort((a, b) => {
+    const left = siteSortValue(a, sort.key);
+    const right = siteSortValue(b, sort.key);
+    const order =
+      typeof left === 'number' && typeof right === 'number'
+        ? left - right
+        : String(left).localeCompare(String(right));
+    return order !== 0 ? order * direction : a.name.localeCompare(b.name);
+  });
+}
+
+function flattenTree(
+  nodes: SiteTreeNode[],
+  expandedIds: Set<string>,
+  sort: SiteSort,
+  depth = 0,
+): FlattenedSite[] {
   const result: FlattenedSite[] = [];
-  for (const node of nodes) {
+  for (const node of sortSiblings(nodes, sort)) {
     const hasChildren = (node.children?.length ?? 0) > 0;
     result.push({
       ...node,
@@ -82,7 +127,7 @@ function flattenTree(nodes: SiteTreeNode[], expandedIds: Set<string>, depth = 0)
       descendantDeviceCount: subtreeDeviceCount(node),
     });
     if (hasChildren && expandedIds.has(node.id)) {
-      result.push(...flattenTree(node.children!, expandedIds, depth + 1));
+      result.push(...flattenTree(node.children!, expandedIds, sort, depth + 1));
     }
   }
   return result;
@@ -130,7 +175,40 @@ export default function Sites() {
   const [selectedDeletedSiteIds, setSelectedDeletedSiteIds] = useState<Set<string>>(new Set());
 
   // Flatten tree for table rendering
-  const flattenedSites = useMemo(() => flattenTree(siteTree, expandedIds), [siteTree, expandedIds]);
+  const [siteSort, setSiteSort] = useState<SiteSort>({ key: 'name', dir: 'asc' });
+  const flattenedSites = useMemo(
+    () => flattenTree(siteTree, expandedIds, siteSort),
+    [siteTree, expandedIds, siteSort],
+  );
+  const toggleSiteSort = (key: SiteSortKey) =>
+    setSiteSort((current) =>
+      current.key === key
+        ? { key, dir: current.dir === 'asc' ? 'desc' : 'asc' }
+        : { key, dir: 'asc' },
+    );
+  const ariaSort = (key: SiteSortKey) =>
+    siteSort.key === key ? (siteSort.dir === 'asc' ? 'ascending' : 'descending') : undefined;
+  const sortHeader = (key: SiteSortKey, label: string) => (
+    <button
+      type="button"
+      onClick={() => toggleSiteSort(key)}
+      aria-label={`Sort by ${label}`}
+      className="inline-flex items-center gap-1 text-sm font-medium hover:text-foreground"
+    >
+      {label}
+      <span className="text-muted-foreground">
+        {siteSort.key === key ? (
+          siteSort.dir === 'asc' ? (
+            <ArrowUp className="h-3 w-3" />
+          ) : (
+            <ArrowDown className="h-3 w-3" />
+          )
+        ) : (
+          <ArrowUpDown className="h-3 w-3" />
+        )}
+      </span>
+    </button>
+  );
   const sourceOptions = useMemo(
     () => Array.from(new Set(['local', ...allSites.map((site) => site.provider_id || 'local')])),
     [allSites],
@@ -550,10 +628,18 @@ export default function Sites() {
                               }
                             />
                           </TableHead>
-                          <TableHead className="w-75">Name</TableHead>
-                          <TableHead>Description</TableHead>
-                          <TableHead>Location</TableHead>
-                          <TableHead className="text-center w-20">Devices</TableHead>
+                          <TableHead className="w-75" aria-sort={ariaSort('name')}>
+                            {sortHeader('name', 'Name')}
+                          </TableHead>
+                          <TableHead aria-sort={ariaSort('description')}>
+                            {sortHeader('description', 'Description')}
+                          </TableHead>
+                          <TableHead aria-sort={ariaSort('location')}>
+                            {sortHeader('location', 'Location')}
+                          </TableHead>
+                          <TableHead className="text-center w-20" aria-sort={ariaSort('devices')}>
+                            {sortHeader('devices', 'Devices')}
+                          </TableHead>
                           <TableHead>Tags</TableHead>
                           <TableHead className="w-25">Actions</TableHead>
                         </TableRow>

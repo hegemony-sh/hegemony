@@ -43,6 +43,8 @@ Credentials are configured as secret references, so the device stores
 - **SSH Transport** - which device-transport plugin CLI steps use;
   **Platform default (netmiko)** suits network gear, other transports
   (for example asyncssh) suit Linux hosts.
+  A step can override it for its own connections (see
+  [Device transport per step](flows.md#device-transport-per-step)).
 - **Allow legacy SSH algorithms for this device** - lets every step reach
   this device with weak SSH algorithms and small keys. Off by default. Turn
   it on only for an older device on a trusted network, while it is being
@@ -80,9 +82,10 @@ settings above.
 - **WinRM Port** - defaults to 5986 with HTTPS and 5985 without.
 - **Use HTTPS** and **Check the host's TLS certificate** - both on by default.
   Keep them on. Over plain HTTP the messages are still encrypted with the NTLM
-  session key, but nothing proves the host is the one you meant.
-- **CA Certificate Ref** - the PEM certificate of the CA that signed the
-  listener's certificate, when the worker's own trust store does not have it.
+  session key, but nothing proves the host is the one you meant. The
+  listener's certificate is checked against the worker's trust store plus the
+  organization's [Trusted CAs](../features/trusted-cas.md): add a private CA
+  there, once, for every Windows server it signed.
 
 The account must be allowed to open a remote shell. A member of
 **Administrators** is; for a local account, the server also needs
@@ -105,21 +108,56 @@ for it, so log in once as the account before its first run (for example with
 `winrs` or Remote Desktop). `shell.wait_for` can wait longer: raise its
 **Connect Timeout (sec)**.
 
+Shell steps know the host runs Windows. In `shell.execute` and
+`shell.wait_for`:
+
+- The `default` shell runs each line as-is in `cmd.exe`, so write `cmd.exe`
+  lines. It takes no environment variables there, as `cmd.exe` would read
+  `%`, `&`, `|`, `^`, `<` and `>` in a value as syntax.
+- The `powershell` shell runs Windows PowerShell, and `pwsh` PowerShell 7 if
+  the host has it. The line and its environment variables are sent encoded
+  (`-EncodedCommand`), so nothing in them reaches `cmd.exe` as syntax. Use
+  one of these to pass values to a Windows host. An encoded line must fit a
+  Windows command line: about 3000 characters of script.
+- `sh` and `bash` are refused.
+- A `default` line that has a `{{ }}` value is refused before any line
+  runs: `| quote` is POSIX quoting, which `cmd.exe` does not read, so a
+  value like `x & del *` would run a second command. Pass values with
+  `powershell` instead: set them under **Environment Variables**, and read
+  them as `$env:NAME` in the command.
+
+`shell.file_download` (**Download File to Host**) works on a Windows host
+too: the host fetches the file with Windows PowerShell and checks its
+SHA-256 with `Get-FileHash` (PowerShell 4 or later). Set **Destination
+Directory** to a Windows path such as `C:\Windows\Temp`; the default
+`/var/tmp` is refused there.
+
 Not yet supported:
 
 - Kerberos login.
 - WinRM through a jump host. A device with both is refused, never dialled directly.
-- Devices from inventory providers (NetBox, ServiceNow, Git) cannot carry a
-  `winrm` section yet. Add Windows servers as local devices.
-- The `shell.execute` **Shell** choices `sh`, `bash` and `pwsh`, and
-  environment variables with the default shell, write POSIX command lines.
-  Leave the shell on `default` and write `cmd.exe` lines, or call
-  `powershell -NoProfile -Command "..."` yourself.
+- Per-device WinRM references from a provider's `field_map`. A provider
+  carries the `winrm` section in `default_access_config` (and Git in a device
+  file); see [Windows devices](inventory-providers.md#windows-devices).
 
 In the API (Application Programming Interface) and in configuration exchange
 files, the section is `access_config.winrm` with the keys `username_ref`,
-`password_ref`, `port`, `https`, `verify_tls`, `ca_cert_ref` and `auth`
+`password_ref`, `port`, `https`, `verify_tls` and `auth`
 (`ntlm`). Unknown keys and wrong types are refused when the device is saved.
+
+### gNMI port
+
+The gnmi steps (`gnmi.get`, `gnmi.set`, `gnmi.commit`, `gnmi.cancel_commit`)
+dial the port each step names, 9339 by default. Set **gNMI Port** on a device
+that serves gNMI (gRPC Network Management Interface) on another port, for
+example 57400 on Nokia SR Linux, so one step can reach devices of several
+vendors. The steps log in with the device's SSH username and password refs
+and verify its TLS certificate against the worker's trust store and the
+organization's Trusted CAs.
+
+In the API and in configuration exchange files the section is
+`access_config.gnmi` with the one key `port`, a whole number from 1 to 65535.
+Unknown keys and a text port are refused when the device is saved.
 
 ### Host keys
 
@@ -154,7 +192,9 @@ needs the running version reads it from the device itself.
 Provider devices show attributes and relationships from their explicitly linked
 stored inventory object. These facts are read-only; use **Open in provider** to
 change the source or **Source inventory object** to inspect its full inventory
-record. Synchronization updates the linked facts without overwriting local tags
+record. Under them, **Referenced by** lists the inventory objects that point at
+the device (its interfaces, cables or IP addresses, for example), grouped by type
+and relationship with a count. Synchronization updates the linked facts without overwriting local tags
 or maintenance overrides. Devices from providers without an object projection
 continue to expose their existing connection and standard inventory fields.
 

@@ -210,7 +210,8 @@ async def test_issuing_a_link_is_audited_with_the_run_and_step_and_never_the_tok
     assert token not in str(audit.details_json)
     assert body["token_id"] in str(audit.details_json)
     [row] = list((await db_session.execute(select(RunAccessToken))).scalars())
-    assert row.scope == f"file:{stored.id}"
+    # The scope names the file and the content the link was issued for.
+    assert row.scope == f"file:{stored.id}@{stored.sha256}"
     # Only the digest is stored, and a prefix too short to be the token.
     assert row.token_hash == hash_token(token)
     assert row.display_prefix == token[:12]
@@ -539,6 +540,37 @@ async def test_a_link_to_a_file_deleted_since_stops_working(api_client, db_sessi
 
 
 @pytest.mark.asyncio
+async def test_a_link_to_a_file_replaced_in_place_since_stops_working(
+    api_client, db_session, default_org
+):
+    # A Git sync replaces a file's content under the same id; the link was
+    # issued for the old content and must not serve the new.
+    stored = await _file(db_session, default_org.id)
+    run, step_run = await _step(db_session, default_org.id)
+    body = (await _open(api_client, run, step_run, stored.id)).json()
+    assert (await api_client.get(body["path"])).status_code == 200
+    stored.sha256 = "f" * 64
+    await db_session.commit()
+
+    assert (await api_client.get(body["path"])).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_a_link_issued_without_a_checksum_still_opens_its_file(
+    api_client, db_session, default_org
+):
+    # Links issued before links named their content carry only the file id.
+    stored = await _file(db_session, default_org.id)
+    run, _ = await _step(db_session, default_org.id)
+    token, _ = await mint_run_token(
+        db_session, run, step_id="plan", scope=service.file_scope(stored.id), ttl_seconds=600
+    )
+    await db_session.commit()
+
+    assert (await api_client.get(f"/dl/{token}/{FILENAME}")).status_code == 200
+
+
+@pytest.mark.asyncio
 async def test_a_file_whose_object_is_missing_answers_the_same_not_found(
     api_client, db_session, default_org, monkeypatch
 ):
@@ -609,3 +641,42 @@ async def test_a_file_name_outside_latin_1_downloads_with_an_encoded_header(
     assert disposition.startswith("attachment; filename=")
     assert "filename*=UTF-8''" in disposition
     disposition.encode("latin-1")
+
+
+@pytest.mark.asyncio
+async def test_a_file_a_running_step_downloads_cannot_be_renamed_until_its_link_ends(
+    api_client, db_session, default_org
+):
+    """The link carries the file's name: a rename would break the download."""
+    from apps.api.routers.repositories import update_file
+    from apps.api.schemas import StoredFileUpdate
+    from tests.tenancy_helpers import DEFAULT_ORG_CTX, org_context_vars
+
+    stored = await _file(db_session, default_org.id)
+    run, step_run = await _step(db_session, default_org.id)
+    body = (await _open(api_client, run, step_run, stored.id)).json()
+
+    async def _rename() -> None:
+        with org_context_vars(default_org.id):
+            await update_file(
+                file_id=stored.id,
+                request=StoredFileUpdate(filename="renamed.bin"),
+                principal=None,
+                org=DEFAULT_ORG_CTX,
+                db=db_session,
+            )
+
+    with pytest.raises(HTTPException) as exc:
+        await _rename()
+    assert exc.value.status_code == 409
+    assert str(run.id) in str(exc.value.detail)
+    assert (await api_client.get(body["path"])).status_code == 200
+
+    # Once the step closes its link, the file can be renamed.
+    revoked = await api_client.delete(
+        f"/internal/runs/{run.id}/file-links/{body['token_id']}", headers=HEADERS
+    )
+    assert revoked.status_code in (200, 204)
+    await _rename()
+    await db_session.refresh(stored)
+    assert stored.filename == "renamed.bin"

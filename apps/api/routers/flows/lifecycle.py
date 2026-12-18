@@ -77,6 +77,7 @@ from ...schemas import (
     AUTH_ERROR_RESPONSES,
     MAX_DECISION_OPTIONS,
     PROTECTED_EXPRESSION_HELPER_RE,
+    STEP_TRANSPORT_PATTERN,
     ErrorDetail,
     FlowCommitRequest,
     FlowCommitResponse,
@@ -171,6 +172,7 @@ _RUN_FLOW_HANDLER = "flow.run"
 _RUN_CONTAINER_HOST_ACCESS_FIELDS = RUN_CONTAINER_HOST_ACCESS_FIELDS
 # Shared with schemas._validate_condition_expression — one denylist, no drift.
 _PROTECTED_NESTED_FLOW_REF_RE = PROTECTED_EXPRESSION_HELPER_RE
+_STEP_TRANSPORT_RE = re.compile(STEP_TRANSPORT_PATTERN)
 
 
 _is_enabled_host_access_value = is_enabled_host_access_value
@@ -2782,7 +2784,8 @@ def _external_approval_errors(node_id: str, node: dict[str, Any]) -> list[str]:
     external = merged.get("external")
     if external is None:
         return []
-    return [f"Node '{node_id}': {e}" for e in validate_external_approval(external, kind=kind)]
+    problems = validate_external_approval(external, kind=kind, options=node.get("options"))
+    return [f"Node '{node_id}': {e}" for e in problems]
 
 
 def _decision_outcome_names(node: dict[str, Any]) -> list[str]:
@@ -2864,6 +2867,27 @@ def _branch_expression_error(expr: str) -> str | None:
     except TemplateSyntaxError as exc:
         return f"invalid expression syntax: {exc.message}"
     return None
+
+
+def _step_transport_errors(node_id: str, node: dict[str, Any], node_type: str) -> list[str]:
+    """Errors in a node's device-transport override.
+
+    Only a step node opens device connections, so only it may carry one, and
+    the value must look like a transport id. Drafts and imports store the
+    definition without parsing it as :class:`FlowGraphNode`, so this runs in
+    full validation and in the commit gate.
+    """
+    transport = node.get("transport")
+    if transport is None:
+        return []
+    if node_type != FlowGraphNodeType.STEP.value:
+        return [f"Node '{node_id}' (type={node_type}): transport is only supported on step nodes"]
+    if not isinstance(transport, str) or not _STEP_TRANSPORT_RE.fullmatch(transport):
+        return [
+            f"Node '{node_id}': transport {transport!r} is not a transport id (letters, "
+            "digits, '.', '_' or '-', at most 64 characters)"
+        ]
+    return []
 
 
 def _role_member_selector_errors(node_id: str, node: dict[str, Any], node_type: str) -> list[str]:
@@ -3625,6 +3649,12 @@ def _control_flow_commit_errors(definition: dict[str, Any] | None) -> list[str]:
         for n in nodes
         for error in _role_member_selector_errors(n.get("id") or "", n, str(n.get("type") or ""))
     ]
+    # And a step's device-transport override.
+    member_errors.extend(
+        error
+        for n in nodes
+        for error in _step_transport_errors(n.get("id") or "", n, str(n.get("type") or ""))
+    )
     # So is who decides an approval: a node naming an unknown approval provider
     # could never be decided.
     member_errors.extend(
@@ -3888,6 +3918,7 @@ async def _validate_flow_definition(
         node_id = node.get("id", "unknown")
         node_type = node.get("type")
         errors.extend(_role_member_selector_errors(node_id, node, str(node_type or "")))
+        errors.extend(_step_transport_errors(node_id, node, str(node_type or "")))
 
         if node_type == FlowGraphNodeType.FORK.value:
             fork_count += 1

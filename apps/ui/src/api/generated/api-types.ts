@@ -2069,6 +2069,33 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/runs/{run_id}/sources': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Run Sources
+     * @description The sources the run pinned when it started, oldest first.
+     *
+     *     One entry per Git repository, ref and folder its steps name, with the
+     *     commit the run pinned it to, and per file-repository folder or file, with
+     *     how many files the run pinned, so every step read the same files. The
+     *     pinned files themselves are not listed. Empty for a run
+     *     whose steps name no source. Readable exactly where ``GET /runs/{run_id}``
+     *     is: a run of another organization reads as 404.
+     */
+    get: operations['list_run_sources_runs__run_id__sources_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/runs/{run_id}/events': {
     parameters: {
       query?: never;
@@ -3157,6 +3184,52 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/internal/runs/{run_id}/sources': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Run Sources Internal
+     * @description The sources the run pinned when it started, for the worker to match a step's.
+     *
+     *     A file-repository source lists its pinned files, which a step takes by
+     *     download link by their ids.
+     */
+    get: operations['list_run_sources_internal_internal_runs__run_id__sources_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/internal/runs/{run_id}/sources/{source_id}/archive': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Download Run Source Internal
+     * @description Stream a run source's tar archive from object storage to the worker.
+     *
+     *     The ``X-Hegemony-Sha256`` header carries the archive's SHA-256, which the
+     *     worker checks before it gives the files to a step.
+     */
+    get: operations['download_run_source_internal_internal_runs__run_id__sources__source_id__archive_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/internal/runs/{run_id}/attachments': {
     parameters: {
       query?: never;
@@ -3487,7 +3560,9 @@ export interface paths {
      *     Types absent from the result have no objects; types present but unregistered are rows
      *     a plugin that is no longer installed left behind, and have no page to open.
      *
-     *     Counted in the active organization, as the lists are.
+     *     Counted in the active organization, as the lists are. With ``provider_id`` only that
+     *     provider's rows count, so a provider's page shows what it synced rather than every
+     *     provider's total for a type they share. An unknown id simply counts nothing.
      */
     get: operations['get_object_type_counts_inventory_object_types_counts_get'];
     put?: never;
@@ -3811,6 +3886,53 @@ export interface paths {
      *     Soft-deleted providers keep their sync history and are served here too.
      */
     get: operations['list_provider_sync_history_inventory_providers__provider_id__sync_history_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/inventory/objects/{object_type}/{object_id}/referenced-by': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Inventory Object Referenced By
+     * @description Count the objects that point at this one, by their type and relationship.
+     *
+     *     The reverse of ``relationships``: a tenant's devices, a site's prefixes. Only
+     *     active objects of the same provider count. Read one group with
+     *     ``GET /inventory/objects/{object_type}/{object_id}/referenced-by/{source_object_type}``.
+     */
+    get: operations['get_inventory_object_referenced_by_inventory_objects__object_type___object_id__referenced_by_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/inventory/objects/{object_type}/{object_id}/referenced-by/{source_object_type}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Inventory Object Referenced By
+     * @description One page, by name, of the ``source_object_type`` objects pointing at this one.
+     *
+     *     Each item names the device or site projected from it, so a list of a tenant's
+     *     devices links to the device pages.
+     */
+    get: operations['list_inventory_object_referenced_by_inventory_objects__object_type___object_id__referenced_by__source_object_type__get'];
     put?: never;
     post?: never;
     delete?: never;
@@ -4375,6 +4497,74 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/file-repositories/{file_repository_id}/uploads': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Create File Upload
+     * @description Start a resumable upload (tus creation).
+     *
+     *     ``Upload-Length`` is the file's size in bytes. ``Upload-Metadata`` carries
+     *     ``filename`` (required), ``folder_path``, ``tags`` and ``attributes``
+     *     (JSON objects), ``file_type`` and ``content_type``. Tags and attributes too
+     *     large for a request header may instead come as a JSON body
+     *     (``Content-Type: application/json``, ``{"tags": {...}, "attributes": {...}}``),
+     *     which wins over the header's. A name another file in
+     *     the folder has is refused at once unless that file is the same size (it
+     *     may be the same content, which the finished upload returns as it is).
+     */
+    post: operations['create_file_upload_file_repositories__file_repository_id__uploads_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/file-repositories/{file_repository_id}/uploads/{upload_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get File Upload
+     * @description How much of an upload arrived; the stored file once it is finished.
+     */
+    get: operations['get_file_upload_file_repositories__file_repository_id__uploads__upload_id__get'];
+    put?: never;
+    post?: never;
+    /**
+     * Delete File Upload
+     * @description Cancel an upload (tus termination): its parts are discarded.
+     *
+     *     A finished upload's file stays; only the record of the upload goes. Once
+     *     every byte arrived the upload cannot be cancelled (409): its file is being
+     *     stored.
+     */
+    delete: operations['delete_file_upload_file_repositories__file_repository_id__uploads__upload_id__delete'];
+    options?: never;
+    head?: never;
+    /**
+     * Append File Upload
+     * @description Send the next chunk (tus core). The last one stores the file.
+     *
+     *     ``Upload-Offset`` must be the offset the upload is at (``HEAD``). Every
+     *     chunk but the last must be at least 5 MiB. The answer carries the new
+     *     ``Upload-Offset``; after the last chunk also ``Hegemony-Stored-File-Id``.
+     *     An empty chunk at the end of an upload whose file was not stored yet (the
+     *     API stopped, or the store was unreachable, after the last chunk arrived)
+     *     stores it now.
+     */
+    patch: operations['append_file_upload_file_repositories__file_repository_id__uploads__upload_id__patch'];
+    trace?: never;
+  };
   '/files': {
     parameters: {
       query?: never;
@@ -4422,16 +4612,21 @@ export interface paths {
     head?: never;
     /**
      * Update File
-     * @description Edit a file's tags and attributes, field by field.
+     * @description Rename a file, or edit its tags and attributes field by field.
      *
      *     Only the keys the request names change: ``remove_tags`` and
      *     ``remove_attributes`` drop keys (a key the file lacks is ignored), then
      *     ``tags`` and ``attributes`` add or overwrite keys. Two people editing
      *     different keys at the same time both keep their change.
      *
-     *     The stored object is not touched: tags and attributes live only in the
-     *     catalog. The folder changes with ``POST /files/{file_id}/move``. Strict
-     *     own-org lookup: shared-org files are read-only for tenants.
+     *     ``filename`` renames the file in its folder. It is refused (409) when
+     *     another file in the folder has that name, when a flow names the file by
+     *     its path (as a move is), or while a running step holds a download link to
+     *     it (the link carries the name).
+     *
+     *     The stored object is not touched: the name, tags and attributes live only
+     *     in the catalog. The folder changes with ``POST /files/{file_id}/move``.
+     *     Strict own-org lookup: shared-org files are read-only for tenants.
      */
     patch: operations['update_file_files__file_id__patch'];
     trace?: never;
@@ -11314,6 +11509,52 @@ export interface components {
       } | null;
     };
     /**
+     * FileUploadStatus
+     * @description A resumable upload into a file repository: how much of it arrived.
+     *
+     *     ``received`` is the tus ``Upload-Offset``: the next chunk starts there.
+     *     ``stored_file`` is set once the last chunk arrived and the file is stored.
+     */
+    FileUploadStatus: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /**
+       * File Repository Id
+       * Format: uuid
+       */
+      file_repository_id: string;
+      /** Filename */
+      filename: string;
+      /**
+       * Folder Path
+       * @description Logical folder the file is listed under; empty for the repository root
+       * @default
+       */
+      folder_path: string;
+      /**
+       * Length
+       * @description The file's size in bytes (Upload-Length)
+       */
+      length: number;
+      /**
+       * Received
+       * @description Bytes stored so far (Upload-Offset)
+       */
+      received: number;
+      /**
+       * Expires At
+       * Format: date-time
+       * @description When the upload is discarded if no chunk arrives before
+       */
+      expires_at: string;
+      /** Completed At */
+      completed_at?: string | null;
+      stored_file?: components['schemas']['StoredFile'] | null;
+    };
+    /**
      * FileUsageResponse
      * @description Flows referencing a stored file (they block its deletion).
      */
@@ -12083,6 +12324,11 @@ export interface components {
        * @description Selects which flow attachments to mount in the container workspace. null/absent = mount all, [] = mount none, entry ending with '/' = folder prefix match, otherwise exact file match.
        */
       mounted_files?: string[] | null;
+      /**
+       * Transport
+       * @description Device-transport plugin (a hegemony.device_transports id such as netmiko, asyncssh or scrapli) this step's device connections use. Overrides each target device's access_config.ssh.transport; null keeps the device's choice, then the platform default (netmiko). Only valid on step nodes.
+       */
+      transport?: string | null;
       /**
        * Terminal Status
        * @description Final run status for terminal nodes
@@ -14459,6 +14705,112 @@ export interface components {
     InventoryProviderTypesResponse: {
       /** Items */
       items: components['schemas']['InventoryProviderTypeInfo'][];
+    };
+    /**
+     * InventoryReferenceGroup
+     * @description Objects of one type that point at a target through one relationship.
+     */
+    InventoryReferenceGroup: {
+      /**
+       * Object Type
+       * @description Type of the objects that carry the edge
+       */
+      object_type: string;
+      /**
+       * Rel
+       * @description The relationship name on those objects
+       */
+      rel: string;
+      /**
+       * Count
+       * @description How many active objects carry it
+       */
+      count: number;
+    };
+    /**
+     * InventoryReferencedBy
+     * @description What points at one inventory object, grouped by source type and relationship.
+     */
+    InventoryReferencedBy: {
+      /** Groups */
+      groups: components['schemas']['InventoryReferenceGroup'][];
+      /**
+       * Total
+       * @description Distinct active objects pointing at the target
+       */
+      total: number;
+    };
+    /**
+     * InventoryReferencingListResponse
+     * @description One page of the objects of one type that point at a target.
+     */
+    InventoryReferencingListResponse: {
+      /** Items */
+      items: components['schemas']['InventoryReferencingObject'][];
+      /** Total */
+      total: number;
+      /** Page */
+      page: number;
+      /** Per Page */
+      per_page: number;
+      /** Total Pages */
+      total_pages: number;
+    };
+    /**
+     * InventoryReferencingObject
+     * @description An object pointing at the target, with the device or site projected from it.
+     */
+    InventoryReferencingObject: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Object Type */
+      object_type: string;
+      /** Provider Id */
+      provider_id: string;
+      /** External Id */
+      external_id?: string | null;
+      /** Name */
+      name: string;
+      /** Display Name */
+      display_name?: string | null;
+      /** Attributes */
+      attributes?: {
+        [key: string]: unknown;
+      };
+      /** Descriptive */
+      descriptive?: {
+        [key: string]: unknown;
+      };
+      /** Relationships */
+      relationships?: {
+        [key: string]: unknown;
+      }[];
+      /** Sync Status */
+      sync_status: string;
+      /** Maintenance State */
+      maintenance_state: string;
+      /** Last Seen At */
+      last_seen_at?: string | null;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /** Updated At */
+      updated_at?: string | null;
+      /**
+       * Device Id
+       * @description The device projected from this object, if any
+       */
+      device_id?: string | null;
+      /**
+       * Site Id
+       * @description The site projected from this object, if any
+       */
+      site_id?: string | null;
     };
     /**
      * InventorySyncHealth
@@ -18076,6 +18428,78 @@ export interface components {
       };
     };
     /**
+     * RunSourceFile
+     * @description A file-repository file a run pinned as part of a source.
+     *
+     *     ``path`` is relative to the source's folder (the file's name for a
+     *     one-file source). A step's download link for it names ``id``; the worker
+     *     checks the link's SHA-256 against ``sha256``.
+     */
+    RunSourceFile: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Path */
+      path: string;
+      /** Size Bytes */
+      size_bytes: number;
+      /** Sha256 */
+      sha256: string;
+    };
+    /**
+     * RunSourceInfo
+     * @description A source a run pinned when it started: a Git folder or a file-repository folder or file.
+     *
+     *     Served to the worker (``GET /internal/runs/{run_id}/sources``) and to the
+     *     run page (``GET /runs/{run_id}/sources``).
+     *
+     *     ``kind`` is ``git`` or ``file``. ``repository``, ``ref`` and ``path`` are
+     *     as the step names the source (``ref`` "" for the repository's own branch,
+     *     and always "" for a file repository; ``path`` "" for the root).
+     *     ``resolved_ref`` and ``commit_sha`` are what the run pinned for a Git
+     *     source ("" for a file repository). The archive
+     *     (``GET /internal/runs/{run_id}/sources/{id}/archive``) is a tar of the
+     *     folder's regular files, ``size_bytes`` long, with SHA-256 ``sha256``;
+     *     ``archived`` is false for a file-repository source that steps take by
+     *     download link only, which has no archive (``size_bytes`` is then the
+     *     files' total and ``sha256`` ""). ``files`` lists a file-repository
+     *     source's pinned files for the worker; the run page gets it empty.
+     */
+    RunSourceInfo: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Kind */
+      kind: string;
+      /** Repository */
+      repository: string;
+      /** Ref */
+      ref: string;
+      /** Path */
+      path: string;
+      /** Resolved Ref */
+      resolved_ref: string;
+      /** Commit Sha */
+      commit_sha: string;
+      /** Size Bytes */
+      size_bytes: number;
+      /** Sha256 */
+      sha256: string;
+      /** File Count */
+      file_count: number;
+      /**
+       * Archived
+       * @default true
+       */
+      archived: boolean;
+      /** Files */
+      files?: components['schemas']['RunSourceFile'][];
+    };
+    /**
      * RunStatus
      * @description Execution status of a flow run.
      * @enum {string}
@@ -19067,6 +19491,16 @@ export interface components {
       sync_status: 'active' | 'stale';
       /** Last Seen At */
       last_seen_at?: string | null;
+      /**
+       * Source Object Id
+       * @description The stored inventory object this site was projected from, if any.
+       */
+      source_object_id?: string | null;
+      /**
+       * Source Object Type
+       * @description That object's type. Set on the single-site read only.
+       */
+      source_object_type?: string | null;
       /**
        * Shared
        * @description True when this site belongs to the designated shared organization rather than the active one (read-only).
@@ -20111,13 +20545,19 @@ export interface components {
     };
     /**
      * StoredFileUpdate
-     * @description Field-by-field edit of a stored file's tags and attributes.
+     * @description Field-by-field edit of a stored file's name, tags and attributes.
      *
      *     Only the keys named change. ``remove_tags`` and ``remove_attributes`` go
      *     first, then ``tags`` and ``attributes`` set their keys; every other key
      *     keeps its value. A key may not be both set and removed in one edit.
+     *     ``filename`` renames the file in its folder.
      */
     StoredFileUpdate: {
+      /**
+       * Filename
+       * @description New name of the file in its folder; one path segment (no '/', '\' or NUL). The stored object keeps its key: the name lives in the catalog.
+       */
+      filename?: string | null;
       /**
        * Tags
        * @description Tags to add or change
@@ -26964,6 +27404,64 @@ export interface operations {
       };
     };
   };
+  list_run_sources_runs__run_id__sources_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        run_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RunSourceInfo'][];
+        };
+      };
+      /** @description Unauthorized - Missing or invalid authentication token */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Forbidden - Insufficient permissions for this operation */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Run not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
   list_run_events_runs__run_id__events_get: {
     parameters: {
       query?: {
@@ -29284,6 +29782,96 @@ export interface operations {
       };
     };
   };
+  list_run_sources_internal_internal_runs__run_id__sources_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        run_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['RunSourceInfo'][];
+        };
+      };
+      /** @description Run not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  download_run_source_internal_internal_runs__run_id__sources__source_id__archive_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        run_id: string;
+        source_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The source's tar archive */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/x-tar': unknown;
+        };
+      };
+      /** @description Run source not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+      /** @description Object storage is not reachable */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+    };
+  };
   get_run_attachments_internal_internal_runs__run_id__attachments_get: {
     parameters: {
       query?: never;
@@ -29783,6 +30371,8 @@ export interface operations {
       query?: {
         /** @description Count stale provider-sourced objects too */
         include_stale?: boolean;
+        /** @description Count only the objects this provider synced. Omit for the organization-wide counts used by inventory browse pages. */
+        provider_id?: string | null;
       };
       header?: never;
       path?: never;
@@ -30811,6 +31401,132 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['InventoryProviderSyncHistoryResponse'];
+        };
+      };
+      /** @description Unauthorized - Missing or invalid authentication token */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Forbidden - Insufficient permissions for this operation */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Provider config not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  get_inventory_object_referenced_by_inventory_objects__object_type___object_id__referenced_by_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        object_type: string;
+        object_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['InventoryReferencedBy'];
+        };
+      };
+      /** @description Unauthorized - Missing or invalid authentication token */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Forbidden - Insufficient permissions for this operation */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Provider config not found */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  list_inventory_object_referenced_by_inventory_objects__object_type___object_id__referenced_by__source_object_type__get: {
+    parameters: {
+      query?: {
+        /** @description Only objects pointing here through this relationship */
+        rel?: string | null;
+        /** @description Page number (1-based) */
+        page?: number;
+        /** @description Items per page */
+        per_page?: number;
+      };
+      header?: never;
+      path: {
+        object_type: string;
+        object_id: string;
+        source_object_type: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['InventoryReferencingListResponse'];
         };
       };
       /** @description Unauthorized - Missing or invalid authentication token */
@@ -32300,6 +33016,15 @@ export interface operations {
           'application/json': components['schemas']['ErrorDetail'];
         };
       };
+      /** @description Conflict - another file in the folder has this name */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ConflictDetail'];
+        };
+      };
       /** @description Validation Error */
       422: {
         headers: {
@@ -32352,6 +33077,282 @@ export interface operations {
         content: {
           'application/json': components['schemas']['ErrorDetail'];
         };
+      };
+      /** @description Conflict - another file in the folder has this name */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ConflictDetail'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  create_file_upload_file_repositories__file_repository_id__uploads_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        file_repository_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['FileUploadStatus'];
+        };
+      };
+      /** @description Unauthorized - Missing or invalid authentication token */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Forbidden - Insufficient permissions for this operation */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Conflict - another file in the folder has this name */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ConflictDetail'];
+        };
+      };
+      /** @description Tus-Resumable 1.0.0 is required */
+      412: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The file is larger than the repository allows */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  get_file_upload_file_repositories__file_repository_id__uploads__upload_id__get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        file_repository_id: string;
+        upload_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['FileUploadStatus'];
+        };
+      };
+      /** @description Unauthorized - Missing or invalid authentication token */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Forbidden - Insufficient permissions for this operation */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  delete_file_upload_file_repositories__file_repository_id__uploads__upload_id__delete: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        file_repository_id: string;
+        upload_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Unauthorized - Missing or invalid authentication token */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Forbidden - Insufficient permissions for this operation */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Every byte arrived: the file is being stored */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Tus-Resumable 1.0.0 is required */
+      412: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+      /** @description The store did not discard the parts; try again later */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+    };
+  };
+  append_file_upload_file_repositories__file_repository_id__uploads__upload_id__patch: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        file_repository_id: string;
+        upload_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Unauthorized - Missing or invalid authentication token */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Forbidden - Insufficient permissions for this operation */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Upload-Offset is not where the upload is, or the name is taken */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Tus-Resumable 1.0.0 is required */
+      412: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The chunk goes past Upload-Length */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The chunk must be sent as application/offset+octet-stream */
+      415: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
       };
       /** @description Validation Error */
       422: {
@@ -32546,6 +33547,15 @@ export interface operations {
           'application/json': components['schemas']['StoredFile'];
         };
       };
+      /** @description The new filename is not one path segment */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
       /** @description Unauthorized - Missing or invalid authentication token */
       401: {
         headers: {
@@ -32571,6 +33581,15 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Conflict - a file with the new name already exists in the folder, a flow names the file by its path, or a running step is downloading it */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ConflictDetail'];
         };
       };
       /** @description Invalid edit: FastAPI's validation errors for the request body, or a text detail when the merged tags or attributes break a limit */

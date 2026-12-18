@@ -227,6 +227,8 @@ ui_routes:
   - route: "approvals"
     docs:
       - docs/guides/approvals.md
+      - docs/guides/jira-approvals.md
+      - docs/guides/servicenow-approvals.md
     watch:
       - apps/ui/src/pages/Approvals.tsx
       - apps/ui/src/components/ApprovalDialog.tsx
@@ -528,6 +530,7 @@ subsystems:
       - docs/features/git-integration.md
     watch:
       - apps/api/services/sync/flow_git/*
+      - apps/api/services/run_sources.py
   - id: ssh-host-keys
     docs:
       - docs/features/ssh-host-keys.md
@@ -651,6 +654,14 @@ subsystems:
       - docs/demo.md
     watch:
       - deploy/compose/Taskfile.yml
+  - id: log-shipping
+    docs:
+      - docs/deployment/log-shipping.md
+    watch:
+      - deploy/compose/docker-compose.logs.yml
+      - deploy/compose/otel-collector/logs.yaml
+      - deploy/compose/otel-collector/logs-export/*
+      - deploy/compose/logging/*
   - id: production-deploy
     docs:
       - docs/deployment/production-hardening.md
@@ -789,6 +800,12 @@ subsystems:
       - scripts/perf/*
       - deploy/compose/docker-compose.perf.yml
       - .github/workflows/perf.yml
+  - id: flow-e2e-tests
+    docs:
+      - docs/development/flow-e2e-tests.md
+    watch:
+      - tests/e2e/*
+      - scripts/e2e/*
 
 # Generated artifacts: freshness is enforced by task docs:verify-sync
 # (strictly stronger than the diff gate); listed here so they are not orphans

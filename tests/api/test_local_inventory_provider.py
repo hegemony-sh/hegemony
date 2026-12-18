@@ -104,3 +104,49 @@ async def test_local_provider_serves_only_local_rows_by_their_effective_tags(
 
     everything = await provider.query_devices("", context=context)
     assert [d.external_id for d in everything] == [str(local.id)]
+
+
+@pytest.mark.asyncio
+async def test_local_provider_lists_a_winrm_device(db_session: AsyncSession) -> None:
+    """A Windows device saved through the API is listed with its WinRM login.
+
+    Regression: the inventory validation did not know the ``winrm`` scope, so
+    listing local devices failed outright once one of them used WinRM.
+    """
+    windows = _device("win-1", tags={}, tags_local={})
+    windows.access_config = {
+        "winrm": {
+            "username_ref": "Administrator",
+            "password_ref": "{{ secret('vault://lab/win/password') }}",
+            "verify_tls": False,
+        }
+    }
+    db_session.add(windows)
+    await db_session.commit()
+    provider = LocalInventoryProvider(db=db_session)
+
+    devices = await provider.query_devices(
+        "", context=ProviderCallContext(provider_id="local", operation="query_devices")
+    )
+
+    assert [d.access_config for d in devices] == [windows.access_config]
+
+
+@pytest.mark.asyncio
+async def test_local_provider_lists_a_device_with_a_gnmi_port(db_session: AsyncSession) -> None:
+    """A device saved through the API with its own gNMI port is listed with it.
+
+    Regression: the inventory validation did not know the ``gnmi`` scope, so
+    listing local devices failed outright once one of them had a gNMI port.
+    """
+    router = _device("srl-1", tags={}, tags_local={})
+    router.access_config = {"gnmi": {"port": 57400}}
+    db_session.add(router)
+    await db_session.commit()
+    provider = LocalInventoryProvider(db=db_session)
+
+    devices = await provider.query_devices(
+        "", context=ProviderCallContext(provider_id="local", operation="query_devices")
+    )
+
+    assert [d.access_config for d in devices] == [{"gnmi": {"port": 57400}}]
