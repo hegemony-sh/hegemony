@@ -41,6 +41,8 @@ export interface NodeEditorPanelBodyProps {
   flowTargetRoles: TargetRoleHint[];
   /** In-memory flow definition for picker overrides (unsaved graph). Caller must memoize. */
   definitionOverride?: Record<string, unknown>;
+  /** The node as last saved, so the step panel can mark fields edited since then. */
+  savedNodeData?: FlowGraphNodeData;
   /** View the node without any way to change it. Callbacks are then optional. */
   readOnly?: boolean;
   onUpdate?: (nodeId: string, updates: Partial<FlowGraphNodeData>) => void;
@@ -71,6 +73,7 @@ export function NodeEditorPanelBody({
   flowStepTimeoutSeconds,
   flowTargetRoles,
   definitionOverride,
+  savedNodeData,
   readOnly = false,
   onUpdate = noopUpdate,
   onRenameNode = noopUpdate,
@@ -107,6 +110,7 @@ export function NodeEditorPanelBody({
             flowTargetRoles={flowTargetRoles}
             definitionOverride={definitionOverride}
             onRenameNode={onRenameNode}
+            savedData={savedNodeData?.type === 'step' ? savedNodeData : undefined}
           />
         );
       case 'approval':

@@ -13,6 +13,7 @@
  */
 import { test, expect } from './fixtures/base';
 import type { Locator, Page } from '@playwright/test';
+import { openStepSection } from './helpers/graph-editor';
 import { setupApiMocks } from './mocks/api';
 import { mockData } from './mocks/factories';
 
@@ -60,6 +61,8 @@ async function openStepEditor(page: Page, nodeName: string) {
   }).toPass({ timeout: 15000 });
   await editButton.click();
   await expect(page.getByRole('heading', { name: /Edit step/i })).toBeVisible({ timeout: 5000 });
+  // Tags live in the Step card.
+  await openStepSection(page, 'Step');
 }
 
 /**

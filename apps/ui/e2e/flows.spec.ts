@@ -5,7 +5,7 @@
 
 import { test, expect } from './fixtures/base';
 import type { Page } from '@playwright/test';
-import { getGraphEditorRegion } from './helpers/graph-editor';
+import { getGraphEditorRegion, openStepSection } from './helpers/graph-editor';
 import { setupApiMocks } from './mocks/api';
 import { createFlow, mockData } from './mocks/factories';
 import type { CapabilityItem } from '../src/api/contract';
@@ -678,8 +678,9 @@ test.describe('Flows Page', () => {
     await expect(handlerBrowser).toBeHidden();
     await expect(page.getByRole('heading', { name: /Edit step/i })).toBeVisible();
 
+    // The name, its automatic ID and the ID override share the Step card.
+    await openStepSection(page, 'Step');
     await expect(page.getByText(/Node ID:\s*new-step/)).toBeVisible();
-    await page.getByRole('button', { name: 'Advanced Options' }).click();
 
     const nodeIdOverrideInput = page.locator('#node-id-override');
     await expect(nodeIdOverrideInput).toHaveValue('');
@@ -1345,9 +1346,12 @@ test.describe('Flows Page', () => {
     await expect(page.getByRole('heading', { name: 'Edit Flow' })).toBeVisible({ timeout: 15000 });
 
     await openStepEditor(page, 'Nested Child');
-    await page.getByRole('tab', { name: 'Handler' }).click();
+    await openStepSection(page, 'Handler');
 
-    const handlerPanel = getGraphEditorRegion(page).getByRole('tabpanel', { name: 'Handler' });
+    const handlerPanel = getGraphEditorRegion(page).getByRole('region', {
+      name: 'Handler',
+      exact: true,
+    });
     const flowSelect = handlerPanel.getByRole('combobox').first();
 
     await flowSelect.click();
@@ -1384,10 +1388,11 @@ test.describe('Flows Page', () => {
     await expect(page.getByRole('heading', { name: 'Edit Flow' })).toBeVisible({ timeout: 15000 });
 
     await openStepEditor(page, 'Nested Child');
-    await page.getByRole('tab', { name: 'Handler' }).click();
+    await openStepSection(page, 'Handler');
 
-    const reloadedHandlerPanel = getGraphEditorRegion(page).getByRole('tabpanel', {
+    const reloadedHandlerPanel = getGraphEditorRegion(page).getByRole('region', {
       name: 'Handler',
+      exact: true,
     });
     const reloadedFlowSelect = reloadedHandlerPanel.getByRole('combobox').first();
 
@@ -1508,9 +1513,12 @@ test.describe('Flows Page', () => {
     await expect(page.getByRole('heading', { name: 'Edit Flow' })).toBeVisible({ timeout: 15000 });
 
     await openStepEditor(page, 'Nested Child');
-    await page.getByRole('tab', { name: 'Handler' }).click();
+    await openStepSection(page, 'Handler');
 
-    const handlerPanel = getGraphEditorRegion(page).getByRole('tabpanel', { name: 'Handler' });
+    const handlerPanel = getGraphEditorRegion(page).getByRole('region', {
+      name: 'Handler',
+      exact: true,
+    });
     const flowSelect = handlerPanel.getByRole('combobox').first();
 
     await flowSelect.click();
@@ -1733,6 +1741,7 @@ test.describe('Flows Page', () => {
     await expect(page.getByRole('heading', { name: 'Edit Flow' })).toBeVisible({ timeout: 15000 });
 
     await openStepEditor(page, 'Check SSH');
+    await openStepSection(page, 'Step');
 
     // The existing phase tag shows up as a chip: it is a tag like any other.
     const tags = page.locator('#step-tags');
@@ -1919,7 +1928,7 @@ test.describe('Flows Page', () => {
     await expect(page.getByRole('heading', { name: 'Edit Flow' })).toBeVisible({ timeout: 15000 });
 
     await openStepEditor(page, 'Check SSH');
-    await page.getByRole('button', { name: 'Advanced Options' }).click();
+    await openStepSection(page, 'Step');
 
     const nodeIdOverrideInput = page.locator('#node-id-override');
     await expect(nodeIdOverrideInput).toHaveValue('check_ssh');

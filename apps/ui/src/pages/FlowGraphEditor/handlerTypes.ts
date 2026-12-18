@@ -104,6 +104,8 @@ export interface FieldSchema {
   advanced?: boolean;
   /** Group title (the schema's `x_group`): the step panel lists fields under it, in schema order. */
   group?: string;
+  /** What applies when the field is left empty (the schema's `x_empty_text`), e.g. "No limit". */
+  emptyText?: string;
   /** Only render this field for users with the `admin` role. Used to hide capabilities that can escape the worker sandbox (host socket, --privileged, host PID/mounts, etc.). */
   adminOnly?: boolean;
   /** VariablePicker context for text/textarea fields. Defaults to the flow step
@@ -252,6 +254,9 @@ function fieldSchemaFrom(key: string, rawProp: JsonRecord, required: boolean): F
   if (required) field.required = true;
   if (prop.x_advanced === true) field.advanced = true;
   if (typeof prop.x_group === 'string' && prop.x_group.trim()) field.group = prop.x_group.trim();
+  if (typeof prop.x_empty_text === 'string' && prop.x_empty_text.trim()) {
+    field.emptyText = prop.x_empty_text.trim();
+  }
   if (prop.x_admin_only === true) field.adminOnly = true;
   if (typeof prop.x_step_handler_filter === 'string') {
     field.stepHandlerFilter = prop.x_step_handler_filter;

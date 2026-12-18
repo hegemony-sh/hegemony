@@ -5,7 +5,7 @@
 
 import { test, expect } from './fixtures/base';
 import type { Page } from '@playwright/test';
-import { getGraphEditorRegion } from './helpers/graph-editor';
+import { getGraphEditorRegion, openStepSection } from './helpers/graph-editor';
 import { setupApiMocks } from './mocks/api';
 import { mockData } from './mocks/factories';
 
@@ -91,15 +91,12 @@ async function openFlowWithStep(
   await node.click({ force: true });
   await page.getByRole('button', { name: 'Edit node' }).click();
   await expect(page.getByRole('heading', { name: /Edit step/i })).toBeVisible({ timeout: 5000 });
-  await getGraphEditorRegion(page)
-    .getByRole('tabpanel', { name: 'General' })
-    .getByRole('button', { name: 'Advanced Options' })
-    .click();
+  await openStepSection(page, 'Execution');
   return saved;
 }
 
 function transportSelect(page: Page) {
-  return getGraphEditorRegion(page).getByRole('combobox', { name: 'Device Transport' });
+  return getGraphEditorRegion(page).getByRole('combobox', { name: 'Device transport' });
 }
 
 test.describe('@smoke Step device transport', () => {

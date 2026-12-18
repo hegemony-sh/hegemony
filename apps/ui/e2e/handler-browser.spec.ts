@@ -6,7 +6,7 @@
 import type { Page } from '@playwright/test';
 
 import { test, expect } from './fixtures/base';
-import { getGraphEditorRegion } from './helpers/graph-editor';
+import { getGraphEditorRegion, openStepSection } from './helpers/graph-editor';
 import { setupApiMocks } from './mocks/api';
 import { mockData } from './mocks/factories';
 
@@ -300,18 +300,17 @@ test.describe('Step handler browser', () => {
     await expect(page.locator('#step-handler')).toContainText('Sleep');
   });
 
-  test('a new step opens the browser even when the editor was on another tab', async ({ page }) => {
+  test('a new step opens the browser even when another card was open', async ({ page }) => {
     await openFlowEditor(page);
     await openStep(page, 'Check Router');
-    await getGraphEditorRegion(page).getByRole('tab', { name: 'Handler' }).click();
+    await openStepSection(page, 'Execution');
     await getGraphEditorRegion(page).getByRole('button', { name: 'Add Node' }).click();
     await page.getByRole('menuitem', { name: 'Step' }).click();
     await expect(browser(page)).toBeVisible();
     await page.keyboard.press('Escape');
-    await expect(getGraphEditorRegion(page).getByRole('tab', { name: 'General' })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
+    // The new step's empty handler and name are both in view.
+    await expect(page.locator('#step-handler')).toBeVisible();
+    await expect(page.locator('#node-name')).toBeVisible();
   });
 
   test('a second new step opens the browser again', async ({ page }) => {

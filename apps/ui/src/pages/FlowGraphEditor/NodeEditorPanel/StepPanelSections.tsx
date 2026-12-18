@@ -110,7 +110,8 @@ export function PanelSection({
   return (
     <Card
       id={sectionDomId(id)}
-      data-testid={sectionDomId(id)}
+      role="region"
+      aria-label={title}
       className={cn(
         'scroll-mt-28 gap-0 py-0 shadow-none',
         status.missing && 'border-destructive/60',
@@ -236,9 +237,11 @@ export function scrollToElement(domId: string, focus = false) {
     if (!element) return;
     element.scrollIntoView({ block: focus ? 'center' : 'start' });
     if (focus) {
-      element
-        .querySelector<HTMLElement>('input, textarea, select, button[role="combobox"], button')
-        ?.focus({ preventScroll: true });
+      // The box itself, not a button beside its label (help, insert variable).
+      const control =
+        element.querySelector<HTMLElement>('input, textarea, select, [role="combobox"]') ??
+        element.querySelector<HTMLElement>('button');
+      control?.focus({ preventScroll: true });
     }
   });
 }

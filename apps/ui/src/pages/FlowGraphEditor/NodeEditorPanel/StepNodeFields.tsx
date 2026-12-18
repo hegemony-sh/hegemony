@@ -9,7 +9,7 @@
  */
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { BookOpen, ChevronDown, ChevronRight, LayoutGrid } from 'lucide-react';
+import { BookOpen, FolderOpen, Gauge, LayoutGrid, Puzzle, Shield, Tag } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -20,16 +20,23 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import type { FlowGraphNodeData, StepNodeData, TargetRoleHint, ExecutionAffinity } from '../types';
 import { StepTagsField } from './StepTagsField';
-import { HandlerDocsLink } from './HandlerDocsLink';
 import { HandlerBrowserDialog } from './HandlerBrowserDialog';
 import { openHelp } from '@/components/help/helpBus';
 import { rememberRecentHandler } from '@/lib/recentHandlers';
-import { dropLegacyKeys, ownTimeLimitStepTimeout, useHandlerTypeCatalog } from '../handlerTypes';
+import {
+  dropLegacyKeys,
+  ownTimeLimitStepTimeout,
+  useHandlerTypeCatalog,
+  type FieldSchema,
+} from '../handlerTypes';
 import { selectorsForTargeting, withStrandedTargetFields } from '../targetSelectors';
-import { GraphSchemaField } from '../GraphSchemaField';
+import {
+  GraphSchemaField,
+  isSchemaFieldVisible,
+  storedSchemaFieldValue,
+} from '../GraphSchemaField';
 import { EgressPolicyEditor } from '@/components/flow/EgressPolicyEditor';
 import { WorkerCombobox } from '@/components/WorkerCombobox';
 import { useDeviceTransportOptions } from '@/hooks/useDeviceTransportOptions';
@@ -47,6 +54,21 @@ import {
   useReadOnlyMode,
 } from './readOnly';
 import { TagList } from '@/components/TagBadge';
+import {
+  FieldFrame,
+  FieldGroups,
+  PanelSection,
+  ProblemBar,
+  SectionNav,
+  fieldDomId,
+  formatValue,
+  isEmptyValue,
+  sameValue,
+  scrollToElement,
+  sectionDomId,
+  type FieldEdit,
+  type SectionStatus,
+} from './StepPanelSections';
 
 // Labelled once so the editor's dropdown and the read-only badge agree.
 const EXECUTION_AFFINITY_LABELS = [
@@ -210,9 +232,12 @@ export function StepNodeFields({
   flowTargetRoles,
   definitionOverride,
   onRenameNode,
+  savedData,
 }: {
   nodeId: string;
   data: StepNodeData;
+  /** The step as last saved, for the edited marks; absent for a step not saved yet. */
+  savedData?: StepNodeData;
   onUpdate: (nodeId: string, updates: Partial<FlowGraphNodeData>) => void;
   stepNodes: NodeSummary[];
   allNodeIds: string[];
@@ -223,8 +248,10 @@ export function StepNodeFields({
   definitionOverride?: Record<string, unknown>;
   onRenameNode: (nodeId: string, newNodeId: string, updates?: Partial<FlowGraphNodeData>) => void;
 }) {
-  const [activeTab, setActiveTab] = useState<'general' | 'handler' | 'files'>('general');
   const readOnlyMode = useReadOnlyMode();
+  // Which cards are open. Only the handler's is at first; the rest show a
+  // one-line summary until opened.
+  const [openSections, setOpenSections] = useState<Set<string>>(() => new Set(['handler']));
   // A step without a handler cannot do anything yet, so its editor opens
   // straight into the handler browser (a newly added step lands here). The
   // panel is reused when the editor moves to another step, so this is
@@ -234,7 +261,11 @@ export function StepNodeFields({
   if (handlerPromptedFor !== nodeId) {
     setHandlerPromptedFor(nodeId);
     setHandlerOpen(!readOnlyMode && !data.handler);
-    if (!data.handler) setActiveTab('general');
+    // A new step (no handler yet) or one with no name shows its Step card,
+    // where the name goes.
+    if (!data.handler || !data.name?.trim()) {
+      setOpenSections((current) => new Set([...current, 'step']));
+    }
   }
   // Naming a step can change its automatic ID; that is the same step, so
   // carry the prompt over instead of opening the browser again.
@@ -245,8 +276,6 @@ export function StepNodeFields({
     },
     [onRenameNode],
   );
-  const [generalAdvancedExpanded, setGeneralAdvancedExpanded] = useState(false);
-  const [handlerAdvancedExpanded, setHandlerAdvancedExpanded] = useState(false);
   const { hasRole } = useAuth();
   const isAdmin = hasRole('admin');
   const readOnly = readOnlyMode;
@@ -494,28 +523,6 @@ export function StepNodeFields({
   const containerBacked =
     handlerSchema?.containerBacked === true || data.handler === 'container.run';
 
-  const primaryHandlerFields = useMemo(
-    () =>
-      visibleHandlerFields.filter(
-        (field) =>
-          !field.advanced &&
-          !isContainerFileField(containerBacked, field.key) &&
-          !isContainerEgressField(containerBacked, field.key),
-      ),
-    [containerBacked, visibleHandlerFields],
-  );
-
-  const advancedHandlerFields = useMemo(
-    () =>
-      visibleHandlerFields.filter(
-        (field) =>
-          field.advanced &&
-          !isContainerFileField(containerBacked, field.key) &&
-          !isContainerEgressField(containerBacked, field.key),
-      ),
-    [containerBacked, visibleHandlerFields],
-  );
-
   // Render the shared egress editor only when the handler schema actually
   // carries the egress params (an older plugin wheel may not).
   const hasEgressFields = useMemo(
@@ -636,7 +643,7 @@ export function StepNodeFields({
 
   // The full filesystem view (upstream artifact and step-output mounts) is
   // container.run's; the tool handlers mount none of those, so their Files
-  // tab shows the attachment picker and a layout note instead.
+  // card shows the attachment picker and a layout note instead.
   const hasContainerFilesystem = data.handler === 'container.run';
   const { ids: transportIds, status: transportCatalogStatus } = useDeviceTransportOptions(
     data.transport,
@@ -670,10 +677,682 @@ export function StepNodeFields({
       ? `This step's own time limit (${handlerSchema.runTimeout.field}) gives it at least ${ownTimeLimitTimeout}s.`
       : null;
 
+  // ---- Field state: set, required and empty, edited since the last save ----
+  // Targeting fields write target_selectors, not params: they can be required
+  // and empty, but carry no set or edited mark of their own.
+  const allHandlerFields = handlerSchema?.fields ?? [];
+  // Edited marks compare with the last save, and only while the step runs the
+  // handler it was saved with: a new handler makes every field new.
+  const baseline = !readOnly && savedData && savedData.handler === data.handler ? savedData : null;
+  const isFieldShown = (field: FieldSchema) =>
+    isSchemaFieldVisible(data, 'params', field, allHandlerFields);
+  const isFieldMissing = (field: FieldSchema) =>
+    !readOnly &&
+    Boolean(field.required) &&
+    isFieldShown(field) &&
+    isEmptyValue(
+      field.special ? data.target_selectors : storedSchemaFieldValue(data, 'params', field),
+    );
+  const isFieldSet = (field: FieldSchema) => {
+    if (field.special) return false;
+    const value = storedSchemaFieldValue(data, 'params', field);
+    return !isEmptyValue(value) && !sameValue(value, field.defaultValue);
+  };
+  const fieldEdit = (field: FieldSchema): FieldEdit | undefined => {
+    if (!baseline || field.special) return undefined;
+    const saved = storedSchemaFieldValue(baseline, 'params', field);
+    if (sameValue(storedSchemaFieldValue(data, 'params', field), saved)) return undefined;
+    return {
+      was: formatValue(saved),
+      onUndo: () => handleParamsPatch({ [field.key]: saved }),
+    };
+  };
+  const countFields = (fields: FieldSchema[]): SectionStatus => {
+    const shown = fields.filter(isFieldShown);
+    return {
+      missing: shown.filter(isFieldMissing).length,
+      set: shown.filter(isFieldSet).length,
+      edited: shown.filter((field) => fieldEdit(field) !== undefined).length,
+    };
+  };
+
+  // One handler field in its frame. Its help moves behind the frame's Help
+  // link, and a handler's x_empty_text replaces an example placeholder, which
+  // then moves into the help.
+  const renderFramedField = (field: FieldSchema) => {
+    if (!isFieldShown(field)) return null;
+    if (readOnly) return renderSchemaFields([field]);
+    const example =
+      field.emptyText && field.placeholder ? `Example: ${field.placeholder}` : undefined;
+    // A target field's text is a note about the step's targets, not help:
+    // it stays in view.
+    const help = field.special
+      ? undefined
+      : [field.helperText, example].filter(Boolean).join(' ') || undefined;
+    const shownField: FieldSchema = {
+      ...field,
+      helperText: field.special ? field.helperText : undefined,
+      placeholder: field.emptyText ?? field.placeholder,
+    };
+    return (
+      <FieldFrame
+        key={field.key}
+        id={field.key}
+        helpText={help}
+        missing={isFieldMissing(field)}
+        edited={fieldEdit(field)}
+        onReset={
+          isFieldSet(field) ? () => handleParamsPatch({ [field.key]: undefined }) : undefined
+        }
+      >
+        {renderSchemaFields([shownField])}
+      </FieldFrame>
+    );
+  };
+
+  // Fields under their x_group titles in schema order; rarely used ones fold
+  // under "More options". With no groups at all, the fields need no title.
+  const renderFieldGroups = (fields: FieldSchema[]) => {
+    const shown = fields.filter(isFieldShown);
+    // Targets decide what the step acts on: never folded away.
+    const main = shown.filter((field) => !field.advanced || field.special);
+    const more = shown.filter((field) => field.advanced && !field.special);
+    const anyGroup = main.some((field) => field.group);
+    const byGroup = new Map<string, FieldSchema[]>();
+    for (const field of main) {
+      const title = field.group ?? (anyGroup ? 'Settings' : '');
+      byGroup.set(title, [...(byGroup.get(title) ?? []), field]);
+    }
+    const counts = (list: FieldSchema[]) => countFields(list);
+    return (
+      <FieldGroups
+        groups={[...byGroup.entries()].map(([title, list]) => ({
+          title: title || undefined,
+          set: counts(list).set ?? 0,
+          edited: counts(list).edited ?? 0,
+          items: list.map(renderFramedField),
+        }))}
+        more={{
+          count: more.length,
+          set: more.filter(isFieldSet).length,
+          // A read-only view hides nothing; an empty required field is never folded away.
+          forceOpen: readOnly || more.some(isFieldMissing),
+          items: more.map(renderFramedField),
+        }}
+      />
+    );
+  };
+
+  const handlerSettingsFields = visibleHandlerFields.filter(
+    (field) =>
+      !isContainerFileField(containerBacked, field.key) &&
+      !isContainerEgressField(containerBacked, field.key),
+  );
+  const egressFields = visibleHandlerFields.filter((field) =>
+    isContainerEgressField(containerBacked, field.key),
+  );
+
+  // ---- Section state ----
+  const handlerStatus: SectionStatus = {
+    ...countFields(handlerSettingsFields),
+    missing: countFields(handlerSettingsFields).missing! + (data.handler || readOnly ? 0 : 1),
+  };
+  const filesStatus = countFields(fileTabFields);
+  const egressMode = typeof data.params?.egress_mode === 'string' ? data.params.egress_mode : '';
+  const egressRuleCount =
+    paramStringList(data.params?.egress_allow).length +
+    paramStringList(data.params?.egress_deny).length;
+  const networkStatus: SectionStatus = {
+    set: egressMode || egressRuleCount ? 1 : 0,
+    edited: egressFields.some((field) => fieldEdit(field) !== undefined) ? 1 : 0,
+  };
+
+  const savedTimeout = baseline?.policy?.timeout_sec ?? undefined;
+  const timeoutEdit: FieldEdit | undefined =
+    baseline && !sameValue(data.policy?.timeout_sec, savedTimeout)
+      ? {
+          was: formatValue(savedTimeout),
+          onUndo: () =>
+            onUpdate(nodeId, {
+              policy: buildStepPolicyWithTimeoutOverride(data.policy, savedTimeout),
+            }),
+        }
+      : undefined;
+  const triggerLimitEdit: FieldEdit | undefined =
+    baseline && !sameValue(data.trigger_limit, baseline.trigger_limit)
+      ? {
+          was: formatValue(baseline.trigger_limit),
+          onUndo: () => onUpdate(nodeId, { trigger_limit: baseline.trigger_limit }),
+        }
+      : undefined;
+  const transportEdit: FieldEdit | undefined =
+    baseline && !sameValue(data.transport, baseline.transport)
+      ? {
+          was: formatValue(baseline.transport),
+          onUndo: () => onUpdate(nodeId, { transport: baseline.transport }),
+        }
+      : undefined;
+  const affinityEdit: FieldEdit | undefined =
+    baseline &&
+    (!sameValue(data.execution_affinity, baseline.execution_affinity) ||
+      !sameValue(data.execution_worker, baseline.execution_worker))
+      ? {
+          was: [baseline.execution_affinity ?? 'from the flow', baseline.execution_worker]
+            .filter(Boolean)
+            .join(' · '),
+          onUndo: () =>
+            onUpdate(nodeId, {
+              execution_affinity: baseline.execution_affinity,
+              execution_worker: baseline.execution_worker,
+            }),
+        }
+      : undefined;
+  const executionStatus: SectionStatus = {
+    set:
+      (data.policy?.timeout_sec != null ? 1 : 0) +
+      (data.trigger_limit != null ? 1 : 0) +
+      (data.transport ? 1 : 0) +
+      (data.execution_affinity ? 1 : 0),
+    edited: [timeoutEdit, triggerLimitEdit, transportEdit, affinityEdit].filter(Boolean).length,
+  };
+  const nameMissing = !readOnly && !data.name?.trim();
+  const tagCount = Object.keys(data.tags ?? {}).length;
+
+  // The inherit option says what the step gets from the flow.
+  const flowAffinityLabel =
+    EXECUTION_AFFINITY_LABELS.find((option) => option.value === flowExecutionAffinity)?.label ??
+    flowExecutionAffinity;
+  const affinityOptions = EXECUTION_AFFINITY_LABELS.map((option) =>
+    option.value === 'inherit'
+      ? { ...option, label: `From the flow: ${flowAffinityLabel}` }
+      : option,
+  );
+  // What an empty timeout box means, most specific source first.
+  const timeoutEmptyText =
+    flowStepTimeoutSeconds != null
+      ? `From the flow: ${flowStepTimeoutSeconds}s`
+      : handlerDefaultTimeout != null
+        ? `Handler default: ${handlerDefaultTimeout}s`
+        : ownTimeLimitTimeout != null
+          ? `At least ${ownTimeLimitTimeout}s (the handler's own limit)`
+          : 'Platform default';
+
+  const sections = [
+    { id: 'handler', label: 'Handler', status: handlerStatus },
+    ...(containerBacked ? [{ id: 'files', label: 'Files', status: filesStatus }] : []),
+    ...(hasEgressFields ? [{ id: 'network', label: 'Network', status: networkStatus }] : []),
+    { id: 'execution', label: 'Execution', status: executionStatus },
+    { id: 'step', label: 'Step', status: { missing: nameMissing ? 1 : 0 } },
+  ];
+  const isSectionOpen = (id: string) => readOnly || openSections.has(id);
+  const setSectionOpen = (id: string, open: boolean) =>
+    setOpenSections((current) => {
+      const next = new Set(current);
+      if (open) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  const jumpTo = (sectionId: string, domId = sectionDomId(sectionId), focus = false) => {
+    setSectionOpen(sectionId, true);
+    scrollToElement(domId, focus);
+  };
+
+  // Empty required fields in panel order: the bar names the first one.
+  const problems = [
+    ...(!readOnly && !data.handler
+      ? [{ section: 'handler', domId: fieldDomId('handler'), label: 'Handler' }]
+      : []),
+    ...handlerSettingsFields
+      .filter(isFieldMissing)
+      .map((field) => ({ section: 'handler', domId: fieldDomId(field.key), label: field.label })),
+    ...fileTabFields
+      .filter(isFieldMissing)
+      .map((field) => ({ section: 'files', domId: fieldDomId(field.key), label: field.label })),
+    ...(nameMissing ? [{ section: 'step', domId: fieldDomId('name'), label: 'Name' }] : []),
+  ];
+  const firstProblem = problems[0];
+
+  const execSummary = [
+    data.policy?.timeout_sec != null
+      ? `Timeout ${data.policy.timeout_sec}s`
+      : `Timeout: ${timeoutEmptyText}`,
+    data.trigger_limit === 0
+      ? 'Runs every time'
+      : data.trigger_limit != null && data.trigger_limit > 1
+        ? `Runs up to ${data.trigger_limit}×`
+        : 'Runs once',
+    data.execution_affinity
+      ? (EXECUTION_AFFINITY_LABELS.find((option) => option.value === data.execution_affinity)
+          ?.label ?? data.execution_affinity)
+      : `Worker from the flow`,
+  ].join(' · ');
+
+  const notificationBlock = isNotificationHandler && (
+    <div className="space-y-3 border-t pt-3">
+      <FieldLabel className="text-[13px] font-semibold">Notification template</FieldLabel>
+      {!readOnly && (
+        <p className="text-xs text-muted-foreground">
+          Override the default title/body. Variables: run.*, event, ui_base_url, target_lines,
+          preceding step outputs (steps[&apos;node&apos;].summary), plus vars / secret().
+        </p>
+      )}
+      {!readOnly && notifDefaultsError && (
+        <p className="text-xs text-destructive">
+          Failed to load default notification templates. Please retry.
+        </p>
+      )}
+      <NotificationTemplateFields
+        idPrefix={`notify-${nodeId}`}
+        titleLabel="Title"
+        bodyLabel="Message"
+        defaultTitle={defaultNotifTitle}
+        defaultBody={defaultNotifBody}
+        defaultsLoading={notifDefaultsLoading || notifDefaultsError}
+        titleOverride={data.params?.title as string | undefined}
+        bodyOverride={data.params?.message as string | undefined}
+        pickerContext="notification_step"
+        flowId={flowId}
+        nodeId={nodeId}
+        definitionOverride={definitionOverride}
+        bodyRows={8}
+        onChange={handleNotificationTemplateChange}
+      />
+    </div>
+  );
+
+  const handlerContent = handlerSchema ? (
+    <>
+      {handlerSettingsFields.some(isFieldShown)
+        ? renderFieldGroups(handlerSettingsFields)
+        : !isNotificationHandler && (
+            <div className={EMPTY_STATE_PANEL_CLASS_NAME}>This handler has no other settings.</div>
+          )}
+      {notificationBlock}
+    </>
+  ) : data.handler ? (
+    // A handler with no schema: the catalog call failed, or the plugin that
+    // defines it is not installed on this instance - which a run from an older
+    // definition can easily hit. Say so, and fall back to the stored params so
+    // the configuration stays readable.
+    <div className="space-y-3">
+      <div className={EMPTY_STATE_PANEL_CLASS_NAME}>
+        {handlerCatalogLoading
+          ? 'Loading the handler catalog…'
+          : `No schema is available for ${data.handler}. Its plugin may not be installed on this instance.`}
+      </div>
+      {!handlerCatalogLoading && data.params && Object.keys(data.params).length > 0 && (
+        <div className="space-y-2">
+          <FieldLabel className="text-[13px] font-semibold">Stored parameters</FieldLabel>
+          <pre className="overflow-x-auto whitespace-pre-wrap rounded bg-muted px-2 py-1 font-mono text-xs">
+            {JSON.stringify(data.params, null, 2)}
+          </pre>
+        </div>
+      )}
+    </div>
+  ) : (
+    readOnly && <div className={EMPTY_STATE_PANEL_CLASS_NAME}>This step has no handler set.</div>
+  );
+
+  const filesContent = (
+    <>
+      {hasContainerFilesystem ? (
+        <ContainerStepFilesTab
+          nodeId={nodeId}
+          data={data}
+          flowId={flowId}
+          artifactSourceNodes={artifactSourceNodes}
+          hasSharedWorkspace={hasSharedWorkspace}
+        />
+      ) : (
+        <div
+          className="space-y-1 text-xs text-muted-foreground"
+          data-testid="tool-step-file-layout"
+        >
+          <p>
+            Selected flow attachments are copied into the container under <code>/attachments</code>.
+          </p>
+          {hasSharedWorkspace ? (
+            <p>
+              The run's shared workspace is at <code>/shared</code>
+              {data.handler === 'tf.plan' && (
+                <>
+                  ; this plan's working directory is <code>/shared/tf/{nodeId}</code>
+                </>
+              )}
+              {data.handler === 'tf.apply' && (
+                <>
+                  ; the apply runs in its plan's working directory,{' '}
+                  <code>/shared/tf/&lt;plan step id&gt;</code>
+                </>
+              )}
+              .
+            </p>
+          ) : (
+            <p>
+              With shared or explicit execution affinity, the run's shared workspace is mounted at{' '}
+              <code>/shared</code>.
+            </p>
+          )}
+        </div>
+      )}
+      {fileTabFields.some(isFieldShown) && (
+        <div className="border-t pt-3">{renderFieldGroups(fileTabFields)}</div>
+      )}
+    </>
+  );
+
+  const egressHelp =
+    "Narrows the flow's egress policy for this step's container; widening beyond the flow policy needs the admin role." +
+    (hasHostAccessFields
+      ? ' Cannot be combined with host-access options or disabled networking.'
+      : '');
+  const networkContent = readOnly ? (
+    <>
+      <ReadOnlyField label="Mode">
+        {egressMode || <span className="text-muted-foreground italic">From the flow</span>}
+      </ReadOnlyField>
+      <ReadOnlyField label="Allow">
+        <ReadOnlyList items={paramStringList(data.params?.egress_allow)} />
+      </ReadOnlyField>
+      <ReadOnlyField label="Deny">
+        <ReadOnlyList items={paramStringList(data.params?.egress_deny)} />
+      </ReadOnlyField>
+    </>
+  ) : (
+    <FieldFrame
+      id="egress"
+      helpText={egressHelp}
+      edited={
+        baseline && networkStatus.edited
+          ? {
+              was: formatValue(
+                [
+                  baseline.params?.egress_mode,
+                  ...paramStringList(baseline.params?.egress_allow),
+                  ...paramStringList(baseline.params?.egress_deny),
+                ].filter(Boolean),
+              ),
+              onUndo: () =>
+                handleParamsPatch({
+                  egress_mode: baseline.params?.egress_mode,
+                  egress_allow: baseline.params?.egress_allow,
+                  egress_deny: baseline.params?.egress_deny,
+                }),
+            }
+          : undefined
+      }
+    >
+      <EgressPolicyEditor
+        value={{
+          mode: egressMode,
+          allow: paramStringList(data.params?.egress_allow),
+          deny: paramStringList(data.params?.egress_deny),
+        }}
+        onChange={(patch) =>
+          handleParamsPatch({
+            ...(patch.mode !== undefined ? { egress_mode: patch.mode } : {}),
+            ...(patch.allow !== undefined ? { egress_allow: patch.allow } : {}),
+            ...(patch.deny !== undefined ? { egress_deny: patch.deny } : {}),
+          })
+        }
+        idPrefix={`step-egress-${nodeId}`}
+        allowInherit
+      />
+    </FieldFrame>
+  );
+
+  const executionContent = (
+    <div className="-my-3 divide-y divide-border/60">
+      <FieldFrame
+        id="timeout"
+        helpText={[stepTimeoutHelperText, ownTimeLimitNote].filter(Boolean).join(' ')}
+        edited={timeoutEdit}
+        onReset={
+          !readOnly && data.policy?.timeout_sec != null
+            ? () =>
+                onUpdate(nodeId, {
+                  policy: buildStepPolicyWithTimeoutOverride(data.policy, undefined),
+                })
+            : undefined
+        }
+      >
+        <div className="space-y-1.5">
+          <FieldLabel htmlFor="step-timeout-override">Step timeout (seconds)</FieldLabel>
+          {readOnly ? (
+            <p className="text-sm">
+              {data.policy?.timeout_sec != null
+                ? `${data.policy.timeout_sec}s`
+                : inheritedTimeoutLabel}
+            </p>
+          ) : (
+            <Input
+              id="step-timeout-override"
+              type="number"
+              min={1}
+              step={1}
+              value={data.policy?.timeout_sec ?? ''}
+              onChange={(e) => {
+                const timeout = e.target.value === '' ? undefined : e.target.valueAsNumber;
+                onUpdate(nodeId, {
+                  policy: buildStepPolicyWithTimeoutOverride(
+                    data.policy,
+                    timeout !== undefined && Number.isInteger(timeout) && timeout > 0
+                      ? timeout
+                      : undefined,
+                  ),
+                });
+              }}
+              placeholder={timeoutEmptyText}
+            />
+          )}
+        </div>
+      </FieldFrame>
+
+      <FieldFrame
+        id="trigger-limit"
+        helpText="How many times this step may run when several paths reach it. Once by default: later arrivals are absorbed. Set a higher number for count-bounded cycles, or 0 for no limit."
+        edited={triggerLimitEdit}
+        onReset={
+          !readOnly && data.trigger_limit != null
+            ? () => onUpdate(nodeId, { trigger_limit: undefined })
+            : undefined
+        }
+      >
+        <div className="space-y-1.5">
+          <FieldLabel htmlFor="step-trigger-limit">Trigger limit</FieldLabel>
+          {readOnly ? (
+            <p className="text-sm">
+              {data.trigger_limit === 0 ? 'No limit' : (data.trigger_limit ?? 'Once (default)')}
+            </p>
+          ) : (
+            <Input
+              id="step-trigger-limit"
+              type="number"
+              min={0}
+              step={1}
+              value={data.trigger_limit ?? ''}
+              onChange={(e) => {
+                const parsed = e.target.value === '' ? undefined : e.target.valueAsNumber;
+                onUpdate(nodeId, {
+                  trigger_limit:
+                    parsed !== undefined && Number.isInteger(parsed) && parsed >= 0
+                      ? parsed
+                      : undefined,
+                });
+              }}
+              placeholder="Once (default)"
+            />
+          )}
+        </div>
+      </FieldFrame>
+
+      <FieldFrame
+        id="transport"
+        helpText="The transport plugin this step uses to reach devices. It takes the place of each device's own SSH transport."
+        edited={transportEdit}
+      >
+        <div className="space-y-1.5">
+          <FieldLabel id="step-transport-label" htmlFor="step-transport">
+            Device transport
+          </FieldLabel>
+          {readOnly ? (
+            <ReadOnlySelectValue
+              value={data.transport || TRANSPORT_FROM_DEVICE}
+              options={transportSelectOptions}
+            />
+          ) : (
+            <Select
+              value={data.transport || TRANSPORT_FROM_DEVICE}
+              onValueChange={(value) =>
+                onUpdate(nodeId, {
+                  transport: value === TRANSPORT_FROM_DEVICE ? undefined : value,
+                })
+              }
+            >
+              <SelectTrigger id="step-transport" aria-labelledby="step-transport-label">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {transportSelectOptions.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+          {!readOnly && transportCatalogStatus !== 'ready' && (
+            <p
+              className={
+                transportCatalogStatus === 'error'
+                  ? 'text-xs text-destructive'
+                  : 'text-xs text-muted-foreground'
+              }
+              role={transportCatalogStatus === 'error' ? 'alert' : 'status'}
+            >
+              {TRANSPORT_CATALOG_NOTES[transportCatalogStatus]}
+            </p>
+          )}
+        </div>
+      </FieldFrame>
+
+      <FieldFrame
+        id="affinity"
+        helpText="Which worker runs this step. With no choice of its own, the step follows the flow's setting."
+        edited={affinityEdit}
+      >
+        <div className="space-y-1.5">
+          <FieldLabel id="step-execution-affinity-label" htmlFor="step-execution-affinity">
+            Execution affinity
+          </FieldLabel>
+          {readOnly ? (
+            <ReadOnlySelectValue
+              value={data.execution_affinity ?? 'inherit'}
+              options={affinityOptions}
+            />
+          ) : (
+            <Select
+              value={data.execution_affinity ?? 'inherit'}
+              onValueChange={(value) => {
+                if (value === 'inherit') {
+                  onUpdate(nodeId, {
+                    execution_affinity: undefined,
+                    execution_worker: undefined,
+                  });
+                } else {
+                  onUpdate(nodeId, {
+                    execution_affinity: value as 'distributed' | 'shared' | 'explicit',
+                    ...(value !== 'explicit' && {
+                      execution_worker: undefined,
+                    }),
+                  });
+                }
+              }}
+            >
+              <SelectTrigger
+                id="step-execution-affinity"
+                aria-labelledby="step-execution-affinity-label"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {affinityOptions.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+          {data.execution_affinity === 'explicit' && (
+            <div className="space-y-1.5 pt-2">
+              <FieldLabel id="step-execution-worker-label" htmlFor="step-execution-worker">
+                Explicit worker
+              </FieldLabel>
+              {readOnly ? (
+                <p className="text-sm font-mono break-all">
+                  {data.execution_worker || <EmptyValue />}
+                </p>
+              ) : (
+                <WorkerCombobox
+                  value={data.execution_worker ?? ''}
+                  onChange={(worker) =>
+                    onUpdate(nodeId, {
+                      execution_worker: worker || undefined,
+                    })
+                  }
+                  triggerId="step-execution-worker"
+                  triggerAriaLabelledBy="step-execution-worker-label"
+                />
+              )}
+            </div>
+          )}
+        </div>
+      </FieldFrame>
+    </div>
+  );
+
+  const stepContent = (
+    <>
+      <div id={fieldDomId('name')} className="scroll-mt-28">
+        <NodeNameField
+          id="node-name"
+          nodeId={nodeId}
+          name={data.name}
+          required
+          onChange={handleStepNameChange}
+        />
+      </div>
+      {readOnly ? (
+        <ReadOnlyField label="Tags">
+          {tagCount > 0 ? <TagList tags={data.tags ?? {}} showAll /> : <EmptyValue />}
+        </ReadOnlyField>
+      ) : (
+        <StepTagsField
+          nodeId={nodeId}
+          value={data.tags ?? {}}
+          // An emptied map is stored as no map: the graph loads an untagged
+          // node without a tags key, so writing {} would leave the editor
+          // dirty after removing the last tag.
+          onChange={(tags) =>
+            onUpdate(nodeId, {
+              tags: Object.keys(tags).length > 0 ? tags : undefined,
+            })
+          }
+        />
+      )}
+      <NodeIdOverrideField
+        nodeIdOverrideDraft={nodeIdOverrideDraft}
+        setNodeIdOverrideDraft={setNodeIdOverrideDraft}
+        autoNodeIdPreview={autoNodeIdPreview}
+        commitNodeIdOverride={commitNodeIdOverride}
+        resetNodeIdOverrideDraft={resetNodeIdOverrideDraft}
+      />
+    </>
+  );
+
   return (
-    <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as typeof activeTab)}>
-      {/* Outside the tab contents, which unmount when inactive: a step without a
-        handler must open the browser whichever tab the reused panel was on. */}
+    <div className="space-y-3">
       {!readOnly && (
         <HandlerBrowserDialog
           open={handlerOpen}
@@ -688,519 +1367,100 @@ export function StepNodeFields({
           onSelect={handleHandlerChange}
         />
       )}
-      <TabsList className="grid w-full grid-cols-3">
-        <TabsTrigger value="general">General</TabsTrigger>
-        <TabsTrigger value="handler">Handler</TabsTrigger>
-        <TabsTrigger value="files">Files</TabsTrigger>
-      </TabsList>
 
-      <TabsContent value="general" className="mt-3 space-y-3">
-        <NodeNameField
-          id="node-name"
-          nodeId={nodeId}
-          name={data.name}
-          required
-          onChange={handleStepNameChange}
-        />
-
-        {renderHandlerSelector()}
-
-        {readOnly ? (
-          <ReadOnlyField label="Tags">
-            {Object.keys(data.tags ?? {}).length > 0 ? (
-              <TagList tags={data.tags ?? {}} showAll />
-            ) : (
-              <EmptyValue />
+      {/* Stays in view while the cards scroll: which step this is, a chip per
+        card, and the first empty required field. */}
+      {!readOnly && (
+        <div className="sticky -top-3 z-10 -mx-3 -mt-3 space-y-1.5 border-b border-border bg-background/95 px-3 py-2 backdrop-blur">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="truncate text-sm font-semibold">{data.name || 'Unnamed step'}</span>
+            {data.handler && (
+              <code className="truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+                {data.handler}
+              </code>
             )}
-          </ReadOnlyField>
-        ) : (
-          <StepTagsField
-            nodeId={nodeId}
-            value={data.tags ?? {}}
-            // An emptied map is stored as no map: the graph loads an untagged
-            // node without a tags key, so writing {} would leave the editor
-            // dirty after removing the last tag.
-            onChange={(tags) =>
-              onUpdate(nodeId, {
-                tags: Object.keys(tags).length > 0 ? tags : undefined,
-              })
-            }
-          />
-        )}
-
-        <div className="space-y-1.5 pt-2 border-t">
-          <button
-            type="button"
-            className="flex items-center gap-1 text-sm font-medium w-full"
-            onClick={() => setGeneralAdvancedExpanded(!generalAdvancedExpanded)}
-            aria-expanded={generalAdvancedExpanded}
-          >
-            {generalAdvancedExpanded ? (
-              <ChevronDown className="w-4 h-4" />
-            ) : (
-              <ChevronRight className="w-4 h-4" />
-            )}
-            Advanced Options
-          </button>
-
-          {generalAdvancedExpanded && (
-            <div className="space-y-3 pl-2">
-              <NodeIdOverrideField
-                nodeIdOverrideDraft={nodeIdOverrideDraft}
-                setNodeIdOverrideDraft={setNodeIdOverrideDraft}
-                autoNodeIdPreview={autoNodeIdPreview}
-                commitNodeIdOverride={commitNodeIdOverride}
-                resetNodeIdOverrideDraft={resetNodeIdOverrideDraft}
-              />
-
-              <div className="space-y-1.5">
-                <div className="space-y-0.5">
-                  <FieldLabel htmlFor="step-timeout-override">
-                    Timeout Override (seconds)
-                  </FieldLabel>
-                  <p className="text-xs text-muted-foreground">{stepTimeoutHelperText}</p>
-                  {ownTimeLimitNote && (
-                    <p className="text-xs text-muted-foreground">{ownTimeLimitNote}</p>
-                  )}
-                </div>
-                {readOnly ? (
-                  <p className="text-sm">
-                    {data.policy?.timeout_sec != null
-                      ? `${data.policy.timeout_sec}s`
-                      : inheritedTimeoutLabel}
-                  </p>
-                ) : (
-                  <Input
-                    id="step-timeout-override"
-                    type="number"
-                    min={1}
-                    step={1}
-                    value={data.policy?.timeout_sec ?? ''}
-                    onChange={(e) => {
-                      const timeout = e.target.value === '' ? undefined : e.target.valueAsNumber;
-                      onUpdate(nodeId, {
-                        policy: buildStepPolicyWithTimeoutOverride(
-                          data.policy,
-                          timeout !== undefined && Number.isInteger(timeout) && timeout > 0
-                            ? timeout
-                            : undefined,
-                        ),
-                      });
-                    }}
-                    placeholder={
-                      flowStepTimeoutSeconds != null
-                        ? String(flowStepTimeoutSeconds)
-                        : 'Use flow/default'
-                    }
-                  />
-                )}
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="space-y-0.5">
-                  <FieldLabel>Trigger Limit</FieldLabel>
-                  <p className="text-xs text-muted-foreground">
-                    Max times this node fires when tokens arrive. 0 = unlimited.
-                  </p>
-                </div>
-                {readOnly ? (
-                  <p className="text-sm">
-                    {data.trigger_limit === 0 ? 'Unlimited' : (data.trigger_limit ?? '1 (default)')}
-                  </p>
-                ) : (
-                  <Input
-                    type="number"
-                    min={0}
-                    step={1}
-                    value={data.trigger_limit ?? ''}
-                    onChange={(e) => {
-                      const parsed = e.target.value === '' ? undefined : e.target.valueAsNumber;
-                      onUpdate(nodeId, {
-                        trigger_limit:
-                          parsed !== undefined && Number.isInteger(parsed) && parsed >= 0
-                            ? parsed
-                            : undefined,
-                      });
-                    }}
-                    placeholder="1 (default)"
-                  />
-                )}
-                {!readOnly && (data.trigger_limit ?? 1) === 1 && (
-                  <p className="text-xs text-muted-foreground">
-                    Default: only the first arriving token triggers execution. Subsequent tokens are
-                    absorbed. Set higher for count-bounded cycles, or 0 for unlimited.
-                  </p>
-                )}
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="space-y-0.5">
-                  <FieldLabel id="step-transport-label" htmlFor="step-transport">
-                    Device Transport
-                  </FieldLabel>
-                  <p className="text-xs text-muted-foreground">
-                    Transport plugin this step uses to reach devices. Overrides each device&apos;s
-                    own SSH transport.
-                  </p>
-                </div>
-                {readOnly ? (
-                  <ReadOnlySelectValue
-                    value={data.transport || TRANSPORT_FROM_DEVICE}
-                    options={transportSelectOptions}
-                  />
-                ) : (
-                  <Select
-                    value={data.transport || TRANSPORT_FROM_DEVICE}
-                    onValueChange={(value) =>
-                      onUpdate(nodeId, {
-                        transport: value === TRANSPORT_FROM_DEVICE ? undefined : value,
-                      })
-                    }
-                  >
-                    <SelectTrigger id="step-transport" aria-labelledby="step-transport-label">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {transportSelectOptions.map((option) => (
-                        <SelectItem key={option.value} value={option.value}>
-                          {option.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                )}
-                {!readOnly && transportCatalogStatus !== 'ready' && (
-                  <p
-                    className={
-                      transportCatalogStatus === 'error'
-                        ? 'text-xs text-destructive'
-                        : 'text-xs text-muted-foreground'
-                    }
-                    role={transportCatalogStatus === 'error' ? 'alert' : 'status'}
-                  >
-                    {TRANSPORT_CATALOG_NOTES[transportCatalogStatus]}
-                  </p>
-                )}
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="space-y-0.5">
-                  <FieldLabel id="step-execution-affinity-label" htmlFor="step-execution-affinity">
-                    Execution Affinity
-                  </FieldLabel>
-                  <p className="text-xs text-muted-foreground">
-                    Worker placement for this step. Inherit uses the flow default.
-                  </p>
-                </div>
-                {readOnly ? (
-                  <ReadOnlySelectValue
-                    value={data.execution_affinity ?? 'inherit'}
-                    options={EXECUTION_AFFINITY_LABELS}
-                  />
-                ) : (
-                  <Select
-                    value={data.execution_affinity ?? 'inherit'}
-                    onValueChange={(value) => {
-                      if (value === 'inherit') {
-                        onUpdate(nodeId, {
-                          execution_affinity: undefined,
-                          execution_worker: undefined,
-                        });
-                      } else {
-                        onUpdate(nodeId, {
-                          execution_affinity: value as 'distributed' | 'shared' | 'explicit',
-                          ...(value !== 'explicit' && {
-                            execution_worker: undefined,
-                          }),
-                        });
-                      }
-                    }}
-                  >
-                    <SelectTrigger
-                      id="step-execution-affinity"
-                      aria-labelledby="step-execution-affinity-label"
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {EXECUTION_AFFINITY_LABELS.map((option) => (
-                        <SelectItem key={option.value} value={option.value}>
-                          {option.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                )}
-                {data.execution_affinity === 'explicit' && (
-                  <div className="space-y-1.5">
-                    <FieldLabel id="step-execution-worker-label" htmlFor="step-execution-worker">
-                      Explicit Worker
-                    </FieldLabel>
-                    {readOnly ? (
-                      <p className="text-sm font-mono break-all">
-                        {data.execution_worker || <EmptyValue />}
-                      </p>
-                    ) : (
-                      <WorkerCombobox
-                        value={data.execution_worker ?? ''}
-                        onChange={(worker) =>
-                          onUpdate(nodeId, {
-                            execution_worker: worker || undefined,
-                          })
-                        }
-                        triggerId="step-execution-worker"
-                        triggerAriaLabelledBy="step-execution-worker-label"
-                      />
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
+          </div>
+          <SectionNav items={sections} onJump={(id) => jumpTo(id)} />
+          {firstProblem && (
+            <ProblemBar
+              count={problems.length}
+              label={firstProblem.label}
+              onGo={() => jumpTo(firstProblem.section, firstProblem.domId, true)}
+            />
           )}
         </div>
-      </TabsContent>
+      )}
 
-      <TabsContent value="handler" className="mt-3 space-y-3">
-        {handlerSchema ? (
-          <>
-            {primaryHandlerFields.length > 0 ? (
-              <div className="space-y-3">
-                <FieldLabel className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                  Handler Settings
-                </FieldLabel>
-                {renderSchemaFields(primaryHandlerFields)}
-              </div>
-            ) : (
-              !isNotificationHandler && (
-                <div className={EMPTY_STATE_PANEL_CLASS_NAME}>
-                  This handler has no non-file configuration fields.
-                </div>
-              )
-            )}
+      <PanelSection
+        id="handler"
+        icon={Puzzle}
+        title="Handler"
+        summary={selectedHandlerLabel}
+        status={handlerStatus}
+        open={isSectionOpen('handler')}
+        onOpenChange={(open) => setSectionOpen('handler', open)}
+      >
+        <div id={fieldDomId('handler')} className="scroll-mt-28">
+          {renderHandlerSelector()}
+        </div>
+        {handlerContent}
+      </PanelSection>
 
-            {isNotificationHandler && (
-              <div className="space-y-3 border-t pt-3">
-                <FieldLabel className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                  Notification Template
-                </FieldLabel>
-                {!readOnly && (
-                  <p className="text-xs text-muted-foreground">
-                    Override the default title/body. Variables: run.*, event, ui_base_url,
-                    target_lines, preceding step outputs (steps[&apos;node&apos;].summary), plus
-                    vars / secret().
-                  </p>
-                )}
-                {!readOnly && notifDefaultsError && (
-                  <p className="text-xs text-destructive">
-                    Failed to load default notification templates. Please retry.
-                  </p>
-                )}
-                <NotificationTemplateFields
-                  idPrefix={`notify-${nodeId}`}
-                  titleLabel="Title"
-                  bodyLabel="Message"
-                  defaultTitle={defaultNotifTitle}
-                  defaultBody={defaultNotifBody}
-                  defaultsLoading={notifDefaultsLoading || notifDefaultsError}
-                  titleOverride={data.params?.title as string | undefined}
-                  bodyOverride={data.params?.message as string | undefined}
-                  pickerContext="notification_step"
-                  flowId={flowId}
-                  nodeId={nodeId}
-                  definitionOverride={definitionOverride}
-                  bodyRows={8}
-                  onChange={handleNotificationTemplateChange}
-                />
-              </div>
-            )}
+      {containerBacked && (
+        <PanelSection
+          id="files"
+          icon={FolderOpen}
+          title="Files & mounts"
+          summary={filesStatus.set ? `${filesStatus.set} set` : 'Default mounts'}
+          status={filesStatus}
+          open={isSectionOpen('files')}
+          onOpenChange={(open) => setSectionOpen('files', open)}
+        >
+          {filesContent}
+        </PanelSection>
+      )}
 
-            {(advancedHandlerFields.length > 0 || hasEgressFields) && (
-              <div className="space-y-1.5 pt-2 border-t">
-                <button
-                  type="button"
-                  className="flex items-center gap-1 text-sm font-medium w-full"
-                  onClick={() => setHandlerAdvancedExpanded(!handlerAdvancedExpanded)}
-                  aria-expanded={handlerAdvancedExpanded}
-                >
-                  {handlerAdvancedExpanded ? (
-                    <ChevronDown className="w-4 h-4" />
-                  ) : (
-                    <ChevronRight className="w-4 h-4" />
-                  )}
-                  Advanced Options
-                </button>
+      {hasEgressFields && (
+        <PanelSection
+          id="network"
+          icon={Shield}
+          title="Network access"
+          summary={
+            egressMode
+              ? `${egressMode} · ${egressRuleCount} ${egressRuleCount === 1 ? 'rule' : 'rules'}`
+              : "From the flow's policy"
+          }
+          status={networkStatus}
+          open={isSectionOpen('network')}
+          onOpenChange={(open) => setSectionOpen('network', open)}
+        >
+          {networkContent}
+        </PanelSection>
+      )}
 
-                {handlerAdvancedExpanded && (
-                  <div className="space-y-3 pl-2">
-                    {renderSchemaFields(advancedHandlerFields)}
-                    {hasEgressFields && (
-                      <div className="space-y-2 pt-2 border-t">
-                        <div className="space-y-0.5">
-                          <FieldLabel className="text-xs">Container Egress Policy</FieldLabel>
-                          <p className="text-xs text-muted-foreground">
-                            Narrows the flow's egress policy for this step's container; widening
-                            beyond the flow policy needs the admin role.
-                            {hasHostAccessFields &&
-                              ' Cannot be combined with host-access options or disabled networking.'}
-                          </p>
-                        </div>
-                        {readOnly ? (
-                          <>
-                            <ReadOnlyField label="Mode">
-                              {typeof data.params?.egress_mode === 'string' &&
-                              data.params.egress_mode ? (
-                                data.params.egress_mode
-                              ) : (
-                                <span className="text-muted-foreground italic">
-                                  Inherit flow policy
-                                </span>
-                              )}
-                            </ReadOnlyField>
-                            <ReadOnlyField label="Allow">
-                              <ReadOnlyList items={paramStringList(data.params?.egress_allow)} />
-                            </ReadOnlyField>
-                            <ReadOnlyField label="Deny">
-                              <ReadOnlyList items={paramStringList(data.params?.egress_deny)} />
-                            </ReadOnlyField>
-                          </>
-                        ) : (
-                          <EgressPolicyEditor
-                            value={{
-                              mode:
-                                typeof data.params?.egress_mode === 'string'
-                                  ? data.params.egress_mode
-                                  : '',
-                              allow: paramStringList(data.params?.egress_allow),
-                              deny: paramStringList(data.params?.egress_deny),
-                            }}
-                            onChange={(patch) =>
-                              handleParamsPatch({
-                                ...(patch.mode !== undefined ? { egress_mode: patch.mode } : {}),
-                                ...(patch.allow !== undefined ? { egress_allow: patch.allow } : {}),
-                                ...(patch.deny !== undefined ? { egress_deny: patch.deny } : {}),
-                              })
-                            }
-                            idPrefix={`step-egress-${nodeId}`}
-                            allowInherit
-                          />
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
+      <PanelSection
+        id="execution"
+        icon={Gauge}
+        title="Execution"
+        summary={execSummary}
+        status={executionStatus}
+        open={isSectionOpen('execution')}
+        onOpenChange={(open) => setSectionOpen('execution', open)}
+      >
+        {executionContent}
+      </PanelSection>
 
-            {data.handler && handlerCatalog.docsAvailable.has(data.handler) && (
-              <HandlerDocsLink handlerId={data.handler} />
-            )}
-          </>
-        ) : data.handler ? (
-          // A handler with no schema: the catalog call failed, or the plugin
-          // that defines it is not installed on this instance - which a run
-          // from an older definition can easily hit. Say so, and fall back to
-          // the stored params so the configuration stays readable.
-          <div className="space-y-3">
-            <div className={EMPTY_STATE_PANEL_CLASS_NAME}>
-              {handlerCatalogLoading
-                ? 'Loading the handler catalog…'
-                : `No schema is available for ${data.handler}. Its plugin may not be installed on this instance.`}
-            </div>
-            {!handlerCatalogLoading && data.params && Object.keys(data.params).length > 0 && (
-              <div className="space-y-2">
-                <FieldLabel className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                  Stored Parameters
-                </FieldLabel>
-                <pre className="overflow-x-auto whitespace-pre-wrap rounded bg-muted px-2 py-1 font-mono text-xs">
-                  {JSON.stringify(data.params, null, 2)}
-                </pre>
-              </div>
-            )}
-          </div>
-        ) : (
-          <div className={EMPTY_STATE_PANEL_CLASS_NAME}>
-            {readOnly
-              ? 'This step has no handler set.'
-              : 'Select a handler in General to configure step behavior.'}
-          </div>
-        )}
-      </TabsContent>
-
-      <TabsContent value="files" className="mt-3 space-y-3">
-        {hasContainerFilesystem ? (
-          <>
-            <ContainerStepFilesTab
-              nodeId={nodeId}
-              data={data}
-              flowId={flowId}
-              artifactSourceNodes={artifactSourceNodes}
-              hasSharedWorkspace={hasSharedWorkspace}
-            />
-
-            {fileTabFields.length > 0 && (
-              <div className="space-y-3 pt-2 border-t">
-                <FieldLabel className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                  Files & Mounts
-                </FieldLabel>
-                {renderSchemaFields(fileTabFields)}
-              </div>
-            )}
-          </>
-        ) : containerBacked ? (
-          <>
-            <div
-              className="space-y-1 text-xs text-muted-foreground"
-              data-testid="tool-step-file-layout"
-            >
-              <p>
-                Selected flow attachments are copied into the container under{' '}
-                <code>/attachments</code>.
-              </p>
-              {hasSharedWorkspace ? (
-                <p>
-                  The run's shared workspace is at <code>/shared</code>
-                  {data.handler === 'tf.plan' && (
-                    <>
-                      ; this plan's working directory is <code>/shared/tf/{nodeId}</code>
-                    </>
-                  )}
-                  {data.handler === 'tf.apply' && (
-                    <>
-                      ; the apply runs in its plan's working directory,{' '}
-                      <code>/shared/tf/&lt;plan step id&gt;</code>
-                    </>
-                  )}
-                  .
-                </p>
-              ) : (
-                <p>
-                  With shared or explicit execution affinity, the run's shared workspace is mounted
-                  at <code>/shared</code>.
-                </p>
-              )}
-            </div>
-
-            {fileTabFields.length > 0 && (
-              <div className="space-y-3 pt-2 border-t">
-                <FieldLabel className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                  Files & Mounts
-                </FieldLabel>
-                {renderSchemaFields(fileTabFields)}
-              </div>
-            )}
-          </>
-        ) : data.handler ? (
-          <div className={EMPTY_STATE_PANEL_CLASS_NAME}>
-            This handler does not expose a container filesystem view.
-          </div>
-        ) : (
-          <div className={EMPTY_STATE_PANEL_CLASS_NAME}>
-            {readOnly
-              ? 'This step has no handler set, so it has no runtime file layout.'
-              : 'Select a handler in General to view the runtime file layout for this step.'}
-          </div>
-        )}
-      </TabsContent>
-    </Tabs>
+      <PanelSection
+        id="step"
+        icon={Tag}
+        title="Step"
+        summary={`${data.name || 'Unnamed'} · ${tagCount} ${tagCount === 1 ? 'tag' : 'tags'} · ID ${nodeId}`}
+        status={{ missing: nameMissing ? 1 : 0 }}
+        open={isSectionOpen('step')}
+        onOpenChange={(open) => setSectionOpen('step', open)}
+      >
+        {stepContent}
+      </PanelSection>
+    </div>
   );
 }

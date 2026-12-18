@@ -413,7 +413,7 @@ async function openDownloadStep(
   }).toPass({ timeout: 15000 });
   await editButton.click();
   await openStepHandlerTab(page);
-  return getGraphEditorRegion(page).getByRole('tabpanel', { name: 'Handler' });
+  return getGraphEditorRegion(page).getByRole('region', { name: 'Handler', exact: true });
 }
 
 async function savedParams(page: Page, saved: () => SavedFlowRequest | null) {

@@ -71,10 +71,33 @@ and - when the step already has a handler - which of the step's settings a
 switch would remove; settings both handlers take are kept. Arrow keys move
 the highlight, **Enter** picks it, **Esc** closes without changing the step.
 
+The step editor is one scrolling column of cards: **Handler** (the handler
+and its settings), **Files & mounts** and **Network access** (for steps that
+run in a container), **Execution** (timeout, trigger limit, device transport
+and worker) and **Step** (name, tags and node ID). Only the Handler card is
+open at first, and the Step card for a step with no name yet; a closed card
+shows a one-line summary. The chips at the top jump to a card and open it,
+and stay in view while the cards scroll. A bar under them names the first
+empty required field, with a **Go to** link that takes you to it.
+
+Inside a card, a handler's settings sit under plain group titles, and the
+ones rarely needed fold under **More options**. A field's help waits behind
+its **Help** link. An empty box says what applies instead, such as **From the
+flow: 600s** or **Once (default)**. The marks mean one thing everywhere:
+
+| Mark | Meaning |
+| --- | --- |
+| **Set** | The field has a value of its own. **Reset** (on hover) clears it. |
+| **Edited** | The value differs from the last save; the field says what it was, and **Undo** puts it back. |
+| **Required** | The step cannot run without a value; the field is outlined in red. |
+
+A handler plugin groups its settings with the `x_group` keyword on a
+setting, and says what an empty box means with `x_empty_text` (for example
+`No limit`); a setting without them shows ungrouped, with its placeholder.
+
 A handler whose plugin ships its own documentation page shows it in the
 browser's **Documentation** tab, and the step editor offers a **Handler
-documentation** link under the Handler field and an **Open handler
-documentation** link in the Handler tab - both open the page, served from
+documentation** link under the Handler field - it opens the page, served from
 the wheel installed on this instance, in the Help drawer's **Installed
 Handlers** topic, which also lists every installed handler. A
 setting whose effect needs spelling out, such as **Allow legacy SSH
@@ -253,8 +276,8 @@ any other failed step, it then takes its failure edge, so the flow can clean
 up or report; with no failure edge the run fails. A step whose worker stops
 responding fails the same way, without waiting for its timeout: within two
 minutes for a container-backed step and ten minutes for any other. The
-timeout is the step's **Timeout Override** (under **Advanced Options** on
-the General tab), else the flow's **Default Step Timeout**, else the
+timeout is the step's **Step timeout** (in its **Execution** card), else the
+flow's **Default Step Timeout**, else the
 handler's own default: 300 seconds for most handlers, longer for long-running
 ones such as `tf.apply` or `flow.run`. When the flow has no default,
 the step editor shows the handler's default if the handler declares one. A
@@ -269,7 +292,7 @@ unless the handler asks for more), whatever the override or the flow default
 says, so the step ends on its own limit and still saves its output. The limit
 is the one the step sets, also under an earlier name of the field, or the
 field's default when the step sets none.
-The step editor then says, under **Timeout Override**, how long the step
+The step editor then says, in the **Step timeout** help and its empty box, how long the step
 gets, and flow validation warns about an override shorter than that. A limit
 set to one of the run's inputs (`{{ inputs.wait }}`, also with `| int`) is
 read from that input's value when the run starts, and raises the timeout the
@@ -302,8 +325,8 @@ edge. The other `policy` settings older flows may carry (`on_failure`,
 
 Each device names the transport plugin its CLI steps use (its **SSH
 Transport**, see [Devices](devices.md)). A step can override that for its
-own connections: open the step, then **Advanced Options** → **Device
-Transport**, and pick an installed transport such as `asyncssh` or
+own connections: open the step's **Execution** card, then **Device
+transport**, and pick an installed transport such as `asyncssh` or
 `scrapli`. **Use each device's transport** (the default) keeps each
 device's choice. The order is: the step's transport, then the device's,
 then the platform default (netmiko). In the flow's definition the field is
@@ -741,7 +764,7 @@ form. See [Use repository files in flows](file-repositories.md#use-repository-fi
 
 Container, Ansible, Terraform and Git commit steps can also read a folder from a
 registered Git repository. Add a row to the step's **Sources** (under
-**Advanced Options**): pick the repository, and optionally a ref, a folder and
+**More options** in its Handler card): pick the repository, and optionally a ref, a folder and
 where the step finds it (`/sources/<repository>` by default). Each run pins the
 ref to one commit, so every step reads the same files. See
 [Pinned run sources](../features/git-integration.md#pinned-run-sources).
