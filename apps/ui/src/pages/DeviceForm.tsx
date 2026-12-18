@@ -95,6 +95,23 @@ function scopedFlag(config: DeviceAccessConfig | undefined, scope: string, field
   return (scoped as Record<string, unknown>)[field] === true;
 }
 
+function scopedFlagOr(
+  config: DeviceAccessConfig | undefined,
+  scope: string,
+  field: string,
+  fallback: boolean,
+): boolean {
+  const scoped = config?.[scope];
+  if (!scoped || typeof scoped !== 'object' || Array.isArray(scoped)) return fallback;
+  const value = (scoped as Record<string, unknown>)[field];
+  return typeof value === 'boolean' ? value : fallback;
+}
+
+function hasScope(config: DeviceAccessConfig | undefined, scope: string): boolean {
+  const scoped = config?.[scope];
+  return !!scoped && typeof scoped === 'object' && !Array.isArray(scoped);
+}
+
 function buildAccessConfig(
   values: {
     sshUsernameRef: string;
@@ -109,11 +126,18 @@ function buildAccessConfig(
     jumpUsernameRef: string;
     jumpPasswordRef: string;
     jumpPrivateKeyRef: string;
+    winrmEnabled: boolean;
+    winrmUsernameRef: string;
+    winrmPasswordRef: string;
+    winrmPort: string;
+    winrmHttps: boolean;
+    winrmVerifyTls: boolean;
+    winrmCaCertRef: string;
   },
   existing?: DeviceAccessConfig,
 ): DeviceAccessConfig {
   // Start from the device's existing config so keys this form doesn't manage
-  // (other scopes like winrm, transport-specific extras) survive a save.
+  // (transport-specific extras, a winrm auth method) survive a save.
   const accessConfig: DeviceAccessConfig = existing
     ? (JSON.parse(JSON.stringify(existing)) as DeviceAccessConfig)
     : {};
@@ -163,6 +187,28 @@ function buildAccessConfig(
     }
   } else {
     accessConfig.jump_host = {};
+  }
+
+  // WinRM: a device with this scope is reached over WinRM instead of SSH, so
+  // switching it off drops the whole scope on save.
+  if (values.winrmEnabled) {
+    const winrm = scope('winrm');
+    setOrDelete(winrm, 'username_ref', values.winrmUsernameRef);
+    setOrDelete(winrm, 'password_ref', values.winrmPasswordRef);
+    setOrDelete(winrm, 'ca_cert_ref', values.winrmCaCertRef);
+    // Stored only when they differ from the defaults (HTTPS, certificate checked).
+    if (values.winrmHttps) delete winrm.https;
+    else winrm.https = false;
+    if (values.winrmVerifyTls) delete winrm.verify_tls;
+    else winrm.verify_tls = false;
+    const winrmPort = Number(values.winrmPort.trim());
+    if (Number.isInteger(winrmPort) && winrmPort >= 1 && winrmPort <= 65535) {
+      winrm.port = winrmPort;
+    } else {
+      delete winrm.port;
+    }
+  } else {
+    accessConfig.winrm = {};
   }
 
   for (const name of Object.keys(accessConfig)) {
@@ -239,6 +285,13 @@ export default function DeviceForm() {
   const [jumpUsernameRef, setJumpUsernameRef] = useState('');
   const [jumpPasswordRef, setJumpPasswordRef] = useState('');
   const [jumpPrivateKeyRef, setJumpPrivateKeyRef] = useState('');
+  const [winrmEnabled, setWinrmEnabled] = useState(false);
+  const [winrmUsernameRef, setWinrmUsernameRef] = useState('');
+  const [winrmPasswordRef, setWinrmPasswordRef] = useState('');
+  const [winrmPort, setWinrmPort] = useState('');
+  const [winrmHttps, setWinrmHttps] = useState(true);
+  const [winrmVerifyTls, setWinrmVerifyTls] = useState(true);
+  const [winrmCaCertRef, setWinrmCaCertRef] = useState('');
 
   const [formInitialized, setFormInitialized] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -289,6 +342,13 @@ export default function DeviceForm() {
         jumpUsernameRef,
         jumpPasswordRef,
         jumpPrivateKeyRef,
+        winrmEnabled,
+        winrmUsernameRef,
+        winrmPasswordRef,
+        winrmPort,
+        winrmHttps,
+        winrmVerifyTls,
+        winrmCaCertRef,
       }),
     [
       attributes,
@@ -312,6 +372,13 @@ export default function DeviceForm() {
       sshTransport,
       sshUsernameRef,
       tags,
+      winrmCaCertRef,
+      winrmEnabled,
+      winrmHttps,
+      winrmPasswordRef,
+      winrmPort,
+      winrmUsernameRef,
+      winrmVerifyTls,
     ],
   );
 
@@ -339,6 +406,13 @@ export default function DeviceForm() {
         jumpUsernameRef: '',
         jumpPasswordRef: '',
         jumpPrivateKeyRef: '',
+        winrmEnabled: false,
+        winrmUsernameRef: '',
+        winrmPasswordRef: '',
+        winrmPort: '',
+        winrmHttps: true,
+        winrmVerifyTls: true,
+        winrmCaCertRef: '',
       });
     }
 
@@ -370,6 +444,13 @@ export default function DeviceForm() {
         scopedRef(device.access_config, 'jump_host', 'username'),
       jumpPasswordRef: scopedRef(device.access_config, 'jump_host', 'password_ref'),
       jumpPrivateKeyRef: scopedRef(device.access_config, 'jump_host', 'private_key_ref'),
+      winrmEnabled: hasScope(device.access_config, 'winrm'),
+      winrmUsernameRef: scopedRef(device.access_config, 'winrm', 'username_ref'),
+      winrmPasswordRef: scopedRef(device.access_config, 'winrm', 'password_ref'),
+      winrmPort: scopedNumber(device.access_config, 'winrm', 'port'),
+      winrmHttps: scopedFlagOr(device.access_config, 'winrm', 'https', true),
+      winrmVerifyTls: scopedFlagOr(device.access_config, 'winrm', 'verify_tls', true),
+      winrmCaCertRef: scopedRef(device.access_config, 'winrm', 'ca_cert_ref'),
     });
   }, [device, mode]);
 
@@ -420,6 +501,13 @@ export default function DeviceForm() {
     );
     setJumpPasswordRef(scopedRef(device.access_config, 'jump_host', 'password_ref'));
     setJumpPrivateKeyRef(scopedRef(device.access_config, 'jump_host', 'private_key_ref'));
+    setWinrmEnabled(hasScope(device.access_config, 'winrm'));
+    setWinrmUsernameRef(scopedRef(device.access_config, 'winrm', 'username_ref'));
+    setWinrmPasswordRef(scopedRef(device.access_config, 'winrm', 'password_ref'));
+    setWinrmPort(scopedNumber(device.access_config, 'winrm', 'port'));
+    setWinrmHttps(scopedFlagOr(device.access_config, 'winrm', 'https', true));
+    setWinrmVerifyTls(scopedFlagOr(device.access_config, 'winrm', 'verify_tls', true));
+    setWinrmCaCertRef(scopedRef(device.access_config, 'winrm', 'ca_cert_ref'));
     setTags(tagsToChips(effectiveTags(device)));
 
     setFormInitialized(true);
@@ -443,6 +531,17 @@ export default function DeviceForm() {
       }
       if (!jumpPasswordRef.trim() && !jumpPrivateKeyRef.trim()) {
         setError('A jump host requires a password ref or a private key ref');
+        return;
+      }
+    }
+
+    if (winrmEnabled) {
+      if (!winrmUsernameRef.trim() || !winrmPasswordRef.trim()) {
+        setError('WinRM access requires a username ref and a password ref');
+        return;
+      }
+      if (jumpHost.trim()) {
+        setError('WinRM cannot go through a jump host yet: clear the jump host or turn WinRM off');
         return;
       }
     }
@@ -476,6 +575,13 @@ export default function DeviceForm() {
             jumpUsernameRef,
             jumpPasswordRef,
             jumpPrivateKeyRef,
+            winrmEnabled,
+            winrmUsernameRef,
+            winrmPasswordRef,
+            winrmPort,
+            winrmHttps,
+            winrmVerifyTls,
+            winrmCaCertRef,
           },
           mode === 'create' ? undefined : device?.access_config,
         ),
@@ -967,6 +1073,109 @@ export default function DeviceForm() {
                     </p>
                   </div>
                 </div>
+              </div>
+              <div className="border-t border-border pt-4 space-y-3">
+                <h4 className="text-sm font-medium text-foreground">
+                  WinRM (Windows Remote Management)
+                </h4>
+                <label
+                  htmlFor="winrmEnabled"
+                  className="flex items-center gap-2 text-sm font-medium"
+                >
+                  <Checkbox
+                    id="winrmEnabled"
+                    checked={winrmEnabled}
+                    onCheckedChange={(checked) => setWinrmEnabled(checked === true)}
+                  />
+                  Reach this host over WinRM
+                </label>
+                <p className="text-xs text-muted-foreground">
+                  For Windows servers. Shell steps then run their commands in cmd.exe over WinRM
+                  instead of SSH, logging in with NTLM. The SSH settings above are not used for
+                  them.
+                </p>
+
+                {winrmEnabled && (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="winrmUsernameRef">WinRM Username Ref</Label>
+                      <Input
+                        id="winrmUsernameRef"
+                        value={winrmUsernameRef}
+                        onChange={(e) => setWinrmUsernameRef(e.target.value)}
+                        placeholder="svc-hegemony@corp.example or {{ secret('vault://win/username') }}"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <Label htmlFor="winrmPasswordRef">WinRM Password Ref</Label>
+                      <Input
+                        id="winrmPasswordRef"
+                        value={winrmPasswordRef}
+                        onChange={(e) => setWinrmPasswordRef(e.target.value)}
+                        placeholder="{{ secret('vault://win/password') }}"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <Label htmlFor="winrmPort">WinRM Port</Label>
+                      <Input
+                        id="winrmPort"
+                        type="number"
+                        min={1}
+                        max={65535}
+                        value={winrmPort}
+                        onChange={(e) => setWinrmPort(e.target.value)}
+                        placeholder={winrmHttps ? '5986' : '5985'}
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <Label htmlFor="winrmCaCertRef">CA Certificate Ref</Label>
+                      <Input
+                        id="winrmCaCertRef"
+                        value={winrmCaCertRef}
+                        disabled={!winrmHttps || !winrmVerifyTls}
+                        onChange={(e) => setWinrmCaCertRef(e.target.value)}
+                        placeholder="{{ secret('vault://win/ca_pem') }}"
+                      />
+                      <p className="text-xs text-muted-foreground">
+                        Optional. The CA that signed the host&apos;s certificate, when the
+                        worker&apos;s own trust store does not have it.
+                      </p>
+                    </div>
+
+                    <div className="space-y-1.5 md:col-span-2">
+                      <label
+                        htmlFor="winrmHttps"
+                        className="flex items-center gap-2 text-sm font-medium"
+                      >
+                        <Checkbox
+                          id="winrmHttps"
+                          checked={winrmHttps}
+                          onCheckedChange={(checked) => setWinrmHttps(checked === true)}
+                        />
+                        Use HTTPS
+                      </label>
+                      <label
+                        htmlFor="winrmVerifyTls"
+                        className="flex items-center gap-2 text-sm font-medium"
+                      >
+                        <Checkbox
+                          id="winrmVerifyTls"
+                          checked={winrmVerifyTls}
+                          disabled={!winrmHttps}
+                          onCheckedChange={(checked) => setWinrmVerifyTls(checked === true)}
+                        />
+                        Check the host&apos;s TLS certificate
+                      </label>
+                      <p className="text-xs text-muted-foreground">
+                        Keep both on. Over plain HTTP the messages are still encrypted with the NTLM
+                        session key, but the host is not authenticated.
+                      </p>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 

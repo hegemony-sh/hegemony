@@ -60,8 +60,10 @@ stream.
   streams says so with `streams_timing_output` (CLI timing mode) or
   `streams_exec_output` (shell), and the handler then skips its
   completed-output emission, so nothing is posted twice. The transport, not
-  the handler, writes the `$ command` marker line.
-- **Handlers that read output as it comes.** The host's shell transport also
+  the handler, writes the `$ command` marker line. The WinRM shell
+  transport (`apps/worker/winrm_transport.py`) streams the same way, polling
+  the host every few seconds, and marks each command with `> command`.
+- **Handlers that read output as it comes.** The host's shell transports (SSH and WinRM) also
   offers `run_streaming(command, timeout=, on_output=)` and says so with
   `supports_exec_stream` (the step SDK's `ShellStreamTransport`). It reads
   the process incrementally whether or not a sink is bound, and calls

@@ -107,14 +107,30 @@ async def test_open_shell_transport_connects_with_resolved_credentials(monkeypat
     assert captured["client_keys"] is None
 
 
-async def test_open_shell_transport_rejects_winrm_for_now():
+async def test_open_shell_transport_picks_winrm_for_a_winrm_section(monkeypatch):
     device = {
         "id": "win-1",
         "mgmt_host": "192.0.2.20",
-        "access_config": {"winrm": {"username_ref": "u", "password_ref": "p"}},
+        "access_config": {
+            "ssh": {"username_ref": "deploy", "password_ref": "deploy-pass"},
+            "winrm": {"username_ref": "u", "password_ref": "p"},
+        },
     }
-    with pytest.raises(NotImplementedError, match="WinRM"):
-        await open_shell_transport(device)
+    opened: dict = {}
+
+    async def fake_open_winrm(dev, settings, *, connect_timeout=None):
+        opened.update(device=dev, settings=settings, connect_timeout=connect_timeout)
+        return "winrm-transport"
+
+    async def no_ssh(*args, **kwargs):
+        raise AssertionError("a WinRM device must not be dialled over SSH")
+
+    monkeypatch.setattr("apps.worker.shell_transport.open_winrm_transport", fake_open_winrm)
+    monkeypatch.setattr("asyncssh.connect", no_ssh)
+
+    assert await open_shell_transport(device, connect_timeout=4) == "winrm-transport"
+    assert opened["settings"].port == 5986
+    assert opened["connect_timeout"] == 4
 
 
 async def test_open_shell_transport_requires_host():

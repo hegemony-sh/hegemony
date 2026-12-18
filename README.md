@@ -33,7 +33,7 @@ would rather write durable workflows in code (use Temporal directly).
 ## Status
 
 - **Maturity.** Lab-proven, not yet proven in production. Pilot it in a lab first, and read the [Production Hardening Guide](docs/deployment/production-hardening.md), which covers every development default that must change, before you expose an instance.
-- **Supported platforms.** No device software upgrade steps ship yet. Shell steps run over SSH; WinRM is not supported. See [Device Access](TODO.md#device-access).
+- **Supported platforms.** No device software upgrade steps ship yet. Shell steps run over SSH, or over WinRM with NTLM login for Windows servers (no Kerberos yet). See [Device Access](TODO.md#device-access).
 - **Single instance.** Running more than one API instance has caveats: the webhook rate limiter keeps its counters in memory per instance ([Webhooks](TODO.md#webhooks)), and the BFF session tickets that authenticate the UI's live event streams are in-process unless you switch to the Valkey store ([Multi-replica deployments](docs/deployment/production-hardening.md#multi-replica-deployments)).
 - **Versions and support.** Releases and their notes are on the [Releases page](https://github.com/hegemony-sh/hegemony/releases); read them before you upgrade. [hegemony.sh/docs/releases](https://hegemony.sh/docs/releases) names the current stable release and its matching demo, and [hegemony.sh/docs/compatibility](https://hegemony.sh/docs/compatibility) the plugin releases it was tested with. Prereleases (`-rc.N`) are for testing only. The security-fix and long-term-support policy is in [SECURITY.md](SECURITY.md#supported-versions).
 - **What is missing.** [TODO.md](TODO.md) is the backlog of unbuilt features and known limits.

@@ -68,6 +68,7 @@ from ..schemas import (
     FileRepositoryFolder,
     FileRepositoryFolderCreate,
     FileRepositoryFolderRenameRequest,
+    FileRepositoryFolderSummary,
     FileRepositoryKindInfo,
     FileRepositoryKindsResponse,
     FileRepositoryTestConnectionResult,
@@ -2291,6 +2292,71 @@ async def list_file_repository_folders(
     )
     rows = result.scalars().all()
     return [FileRepositoryFolder.model_validate(row) for row in rows]
+
+
+@router.get(
+    "/{file_repository_id}/folders/summary",
+    response_model=list[FileRepositoryFolderSummary],
+    responses={
+        404: {"description": "Not Found - file repository does not exist", "model": ErrorDetail},
+        **AUTH_ERROR_RESPONSES,
+    },
+)
+async def list_file_repository_folder_summary(
+    file_repository_id: UUID,
+    org: CurrentOrg,
+    db: AsyncSession = Depends(get_db),
+) -> list[FileRepositoryFolderSummary]:
+    """List every folder of a repository once, with the number of files directly in it.
+
+    Covers folders created on their own and folders implied by the files'
+    paths, ancestors included, so a browser can draw the whole tree without
+    listing every file.
+    """
+    file_repository = await _get_file_repository_in_org(db, file_repository_id, org, readable=True)
+    if not file_repository:
+        raise HTTPException(status_code=404, detail="File repository not found")
+
+    registered_rows = await db.execute(
+        select(FileRepositoryFolderModel.path).where(
+            FileRepositoryFolderModel.file_repository_id == file_repository_id
+        )
+    )
+    folder_expr = _folder_expr()
+    count_rows = await db.execute(
+        select(folder_expr, func.count())
+        .where(
+            StoredFileModel.file_repository_id == file_repository_id,
+            StoredFileModel.deleted_at.is_(None),
+            folder_expr.is_not(None),
+            folder_expr != "",
+        )
+        .group_by(folder_expr)
+    )
+
+    file_counts: dict[str, int] = {}
+    for raw_path, count in count_rows.all():
+        # Stored paths were normalized on write; a trim is enough here, and a
+        # stray legacy value must not fail the whole listing.
+        path = (raw_path or "").strip("/")
+        if path:
+            file_counts[path] = file_counts.get(path, 0) + int(count)
+    registered = {(path or "").strip("/") for (path,) in registered_rows.all()}
+    registered.discard("")
+
+    # Every ancestor of a folder is a folder too, with or without files of its own.
+    paths: set[str] = set()
+    for path in registered | file_counts.keys():
+        parts = path.split("/")
+        for depth in range(1, len(parts) + 1):
+            paths.add("/".join(parts[:depth]))
+
+    return [
+        FileRepositoryFolderSummary(
+            path=path, file_count=file_counts.get(path, 0), registered=path in registered
+        )
+        for path in sorted(paths)
+    ]
 
 
 @router.post(
