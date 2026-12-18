@@ -19,6 +19,11 @@ environment, siblings included. What that gate cannot see, per pinned checkout:
   file under ``tests/`` that keeps its upstream licence (``THIRD_PARTY_TEST_LICENCES``)
   may bring that licence's text, as long as nothing outside ``tests/`` uses it:
   no wheel ships ``tests/``, so the licence never reaches what the platform installs.
+  The one other place it may appear is a file named in ``VENDORED_FILES``: an
+  unmodified third-party file a plugin wheel ships under its upstream licence (or
+  a file compiled straight from one), reviewed and listed here one path at a time.
+  The package that ships it declares both licences. Text between
+  ``REUSE-IgnoreStart`` and ``REUSE-IgnoreEnd`` is skipped, as the REUSE tool does.
 * **Their container images.** A plugin repository that builds images under
   ``images/`` publishes them, or points its steps at them, and must carry its
   own licence gate, ``scripts/check_image_licenses.py``, which reviews every
@@ -63,6 +68,32 @@ ALLOW_MISSING_GATE: dict[str, str] = {}
 #: platform installs. Each must be one-way compatible with AGPL-3.0-or-later.
 THIRD_PARTY_TEST_LICENCES = {"Apache-2.0"}
 
+#: Third-party files a plugin wheel ships under their upstream licence, by
+#: repository and path. Each is unmodified upstream code, or compiled straight
+#: from it, under a licence in ``THIRD_PARTY_TEST_LICENCES`` (one-way compatible
+#: with AGPL-3.0-or-later). LICENSING.md, "Plugin repositories", says why each
+#: is allowed. A listed path that no longer exists fails, so the list stays true.
+VENDORED_FILES: dict[str, dict[str, str]] = {
+    # openconfig/gnmi's protocol files, kept as published, and the descriptors
+    # the gnmi steps compile from them (their only copy of the gNMI schema).
+    "hegemony-step-plugins": {
+        "plugins/steps_gnmi/src/hegemony_steps_gnmi/proto/gnmi.proto": "Apache-2.0",
+        "plugins/steps_gnmi/src/hegemony_steps_gnmi/proto/gnmi_ext.proto": "Apache-2.0",
+        "plugins/steps_gnmi/src/hegemony_steps_gnmi/_descriptors.py": "Apache-2.0",
+    },
+}
+
+#: Files whose release still carries an SPDX tag in a template it writes out, not
+#: as its own licence, keyed to the pinned ref the allowance is for. Later
+#: releases wrap such a template in REUSE-IgnoreStart/End. It applies only while
+#: ``.github/plugin-pins.json`` pins exactly that ref; once the pin moves, this
+#: script fails until the entry is removed, so the exception cannot outlive it.
+TEMPLATE_HEADERS_AT_REF: dict[str, tuple[str, frozenset[str]]] = {
+    # gen_gnmi_descriptors.py writes _descriptors.py's Apache-2.0 header;
+    # hegemony-step-plugins fixed it after v0.72.0.
+    "hegemony-step-plugins": ("v0.72.0", frozenset({"scripts/gen_gnmi_descriptors.py"})),
+}
+
 #: The directory a third-party test file must sit in, at the repository root.
 TESTS_DIR = "tests"
 
@@ -72,7 +103,13 @@ GATE = Path("scripts") / "check_image_licenses.py"
 SPDX_HEADER = re.compile(
     r"^\s*(?:(?:#|//|/\*|\*|<!--)\s*)?SPDX-License-Identifier:\s*(.+?)\s*(?:\*/|-->)?\s*$", re.M
 )
+REUSE_IGNORED = re.compile(r"REUSE-IgnoreStart.*?(?:REUSE-IgnoreEnd|\Z)", re.S)
 # REUSE-IgnoreEnd
+
+
+def spdx_expressions(text: str) -> list[str]:
+    """The SPDX licence expressions ``text`` declares, outside REUSE-Ignore regions."""
+    return SPDX_HEADER.findall(REUSE_IGNORED.sub("", text))
 
 
 def reuse_glob(pattern: str) -> re.Pattern[str]:
@@ -124,10 +161,40 @@ def listed_files(checkout: Path) -> list[Path]:
     return [p for p in paths if p.is_file() and p.parent != checkout / "LICENSES"]
 
 
-def check_test_only_licence(checkout: Path, licence: str) -> list[str]:
-    """Allow ``licence`` only for third-party files under ``tests/``, never for shipped code."""
+def check_test_only_licence(
+    checkout: Path,
+    licence: str,
+    vendored: dict[str, str] | None = None,
+    templates: frozenset[str] = frozenset(),
+) -> list[str]:
+    """Allow ``licence`` only for third-party files under ``tests/`` or named in ``vendored``.
+
+    ``vendored`` maps a path to the licence it keeps (``VENDORED_FILES``); the
+    package that ships such a file may declare ``licence`` next to its own.
+    ``templates`` are files whose ``licence`` tag is a template they write out
+    (``TEMPLATE_HEADERS_AT_REF``); their tags are not read.
+    """
     failures = []
     used = False
+    allowed = {path for path, kept in (vendored or {}).items() if kept == licence}
+    for path in sorted(allowed):
+        if not (checkout / path).is_file():
+            failures.append(
+                f"{path}: is listed in VENDORED_FILES for {licence} but does not exist; "
+                f"remove the entry"
+            )
+    # The package that ships a vendored file: the nearest pyproject.toml above it.
+    shipping_dirs = {
+        next(
+            (
+                d.as_posix()
+                for d in Path(path).parents
+                if (checkout / d / "pyproject.toml").is_file()
+            ),
+            None,
+        )
+        for path in allowed
+    } - {None}
     files = listed_files(checkout)
     test_files = [
         path.relative_to(checkout).as_posix()
@@ -137,12 +204,14 @@ def check_test_only_licence(checkout: Path, licence: str) -> list[str]:
     for path in files:
         relative = path.relative_to(checkout)
         in_tests = relative.parts[0] == TESTS_DIR
+        if relative.as_posix() in templates:
+            continue
         try:
             text = path.read_text(encoding="utf-8")
         except UnicodeDecodeError:
             continue
-        if any(licence in expression for expression in SPDX_HEADER.findall(text)):
-            if in_tests:
+        if any(licence in expression for expression in spdx_expressions(text)):
+            if in_tests or relative.as_posix() in allowed:
                 used = True
             else:
                 failures.append(
@@ -151,7 +220,17 @@ def check_test_only_licence(checkout: Path, licence: str) -> list[str]:
         if path.name == "pyproject.toml":
             declared = tomllib.loads(text).get("project", {}).get("license", "")
             if licence in str(declared):
-                failures.append(f"{relative}: {licence} is not a plugin package licence")
+                if relative.parent.as_posix() not in shipping_dirs:
+                    failures.append(f"{relative}: {licence} is not a plugin package licence")
+                elif " OR " in f" {declared} " or not FIRST_PARTY_LICENCES & set(
+                    re.findall(r"[\w.+-]+", str(declared))
+                ):
+                    # It ships first-party code too, under the project's licence,
+                    # so both apply: "AGPL-3.0-or-later AND Apache-2.0".
+                    failures.append(
+                        f"{relative}: a package that ships vendored {licence} files must declare "
+                        f"its own licence AND {licence}"
+                    )
         if path.name == "REUSE.toml":
             # Annotation paths are relative to the REUSE.toml that holds them.
             base = relative.parent.as_posix()
@@ -163,14 +242,17 @@ def check_test_only_licence(checkout: Path, licence: str) -> list[str]:
                 annotated = [annotated] if isinstance(annotated, str) else annotated
                 resolved = [f"{prefix}{pattern}" for pattern in map(str, annotated)]
                 if not resolved or not all(
-                    full.startswith(f"{TESTS_DIR}/") and ".." not in full.split("/")
+                    (full.startswith(f"{TESTS_DIR}/") and ".." not in full.split("/"))
+                    or full in allowed
                     for full in resolved
                 ):
                     failures.append(
                         f"{relative}: an annotation for {licence} must cover only paths under "
-                        f"{TESTS_DIR}/"
+                        f"{TESTS_DIR}/ or files named in VENDORED_FILES"
                     )
-                elif any(reuse_glob(full).match(name) for full in resolved for name in test_files):
+                elif any(full in allowed for full in resolved) or any(
+                    reuse_glob(full).match(name) for full in resolved for name in test_files
+                ):
                     used = True
     if not used and not failures:
         failures.append(f"LICENSES/{licence}.txt is used by no third-party file under {TESTS_DIR}/")
@@ -181,9 +263,7 @@ def check_conduct_licence(checkout: Path) -> list[str]:
     """Allow CC-BY-4.0 only for the attributed Code of Conduct, not plugin code."""
     licence = "CC-BY-4.0"
     conduct = checkout / "CODE_OF_CONDUCT.md"
-    if not conduct.is_file() or SPDX_HEADER.findall(conduct.read_text(encoding="utf-8")) != [
-        licence
-    ]:
+    if not conduct.is_file() or spdx_expressions(conduct.read_text(encoding="utf-8")) != [licence]:
         return ["CC-BY-4.0 requires CODE_OF_CONDUCT.md with its own CC-BY-4.0 SPDX header"]
 
     failures = []
@@ -195,7 +275,7 @@ def check_conduct_licence(checkout: Path) -> list[str]:
         except UnicodeDecodeError:
             continue
         relative = path.relative_to(checkout)
-        if any(licence in expression for expression in SPDX_HEADER.findall(text)):
+        if any(licence in expression for expression in spdx_expressions(text)):
             failures.append(f"{relative}: CC-BY-4.0 is reserved for CODE_OF_CONDUCT.md")
         if path.name == "pyproject.toml":
             declared = tomllib.loads(text).get("project", {}).get("license", "")
@@ -217,7 +297,12 @@ def check_conduct_licence(checkout: Path) -> list[str]:
 
 
 def check_repository(
-    name: str, checkout: Path, *, allow_missing_gate: set[str], strict: bool
+    name: str,
+    checkout: Path,
+    *,
+    allow_missing_gate: set[str],
+    strict: bool,
+    templates: frozenset[str] = frozenset(),
 ) -> tuple[list[str], list[str], str]:
     """``(failures, warnings, summary)`` for one pinned plugin repository."""
     failures: list[str] = []
@@ -238,9 +323,20 @@ def check_repository(
         failures.append(f"{name}: has no approved first-party code licence text in LICENSES/.")
     if "CC-BY-4.0" in licences:
         failures.extend(f"{name}: {problem}" for problem in check_conduct_licence(checkout))
+    vendored = VENDORED_FILES.get(name, {})
+    for licence in sorted(set(vendored.values()) - licences):
+        failures.append(
+            f"{name}: VENDORED_FILES lists {licence} files, but LICENSES/{licence}.txt is missing"
+        )
+        failures.extend(
+            f"{name}: {problem}"
+            for problem in check_test_only_licence(checkout, licence, vendored, templates)
+            if "is listed in VENDORED_FILES" in problem
+        )
     for licence in sorted((licences - FIRST_PARTY_LICENCES) & THIRD_PARTY_TEST_LICENCES):
         failures.extend(
-            f"{name}: {problem}" for problem in check_test_only_licence(checkout, licence)
+            f"{name}: {problem}"
+            for problem in check_test_only_licence(checkout, licence, vendored, templates)
         )
     allowed = FIRST_PARTY_LICENCES | THIRD_PARTY_TEST_LICENCES | {"CC-BY-4.0"}
     for licence in sorted(licences - allowed):
@@ -318,9 +414,26 @@ def main(argv: list[str] | None = None) -> int:
                 f"      {ref}, but the pin is {pinned}. Remove the entry: the release the pin\n"
                 f"      names must carry its image licence gate."
             )
+    templates: dict[str, frozenset[str]] = {}
+    for name, (ref, paths) in sorted(TEMPLATE_HEADERS_AT_REF.items()):
+        if name not in pins:
+            continue
+        pinned = pins[name].get("ref")
+        if pinned == ref:
+            templates[name] = paths
+        else:
+            failures.append(
+                f"{name}: TEMPLATE_HEADERS_AT_REF in scripts/check-plugin-licenses.py is for\n"
+                f"      {ref}, but the pin is {pinned}. Remove the entry: the release the pin\n"
+                f"      names must keep its templates inside REUSE-IgnoreStart/End."
+            )
     for name in names:
         repo_failures, repo_warnings, summary = check_repository(
-            name, args.siblings / name, allow_missing_gate=allow, strict=args.strict
+            name,
+            args.siblings / name,
+            allow_missing_gate=allow,
+            strict=args.strict,
+            templates=templates.get(name, frozenset()),
         )
         failures += repo_failures
         warnings += repo_warnings

@@ -187,6 +187,30 @@ def reject_invalid_winrm(value: Any, path: str) -> Any:
     return value
 
 
+def reject_invalid_gnmi(value: Any, path: str) -> Any:
+    """Refuse an ``access_config.gnmi`` section the gnmi steps could not use.
+
+    The section holds only the device's own gNMI ``port``, which the steps dial
+    instead of the step's Port. A text or out-of-range port would fail every
+    run that reaches the device, so saving refuses it and names the field.
+    """
+    if not isinstance(value, dict) or "gnmi" not in value:
+        return value
+    block = value["gnmi"]
+    where = f"{path}.gnmi"
+    if not isinstance(block, dict):
+        raise ValueError(f"{where} must be an object")
+    unknown = sorted(str(key) for key in block if key != "port")
+    if unknown:
+        raise ValueError(f"{where} has unknown keys: {', '.join(unknown)} (allowed: port)")
+    port = block.get("port")
+    if "port" in block and (
+        not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535
+    ):
+        raise ValueError(f"{where}.port must be a port number (1-65535)")
+    return value
+
+
 def validate_git_secret_ref(value: str | None, field_name: str) -> str | None:
     """Require a ``{{ secret('…') }}`` reference for a git credential field.
 
@@ -2278,6 +2302,7 @@ class DeviceCreate(BaseModel):
         """Device credentials are org content: ``env()``/``file()`` are refused."""
         reject_non_boolean_legacy_ssh(value, "access_config")
         reject_invalid_winrm(value, "access_config")
+        reject_invalid_gnmi(value, "access_config")
         return reject_env_file_refs(value, "access_config")
 
 
@@ -2340,6 +2365,7 @@ class DeviceUpdate(BaseModel):
         """Device credentials are org content: ``env()``/``file()`` are refused."""
         reject_non_boolean_legacy_ssh(value, "access_config")
         reject_invalid_winrm(value, "access_config")
+        reject_invalid_gnmi(value, "access_config")
         return reject_env_file_refs(value, "access_config")
 
 

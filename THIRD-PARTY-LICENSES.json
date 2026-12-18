@@ -153,15 +153,15 @@
       "license": "MIT",
       "source": "declared"
     },
-    "hegemony-inventory-git==0.12.0": {
+    "hegemony-inventory-git==0.13.0": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-inventory-netbox==0.12.1": {
+    "hegemony-inventory-netbox==0.13.0": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-inventory-sdk==0.12.0": {
+    "hegemony-inventory-sdk==0.13.0": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
@@ -209,11 +209,11 @@
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-steps-ansible==0.69.1": {
+    "hegemony-steps-ansible==0.72.0": {
       "license": "AGPL-3.0-or-later AND MIT",
       "source": "expression"
     },
-    "hegemony-steps-container==0.69.1": {
+    "hegemony-steps-container==0.72.0": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
@@ -229,15 +229,19 @@
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-steps-git==0.69.1": {
+    "hegemony-steps-git==0.72.0": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-steps-glpi==0.70.0": {
+    "hegemony-steps-glpi==0.72.0": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-steps-http==0.69.1": {
+    "hegemony-steps-gnmi==0.72.0": {
+      "license": "AGPL-3.0-or-later AND Apache-2.0",
+      "source": "expression"
+    },
+    "hegemony-steps-http==0.72.0": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
@@ -245,7 +249,7 @@
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-steps-jira==0.69.1": {
+    "hegemony-steps-jira==0.72.0": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
@@ -257,7 +261,7 @@
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-steps-netbox==0.69.1": {
+    "hegemony-steps-netbox==0.72.0": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
@@ -277,7 +281,7 @@
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-steps-servicenow==0.69.1": {
+    "hegemony-steps-servicenow==0.72.0": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
@@ -285,27 +289,27 @@
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-steps-tf==0.69.1": {
+    "hegemony-steps-tf==0.72.0": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-transport-asyncssh==0.69.1": {
+    "hegemony-transport-asyncssh==0.72.0": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-transport-napalm==0.69.1": {
+    "hegemony-transport-napalm==0.72.0": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-transport-netmiko==0.69.1": {
+    "hegemony-transport-netmiko==0.72.0": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-transport-scrapli==0.69.1": {
+    "hegemony-transport-scrapli==0.72.0": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-transport-support==0.69.1": {
+    "hegemony-transport-support==0.72.0": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
