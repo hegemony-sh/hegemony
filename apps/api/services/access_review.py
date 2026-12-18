@@ -38,6 +38,7 @@ from ..schemas import (
     OrgRole,
     PATScope,
 )
+from ..utils.csv_cells import csv_cell
 
 #: Columns of the CSV form, one row per organization role or token.
 CSV_COLUMNS = (
@@ -58,10 +59,6 @@ CSV_COLUMNS = (
     "last_used_at",
     "issued_by",
 )
-
-# A spreadsheet runs a cell that starts with one of these as a formula. Names,
-# emails and token names are chosen by users, so such a cell is written as text.
-_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
 
 def _utc(value: datetime | None) -> datetime | None:
@@ -163,19 +160,6 @@ async def build(db: AsyncSession, *, include_revoked: bool, now: datetime) -> Ac
     )
 
 
-def _cell(value: object) -> str:
-    if value is None:
-        return ""
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if isinstance(value, datetime):
-        return (value if value.tzinfo else value.replace(tzinfo=UTC)).isoformat()
-    text = str(value)
-    if text.startswith(_FORMULA_PREFIXES):
-        return "'" + text
-    return text
-
-
 def _token_row(token: AccessReviewToken) -> dict[str, object]:
     return {
         "access": "token",
@@ -199,7 +183,7 @@ def to_csv(export: AccessReviewExport) -> str:
     writer.writeheader()
 
     def write(row: dict[str, object]) -> None:
-        writer.writerow({column: _cell(row.get(column)) for column in CSV_COLUMNS})
+        writer.writerow({column: csv_cell(row.get(column)) for column in CSV_COLUMNS})
 
     for user in export.users:
         person = {

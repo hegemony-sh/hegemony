@@ -124,6 +124,10 @@ until they are permanently deleted.
   IPv6 one.
 - **Where:** `audit_logs`. Entries outlive their organization: deleting an
   organization leaves its entries in place.
+- **Copies:** whoever holds `audit_log:export` can pull every entry they may
+  read, with all of the fields above, into a SIEM or an archive
+  ([Exporting the log](../features/audit-log.md#exporting-the-log)). Retention
+  there is that system's, not Hegemony's.
 - **Why:** accountability and security evidence: who changed what, and which
   requests were refused.
 - **How long:** forever by default. Set `HEGEMONY_AUDIT_RETENTION_DAYS` for a

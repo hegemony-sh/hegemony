@@ -32,6 +32,25 @@ resource type, or event type raises under
 `HEGEMONY_AUDIT_STRICT_VOCABULARY` (on in the test suite) and is logged as
 drift in production.
 
+## Journal order (`seq`)
+
+`ts` is set when `emit_audit_log` builds the row, not when the transaction
+commits, so it cannot order the log for a reader that resumes. `seq` does:
+the sequencer (`apps/api/services/audit_sequence.py`) numbers committed
+entries 1, 2, 3, ... with no gaps, under a PostgreSQL advisory lock, each pass
+continuing from the highest number given. An entry still in an open
+transaction is not visible to it, so it gets the next number once it commits.
+A reader that has seen `seq` N has therefore seen every entry up to N.
+
+- Never assign `seq` anywhere else; the unique index `ix_audit_logs_seq`
+  refuses a number given twice.
+- The append-only trigger allows exactly this update: `seq` set once, on an
+  entry that has none, with no other column changed.
+- The export route (`GET /audit-logs/export`) runs a pass before it reads.
+  The push stream will run the same function from its own loop.
+- `hegemony.v1` (`apps/api/services/audit_export.py`) is the form an entry
+  takes outside the platform. Add fields to it; never rename or remove one.
+
 ## Safe failure details
 
 Record a stable error code instead of arbitrary exception text in audit

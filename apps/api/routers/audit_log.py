@@ -12,11 +12,12 @@ another organization's or the platform's own. A platform admin sees them all.
 Retention cleanup (``audit_log:cleanup``) is platform-scoped and admin-only.
 """
 
+import logging
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -34,7 +35,12 @@ from ..schemas import (
     AuditLogStats,
     CleanupResult,
 )
+from ..services import audit_export
+from ..services.audit_sequence import sequence_audit_entries
 from ..tenancy import OrgContext
+from ..utils.http_content import attachment_content_disposition
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/audit-logs", tags=["audit"])
 
@@ -58,16 +64,8 @@ def _org_scope_filters(org: OrgContext) -> list[ColumnElement[bool]]:
     return [AuditLogModel.org_id == org.org_id, AuditLogModel.org_visible.is_(True)]
 
 
-@router.get(
-    "",
-    response_model=AuditLogListResponse,
-    responses=AUTH_ERROR_RESPONSES,
-)
-async def list_audit_logs(
-    org: CurrentOrg,
-    db: AsyncSession = Depends(get_db),
-    page: int = Query(default=1, ge=1),
-    per_page: int = Query(default=50, ge=1, le=100),
+def _entry_filters(
+    *,
     resource_type: str | None = None,
     resource_id: str | None = None,
     action: str | None = None,
@@ -75,57 +73,19 @@ async def list_audit_logs(
     org_id: UUID | None = None,
     start_date: datetime | None = None,
     end_date: datetime | None = None,
-    actions: list[str] | None = Query(
-        None, description="Filter by exact action (repeatable; matches any of the given values)"
-    ),
-    outcomes: list[str] | None = Query(
-        None, description="Filter by exact outcome (repeatable; matches any of the given values)"
-    ),
-    resource_types: list[str] | None = Query(
-        None,
-        description="Filter by exact resource type (repeatable; matches any of the given values)",
-    ),
-    event_types: list[str] | None = Query(
-        None,
-        description="Filter by exact event type (repeatable; matches any of the given values)",
-    ),
-    org_ids: list[UUID | Literal["platform"]] | None = Query(
-        None,
-        description="Filter by organization (repeatable; matches any of the given values; "
-        "'platform' matches platform-level entries without an organization)",
-    ),
-    actor: str | None = Query(
-        None, description="Filter by actor username or subject (contains match)"
-    ),
-    resource: str | None = Query(
-        None, description="Filter by resource type, id, or name (contains match)"
-    ),
-    sort_by: Literal["ts", "action", "resource_type", "actor", "outcome"] = Query(
-        "ts", description="Sort column: ts, action, resource_type, actor, outcome"
-    ),
-    sort_dir: Literal["asc", "desc"] = Query("desc", description="Sort direction: asc or desc"),
-) -> AuditLogListResponse:
-    """List audit log entries with optional filtering.
+    actions: list[str] | None = None,
+    outcomes: list[str] | None = None,
+    resource_types: list[str] | None = None,
+    event_types: list[str] | None = None,
+    org_ids: list[UUID | Literal["platform"]] | None = None,
+    actor: str | None = None,
+    resource: str | None = None,
+) -> list[ColumnElement[bool]]:
+    """The filters a caller asked for, shared by the list and the export.
 
-    Auditor role required. Only a platform admin sees every organization's
-    entries; anyone else sees the active organization's entries only, and the
-    filters below narrow within that.
-
-    Filters:
-    - resource_type: Filter by entity type (site, device, flow, run, schedule)
-    - resource_id: Filter by specific entity ID
-    - action: Filter by action (create, update, soft_delete, restore, permanent_delete, etc.)
-    - actor_sub: Filter by user subject ID
-    - org_id: Filter by organization (platform admins auditing a single tenant)
-    - start_date: Filter entries after this date
-    - end_date: Filter entries before this date
-    - actions / outcomes / resource_types / event_types / org_ids: repeatable
-      exact-match variants used by the UI dropdown filters ('platform' in
-      org_ids matches entries without an organization)
-    - actor: contains match on actor username or subject
-    - resource: contains match on resource type, id, or display name
+    They only narrow: the caller's scope comes from ``_org_scope_filters``.
     """
-    filters = _org_scope_filters(org)
+    filters: list[ColumnElement[bool]] = []
     if resource_type:
         filters.append(AuditLogModel.resource_type == resource_type)
     if org_id:
@@ -199,6 +159,92 @@ async def list_audit_logs(
                 AuditLogModel.resource_name.ilike(resource_pattern),
             )
         )
+    return filters
+
+
+@router.get(
+    "",
+    response_model=AuditLogListResponse,
+    responses=AUTH_ERROR_RESPONSES,
+)
+async def list_audit_logs(
+    org: CurrentOrg,
+    db: AsyncSession = Depends(get_db),
+    page: int = Query(default=1, ge=1),
+    per_page: int = Query(default=50, ge=1, le=100),
+    resource_type: str | None = None,
+    resource_id: str | None = None,
+    action: str | None = None,
+    actor_sub: str | None = None,
+    org_id: UUID | None = None,
+    start_date: datetime | None = None,
+    end_date: datetime | None = None,
+    actions: list[str] | None = Query(
+        None, description="Filter by exact action (repeatable; matches any of the given values)"
+    ),
+    outcomes: list[str] | None = Query(
+        None, description="Filter by exact outcome (repeatable; matches any of the given values)"
+    ),
+    resource_types: list[str] | None = Query(
+        None,
+        description="Filter by exact resource type (repeatable; matches any of the given values)",
+    ),
+    event_types: list[str] | None = Query(
+        None,
+        description="Filter by exact event type (repeatable; matches any of the given values)",
+    ),
+    org_ids: list[UUID | Literal["platform"]] | None = Query(
+        None,
+        description="Filter by organization (repeatable; matches any of the given values; "
+        "'platform' matches platform-level entries without an organization)",
+    ),
+    actor: str | None = Query(
+        None, description="Filter by actor username or subject (contains match)"
+    ),
+    resource: str | None = Query(
+        None, description="Filter by resource type, id, or name (contains match)"
+    ),
+    sort_by: Literal["ts", "action", "resource_type", "actor", "outcome"] = Query(
+        "ts", description="Sort column: ts, action, resource_type, actor, outcome"
+    ),
+    sort_dir: Literal["asc", "desc"] = Query("desc", description="Sort direction: asc or desc"),
+) -> AuditLogListResponse:
+    """List audit log entries with optional filtering.
+
+    Auditor role required. Only a platform admin sees every organization's
+    entries; anyone else sees the active organization's entries only, and the
+    filters below narrow within that.
+
+    Filters:
+    - resource_type: Filter by entity type (site, device, flow, run, schedule)
+    - resource_id: Filter by specific entity ID
+    - action: Filter by action (create, update, soft_delete, restore, permanent_delete, etc.)
+    - actor_sub: Filter by user subject ID
+    - org_id: Filter by organization (platform admins auditing a single tenant)
+    - start_date: Filter entries after this date
+    - end_date: Filter entries before this date
+    - actions / outcomes / resource_types / event_types / org_ids: repeatable
+      exact-match variants used by the UI dropdown filters ('platform' in
+      org_ids matches entries without an organization)
+    - actor: contains match on actor username or subject
+    - resource: contains match on resource type, id, or display name
+    """
+    filters = _org_scope_filters(org) + _entry_filters(
+        resource_type=resource_type,
+        resource_id=resource_id,
+        action=action,
+        actor_sub=actor_sub,
+        org_id=org_id,
+        start_date=start_date,
+        end_date=end_date,
+        actions=actions,
+        outcomes=outcomes,
+        resource_types=resource_types,
+        event_types=event_types,
+        org_ids=org_ids,
+        actor=actor,
+        resource=resource,
+    )
 
     sortable_columns = {
         "ts": AuditLogModel.ts,
@@ -239,6 +285,152 @@ async def list_audit_logs(
         page=page,
         per_page=per_page,
         total_pages=total_pages,
+    )
+
+
+#: Most entries one export call returns. An entry's details are capped at
+#: HEGEMONY_AUDIT_DETAILS_MAX_BYTES (64 KiB by default), so this bounds a response.
+MAX_EXPORT_LIMIT = 1000
+
+#: Response headers of the export. A client resumes with ``after_seq`` set to
+#: the next-cursor value; ``complete`` says whether it has caught up.
+EXPORT_NEXT_HEADER = "X-Hegemony-Next-After-Seq"
+EXPORT_COMPLETE_HEADER = "X-Hegemony-Export-Complete"
+EXPORT_OLDEST_HEADER = "X-Hegemony-Oldest-Seq"
+
+
+@router.get(
+    "/export",
+    response_class=Response,
+    responses={
+        **AUTH_ERROR_RESPONSES,
+        200: {
+            "description": (
+                "Audit entries in journal order: one hegemony.v1 JSON object per line, or CSV. "
+                f"{EXPORT_NEXT_HEADER} is the after_seq to ask with next; "
+                f"{EXPORT_COMPLETE_HEADER} is true when nothing newer was there yet; "
+                f"{EXPORT_OLDEST_HEADER} is the lowest seq retention has kept"
+            ),
+            "content": {audit_export.NDJSON_MEDIA_TYPE: {}, "text/csv": {}},
+        },
+    },
+    summary="Export the audit log in journal order, resuming from a cursor",
+)
+async def export_audit_logs(
+    org: CurrentOrg,
+    db: AsyncSession = Depends(get_db),
+    after_seq: int = Query(
+        0, ge=0, description="Return entries numbered after this; 0 starts at the beginning"
+    ),
+    limit: int = Query(500, ge=1, le=MAX_EXPORT_LIMIT, description="Most entries to return"),
+    format: Literal["ndjson", "csv"] = Query(  # noqa: A002 - the query parameter's name
+        "ndjson", description="ndjson: one hegemony.v1 object per line; csv: one row per entry"
+    ),
+    start_date: datetime | None = Query(None, description="Only entries at or after this time"),
+    end_date: datetime | None = Query(None, description="Only entries at or before this time"),
+    actions: list[str] | None = Query(None, description="Filter by exact action (repeatable)"),
+    outcomes: list[str] | None = Query(None, description="Filter by exact outcome (repeatable)"),
+    resource_types: list[str] | None = Query(
+        None, description="Filter by exact resource type (repeatable)"
+    ),
+    event_types: list[str] | None = Query(
+        None, description="Filter by exact event type (repeatable)"
+    ),
+    org_ids: list[UUID | Literal["platform"]] | None = Query(
+        None,
+        description="Filter by organization (repeatable; 'platform' matches platform-level "
+        "entries without an organization)",
+    ),
+) -> Response:
+    """Export audit entries in journal order, for a SIEM or an archive to pull.
+
+    Auditor role required. The caller reads the same entries as in
+    ``list_audit_logs``: a platform admin every organization's and the
+    platform's own, anyone else the active organization's only.
+
+    Entries come in ``seq`` order, after ``after_seq``. ``seq`` is given after
+    an entry commits, so resuming from the last one read never skips an entry
+    that committed late. Keep the ``X-Hegemony-Next-After-Seq`` value and ask
+    with it next time. With filters, that value moves past entries that did
+    not match, so a filtered export does not read them again.
+
+    When ``X-Hegemony-Oldest-Seq`` is above ``after_seq + 1``, retention has
+    removed entries this client never read.
+    """
+    # Number what has committed since the last pass, and make the numbers
+    # visible, before reading by them.
+    await sequence_audit_entries(db)
+    await db.commit()
+
+    # Every entry numbered up to here is already committed: the sequencer
+    # hands out numbers only under its lock, continuing from the highest.
+    highest = (await db.execute(select(func.coalesce(func.max(AuditLogModel.seq), 0)))).scalar_one()
+    oldest = (await db.execute(select(func.coalesce(func.min(AuditLogModel.seq), 0)))).scalar_one()
+
+    filters = _org_scope_filters(org) + _entry_filters(
+        start_date=start_date,
+        end_date=end_date,
+        actions=actions,
+        outcomes=outcomes,
+        resource_types=resource_types,
+        event_types=event_types,
+        org_ids=org_ids,
+    )
+    rows = (
+        (
+            await db.execute(
+                select(AuditLogModel)
+                .where(
+                    AuditLogModel.seq > after_seq,
+                    AuditLogModel.seq <= highest,
+                    *filters,
+                )
+                .order_by(AuditLogModel.seq.asc())
+                .limit(limit)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    entries = [AuditLogEntry.model_validate(row) for row in rows]
+
+    # A full page may have more behind it; a short one read everything up to
+    # `highest`, matching or not, so the next call starts after that.
+    complete = len(entries) < limit
+    next_after = max(after_seq, highest) if complete else (entries[-1].seq or after_seq)
+
+    logger.info(
+        "Audit log exported",
+        extra={
+            "format": format,
+            "after_seq": after_seq,
+            "next_after_seq": next_after,
+            "entries": len(entries),
+            "complete": complete,
+        },
+    )
+
+    if format == "csv":
+        content, media_type, suffix = (
+            audit_export.to_csv(entries),
+            audit_export.CSV_MEDIA_TYPE,
+            "csv",
+        )
+    else:
+        content = audit_export.to_ndjson(entries)
+        media_type, suffix = audit_export.NDJSON_MEDIA_TYPE, "ndjson"
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={
+            EXPORT_NEXT_HEADER: str(next_after),
+            EXPORT_COMPLETE_HEADER: "true" if complete else "false",
+            EXPORT_OLDEST_HEADER: str(oldest),
+            "Cache-Control": "no-store",
+            "Content-Disposition": attachment_content_disposition(
+                f"hegemony-audit-log-{after_seq + 1}-{next_after}.{suffix}"
+            ),
+        },
     )
 
 

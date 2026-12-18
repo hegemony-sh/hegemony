@@ -2093,8 +2093,17 @@ class AuditLog(Base):
     org_visible: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=text("true")
     )
+    # Position in the journal: 1, 2, 3, ... with no gaps, in the order entries
+    # committed. NULL until the sequencer numbers the entry, after its
+    # transaction commits (apps/api/services/audit_sequence.py). The database
+    # lets this one column be set once; the row stays append-only otherwise.
+    seq: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
     __table_args__ = (
+        # The export cursor, and the guarantee that no two entries share a number
+        Index("ix_audit_logs_seq", "seq", unique=True),
+        # What the sequencer numbers next, oldest first
+        Index("ix_audit_logs_unsequenced", "ts", "id", postgresql_where=text("seq IS NULL")),
         # Hot path: org-scoped audit views ordered by recency
         Index("ix_audit_logs_org_ts", "org_id", "ts"),
         # Default listing and the retention cutoff scan
