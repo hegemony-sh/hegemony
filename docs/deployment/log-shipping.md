@@ -76,7 +76,9 @@ the shipped copy (the local copy still has it, until it rotates) when:
   fills, after which the exporter drops batches.
 
 The audit log in the database is the record that must not lose an entry; the
-shipped mirror is a copy for searching and alerting.
+shipped mirror is a copy for searching and alerting. For a complete copy, pull
+the log through the [export API](../features/audit-log.md#exporting-the-log):
+it resumes from a cursor and misses no entry.
 
 Docker splits a line longer than 16 KiB into parts, and the collector cannot
 join them again. Each part is shipped as its own record with the attributes

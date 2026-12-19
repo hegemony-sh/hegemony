@@ -575,6 +575,9 @@ audit_log:view:
   - GET /audit-logs/stats
   - GET /audit-logs/{audit_id}
   - GET /audit-logs/resource/{resource_type}/{resource_id}
+audit_log:export:
+  # Org-scoped like audit_log:view.
+  - GET /audit-logs/export
 audit_log:cleanup:
   # Platform-scoped (org_scope.PLATFORM_PATH_PATTERNS): retention spans every organization.
   - POST /audit-logs/cleanup

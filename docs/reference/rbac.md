@@ -9,7 +9,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 # Permissions (RBAC)
 
-Every API route belongs to exactly one **action** - a `resource:verb` key such as `flow:view` or `run:trigger` - declared in `apps/api/auth/actions.yaml` with a default policy and a description. `apps/api/auth/routes.yaml` maps every route to its action, and the loader in `apps/api/auth/permissions.py` flattens the two files into the rule table that `RBACMiddleware` enforces on every request (most specific path wins). A route's default policy is its action's policy. This page lists the 125 actions across 47 resources, in registry order, with the 410 route rules they cover.
+Every API route belongs to exactly one **action** - a `resource:verb` key such as `flow:view` or `run:trigger` - declared in `apps/api/auth/actions.yaml` with a default policy and a description. `apps/api/auth/routes.yaml` maps every route to its action, and the loader in `apps/api/auth/permissions.py` flattens the two files into the rule table that `RBACMiddleware` enforces on every request (most specific path wins). A route's default policy is its action's policy. This page lists the 126 actions across 47 resources, in registry order, with the 411 route rules they cover.
 
 Administrators change who may do what at runtime under **Settings → Permissions**, which has two tabs:
 
@@ -1406,6 +1406,16 @@ Default policy: `auditor` — granted to roles `admin`, `auditor`, `editor`, `op
 | GET | `/audit-logs/resource/{resource_type}/{resource_id}` |
 | GET | `/audit-logs/{audit_id}` |
 | GET | `/audit-logs` |
+
+### `audit_log:export`
+
+Bulk export of the audit log in journal order (NDJSON or CSV), resuming from a cursor; meant for a SIEM or an archive that pulls on a schedule. Reads the same entries as audit_log:view. Each call also numbers entries committed since the last one.
+
+Default policy: `auditor` — granted to roles `admin`, `auditor`, `editor`, `operator`.
+
+| Methods | Path |
+| --- | --- |
+| GET | `/audit-logs/export` |
 
 ### `audit_log:cleanup`
 

@@ -648,8 +648,9 @@ organization-scoped: a member reads the entries of the active organization -
 listing and filtering them, opening one, its statistics, and an object's
 **History** card - and never another organization's or the platform's own.
 Only a platform admin reads every organization's entries, and only a platform
-admin runs the retention cleanup (`audit_log:cleanup`). There is no separate
-audit-log export. See [Audit Log](../features/audit-log.md#who-can-see-it).
+admin runs the retention cleanup (`audit_log:cleanup`). Bulk export in journal
+order is its own action, `audit_log:export` (`auditor` policy), scoped the same
+way. See [Audit Log](../features/audit-log.md#who-can-see-it).
 
 ### Centralized Enforcement Flow
 

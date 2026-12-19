@@ -401,7 +401,7 @@ Before committing a migration, verify:
 - [ ] **Indexes** created for all foreign key columns
 - [ ] **Naming conventions** followed for indexes (`ix_`), constraints (`fk_`, `uq_`)
 - [ ] **Models match**: every index, constraint and column the migration makes is declared on the model, so autogenerate proposes nothing (see [Keeping the models in step](#keeping-the-models-in-step-with-the-migrations))
-- [ ] **Audit rows untouched**, or the migration runs `SET LOCAL hegemony.audit_maintenance = 'on'` first: `audit_logs` is append-only at the database level (created by the baseline), and any UPDATE or DELETE on it is refused otherwise. Revisions may name that setting; application code may not, apart from the retention path in `apps/api/audit.py` (`tests/db/test_migration_baseline.py` scans everything else under `apps/`)
+- [ ] **Audit rows untouched**, or the migration runs `SET LOCAL hegemony.audit_maintenance = 'on'` first: `audit_logs` is append-only at the database level (created by the baseline), and any UPDATE or DELETE on it is refused otherwise (the one exception: setting `seq` once on an entry that has none, which the sequencer does). Revisions may name that setting; application code may not, apart from the retention path in `apps/api/audit.py` (`tests/db/test_migration_baseline.py` scans everything else under `apps/`)
 - [ ] **Chain still equals the models**: `tests/db/test_migration_baseline_postgresql.py` passes (see below)
 
 ### The chain must equal the models

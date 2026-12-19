@@ -1608,6 +1608,7 @@ jobs:
             tests/db/test_migration_baseline_postgresql.py \
             tests/db/test_stored_file_fields_migration_postgresql.py \
             tests/db/test_ticket_store_settings_migration_postgresql.py \
+            tests/db/test_audit_log_seq_postgresql.py \
             tests/db/test_autogenerate_drift_postgresql.py \
             -v --tb=short -p no:randomly | tee "$log"
           if grep -qiE "[0-9]+ (failed|error)" "$log"; then

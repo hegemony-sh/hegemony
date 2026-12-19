@@ -214,6 +214,40 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/audit-logs/export': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Export the audit log in journal order, resuming from a cursor
+     * @description Export audit entries in journal order, for a SIEM or an archive to pull.
+     *
+     *     Auditor role required. The caller reads the same entries as in
+     *     ``list_audit_logs``: a platform admin every organization's and the
+     *     platform's own, anyone else the active organization's only.
+     *
+     *     Entries come in ``seq`` order, after ``after_seq``. ``seq`` is given after
+     *     an entry commits, so resuming from the last one read never skips an entry
+     *     that committed late. Keep the ``X-Hegemony-Next-After-Seq`` value and ask
+     *     with it next time. With filters, that value moves past entries that did
+     *     not match, so a filtered export does not read them again.
+     *
+     *     When ``X-Hegemony-Oldest-Seq`` is above ``after_seq + 1``, retention has
+     *     removed entries this client never read. ``X-Hegemony-Export-Complete`` is
+     *     false while a page is full or entries are still waiting for a number.
+     */
+    get: operations['export_audit_logs_audit_logs_export_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/audit-logs/filter-options': {
     parameters: {
       query?: never;
@@ -8391,6 +8425,11 @@ export interface components {
        * Format: uuid
        */
       id: string;
+      /**
+       * Seq
+       * @description Position in the audit journal: 1, 2, 3, ... with no gaps, in commit order. Empty until the entry is numbered, shortly after its transaction commits
+       */
+      seq?: number | null;
       /**
        * Ts
        * Format: date-time
@@ -22159,6 +22198,75 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['AuditLogListResponse'];
+        };
+      };
+      /** @description Unauthorized - Missing or invalid authentication token */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Forbidden - Insufficient permissions for this operation */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  export_audit_logs_audit_logs_export_get: {
+    parameters: {
+      query?: {
+        /** @description Return entries numbered after this; 0 starts at the beginning */
+        after_seq?: number;
+        /** @description Most entries to return */
+        limit?: number;
+        /** @description ndjson: one hegemony.v1 object per line; csv: one row per entry */
+        format?: 'ndjson' | 'csv';
+        /** @description Only entries at or after this time */
+        start_date?: string | null;
+        /** @description Only entries at or before this time */
+        end_date?: string | null;
+        /** @description Filter by exact action (repeatable) */
+        actions?: string[] | null;
+        /** @description Filter by exact outcome (repeatable) */
+        outcomes?: string[] | null;
+        /** @description Filter by exact resource type (repeatable) */
+        resource_types?: string[] | null;
+        /** @description Filter by exact event type (repeatable) */
+        event_types?: string[] | null;
+        /** @description Filter by organization (repeatable; 'platform' matches platform-level entries without an organization) */
+        org_ids?: (string | 'platform')[] | null;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Audit entries in journal order: one hegemony.v1 JSON object per line, or CSV. X-Hegemony-Next-After-Seq is the after_seq to ask with next; X-Hegemony-Export-Complete is true when nothing newer was there yet; X-Hegemony-Oldest-Seq is the lowest seq retention has kept */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/x-ndjson': unknown;
+          'text/csv': unknown;
         };
       };
       /** @description Unauthorized - Missing or invalid authentication token */
