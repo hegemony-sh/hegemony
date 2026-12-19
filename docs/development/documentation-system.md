@@ -609,7 +609,7 @@ floor every handler already has.
   server-side, and caches per process. `GET
   /flows/step-handler-types/{handler_id}/docs` serves it same-origin to any
   authenticated user, the catalog's `has_docs` flag tells the editor which
-  handlers have a page, and the step editor's Handler tab links to it - the
+  handlers have a page, and the step editor's Handler card links to it - the
   page opens in the Help drawer's Installed Handlers topic (deep-linked
   through the help bus), where the bundled step-handler reference page also
   cross-links every documented installed handler. No outbound network at any point, so air-gap

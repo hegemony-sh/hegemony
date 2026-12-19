@@ -807,6 +807,33 @@ This avoids silent failures and keeps action feedback consistent across detail v
    <UploadProgressPanel uploads={uploads} />;
    ```
 
+### Step Panel Sections
+
+The flow editor's step panel (`pages/FlowGraphEditor/NodeEditorPanel/StepPanelSections.tsx`)
+is one scrolling column of cards, built from `Card`, `Collapsible`, `Badge` and `Popover`:
+
+- `PanelSection` - a card with an icon, a title, status badges and a one-line summary
+  while folded; a named region, so tests find it with `getByRole('region', { name })`
+- `SectionNav` - chips in the sticky panel header that open a card and scroll to it
+- `ProblemBar` - names the first empty required field, with a **Go to** link
+- `FieldFrame` - the frame around one field: a red bar for **Required**, a primary
+  bar and "was … · Undo" for **Edited** (differs from the last save), **Reset** on hover
+  for **Set** (a value of its own), and help behind a **Help** popover
+- `FieldGroups` - plain group titles (no nested boxes), with rarely used fields folded
+  under **More options**
+
+Use those four words only (Set, Edited, Default / From the flow, Required), so a mark
+means the same everywhere. An empty box says what applies instead of an example.
+
+```tsx
+<PanelSection id="execution" icon={Gauge} title="Execution" summary={summary}
+  status={{ set: 1, edited: 1 }} open={open} onOpenChange={setOpen}>
+  <FieldFrame id="timeout" helpText={help} edited={{ was: '300', onUndo }}>
+    <Input id="step-timeout-override" placeholder="From the flow: 600s" />
+  </FieldFrame>
+</PanelSection>
+```
+
 ### When to Create a New Primitive
 
 Before creating a new component, check:
