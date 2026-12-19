@@ -84,45 +84,45 @@ api = [
     # Auto-installed (the host ships no in-tree movable handlers). Third-party handler
     # wheels are opt-in — install released wheels explicitly.
     "hegemony-steps-general>=0.69.1,<0.70.0",
-    "hegemony-steps-probe>=0.69.1,<0.70.0",
-    "hegemony-steps-netcli>=0.69.1,<0.70.0",
-    "hegemony-steps-evidence>=0.69.1,<0.70.0",
-    "hegemony-steps-container>=0.72.0,<0.73.0",
+    "hegemony-steps-probe>=0.73.0,<0.74.0",
+    "hegemony-steps-netcli>=0.73.0,<0.74.0",
+    "hegemony-steps-evidence>=0.73.0,<0.74.0",
+    "hegemony-steps-container>=0.73.0,<0.74.0",
     # Tool handlers built on container.run's runner (they depend on it).
-    "hegemony-steps-ansible>=0.72.0,<0.73.0",
-    "hegemony-steps-tf>=0.72.0,<0.73.0",
-    "hegemony-steps-flow>=0.69.1,<0.70.0",
+    "hegemony-steps-ansible>=0.73.0,<0.74.0",
+    "hegemony-steps-tf>=0.73.0,<0.74.0",
+    "hegemony-steps-flow>=0.73.0,<0.74.0",
     # Background connectivity-monitor handlers (MonitorManager stays host-side).
-    "hegemony-steps-monitor>=0.69.1,<0.70.0",
+    "hegemony-steps-monitor>=0.73.0,<0.74.0",
     # Integration handlers: outbound HTTP (http.request), writes to the run
     # organization's secret store (secret.write), a mid-run inventory sync
     # (inventory.sync) and NetBox (netbox.*, built on http.request).
-    "hegemony-steps-http>=0.72.0,<0.73.0",
+    "hegemony-steps-http>=0.73.0,<0.74.0",
     "hegemony-steps-secret>=0.69.1,<0.70.0",
     "hegemony-steps-inventory>=0.69.1,<0.70.0",
-    "hegemony-steps-netbox>=0.72.0,<0.73.0",
+    "hegemony-steps-netbox>=0.73.0,<0.74.0",
     # Jira issue steps (jira.issue.*) and the Jira approval provider, which
     # lets a Jira issue decide an approval (docs/features/external-approvals.md).
-    "hegemony-steps-jira>=0.72.0,<0.73.0",
+    "hegemony-steps-jira>=0.73.0,<0.74.0",
     # ServiceNow change steps (servicenow.change.*) and the ServiceNow approval
     # provider, which lets a change request decide an approval.
-    "hegemony-steps-servicenow>=0.72.0,<0.73.0",
+    "hegemony-steps-servicenow>=0.73.0,<0.74.0",
     # GLPI change steps (glpi.change.*) and the GLPI approval provider, which
     # lets a GLPI change decide an approval.
-    "hegemony-steps-glpi>=0.72.0,<0.73.0",
+    "hegemony-steps-glpi>=0.73.0,<0.74.0",
     # Remote shell commands on Linux/Unix hosts over SSH (shell.execute).
-    "hegemony-steps-shell>=0.71.0,<0.72.0",
-    "hegemony-steps-netconf>=0.69.1,<0.70.0",
+    "hegemony-steps-shell>=0.73.0,<0.74.0",
+    "hegemony-steps-netconf>=0.73.0,<0.74.0",
     # gNMI reads and transactional changes (gnmi.get, gnmi.set) with confirmed
     # commits (gnmi.commit, gnmi.cancel_commit); the steps dial the device
     # themselves over gRPC with TLS.
-    "hegemony-steps-gnmi>=0.72.0,<0.73.0",
+    "hegemony-steps-gnmi>=0.73.0,<0.74.0",
     # NAPALM getters and configuration changes (napalm.*); sessions open
     # through the napalm device transport below (services.open_napalm).
     "hegemony-steps-napalm>=0.69.1,<0.70.0",
     # Commits an earlier step's text evidence to a Git repository (git.commit),
     # built on container.run's runner.
-    "hegemony-steps-git>=0.72.0,<0.73.0",
+    "hegemony-steps-git>=0.73.0,<0.74.0",
     # Probe wheels (hegemony.probes): shared reachability probes used by the
     # background monitor and the one-shot probe.* handlers.
     "hegemony-probe-net>=0.69.1,<0.70.0",
@@ -168,45 +168,45 @@ worker = [
     "hegemony-secret-doppler>=0.9.0,<0.10.0",
     # Step-handler wheels (step execution; one per namespace; vendor wheels opt-in).
     "hegemony-steps-general>=0.69.1,<0.70.0",
-    "hegemony-steps-probe>=0.69.1,<0.70.0",
-    "hegemony-steps-netcli>=0.69.1,<0.70.0",
-    "hegemony-steps-evidence>=0.69.1,<0.70.0",
-    "hegemony-steps-container>=0.72.0,<0.73.0",
+    "hegemony-steps-probe>=0.73.0,<0.74.0",
+    "hegemony-steps-netcli>=0.73.0,<0.74.0",
+    "hegemony-steps-evidence>=0.73.0,<0.74.0",
+    "hegemony-steps-container>=0.73.0,<0.74.0",
     # Tool handlers built on container.run's runner (they depend on it).
-    "hegemony-steps-ansible>=0.72.0,<0.73.0",
-    "hegemony-steps-tf>=0.72.0,<0.73.0",
-    "hegemony-steps-flow>=0.69.1,<0.70.0",
+    "hegemony-steps-ansible>=0.73.0,<0.74.0",
+    "hegemony-steps-tf>=0.73.0,<0.74.0",
+    "hegemony-steps-flow>=0.73.0,<0.74.0",
     # Background connectivity-monitor handlers (MonitorManager stays host-side).
-    "hegemony-steps-monitor>=0.69.1,<0.70.0",
+    "hegemony-steps-monitor>=0.73.0,<0.74.0",
     # Integration handlers: outbound HTTP (http.request), writes to the run
     # organization's secret store (secret.write), a mid-run inventory sync
     # (inventory.sync) and NetBox (netbox.*, built on http.request).
-    "hegemony-steps-http>=0.72.0,<0.73.0",
+    "hegemony-steps-http>=0.73.0,<0.74.0",
     "hegemony-steps-secret>=0.69.1,<0.70.0",
     "hegemony-steps-inventory>=0.69.1,<0.70.0",
-    "hegemony-steps-netbox>=0.72.0,<0.73.0",
+    "hegemony-steps-netbox>=0.73.0,<0.74.0",
     # Jira issue steps (jira.issue.*) and the Jira approval provider, which
     # lets a Jira issue decide an approval (docs/features/external-approvals.md).
-    "hegemony-steps-jira>=0.72.0,<0.73.0",
+    "hegemony-steps-jira>=0.73.0,<0.74.0",
     # ServiceNow change steps (servicenow.change.*) and the ServiceNow approval
     # provider, which lets a change request decide an approval.
-    "hegemony-steps-servicenow>=0.72.0,<0.73.0",
+    "hegemony-steps-servicenow>=0.73.0,<0.74.0",
     # GLPI change steps (glpi.change.*) and the GLPI approval provider, which
     # lets a GLPI change decide an approval.
-    "hegemony-steps-glpi>=0.72.0,<0.73.0",
+    "hegemony-steps-glpi>=0.73.0,<0.74.0",
     # Remote shell commands on Linux/Unix hosts over SSH (shell.execute).
-    "hegemony-steps-shell>=0.71.0,<0.72.0",
-    "hegemony-steps-netconf>=0.69.1,<0.70.0",
+    "hegemony-steps-shell>=0.73.0,<0.74.0",
+    "hegemony-steps-netconf>=0.73.0,<0.74.0",
     # gNMI reads and transactional changes (gnmi.get, gnmi.set) with confirmed
     # commits (gnmi.commit, gnmi.cancel_commit); the steps dial the device
     # themselves over gRPC with TLS.
-    "hegemony-steps-gnmi>=0.72.0,<0.73.0",
+    "hegemony-steps-gnmi>=0.73.0,<0.74.0",
     # NAPALM getters and configuration changes (napalm.*); sessions open
     # through the napalm device transport below (services.open_napalm).
     "hegemony-steps-napalm>=0.69.1,<0.70.0",
     # Commits an earlier step's text evidence to a Git repository (git.commit),
     # built on container.run's runner.
-    "hegemony-steps-git>=0.72.0,<0.73.0",
+    "hegemony-steps-git>=0.73.0,<0.74.0",
     # Probe wheels (hegemony.probes): shared reachability probes used by the
     # background monitor and the one-shot probe.* handlers.
     "hegemony-probe-net>=0.69.1,<0.70.0",
