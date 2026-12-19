@@ -32,7 +32,8 @@
             "default": null,
             "description": "Maximum run time of the container, including the image pull. Empty: the step's timeout. A longer time raises the step's timeout to fit.",
             "title": "Timeout (seconds)",
-            "x_advanced": true
+            "x_advanced": true,
+            "x_empty_text": "The step's timeout"
           },
           "memory": {
             "default": "",
@@ -398,7 +399,7 @@
             "x_advanced": true
           },
           "image": {
-            "default": "ghcr.io/hegemony-sh/ansible-runner:0.72",
+            "default": "ghcr.io/hegemony-sh/ansible-runner:0.73",
             "description": "Container image with ansible-playbook and the collections the playbook needs. The default has ansible-core 2.19, or the series ansible-core version names; an image of your own replaces that setting, so set only one. The step output names the version that ran (ansible_version). Any Ansible execution environment image works.",
             "minLength": 1,
             "title": "Execution image",
@@ -454,6 +455,7 @@
             "minLength": 1,
             "title": "Image name",
             "type": "string",
+            "x_group": "Image",
             "x_placeholder": "tools/netbox-sync"
           },
           "tags": {
@@ -463,6 +465,7 @@
             },
             "title": "Extra tags",
             "type": "array",
+            "x_group": "Image",
             "x_placeholder": "latest\n{{ inputs.version }}",
             "x_rows": 2,
             "x_widget": "commands"
@@ -472,6 +475,8 @@
             "description": "Folder among the flow attachments to build from, e.g. images/netbox-sync. Leave empty for the attachments root. Only the files under it are sent to the build.",
             "title": "Build context folder",
             "type": "string",
+            "x_empty_text": "The attachments root",
+            "x_group": "Build",
             "x_placeholder": "images/netbox-sync"
           },
           "sources": {
@@ -499,13 +504,15 @@
             "description": "Path of the Dockerfile inside the build context folder.",
             "title": "Dockerfile",
             "type": "string",
+            "x_group": "Build",
             "x_placeholder": "Dockerfile"
           },
           "cache_base_images": {
             "default": true,
             "description": "Build on copies of the Dockerfile's base images (FROM and COPY --from) kept in the platform registry under this organization, saving a copy on first use, as Cache image does for a container step. A tag is still checked against the image's registry by digest, and a copy serves only once checked to be the image that digest names, so not while that registry is unreachable. Turn off for base images that must come straight from their registries every time. No effect when the platform runs no registry, or when the build targets another platform.",
             "title": "Cache base images",
-            "type": "boolean"
+            "type": "boolean",
+            "x_group": "Build"
           },
           "build_args": {
             "additionalProperties": {
@@ -515,6 +522,7 @@
             "title": "Build arguments",
             "type": "object",
             "x_col_span": 2,
+            "x_group": "Build",
             "x_placeholder": "VERSION={{ inputs.version }}",
             "x_rows": 2,
             "x_widget": "env-vars"
@@ -527,6 +535,7 @@
             "title": "Build secrets",
             "type": "object",
             "x_col_span": 2,
+            "x_group": "Build",
             "x_placeholder": "pypi_token=vault://orgs/acme/secrets/pypi/token",
             "x_rows": 2,
             "x_widget": "env-vars"
@@ -545,6 +554,7 @@
             "title": "Platform",
             "type": "string",
             "x_advanced": true,
+            "x_empty_text": "The sandbox's own platform",
             "x_placeholder": "linux/amd64"
           },
           "labels": {
@@ -635,13 +645,15 @@
             "minLength": 1,
             "title": "Docker Image",
             "type": "string",
+            "x_group": "Image",
             "x_placeholder": "python:3.12-slim"
           },
           "cache_image": {
             "default": true,
             "description": "Keep a copy of the pulled image in the platform registry, under this organization, and use it on later runs. A tag is still checked against the image's registry by digest, and a copy runs only once checked to be the image that digest names, so not while that registry is unreachable. Turn off for an image that must come straight from its registry every time. No effect when the platform runs no registry.",
             "title": "Cache image",
-            "type": "boolean"
+            "type": "boolean",
+            "x_group": "Image"
           },
           "command": {
             "description": "Shell script lines joined with newlines under set -e. With no entrypoint override, the handler appends sh -c <script>; with entrypoint /bin/sh, it passes -c <script> to that shell. Leave empty to add no script.",
@@ -651,6 +663,7 @@
             "title": "Command",
             "type": "array",
             "x_col_span": 2,
+            "x_group": "Command",
             "x_placeholder": "pwd\nprintenv\ntime sleep 5",
             "x_rows": 3,
             "x_widget": "commands"
@@ -674,13 +687,16 @@
             "description": "Optional Docker --entrypoint. Leave empty to use the image entrypoint. Set /bin/sh for tool images such as hashicorp/terraform so Command runs as a shell script. Advanced YAML may use list form, e.g. [\"/usr/bin/env\", \"bash\", \"-lc\"].",
             "title": "Entrypoint override",
             "x_col_span": 2,
+            "x_empty_text": "The image's entrypoint",
+            "x_group": "Command",
             "x_placeholder": "/bin/sh"
           },
           "working_dir": {
             "default": "/workspace",
             "description": "Working directory inside the container (default: /workspace)",
             "title": "Working Directory",
-            "type": "string"
+            "type": "string",
+            "x_group": "Command"
           },
           "timeout_seconds": {
             "anyOf": [
@@ -694,7 +710,9 @@
             ],
             "default": null,
             "description": "Max execution time in seconds, including the image pull. Empty: the step's timeout. A longer time raises the step's timeout to fit.",
-            "title": "Timeout (seconds)"
+            "title": "Timeout (seconds)",
+            "x_empty_text": "The step's timeout",
+            "x_group": "Timing"
           },
           "memory": {
             "default": "",
@@ -736,6 +754,7 @@
               "field": "network_disabled",
               "value": true
             },
+            "x_empty_text": "Docker's default network",
             "x_placeholder": "host | bridge | <docker-network> | container:<name>"
           },
           "attach_docker_socket": {
@@ -764,6 +783,7 @@
             "x_admin_only": true,
             "x_advanced": true,
             "x_col_span": 2,
+            "x_empty_text": "Default isolation",
             "x_placeholder": "host | container:<name>"
           },
           "extra_mounts": {
@@ -823,6 +843,7 @@
             "title": "Environment Variables",
             "type": "object",
             "x_col_span": 2,
+            "x_group": "Command",
             "x_placeholder": "MY_VAR=value\nANOTHER=123",
             "x_rows": 3,
             "x_widget": "env-vars"
@@ -1013,6 +1034,7 @@
             "description": "Only netcli.collect_evidence steps shown",
             "title": "Evidence Step",
             "type": "string",
+            "x_group": "Evidence",
             "x_placeholder": "Select evidence step...",
             "x_step_handler_filter": "netcli.collect_evidence",
             "x_widget": "step-select"
@@ -1034,6 +1056,7 @@
             ],
             "title": "Operator",
             "type": "string",
+            "x_group": "Check",
             "x_option_labels": {
               "contains": "Contains",
               "eq": "Equals (==)",
@@ -1056,6 +1079,7 @@
             ],
             "title": "Match Scope",
             "type": "string",
+            "x_group": "Check",
             "x_option_labels": {
               "lines": "Every line",
               "output": "Whole output"
@@ -1067,6 +1091,8 @@
             "title": "Line Filter (regex)",
             "type": "string",
             "x_col_span": 2,
+            "x_empty_text": "Every non-empty line",
+            "x_group": "Check",
             "x_placeholder": "Regex selecting the lines to assert"
           },
           "min_lines": {
@@ -1074,7 +1100,8 @@
             "description": "With 'Every line' scope: fail unless at least this many lines were selected \u2014 an empty selection must not pass vacuously.",
             "minimum": 0,
             "title": "Minimum Lines",
-            "type": "integer"
+            "type": "integer",
+            "x_group": "Check"
           },
           "extract": {
             "default": "",
@@ -1082,6 +1109,8 @@
             "title": "Extract (regex)",
             "type": "string",
             "x_col_span": 2,
+            "x_empty_text": "The whole content",
+            "x_group": "Check",
             "x_placeholder": "([0-9]+) bytes free"
           },
           "target_role": {
@@ -1090,6 +1119,7 @@
             "title": "Evidence Output",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Evidence",
             "x_widget": "evidence-output-select",
             "x_widget_role": "target"
           },
@@ -1098,6 +1128,7 @@
             "description": "The command whose collected output is asserted; the editor's evidence-output picker sets it together with the Evidence Output target. Each device bound to the target is checked against the artifact the evidence step stored for that device and this command.",
             "title": "Evidence Command",
             "type": "string",
+            "x_group": "Evidence",
             "x_widget": "evidence-output-select",
             "x_widget_role": "command"
           },
@@ -1107,6 +1138,7 @@
             "title": "Expected Value / Pattern",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Check",
             "x_placeholder": "Expected value or regex pattern"
           },
           "message": {
@@ -1115,6 +1147,8 @@
             "title": "Custom Message (optional)",
             "type": "string",
             "x_col_span": 2,
+            "x_empty_text": "A message naming the check",
+            "x_group": "Check",
             "x_placeholder": "e.g., IOS-XE version must be 17.9 or higher"
           }
         },
@@ -1156,6 +1190,7 @@
             "description": "Select the step that collected pre-change evidence",
             "title": "Precheck Step",
             "type": "string",
+            "x_group": "Evidence",
             "x_placeholder": "Select precheck evidence step...",
             "x_step_handler_filter": "netcli.collect_evidence",
             "x_widget": "step-select"
@@ -1165,6 +1200,7 @@
             "description": "Select the step that collected post-change evidence",
             "title": "Postcheck Step",
             "type": "string",
+            "x_group": "Evidence",
             "x_placeholder": "Select postcheck evidence step...",
             "x_step_handler_filter": "netcli.collect_evidence",
             "x_widget": "step-select"
@@ -1181,6 +1217,7 @@
             ],
             "title": "Comparison mode",
             "type": "string",
+            "x_group": "Check",
             "x_option_labels": {
               "changed": "Must differ \u2014 a difference passes the step",
               "exact": "Must match \u2014 a difference fails the step",
@@ -1194,6 +1231,8 @@
             "description": "Compare a single artifact by its exact name (e.g. 'dc1-core-01:show running-config'). Leave blank to compare every precheck artifact with its postcheck pair.",
             "title": "Only this artifact",
             "type": "string",
+            "x_empty_text": "Every precheck artifact",
+            "x_group": "Check",
             "x_placeholder": "device:command"
           },
           "artifact_name_pattern": {
@@ -1201,6 +1240,7 @@
             "description": "Glob over artifact names (e.g. '*show running-config') so volatile outputs \u2014 routing tables, neighbor tables \u2014 can be left out of the comparison. Ignored when a single artifact name is set.",
             "title": "Only artifacts matching",
             "type": "string",
+            "x_group": "Check",
             "x_placeholder": "*show running-config"
           },
           "ignore_patterns": {
@@ -1209,7 +1249,8 @@
               "type": "string"
             },
             "title": "Mask text matching",
-            "type": "array"
+            "type": "array",
+            "x_group": "Check"
           },
           "ignore_fields": {
             "description": "Structured (dict) evidence, and JSON output in the JSON diff mode: top-level keys removed from both sides before comparing.",
@@ -1217,7 +1258,8 @@
               "type": "string"
             },
             "title": "Ignore fields",
-            "type": "array"
+            "type": "array",
+            "x_group": "Check"
           }
         },
         "title": "CompareEvidenceConfig",
@@ -1376,13 +1418,15 @@
             "default": "",
             "description": "UUID of the committed child flow to launch. Provide exactly one of flow_id / flow_name; leave this empty when selecting the child flow by name.",
             "title": "Flow",
-            "type": "string"
+            "type": "string",
+            "x_group": "Child flow"
           },
           "flow_name": {
             "default": "",
             "description": "Child flow name, resolved to the newest flow at launch time \u2014 the portable alternative to flow_id for imported bundles. Provide exactly one of flow_id / flow_name.",
             "title": "Flow name",
-            "type": "string"
+            "type": "string",
+            "x_group": "Child flow"
           },
           "version": {
             "anyOf": [
@@ -1396,13 +1440,16 @@
             ],
             "default": null,
             "description": "Committed version number of the child flow to run, starting at 1. Omit to launch the newest committed version at start time.",
-            "title": "Version"
+            "title": "Version",
+            "x_empty_text": "The newest committed version",
+            "x_group": "Child flow"
           },
           "wait_for_completion": {
             "default": true,
             "description": "When enabled (the default), the step polls the child run until it finishes and mirrors its result, exposing the child flow's outputs. Disable to succeed as soon as the child run is created.",
             "title": "Wait for completion",
-            "type": "boolean"
+            "type": "boolean",
+            "x_group": "Timing"
           },
           "run_name": {
             "anyOf": [
@@ -1415,19 +1462,23 @@
             ],
             "default": null,
             "description": "Name given to the child run. Leave empty to derive one from the parent run's name plus a short random suffix.",
-            "title": "Child run name"
+            "title": "Child run name",
+            "x_empty_text": "From the parent run's name",
+            "x_group": "Child flow"
           },
           "field_mappings": {
             "additionalProperties": true,
             "description": "Values for the child flow's input fields: one entry per field id with mode default (keep the child's default), literal, or template, plus the value to pass. Managed by the run-flow editor widget.",
             "title": "Field mappings",
-            "type": "object"
+            "type": "object",
+            "x_group": "Inputs"
           },
           "target_mappings": {
             "additionalProperties": true,
             "description": "Device binding for each child target role: mode child_default, parent_role (forwarding the devices this run bound to the given parent_role_id), or none. Managed by the run-flow editor widget.",
             "title": "Target mappings",
-            "type": "object"
+            "type": "object",
+            "x_group": "Inputs"
           },
           "poll_interval_seconds": {
             "default": 5,
@@ -1435,7 +1486,8 @@
             "maximum": 60,
             "minimum": 1,
             "title": "Poll interval (sec)",
-            "type": "number"
+            "type": "number",
+            "x_group": "Timing"
           }
         },
         "title": "RunFlowConfig",
@@ -1576,7 +1628,8 @@
             "default": null,
             "description": "Maximum run time of the container, including the image pull. Empty: the step's timeout. A longer time raises the step's timeout to fit.",
             "title": "Timeout (seconds)",
-            "x_advanced": true
+            "x_advanced": true,
+            "x_empty_text": "The step's timeout"
           },
           "memory": {
             "default": "",
@@ -1687,6 +1740,7 @@
             "title": "Repository URL",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Repository",
             "x_placeholder": "https://git.example.com/netops/backups.git"
           },
           "branch": {
@@ -1694,19 +1748,22 @@
             "description": "The branch to commit to. Defaults to main.",
             "title": "Branch",
             "type": "string",
+            "x_group": "Repository",
             "x_placeholder": "main"
           },
           "create_branch": {
             "default": false,
             "description": "Start the branch when it does not exist yet (needed for the first commit to an empty repository). It starts empty, holding only this step's files. Off: a missing branch fails the step.",
             "title": "Create the branch",
-            "type": "boolean"
+            "type": "boolean",
+            "x_group": "Repository"
           },
           "username": {
             "default": "",
             "description": "The Git login's user name: text, a secret reference or a {{ secret('...') }} template. With a token, any name the server accepts (GitHub takes x-access-token).",
             "title": "Username",
             "type": "string",
+            "x_group": "Repository",
             "x_placeholder": "backup-bot"
           },
           "password": {
@@ -1715,6 +1772,8 @@
             "title": "Password or Token",
             "type": "string",
             "x_col_span": 2,
+            "x_empty_text": "No login",
+            "x_group": "Repository",
             "x_placeholder": "vault://orgs/acme/secrets/git/token"
           },
           "source_step": {
@@ -1722,6 +1781,7 @@
             "description": "The earlier step whose evidence is committed, such as a netcli.collect_evidence step. Its newest artifact per device and command is written; failed captures are skipped.",
             "title": "Evidence Step",
             "type": "string",
+            "x_group": "Content",
             "x_placeholder": "Select a step...",
             "x_widget": "step-select"
           },
@@ -1731,6 +1791,7 @@
             "title": "Path",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Content",
             "x_placeholder": "configs/{device}.cfg"
           },
           "commit_message": {
@@ -1739,6 +1800,7 @@
             "title": "Commit Message",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Content",
             "x_rows": 3,
             "x_widget": "textarea"
           },
@@ -1764,7 +1826,7 @@
             "x_advanced": true
           },
           "image": {
-            "default": "ghcr.io/hegemony-sh/git-runner:0.72",
+            "default": "ghcr.io/hegemony-sh/git-runner:0.73",
             "description": "Container image with git and /bin/sh. Change it only to pull the default image from a mirror.",
             "minLength": 1,
             "title": "Execution image",
@@ -1816,6 +1878,7 @@
             "minLength": 1,
             "title": "Change",
             "type": "string",
+            "x_group": "Change",
             "x_placeholder": "{{ steps.change.output.id }}"
           },
           "url": {
@@ -1824,6 +1887,7 @@
             "title": "GLPI URL",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Connection",
             "x_placeholder": "https://glpi.example.com"
           },
           "auth_type": {
@@ -1835,6 +1899,7 @@
             ],
             "title": "Authentication",
             "type": "string",
+            "x_group": "Connection",
             "x_option_labels": {
               "basic": "Basic (login and password)",
               "user_token": "User API token"
@@ -1845,6 +1910,7 @@
             "description": "For Basic: the GLPI user's login. May use templates.",
             "title": "Login",
             "type": "string",
+            "x_group": "Connection",
             "x_placeholder": "hegemony",
             "x_show_when": {
               "field": "auth_type",
@@ -1857,6 +1923,7 @@
             "title": "User Token or Password",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Connection",
             "x_placeholder": "vault://orgs/acme/secrets/glpi/user_token"
           },
           "app_token": {
@@ -1865,6 +1932,8 @@
             "title": "App Token",
             "type": "string",
             "x_col_span": 2,
+            "x_empty_text": "No app token",
+            "x_group": "Connection",
             "x_placeholder": "vault://orgs/acme/secrets/glpi/app_token"
           },
           "entity_id": {
@@ -1882,6 +1951,7 @@
             "description": "The id of the GLPI entity to work in (Administration, Entities; 0 is the root entity), with the entities below it. A new change is created in it. Empty uses the user's default entity, as GLPI does at login.",
             "title": "Entity",
             "x_advanced": true,
+            "x_empty_text": "The user's default entity",
             "x_placeholder": "0"
           },
           "allow_insecure_auth": {
@@ -1905,6 +1975,7 @@
             "type": "string",
             "x_advanced": true,
             "x_col_span": 2,
+            "x_empty_text": "Public CAs and the organization's",
             "x_placeholder": "-----BEGIN CERTIFICATE-----",
             "x_rows": 4,
             "x_show_when": {
@@ -1919,7 +1990,8 @@
             "minimum": 1,
             "title": "Request Timeout (sec)",
             "type": "integer",
-            "x_advanced": true
+            "x_advanced": true,
+            "x_group": "Timing"
           },
           "comment": {
             "default": "",
@@ -1927,13 +1999,15 @@
             "title": "Comment",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Change",
             "x_rows": 4
           },
           "is_private": {
             "default": true,
             "description": "Add a private followup (the default), which only technicians see, rather than a public one, which the requester sees too.",
             "title": "Private",
-            "type": "boolean"
+            "type": "boolean",
+            "x_group": "Change"
           }
         },
         "required": [
@@ -1977,6 +2051,7 @@
             "title": "GLPI URL",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Connection",
             "x_placeholder": "https://glpi.example.com"
           },
           "auth_type": {
@@ -1988,6 +2063,7 @@
             ],
             "title": "Authentication",
             "type": "string",
+            "x_group": "Connection",
             "x_option_labels": {
               "basic": "Basic (login and password)",
               "user_token": "User API token"
@@ -1998,6 +2074,7 @@
             "description": "For Basic: the GLPI user's login. May use templates.",
             "title": "Login",
             "type": "string",
+            "x_group": "Connection",
             "x_placeholder": "hegemony",
             "x_show_when": {
               "field": "auth_type",
@@ -2010,6 +2087,7 @@
             "title": "User Token or Password",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Connection",
             "x_placeholder": "vault://orgs/acme/secrets/glpi/user_token"
           },
           "app_token": {
@@ -2018,6 +2096,8 @@
             "title": "App Token",
             "type": "string",
             "x_col_span": 2,
+            "x_empty_text": "No app token",
+            "x_group": "Connection",
             "x_placeholder": "vault://orgs/acme/secrets/glpi/app_token"
           },
           "entity_id": {
@@ -2035,6 +2115,7 @@
             "description": "The id of the GLPI entity to work in (Administration, Entities; 0 is the root entity), with the entities below it. A new change is created in it. Empty uses the user's default entity, as GLPI does at login.",
             "title": "Entity",
             "x_advanced": true,
+            "x_empty_text": "The user's default entity",
             "x_placeholder": "0"
           },
           "allow_insecure_auth": {
@@ -2058,6 +2139,7 @@
             "type": "string",
             "x_advanced": true,
             "x_col_span": 2,
+            "x_empty_text": "Public CAs and the organization's",
             "x_placeholder": "-----BEGIN CERTIFICATE-----",
             "x_rows": 4,
             "x_show_when": {
@@ -2072,7 +2154,8 @@
             "minimum": 1,
             "title": "Request Timeout (sec)",
             "type": "integer",
-            "x_advanced": true
+            "x_advanced": true,
+            "x_group": "Timing"
           },
           "name": {
             "description": "The change's title, one line of at most 255 characters. May use templates such as Upgrade {{ inputs.site }}.",
@@ -2080,6 +2163,7 @@
             "title": "Title",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Change",
             "x_placeholder": "Upgrade {{ inputs.site }}"
           },
           "content": {
@@ -2088,6 +2172,7 @@
             "title": "Description",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Change",
             "x_rows": 6
           },
           "urgency": {
@@ -2096,7 +2181,8 @@
             "maximum": 5,
             "minimum": 1,
             "title": "Urgency",
-            "type": "integer"
+            "type": "integer",
+            "x_group": "Change"
           },
           "impact": {
             "default": 3,
@@ -2104,14 +2190,16 @@
             "maximum": 5,
             "minimum": 1,
             "title": "Impact",
-            "type": "integer"
+            "type": "integer",
+            "x_group": "Change"
           },
           "category_id": {
             "default": 0,
             "description": "The id of the change's ITIL category (Setup, Dropdowns, ITIL categories). 0, the default, leaves it unset.",
             "minimum": 0,
             "title": "Category",
-            "type": "integer"
+            "type": "integer",
+            "x_group": "Change"
           },
           "approvers": {
             "description": "Ids of the GLPI users asked to approve the change (Administration, Users), such as 7. Each gets an approval request, unless one is already open for them. Empty asks nobody: GLPI's rules or a person may still ask.",
@@ -2120,6 +2208,8 @@
             },
             "title": "Approvers",
             "type": "array",
+            "x_empty_text": "Nobody",
+            "x_group": "Approval",
             "x_placeholder": "7"
           },
           "approval_comment": {
@@ -2128,6 +2218,7 @@
             "title": "Approval Request Comment",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Approval",
             "x_rows": 2
           },
           "fields": {
@@ -2181,6 +2272,7 @@
             "minLength": 1,
             "title": "Change",
             "type": "string",
+            "x_group": "Change",
             "x_placeholder": "{{ steps.change.output.id }}"
           },
           "url": {
@@ -2189,6 +2281,7 @@
             "title": "GLPI URL",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Connection",
             "x_placeholder": "https://glpi.example.com"
           },
           "auth_type": {
@@ -2200,6 +2293,7 @@
             ],
             "title": "Authentication",
             "type": "string",
+            "x_group": "Connection",
             "x_option_labels": {
               "basic": "Basic (login and password)",
               "user_token": "User API token"
@@ -2210,6 +2304,7 @@
             "description": "For Basic: the GLPI user's login. May use templates.",
             "title": "Login",
             "type": "string",
+            "x_group": "Connection",
             "x_placeholder": "hegemony",
             "x_show_when": {
               "field": "auth_type",
@@ -2222,6 +2317,7 @@
             "title": "User Token or Password",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Connection",
             "x_placeholder": "vault://orgs/acme/secrets/glpi/user_token"
           },
           "app_token": {
@@ -2230,6 +2326,8 @@
             "title": "App Token",
             "type": "string",
             "x_col_span": 2,
+            "x_empty_text": "No app token",
+            "x_group": "Connection",
             "x_placeholder": "vault://orgs/acme/secrets/glpi/app_token"
           },
           "entity_id": {
@@ -2247,6 +2345,7 @@
             "description": "The id of the GLPI entity to work in (Administration, Entities; 0 is the root entity), with the entities below it. A new change is created in it. Empty uses the user's default entity, as GLPI does at login.",
             "title": "Entity",
             "x_advanced": true,
+            "x_empty_text": "The user's default entity",
             "x_placeholder": "0"
           },
           "allow_insecure_auth": {
@@ -2270,6 +2369,7 @@
             "type": "string",
             "x_advanced": true,
             "x_col_span": 2,
+            "x_empty_text": "Public CAs and the organization's",
             "x_placeholder": "-----BEGIN CERTIFICATE-----",
             "x_rows": 4,
             "x_show_when": {
@@ -2284,7 +2384,8 @@
             "minimum": 1,
             "title": "Request Timeout (sec)",
             "type": "integer",
-            "x_advanced": true
+            "x_advanced": true,
+            "x_group": "Timing"
           },
           "fields": {
             "description": "More fields to read, by GLPI field name, such as rolloutplancontent or time_to_resolve; later steps read steps.<id>.output.fields.<field>. A dropdown, such as locations_id, gives its name. Id, title, status, approval, urgency, impact, priority, category and entity are always read.",
@@ -2293,6 +2394,7 @@
             },
             "title": "Fields",
             "type": "array",
+            "x_group": "Change",
             "x_placeholder": "rolloutplancontent"
           },
           "require_status": {
@@ -2302,6 +2404,8 @@
             },
             "title": "Required Status",
             "type": "array",
+            "x_empty_text": "Any status",
+            "x_group": "Require",
             "x_placeholder": "Accepted"
           },
           "require_approval": {
@@ -2311,6 +2415,8 @@
             },
             "title": "Required Approval",
             "type": "array",
+            "x_empty_text": "Any approval",
+            "x_group": "Require",
             "x_placeholder": "accepted"
           }
         },
@@ -2352,6 +2458,7 @@
             "minLength": 1,
             "title": "Change",
             "type": "string",
+            "x_group": "Change",
             "x_placeholder": "{{ steps.change.output.id }}"
           },
           "url": {
@@ -2360,6 +2467,7 @@
             "title": "GLPI URL",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Connection",
             "x_placeholder": "https://glpi.example.com"
           },
           "auth_type": {
@@ -2371,6 +2479,7 @@
             ],
             "title": "Authentication",
             "type": "string",
+            "x_group": "Connection",
             "x_option_labels": {
               "basic": "Basic (login and password)",
               "user_token": "User API token"
@@ -2381,6 +2490,7 @@
             "description": "For Basic: the GLPI user's login. May use templates.",
             "title": "Login",
             "type": "string",
+            "x_group": "Connection",
             "x_placeholder": "hegemony",
             "x_show_when": {
               "field": "auth_type",
@@ -2393,6 +2503,7 @@
             "title": "User Token or Password",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Connection",
             "x_placeholder": "vault://orgs/acme/secrets/glpi/user_token"
           },
           "app_token": {
@@ -2401,6 +2512,8 @@
             "title": "App Token",
             "type": "string",
             "x_col_span": 2,
+            "x_empty_text": "No app token",
+            "x_group": "Connection",
             "x_placeholder": "vault://orgs/acme/secrets/glpi/app_token"
           },
           "entity_id": {
@@ -2418,6 +2531,7 @@
             "description": "The id of the GLPI entity to work in (Administration, Entities; 0 is the root entity), with the entities below it. A new change is created in it. Empty uses the user's default entity, as GLPI does at login.",
             "title": "Entity",
             "x_advanced": true,
+            "x_empty_text": "The user's default entity",
             "x_placeholder": "0"
           },
           "allow_insecure_auth": {
@@ -2441,6 +2555,7 @@
             "type": "string",
             "x_advanced": true,
             "x_col_span": 2,
+            "x_empty_text": "Public CAs and the organization's",
             "x_placeholder": "-----BEGIN CERTIFICATE-----",
             "x_rows": 4,
             "x_show_when": {
@@ -2455,13 +2570,16 @@
             "minimum": 1,
             "title": "Request Timeout (sec)",
             "type": "integer",
-            "x_advanced": true
+            "x_advanced": true,
+            "x_group": "Timing"
           },
           "status": {
             "default": "",
             "description": "The status to move the change to: its value, such as 7, or its English name, such as Accepted, case ignored. A change's statuses: 1 New, 9 Evaluation, 10 Approval, 7 Accepted, 4 Pending, 11 Testing, 12 Qualification, 5 Applied, 8 Review, 6 Closed, and from GLPI 11 on 13 Refused and 14 Cancelled. A change already in it is left alone, so a re-run passes. Empty sets only Other Fields.",
             "title": "Status",
             "type": "string",
+            "x_empty_text": "Unchanged",
+            "x_group": "Change",
             "x_placeholder": "Accepted"
           },
           "fields": {
@@ -2470,6 +2588,7 @@
             "title": "Other Fields",
             "type": "object",
             "x_col_span": 2,
+            "x_group": "Change",
             "x_rows": 4
           }
         },
@@ -2511,6 +2630,7 @@
             "minLength": 1,
             "title": "Change",
             "type": "string",
+            "x_group": "Change",
             "x_placeholder": "{{ steps.change.output.id }}"
           },
           "url": {
@@ -2519,6 +2639,7 @@
             "title": "GLPI URL",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Connection",
             "x_placeholder": "https://glpi.example.com"
           },
           "auth_type": {
@@ -2530,6 +2651,7 @@
             ],
             "title": "Authentication",
             "type": "string",
+            "x_group": "Connection",
             "x_option_labels": {
               "basic": "Basic (login and password)",
               "user_token": "User API token"
@@ -2540,6 +2662,7 @@
             "description": "For Basic: the GLPI user's login. May use templates.",
             "title": "Login",
             "type": "string",
+            "x_group": "Connection",
             "x_placeholder": "hegemony",
             "x_show_when": {
               "field": "auth_type",
@@ -2552,6 +2675,7 @@
             "title": "User Token or Password",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Connection",
             "x_placeholder": "vault://orgs/acme/secrets/glpi/user_token"
           },
           "app_token": {
@@ -2560,6 +2684,8 @@
             "title": "App Token",
             "type": "string",
             "x_col_span": 2,
+            "x_empty_text": "No app token",
+            "x_group": "Connection",
             "x_placeholder": "vault://orgs/acme/secrets/glpi/app_token"
           },
           "entity_id": {
@@ -2577,6 +2703,7 @@
             "description": "The id of the GLPI entity to work in (Administration, Entities; 0 is the root entity), with the entities below it. A new change is created in it. Empty uses the user's default entity, as GLPI does at login.",
             "title": "Entity",
             "x_advanced": true,
+            "x_empty_text": "The user's default entity",
             "x_placeholder": "0"
           },
           "allow_insecure_auth": {
@@ -2600,6 +2727,7 @@
             "type": "string",
             "x_advanced": true,
             "x_col_span": 2,
+            "x_empty_text": "Public CAs and the organization's",
             "x_placeholder": "-----BEGIN CERTIFICATE-----",
             "x_rows": 4,
             "x_show_when": {
@@ -2614,7 +2742,8 @@
             "minimum": 1,
             "title": "Request Timeout (sec)",
             "type": "integer",
-            "x_advanced": true
+            "x_advanced": true,
+            "x_group": "Timing"
           },
           "until_statuses": {
             "description": "Statuses that end the wait with success, by value or English name, case ignored, such as 7 (Accepted).",
@@ -2623,6 +2752,7 @@
             },
             "title": "Until Statuses",
             "type": "array",
+            "x_group": "Wait until",
             "x_placeholder": "Accepted"
           },
           "until_approvals": {
@@ -2632,6 +2762,7 @@
             },
             "title": "Until Approvals",
             "type": "array",
+            "x_group": "Wait until",
             "x_placeholder": "accepted"
           },
           "fail_statuses": {
@@ -2641,6 +2772,8 @@
             },
             "title": "Fail Statuses",
             "type": "array",
+            "x_empty_text": "No failure statuses",
+            "x_group": "Wait until",
             "x_placeholder": "Cancelled"
           },
           "fail_approvals": {
@@ -2650,6 +2783,7 @@
             },
             "title": "Fail Approvals",
             "type": "array",
+            "x_group": "Wait until",
             "x_placeholder": "refused"
           },
           "poll_interval_seconds": {
@@ -2658,7 +2792,8 @@
             "maximum": 3600,
             "minimum": 15,
             "title": "Poll Interval (sec)",
-            "type": "integer"
+            "type": "integer",
+            "x_group": "Timing"
           },
           "max_wait_seconds": {
             "default": 3600,
@@ -2666,7 +2801,8 @@
             "maximum": 86400,
             "minimum": 1,
             "title": "Max Wait (sec)",
-            "type": "integer"
+            "type": "integer",
+            "x_group": "Timing"
           }
         },
         "required": [
@@ -2712,7 +2848,8 @@
             "maximum": 65535,
             "minimum": 1,
             "title": "Port",
-            "type": "integer"
+            "type": "integer",
+            "x_group": "Connection"
           },
           "credentials": {
             "default": "device",
@@ -2724,6 +2861,7 @@
             ],
             "title": "Login",
             "type": "string",
+            "x_group": "Connection",
             "x_option_labels": {
               "device": "Device's SSH login",
               "none": "No login (client certificate only)",
@@ -2735,6 +2873,7 @@
             "description": "The gNMI username for every device.",
             "title": "Username",
             "type": "string",
+            "x_group": "Connection",
             "x_show_when": {
               "field": "credentials",
               "value": "step"
@@ -2745,6 +2884,7 @@
             "description": "The password: a secret reference such as vault://orgs/acme/secrets/gnmi/password, a {{ secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference.",
             "title": "Password",
             "type": "string",
+            "x_group": "Connection",
             "x_placeholder": "vault://orgs/acme/secrets/gnmi/password",
             "x_show_when": {
               "field": "credentials",
@@ -2778,6 +2918,7 @@
             "title": "TLS Server Name",
             "type": "string",
             "x_advanced": true,
+            "x_empty_text": "The management address",
             "x_show_when": {
               "field": "use_tls",
               "value": true
@@ -2890,7 +3031,8 @@
             "maximum": 65535,
             "minimum": 1,
             "title": "Port",
-            "type": "integer"
+            "type": "integer",
+            "x_group": "Connection"
           },
           "credentials": {
             "default": "device",
@@ -2902,6 +3044,7 @@
             ],
             "title": "Login",
             "type": "string",
+            "x_group": "Connection",
             "x_option_labels": {
               "device": "Device's SSH login",
               "none": "No login (client certificate only)",
@@ -2913,6 +3056,7 @@
             "description": "The gNMI username for every device.",
             "title": "Username",
             "type": "string",
+            "x_group": "Connection",
             "x_show_when": {
               "field": "credentials",
               "value": "step"
@@ -2923,6 +3067,7 @@
             "description": "The password: a secret reference such as vault://orgs/acme/secrets/gnmi/password, a {{ secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference.",
             "title": "Password",
             "type": "string",
+            "x_group": "Connection",
             "x_placeholder": "vault://orgs/acme/secrets/gnmi/password",
             "x_show_when": {
               "field": "credentials",
@@ -2956,6 +3101,7 @@
             "title": "TLS Server Name",
             "type": "string",
             "x_advanced": true,
+            "x_empty_text": "The management address",
             "x_show_when": {
               "field": "use_tls",
               "value": true
@@ -3068,7 +3214,8 @@
             "maximum": 65535,
             "minimum": 1,
             "title": "Port",
-            "type": "integer"
+            "type": "integer",
+            "x_group": "Connection"
           },
           "credentials": {
             "default": "device",
@@ -3080,6 +3227,7 @@
             ],
             "title": "Login",
             "type": "string",
+            "x_group": "Connection",
             "x_option_labels": {
               "device": "Device's SSH login",
               "none": "No login (client certificate only)",
@@ -3091,6 +3239,7 @@
             "description": "The gNMI username for every device.",
             "title": "Username",
             "type": "string",
+            "x_group": "Connection",
             "x_show_when": {
               "field": "credentials",
               "value": "step"
@@ -3101,6 +3250,7 @@
             "description": "The password: a secret reference such as vault://orgs/acme/secrets/gnmi/password, a {{ secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference.",
             "title": "Password",
             "type": "string",
+            "x_group": "Connection",
             "x_placeholder": "vault://orgs/acme/secrets/gnmi/password",
             "x_show_when": {
               "field": "credentials",
@@ -3134,6 +3284,7 @@
             "title": "TLS Server Name",
             "type": "string",
             "x_advanced": true,
+            "x_empty_text": "The management address",
             "x_show_when": {
               "field": "use_tls",
               "value": true
@@ -3284,7 +3435,8 @@
             "maximum": 65535,
             "minimum": 1,
             "title": "Port",
-            "type": "integer"
+            "type": "integer",
+            "x_group": "Connection"
           },
           "credentials": {
             "default": "device",
@@ -3296,6 +3448,7 @@
             ],
             "title": "Login",
             "type": "string",
+            "x_group": "Connection",
             "x_option_labels": {
               "device": "Device's SSH login",
               "none": "No login (client certificate only)",
@@ -3307,6 +3460,7 @@
             "description": "The gNMI username for every device.",
             "title": "Username",
             "type": "string",
+            "x_group": "Connection",
             "x_show_when": {
               "field": "credentials",
               "value": "step"
@@ -3317,6 +3471,7 @@
             "description": "The password: a secret reference such as vault://orgs/acme/secrets/gnmi/password, a {{ secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference.",
             "title": "Password",
             "type": "string",
+            "x_group": "Connection",
             "x_placeholder": "vault://orgs/acme/secrets/gnmi/password",
             "x_show_when": {
               "field": "credentials",
@@ -3350,6 +3505,7 @@
             "title": "TLS Server Name",
             "type": "string",
             "x_advanced": true,
+            "x_empty_text": "The management address",
             "x_show_when": {
               "field": "use_tls",
               "value": true
@@ -3418,6 +3574,7 @@
             "title": "Delete (one path per line)",
             "type": "array",
             "x_col_span": 2,
+            "x_group": "Change",
             "x_placeholder": "/interfaces/interface[name=Loopback9]",
             "x_rows": 2,
             "x_widget": "commands"
@@ -3430,6 +3587,7 @@
             "title": "Replace (PATH = JSON, one per line)",
             "type": "array",
             "x_col_span": 2,
+            "x_group": "Change",
             "x_placeholder": "/system/ntp/config = {\"enabled\": true}",
             "x_rows": 3,
             "x_widget": "commands"
@@ -3442,6 +3600,7 @@
             "title": "Update (PATH = JSON, one per line)",
             "type": "array",
             "x_col_span": 2,
+            "x_group": "Change",
             "x_placeholder": "/interfaces/interface[name=Ethernet1]/config/description = \"uplink\"",
             "x_rows": 4,
             "x_widget": "commands"
@@ -3462,7 +3621,8 @@
             "default": false,
             "description": "Connect, read the current values of the paths and show what would be sent, then stop: nothing is changed. gNMI has no device-side check of a change, so a dry run cannot tell whether the device would accept it.",
             "title": "Dry run",
-            "type": "boolean"
+            "type": "boolean",
+            "x_group": "Commit"
           },
           "commit_mode": {
             "default": "direct",
@@ -3474,6 +3634,7 @@
             ],
             "title": "Commit",
             "type": "string",
+            "x_group": "Commit",
             "x_option_labels": {
               "check": "Confirm in this step",
               "direct": "Commit directly",
@@ -3487,6 +3648,7 @@
             "minimum": 30,
             "title": "Confirm Timeout (sec)",
             "type": "integer",
+            "x_group": "Commit",
             "x_hide_when": {
               "field": "commit_mode",
               "value": "direct"
@@ -3546,6 +3708,7 @@
             "title": "URL",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Request",
             "x_placeholder": "https://api.example.com/v1/items"
           },
           "method": {
@@ -3561,7 +3724,8 @@
               "OPTIONS"
             ],
             "title": "Method",
-            "type": "string"
+            "type": "string",
+            "x_group": "Request"
           },
           "query": {
             "additionalProperties": {
@@ -3571,6 +3735,7 @@
             "title": "Query Parameters",
             "type": "object",
             "x_col_span": 2,
+            "x_group": "Request",
             "x_placeholder": "limit=100\nstatus=active",
             "x_rows": 2,
             "x_widget": "env-vars"
@@ -3583,6 +3748,7 @@
             "title": "Headers",
             "type": "object",
             "x_col_span": 2,
+            "x_group": "Request",
             "x_placeholder": "Accept=application/json",
             "x_rows": 2,
             "x_widget": "env-vars"
@@ -3592,6 +3758,7 @@
             "description": "Request body sent as JSON, with Content-Type application/json unless Headers set another. Text is parsed as JSON, so a template that renders JSON works, such as {\"name\": \"{{ inputs.name }}\"}. Not allowed with GET, HEAD or OPTIONS, or together with Text Body.",
             "title": "JSON Body",
             "x_col_span": 2,
+            "x_group": "Request",
             "x_placeholder": "{\"name\": \"{{ inputs.name }}\"}",
             "x_rows": 6
           },
@@ -3615,6 +3782,7 @@
             ],
             "title": "Authentication",
             "type": "string",
+            "x_group": "Authentication",
             "x_option_labels": {
               "basic": "Basic (username and password)",
               "bearer": "Bearer token",
@@ -3628,6 +3796,7 @@
             "title": "Secret",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Authentication",
             "x_hide_when": {
               "field": "auth_type",
               "value": "none"
@@ -3639,6 +3808,7 @@
             "description": "Username for basic authentication; it may not contain a colon. May use templates.",
             "title": "Username",
             "type": "string",
+            "x_group": "Authentication",
             "x_show_when": {
               "field": "auth_type",
               "value": "basic"
@@ -3649,6 +3819,7 @@
             "description": "Header that carries the secret when Authentication is Custom header, such as X-API-Key. Defaults to Authorization.",
             "title": "Header Name",
             "type": "string",
+            "x_group": "Authentication",
             "x_placeholder": "X-API-Key",
             "x_show_when": {
               "field": "auth_type",
@@ -3660,6 +3831,8 @@
             "description": "Text sent before the secret in the custom header, such as 'Token ' with its trailing space. Empty sends the secret alone.",
             "title": "Value Prefix",
             "type": "string",
+            "x_empty_text": "The secret alone",
+            "x_group": "Authentication",
             "x_placeholder": "Token ",
             "x_show_when": {
               "field": "auth_type",
@@ -3678,6 +3851,7 @@
             "description": "Comma-separated status codes and ranges that count as success, such as 200-299,304. Defaults to 200-299. With pagination every page must match.",
             "title": "Expected Status",
             "type": "string",
+            "x_group": "Response",
             "x_placeholder": "200-299"
           },
           "request_timeout_seconds": {
@@ -3686,13 +3860,15 @@
             "maximum": 600,
             "minimum": 1,
             "title": "Timeout (sec)",
-            "type": "integer"
+            "type": "integer",
+            "x_group": "Timing"
           },
           "follow_redirects": {
             "default": false,
             "description": "Follow 3xx redirects, at most 10, and report the final response. Off by default, when the redirect response itself is the result. Every hop is checked against the egress policy, and a redirect to a scheme other than http or https, or one that would send the request body to another origin, is refused.",
             "title": "Follow redirects",
-            "type": "boolean"
+            "type": "boolean",
+            "x_group": "Response"
           },
           "verify_tls": {
             "default": true,
@@ -3708,6 +3884,7 @@
             "type": "string",
             "x_advanced": true,
             "x_col_span": 2,
+            "x_empty_text": "Public CAs and the organization's",
             "x_placeholder": "-----BEGIN CERTIFICATE-----",
             "x_rows": 4,
             "x_show_when": {
@@ -3732,6 +3909,7 @@
             "title": "Extract",
             "type": "object",
             "x_col_span": 2,
+            "x_group": "Response",
             "x_placeholder": "id=results[0].id",
             "x_rows": 2,
             "x_widget": "env-vars"
@@ -3884,6 +4062,7 @@
             "minLength": 1,
             "title": "Issue Key",
             "type": "string",
+            "x_group": "Issue",
             "x_placeholder": "{{ steps.ticket.output.key }}"
           },
           "url": {
@@ -3892,6 +4071,7 @@
             "title": "Jira URL",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Connection",
             "x_placeholder": "https://acme.atlassian.net"
           },
           "auth_type": {
@@ -3903,6 +4083,7 @@
             ],
             "title": "Authentication",
             "type": "string",
+            "x_group": "Connection",
             "x_option_labels": {
               "basic": "Basic (email and API token)",
               "bearer": "Bearer (personal access token)"
@@ -3913,6 +4094,7 @@
             "description": "For Basic: the Jira account's email address (Jira Cloud) or username. May use templates.",
             "title": "Username",
             "type": "string",
+            "x_group": "Connection",
             "x_placeholder": "automation@example.com",
             "x_show_when": {
               "field": "auth_type",
@@ -3925,6 +4107,7 @@
             "title": "API Token",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Connection",
             "x_placeholder": "vault://orgs/acme/secrets/jira/token"
           },
           "allow_insecure_auth": {
@@ -3948,6 +4131,7 @@
             "type": "string",
             "x_advanced": true,
             "x_col_span": 2,
+            "x_empty_text": "Public CAs and the organization's",
             "x_placeholder": "-----BEGIN CERTIFICATE-----",
             "x_rows": 4,
             "x_show_when": {
@@ -3962,13 +4146,15 @@
             "minimum": 1,
             "title": "Request Timeout (sec)",
             "type": "integer",
-            "x_advanced": true
+            "x_advanced": true,
+            "x_group": "Timing"
           },
           "comment": {
             "default": "",
             "description": "The comment. Plain text: a blank line starts a new paragraph. An Atlassian Document Format document (JSON with type doc) is sent as written. May use templates such as Run {{ run_id }} finished.",
             "title": "Comment",
             "x_col_span": 2,
+            "x_group": "Issue",
             "x_rows": 4
           }
         },
@@ -4011,6 +4197,7 @@
             "title": "Jira URL",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Connection",
             "x_placeholder": "https://acme.atlassian.net"
           },
           "auth_type": {
@@ -4022,6 +4209,7 @@
             ],
             "title": "Authentication",
             "type": "string",
+            "x_group": "Connection",
             "x_option_labels": {
               "basic": "Basic (email and API token)",
               "bearer": "Bearer (personal access token)"
@@ -4032,6 +4220,7 @@
             "description": "For Basic: the Jira account's email address (Jira Cloud) or username. May use templates.",
             "title": "Username",
             "type": "string",
+            "x_group": "Connection",
             "x_placeholder": "automation@example.com",
             "x_show_when": {
               "field": "auth_type",
@@ -4044,6 +4233,7 @@
             "title": "API Token",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Connection",
             "x_placeholder": "vault://orgs/acme/secrets/jira/token"
           },
           "allow_insecure_auth": {
@@ -4067,6 +4257,7 @@
             "type": "string",
             "x_advanced": true,
             "x_col_span": 2,
+            "x_empty_text": "Public CAs and the organization's",
             "x_placeholder": "-----BEGIN CERTIFICATE-----",
             "x_rows": 4,
             "x_show_when": {
@@ -4081,13 +4272,15 @@
             "minimum": 1,
             "title": "Request Timeout (sec)",
             "type": "integer",
-            "x_advanced": true
+            "x_advanced": true,
+            "x_group": "Timing"
           },
           "project_key": {
             "description": "Key of the Jira project the issue goes to, such as NET. May use templates.",
             "minLength": 1,
             "title": "Project Key",
             "type": "string",
+            "x_group": "Issue",
             "x_placeholder": "NET"
           },
           "issue_type": {
@@ -4096,6 +4289,7 @@
             "minLength": 1,
             "title": "Issue Type",
             "type": "string",
+            "x_group": "Issue",
             "x_placeholder": "Task"
           },
           "summary": {
@@ -4104,6 +4298,7 @@
             "title": "Summary",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Issue",
             "x_placeholder": "Upgrade {{ inputs.site }}"
           },
           "description": {
@@ -4111,6 +4306,7 @@
             "description": "The issue's description. Plain text: a blank line starts a new paragraph. An Atlassian Document Format document (JSON with type doc) is sent as written. May use templates.",
             "title": "Description",
             "x_col_span": 2,
+            "x_group": "Issue",
             "x_rows": 6
           },
           "labels": {
@@ -4120,6 +4316,7 @@
             },
             "title": "Labels",
             "type": "array",
+            "x_group": "Issue",
             "x_placeholder": "network-change"
           },
           "fields": {
@@ -4173,6 +4370,7 @@
             "minLength": 1,
             "title": "Issue Key",
             "type": "string",
+            "x_group": "Issue",
             "x_placeholder": "{{ steps.ticket.output.key }}"
           },
           "url": {
@@ -4181,6 +4379,7 @@
             "title": "Jira URL",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Connection",
             "x_placeholder": "https://acme.atlassian.net"
           },
           "auth_type": {
@@ -4192,6 +4391,7 @@
             ],
             "title": "Authentication",
             "type": "string",
+            "x_group": "Connection",
             "x_option_labels": {
               "basic": "Basic (email and API token)",
               "bearer": "Bearer (personal access token)"
@@ -4202,6 +4402,7 @@
             "description": "For Basic: the Jira account's email address (Jira Cloud) or username. May use templates.",
             "title": "Username",
             "type": "string",
+            "x_group": "Connection",
             "x_placeholder": "automation@example.com",
             "x_show_when": {
               "field": "auth_type",
@@ -4214,6 +4415,7 @@
             "title": "API Token",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Connection",
             "x_placeholder": "vault://orgs/acme/secrets/jira/token"
           },
           "allow_insecure_auth": {
@@ -4237,6 +4439,7 @@
             "type": "string",
             "x_advanced": true,
             "x_col_span": 2,
+            "x_empty_text": "Public CAs and the organization's",
             "x_placeholder": "-----BEGIN CERTIFICATE-----",
             "x_rows": 4,
             "x_show_when": {
@@ -4251,7 +4454,8 @@
             "minimum": 1,
             "title": "Request Timeout (sec)",
             "type": "integer",
-            "x_advanced": true
+            "x_advanced": true,
+            "x_group": "Timing"
           },
           "fields": {
             "description": "More fields to read, by field ID, such as priority, duedate or customfield_10010; later steps read steps.<id>.output.fields.<field>. Summary, status, assignee and labels are always read.",
@@ -4260,6 +4464,7 @@
             },
             "title": "Fields",
             "type": "array",
+            "x_group": "Issue",
             "x_placeholder": "priority"
           },
           "require_status": {
@@ -4269,6 +4474,8 @@
             },
             "title": "Required Status",
             "type": "array",
+            "x_empty_text": "Any status",
+            "x_group": "Require",
             "x_placeholder": "Approved"
           }
         },
@@ -4310,6 +4517,7 @@
             "minLength": 1,
             "title": "Issue Key",
             "type": "string",
+            "x_group": "Issue",
             "x_placeholder": "{{ steps.ticket.output.key }}"
           },
           "url": {
@@ -4318,6 +4526,7 @@
             "title": "Jira URL",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Connection",
             "x_placeholder": "https://acme.atlassian.net"
           },
           "auth_type": {
@@ -4329,6 +4538,7 @@
             ],
             "title": "Authentication",
             "type": "string",
+            "x_group": "Connection",
             "x_option_labels": {
               "basic": "Basic (email and API token)",
               "bearer": "Bearer (personal access token)"
@@ -4339,6 +4549,7 @@
             "description": "For Basic: the Jira account's email address (Jira Cloud) or username. May use templates.",
             "title": "Username",
             "type": "string",
+            "x_group": "Connection",
             "x_placeholder": "automation@example.com",
             "x_show_when": {
               "field": "auth_type",
@@ -4351,6 +4562,7 @@
             "title": "API Token",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Connection",
             "x_placeholder": "vault://orgs/acme/secrets/jira/token"
           },
           "allow_insecure_auth": {
@@ -4374,6 +4586,7 @@
             "type": "string",
             "x_advanced": true,
             "x_col_span": 2,
+            "x_empty_text": "Public CAs and the organization's",
             "x_placeholder": "-----BEGIN CERTIFICATE-----",
             "x_rows": 4,
             "x_show_when": {
@@ -4388,13 +4601,15 @@
             "minimum": 1,
             "title": "Request Timeout (sec)",
             "type": "integer",
-            "x_advanced": true
+            "x_advanced": true,
+            "x_group": "Timing"
           },
           "transition": {
             "description": "Where to move the issue: the target status (such as Done) or the transition's name (such as Approve), case ignored. A status is the safer choice: an issue already in it is left alone, so a re-run passes.",
             "minLength": 1,
             "title": "Transition or Status",
             "type": "string",
+            "x_group": "Issue",
             "x_placeholder": "Done"
           },
           "comment": {
@@ -4402,6 +4617,8 @@
             "description": "A comment added with the transition, as plain text or an Atlassian Document Format document. Empty adds none. Not added when the issue is already in the target status.",
             "title": "Comment",
             "x_col_span": 2,
+            "x_empty_text": "No comment",
+            "x_group": "Issue",
             "x_rows": 3
           }
         },
@@ -4444,6 +4661,7 @@
             "minLength": 1,
             "title": "Issue Key",
             "type": "string",
+            "x_group": "Issue",
             "x_placeholder": "{{ steps.ticket.output.key }}"
           },
           "url": {
@@ -4452,6 +4670,7 @@
             "title": "Jira URL",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Connection",
             "x_placeholder": "https://acme.atlassian.net"
           },
           "auth_type": {
@@ -4463,6 +4682,7 @@
             ],
             "title": "Authentication",
             "type": "string",
+            "x_group": "Connection",
             "x_option_labels": {
               "basic": "Basic (email and API token)",
               "bearer": "Bearer (personal access token)"
@@ -4473,6 +4693,7 @@
             "description": "For Basic: the Jira account's email address (Jira Cloud) or username. May use templates.",
             "title": "Username",
             "type": "string",
+            "x_group": "Connection",
             "x_placeholder": "automation@example.com",
             "x_show_when": {
               "field": "auth_type",
@@ -4485,6 +4706,7 @@
             "title": "API Token",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Connection",
             "x_placeholder": "vault://orgs/acme/secrets/jira/token"
           },
           "allow_insecure_auth": {
@@ -4508,6 +4730,7 @@
             "type": "string",
             "x_advanced": true,
             "x_col_span": 2,
+            "x_empty_text": "Public CAs and the organization's",
             "x_placeholder": "-----BEGIN CERTIFICATE-----",
             "x_rows": 4,
             "x_show_when": {
@@ -4522,7 +4745,8 @@
             "minimum": 1,
             "title": "Request Timeout (sec)",
             "type": "integer",
-            "x_advanced": true
+            "x_advanced": true,
+            "x_group": "Timing"
           },
           "until_statuses": {
             "description": "Statuses that end the wait with success, case ignored, such as Approved or Done.",
@@ -4532,6 +4756,7 @@
             "minItems": 1,
             "title": "Until Statuses",
             "type": "array",
+            "x_group": "Wait until",
             "x_placeholder": "Approved"
           },
           "fail_statuses": {
@@ -4541,6 +4766,8 @@
             },
             "title": "Fail Statuses",
             "type": "array",
+            "x_empty_text": "No failure statuses",
+            "x_group": "Wait until",
             "x_placeholder": "Rejected"
           },
           "poll_interval_seconds": {
@@ -4549,7 +4776,8 @@
             "maximum": 3600,
             "minimum": 15,
             "title": "Poll Interval (sec)",
-            "type": "integer"
+            "type": "integer",
+            "x_group": "Timing"
           },
           "max_wait_seconds": {
             "default": 3600,
@@ -4557,7 +4785,8 @@
             "maximum": 86400,
             "minimum": 1,
             "title": "Max Wait (sec)",
-            "type": "integer"
+            "type": "integer",
+            "x_group": "Timing"
           }
         },
         "required": [
@@ -4643,6 +4872,7 @@
             "minimum": 100,
             "title": "Interval (ms)",
             "type": "integer",
+            "x_group": "Timing",
             "x_step": 100
           },
           "schedule_mode": {
@@ -4655,6 +4885,7 @@
             ],
             "title": "Schedule Mode",
             "type": "string",
+            "x_group": "Timing",
             "x_option_labels": {
               "count": "Fixed Count",
               "duration": "Duration",
@@ -4667,6 +4898,7 @@
             "minimum": 1,
             "title": "Count",
             "type": "integer",
+            "x_group": "Timing",
             "x_show_when": {
               "field": "schedule_mode",
               "value": "count"
@@ -4678,6 +4910,7 @@
             "minimum": 1,
             "title": "Duration (sec)",
             "type": "integer",
+            "x_group": "Timing",
             "x_legacy_keys": [
               "duration_sec"
             ],
@@ -4692,6 +4925,7 @@
             "minimum": 1,
             "title": "Timeout (sec)",
             "type": "integer",
+            "x_group": "Timing",
             "x_legacy_keys": [
               "timeout_sec"
             ]
@@ -5024,6 +5258,7 @@
             "title": "NetBox URL",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Connection",
             "x_placeholder": "https://netbox.example.com"
           },
           "token": {
@@ -5032,6 +5267,7 @@
             "title": "API Token",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Connection",
             "x_placeholder": "vault://orgs/acme/secrets/netbox/token"
           },
           "token_type": {
@@ -5072,6 +5308,7 @@
             "type": "string",
             "x_advanced": true,
             "x_col_span": 2,
+            "x_empty_text": "Public CAs and the organization's",
             "x_placeholder": "-----BEGIN CERTIFICATE-----",
             "x_rows": 4,
             "x_show_when": {
@@ -5085,6 +5322,7 @@
             "title": "Branch",
             "type": "string",
             "x_advanced": true,
+            "x_empty_text": "Main",
             "x_placeholder": "td5smq0f"
           },
           "request_timeout_seconds": {
@@ -5228,6 +5466,7 @@
             "title": "NetBox URL",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Connection",
             "x_placeholder": "https://netbox.example.com"
           },
           "token": {
@@ -5236,6 +5475,7 @@
             "title": "API Token",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Connection",
             "x_placeholder": "vault://orgs/acme/secrets/netbox/token"
           },
           "token_type": {
@@ -5276,6 +5516,7 @@
             "type": "string",
             "x_advanced": true,
             "x_col_span": 2,
+            "x_empty_text": "Public CAs and the organization's",
             "x_placeholder": "-----BEGIN CERTIFICATE-----",
             "x_rows": 4,
             "x_show_when": {
@@ -5289,6 +5530,7 @@
             "title": "Branch",
             "type": "string",
             "x_advanced": true,
+            "x_empty_text": "Main",
             "x_placeholder": "td5smq0f"
           },
           "request_timeout_seconds": {
@@ -5400,6 +5642,7 @@
             "title": "NetBox URL",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Connection",
             "x_placeholder": "https://netbox.example.com"
           },
           "token": {
@@ -5408,6 +5651,7 @@
             "title": "API Token",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Connection",
             "x_placeholder": "vault://orgs/acme/secrets/netbox/token"
           },
           "token_type": {
@@ -5448,6 +5692,7 @@
             "type": "string",
             "x_advanced": true,
             "x_col_span": 2,
+            "x_empty_text": "Public CAs and the organization's",
             "x_placeholder": "-----BEGIN CERTIFICATE-----",
             "x_rows": 4,
             "x_show_when": {
@@ -5461,6 +5706,7 @@
             "title": "Branch",
             "type": "string",
             "x_advanced": true,
+            "x_empty_text": "Main",
             "x_placeholder": "td5smq0f"
           },
           "request_timeout_seconds": {
@@ -5491,6 +5737,7 @@
             "description": "NetBox IDs to render for, separated by commas or lines, or a list. Empty renders for the step's target devices, which must come from a NetBox inventory provider.",
             "title": "Object IDs",
             "x_col_span": 2,
+            "x_empty_text": "The step's target devices",
             "x_placeholder": "33, 34"
           },
           "inventory_provider": {
@@ -5499,6 +5746,7 @@
             "title": "Inventory Provider",
             "type": "string",
             "x_advanced": true,
+            "x_empty_text": "The provider at this step's URL",
             "x_placeholder": "netbox:main"
           },
           "context": {
@@ -5550,6 +5798,7 @@
             "title": "NetBox URL",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Connection",
             "x_placeholder": "https://netbox.example.com"
           },
           "token": {
@@ -5558,6 +5807,7 @@
             "title": "API Token",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Connection",
             "x_placeholder": "vault://orgs/acme/secrets/netbox/token"
           },
           "token_type": {
@@ -5598,6 +5848,7 @@
             "type": "string",
             "x_advanced": true,
             "x_col_span": 2,
+            "x_empty_text": "Public CAs and the organization's",
             "x_placeholder": "-----BEGIN CERTIFICATE-----",
             "x_rows": 4,
             "x_show_when": {
@@ -5611,6 +5862,7 @@
             "title": "Branch",
             "type": "string",
             "x_advanced": true,
+            "x_empty_text": "Main",
             "x_placeholder": "td5smq0f"
           },
           "request_timeout_seconds": {
@@ -5724,6 +5976,7 @@
             "description": "Status codes and ranges that count as success, such as 200-299. Empty uses the action's own: 200 for get, list and update, 201 for create, 204 for delete, 200-299 for post.",
             "title": "Expected Status",
             "x_advanced": true,
+            "x_empty_text": "The action's own",
             "x_placeholder": "200-299"
           },
           "extract": {
@@ -6030,6 +6283,7 @@
             "description": "File name on the target. Leave empty to keep the stored file's name.",
             "title": "Destination Filename",
             "type": "string",
+            "x_empty_text": "The stored file's name",
             "x_placeholder": "cat9k_iosxe.17.09.05.SPA.bin"
           },
           "transfer_timeout_seconds": {
@@ -6084,6 +6338,7 @@
             "title": "Command",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Command",
             "x_placeholder": "show install summary"
           },
           "pattern": {
@@ -6093,6 +6348,7 @@
             "title": "Pattern (regex)",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Wait until",
             "x_placeholder": "Install state:\\s+COMMITTED"
           },
           "until": {
@@ -6104,6 +6360,7 @@
             ],
             "title": "Wait Until",
             "type": "string",
+            "x_group": "Wait until",
             "x_option_labels": {
               "matches": "Matches",
               "not_matches": "Does not match"
@@ -6118,6 +6375,7 @@
             ],
             "title": "Match Scope",
             "type": "string",
+            "x_group": "Wait until",
             "x_option_labels": {
               "lines": "Any line",
               "output": "Whole output"
@@ -6129,7 +6387,8 @@
             "maximum": 3600,
             "minimum": 1,
             "title": "Poll Interval (sec)",
-            "type": "integer"
+            "type": "integer",
+            "x_group": "Timing"
           },
           "max_wait_seconds": {
             "default": 600,
@@ -6137,7 +6396,8 @@
             "maximum": 86400,
             "minimum": 1,
             "title": "Max Wait (sec)",
-            "type": "integer"
+            "type": "integer",
+            "x_group": "Timing"
           },
           "stable_polls": {
             "default": 1,
@@ -6145,7 +6405,8 @@
             "maximum": 1000,
             "minimum": 1,
             "title": "Stable For (polls)",
-            "type": "integer"
+            "type": "integer",
+            "x_group": "Timing"
           },
           "connect_timeout_seconds": {
             "default": 10,
@@ -6153,7 +6414,8 @@
             "maximum": 120,
             "minimum": 1,
             "title": "Connect Timeout (sec)",
-            "type": "integer"
+            "type": "integer",
+            "x_group": "Timing"
           },
           "command_timeout_seconds": {
             "default": 30,
@@ -6161,7 +6423,8 @@
             "maximum": 600,
             "minimum": 1,
             "title": "Command Timeout (sec)",
-            "type": "integer"
+            "type": "integer",
+            "x_group": "Timing"
           },
           "max_parallel_devices": {
             "default": 10,
@@ -6418,7 +6681,8 @@
             "default": false,
             "description": "Apply the change to the candidate, show the diff and validate it, then discard it: nothing is committed. Needs the candidate datastore.",
             "title": "Dry run",
-            "type": "boolean"
+            "type": "boolean",
+            "x_group": "Commit"
           },
           "commit_mode": {
             "default": "check",
@@ -6430,6 +6694,7 @@
             ],
             "title": "Commit",
             "type": "string",
+            "x_group": "Commit",
             "x_option_labels": {
               "check": "Confirm in this step",
               "direct": "Commit directly",
@@ -6443,6 +6708,7 @@
             "minimum": 30,
             "title": "Confirm Timeout (sec)",
             "type": "integer",
+            "x_group": "Commit",
             "x_hide_when": {
               "field": "commit_mode",
               "value": "direct"
@@ -6459,7 +6725,8 @@
             "default": false,
             "description": "After the commit is final, save running to startup: copy-config when the device has a startup datastore, else Cisco's save-config RPC. A pending commit is saved by the netconf.commit step that confirms it, whatever that step's own setting.",
             "title": "Save to startup",
-            "type": "boolean"
+            "type": "boolean",
+            "x_group": "Commit"
           },
           "max_parallel_devices": {
             "default": 1,
@@ -6475,6 +6742,7 @@
             "title": "Configuration",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Change",
             "x_placeholder": "<native xmlns=\"http://cisco.com/ns/yang/Cisco-IOS-XE-native\">\n  <hostname>{{ inputs.hostname | e }}</hostname>\n</native>",
             "x_rows": 12,
             "x_widget": "textarea"
@@ -6488,7 +6756,8 @@
               "none"
             ],
             "title": "Default Operation",
-            "type": "string"
+            "type": "string",
+            "x_group": "Change"
           },
           "target": {
             "default": "auto",
@@ -6801,6 +7070,7 @@
             "minimum": 1,
             "title": "Timeout (sec)",
             "type": "integer",
+            "x_group": "Timing",
             "x_legacy_keys": [
               "timeout_sec"
             ]
@@ -6811,7 +7081,8 @@
             "maximum": 10,
             "minimum": 1,
             "title": "Attempts",
-            "type": "integer"
+            "type": "integer",
+            "x_group": "Timing"
           },
           "url_path": {
             "default": "",
@@ -6831,6 +7102,7 @@
             "title": "Hostname to Resolve",
             "type": "string",
             "x_col_span": 2,
+            "x_empty_text": "Each target's own name",
             "x_placeholder": "device.example.com",
             "x_show_when": {
               "field": "check_type",
@@ -6933,6 +7205,7 @@
             "minimum": 1,
             "title": "Timeout (sec)",
             "type": "integer",
+            "x_group": "Timing",
             "x_legacy_keys": [
               "timeout_sec"
             ]
@@ -6943,7 +7216,8 @@
             "maximum": 10,
             "minimum": 1,
             "title": "Attempts",
-            "type": "integer"
+            "type": "integer",
+            "x_group": "Timing"
           },
           "max_parallel_devices": {
             "default": 10,
@@ -6994,6 +7268,7 @@
             ],
             "title": "Scheme",
             "type": "string",
+            "x_group": "Request",
             "x_option_labels": {
               "http": "HTTP",
               "https": "HTTPS"
@@ -7012,13 +7287,15 @@
             ],
             "default": null,
             "description": "Defaults to 80/443 by scheme",
-            "title": "Port"
+            "title": "Port",
+            "x_group": "Request"
           },
           "path": {
             "default": "/",
             "description": "Request path on the target, such as /health. A missing leading slash is added automatically, and an empty value requests the root path /.",
             "title": "Path",
             "type": "string",
+            "x_group": "Request",
             "x_placeholder": "/health"
           },
           "method": {
@@ -7030,26 +7307,30 @@
               "POST"
             ],
             "title": "Method",
-            "type": "string"
+            "type": "string",
+            "x_group": "Request"
           },
           "expected_status": {
             "default": "200-399",
             "description": "Comma-separated status codes and ranges, e.g. 200-299,301",
             "title": "Expected Status",
-            "type": "string"
+            "type": "string",
+            "x_group": "Response"
           },
           "body_contains": {
             "default": "",
             "description": "Fail unless the response body contains this text",
             "title": "Body Contains (optional)",
             "type": "string",
-            "x_col_span": 2
+            "x_col_span": 2,
+            "x_group": "Response"
           },
           "verify_tls": {
             "default": true,
             "description": "Validate the server's TLS certificate on HTTPS checks against the public certificate authorities plus the organization's trusted CAs (Settings, Trusted CAs); turn off for devices with self-signed certificates. Enabled by default and ignored by plain HTTP checks.",
             "title": "Verify TLS certificate",
             "type": "boolean",
+            "x_group": "Response",
             "x_show_when": {
               "field": "scheme",
               "value": "https"
@@ -7059,7 +7340,8 @@
             "default": true,
             "description": "Follow HTTP redirects and assert the final response. When disabled, the redirect response itself is what Expected Status and Body Contains see. Enabled by default.",
             "title": "Follow redirects",
-            "type": "boolean"
+            "type": "boolean",
+            "x_group": "Response"
           },
           "attempt_timeout_seconds": {
             "default": 10,
@@ -7067,6 +7349,7 @@
             "minimum": 1,
             "title": "Timeout (sec)",
             "type": "integer",
+            "x_group": "Timing",
             "x_legacy_keys": [
               "timeout_sec"
             ]
@@ -7077,7 +7360,8 @@
             "maximum": 10,
             "minimum": 1,
             "title": "Attempts",
-            "type": "integer"
+            "type": "integer",
+            "x_group": "Timing"
           },
           "max_parallel_devices": {
             "default": 10,
@@ -7155,6 +7439,7 @@
             ],
             "title": "SNMP Version",
             "type": "string",
+            "x_group": "Credentials",
             "x_option_labels": {
               "v2c": "SNMPv2c",
               "v3": "SNMPv3"
@@ -7166,6 +7451,7 @@
             "title": "Community",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Credentials",
             "x_placeholder": "vault://orgs/acme/secrets/snmp/community",
             "x_show_when": {
               "field": "version",
@@ -7177,6 +7463,7 @@
             "description": "The SNMPv3 user name.",
             "title": "User",
             "type": "string",
+            "x_group": "Credentials",
             "x_show_when": {
               "field": "version",
               "value": "v3"
@@ -7188,6 +7475,7 @@
             "title": "Context",
             "type": "string",
             "x_advanced": true,
+            "x_empty_text": "The agent's default context",
             "x_show_when": {
               "field": "version",
               "value": "v3"
@@ -7206,6 +7494,7 @@
             ],
             "title": "Authentication",
             "type": "string",
+            "x_group": "Credentials",
             "x_option_labels": {
               "none": "None",
               "sha": "SHA-1",
@@ -7225,6 +7514,7 @@
             "title": "Authentication Key",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Credentials",
             "x_placeholder": "vault://orgs/acme/secrets/snmp/auth",
             "x_show_when": {
               "field": "version",
@@ -7244,6 +7534,7 @@
             ],
             "title": "Privacy",
             "type": "string",
+            "x_group": "Credentials",
             "x_option_labels": {
               "aes128": "AES-128",
               "aes192": "AES-192",
@@ -7263,6 +7554,7 @@
             "title": "Privacy Key",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Credentials",
             "x_placeholder": "vault://orgs/acme/secrets/snmp/priv",
             "x_show_when": {
               "field": "version",
@@ -7296,7 +7588,8 @@
             "maximum": 60,
             "minimum": 1,
             "title": "Timeout (sec)",
-            "type": "integer"
+            "type": "integer",
+            "x_group": "Timing"
           },
           "attempts": {
             "default": 2,
@@ -7304,7 +7597,8 @@
             "maximum": 10,
             "minimum": 1,
             "title": "Attempts",
-            "type": "integer"
+            "type": "integer",
+            "x_group": "Timing"
           },
           "max_parallel_devices": {
             "default": 10,
@@ -7359,6 +7653,7 @@
             "minimum": 1,
             "title": "Port",
             "type": "integer",
+            "x_group": "Endpoint",
             "x_placeholder": "443"
           },
           "sni": {
@@ -7366,6 +7661,8 @@
             "description": "Host name sent to the step's targets during the handshake and checked against their certificates. Leave empty to use each target's address. With a pasted certificate, the name it is checked against.",
             "title": "Server Name (SNI)",
             "type": "string",
+            "x_empty_text": "Each target's address",
+            "x_group": "Endpoint",
             "x_placeholder": "portal.example.com"
           },
           "endpoints": {
@@ -7383,6 +7680,7 @@
             "description": "Further endpoints to check besides the step's targets, one per line as host:port or host:port:sni. Write IPv6 addresses in brackets, such as [2001:db8::1]:443. A template that renders a comma- or newline-separated list works too. At most 500 endpoints per step.",
             "title": "Endpoints",
             "x_col_span": 2,
+            "x_group": "Endpoint",
             "x_placeholder": "portal.example.com:443\n192.0.2.10:8443:device.example.com",
             "x_rows": 3,
             "x_widget": "commands"
@@ -7403,13 +7701,15 @@
             "maximum": 300,
             "minimum": 1,
             "title": "Timeout (sec)",
-            "type": "integer"
+            "type": "integer",
+            "x_group": "Timing"
           },
           "require_reachable": {
             "default": true,
             "description": "Fail the step when an endpoint cannot be reached or completes no TLS handshake. Turn off to report unreachable endpoints without failing.",
             "title": "Require reachable",
-            "type": "boolean"
+            "type": "boolean",
+            "x_group": "Certificate checks"
           },
           "min_days_left": {
             "anyOf": [
@@ -7423,19 +7723,23 @@
             "default": null,
             "description": "Fail the step when a certificate expires in fewer whole days than this. 0 fails only expired certificates; leave empty to never fail on expiry.",
             "title": "Minimum days left",
+            "x_empty_text": "Never fail on expiry",
+            "x_group": "Certificate checks",
             "x_placeholder": "30"
           },
           "require_valid_chain": {
             "default": false,
             "description": "Fail the step when a certificate does not chain to a trusted CA: the worker's system trust store plus the organization's trusted CAs (Settings, Trusted CAs), or only the CA bundle when one is set.",
             "title": "Require valid chain",
-            "type": "boolean"
+            "type": "boolean",
+            "x_group": "Certificate checks"
           },
           "require_hostname_match": {
             "default": false,
             "description": "Fail the step when a certificate is not valid for the name it was reached by (the SNI name, or else the endpoint's host or address).",
             "title": "Require host name match",
-            "type": "boolean"
+            "type": "boolean",
+            "x_group": "Certificate checks"
           },
           "expected_fingerprint": {
             "default": "",
@@ -7443,6 +7747,7 @@
             "title": "Expected fingerprint",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Certificate checks",
             "x_placeholder": "AB:CD:..."
           },
           "expected_fingerprints": {
@@ -7465,6 +7770,7 @@
             "type": "string",
             "x_advanced": true,
             "x_col_span": 2,
+            "x_empty_text": "System and organization CAs",
             "x_placeholder": "vault://orgs/acme/secrets/tls/internal-ca",
             "x_rows": 4
           },
@@ -7472,13 +7778,15 @@
             "default": false,
             "description": "Ask each certificate's OCSP responder whether it has been revoked. Needs the worker to reach the responder named in the certificate.",
             "title": "Check OCSP",
-            "type": "boolean"
+            "type": "boolean",
+            "x_group": "Revocation"
           },
           "require_ocsp_good": {
             "default": false,
             "description": "With Check OCSP on, fail the step unless the responder reports every certificate good (revoked, unknown, or no answer fails).",
             "title": "Require OCSP good",
             "type": "boolean",
+            "x_group": "Revocation",
             "x_show_when": {
               "field": "check_ocsp",
               "value": true
@@ -7488,13 +7796,15 @@
             "default": false,
             "description": "Download each certificate's certificate revocation list (CRL) from the address the certificate names and look the certificate up in it. Needs the worker to reach that address.",
             "title": "Check CRL",
-            "type": "boolean"
+            "type": "boolean",
+            "x_group": "Revocation"
           },
           "require_crl_good": {
             "default": false,
             "description": "With Check CRL on, fail the step unless a current CRL signed by the issuer leaves every certificate off (revoked, a stale or unverifiable list, or no list fails).",
             "title": "Require CRL good",
             "type": "boolean",
+            "x_group": "Revocation",
             "x_show_when": {
               "field": "check_crl",
               "value": true
@@ -7605,6 +7915,7 @@
             "minimum": 1,
             "title": "Max Wait (sec)",
             "type": "integer",
+            "x_group": "Timing",
             "x_legacy_keys": [
               "max_wait"
             ]
@@ -7614,7 +7925,8 @@
             "description": "How long every target must remain continuously reachable before the step succeeds, in seconds; must be shorter than Max Wait (sec). A target that goes unreachable restarts its window from zero. Defaults to 30.",
             "minimum": 1,
             "title": "Stable (sec)",
-            "type": "integer"
+            "type": "integer",
+            "x_group": "Timing"
           },
           "poll_interval_seconds": {
             "default": 5,
@@ -7622,6 +7934,7 @@
             "minimum": 1,
             "title": "Poll Interval (sec)",
             "type": "integer",
+            "x_group": "Timing",
             "x_legacy_keys": [
               "poll_interval",
               "check_interval"
@@ -7634,6 +7947,7 @@
             "minimum": 1,
             "title": "Connect Timeout (sec)",
             "type": "integer",
+            "x_group": "Timing",
             "x_legacy_keys": [
               "connect_timeout"
             ]
@@ -7745,14 +8059,16 @@
             "description": "Overall deadline for the wait, in seconds. The step fails once this much time passes without every target having been down for Down For (sec). Defaults to 300. The step's timeout is raised to cover it.",
             "minimum": 1,
             "title": "Max Wait (sec)",
-            "type": "integer"
+            "type": "integer",
+            "x_group": "Timing"
           },
           "stable_seconds": {
             "default": 10,
             "description": "How long a target must fail every poll before it counts as down, in seconds, so one lost packet is not taken for a reload; must be shorter than Max Wait (sec). 0 counts the first failed poll. A target that answers again restarts its count. Defaults to 10.",
             "minimum": 0,
             "title": "Down For (sec)",
-            "type": "integer"
+            "type": "integer",
+            "x_group": "Timing"
           },
           "poll_interval_seconds": {
             "default": 5,
@@ -7760,6 +8076,7 @@
             "minimum": 1,
             "title": "Poll Interval (sec)",
             "type": "integer",
+            "x_group": "Timing",
             "x_legacy_keys": [
               "poll_interval",
               "check_interval"
@@ -7772,6 +8089,7 @@
             "minimum": 1,
             "title": "Connect Timeout (sec)",
             "type": "integer",
+            "x_group": "Timing",
             "x_legacy_keys": [
               "connect_timeout"
             ]
@@ -8003,6 +8321,7 @@
             "minLength": 1,
             "title": "Change",
             "type": "string",
+            "x_group": "Change",
             "x_placeholder": "{{ steps.change.output.sys_id }}"
           },
           "url": {
@@ -8011,6 +8330,7 @@
             "title": "Instance URL",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Connection",
             "x_placeholder": "https://acme.service-now.com"
           },
           "auth_type": {
@@ -8022,6 +8342,7 @@
             ],
             "title": "Authentication",
             "type": "string",
+            "x_group": "Connection",
             "x_option_labels": {
               "basic": "Basic (user name and password)",
               "bearer": "Bearer (OAuth access token)"
@@ -8032,6 +8353,7 @@
             "description": "For Basic: the ServiceNow user's name (user_name). May use templates.",
             "title": "Username",
             "type": "string",
+            "x_group": "Connection",
             "x_placeholder": "hegemony.integration",
             "x_show_when": {
               "field": "auth_type",
@@ -8044,6 +8366,7 @@
             "title": "Password or Token",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Connection",
             "x_placeholder": "vault://orgs/acme/secrets/servicenow/password"
           },
           "allow_insecure_auth": {
@@ -8067,6 +8390,7 @@
             "type": "string",
             "x_advanced": true,
             "x_col_span": 2,
+            "x_empty_text": "Public CAs and the organization's",
             "x_placeholder": "-----BEGIN CERTIFICATE-----",
             "x_rows": 4,
             "x_show_when": {
@@ -8081,7 +8405,8 @@
             "minimum": 1,
             "title": "Request Timeout (sec)",
             "type": "integer",
-            "x_advanced": true
+            "x_advanced": true,
+            "x_group": "Timing"
           },
           "comment": {
             "default": "",
@@ -8089,6 +8414,7 @@
             "title": "Comment",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Change",
             "x_rows": 4
           },
           "journal_field": {
@@ -8100,6 +8426,7 @@
             ],
             "title": "Add As",
             "type": "string",
+            "x_group": "Change",
             "x_option_labels": {
               "comments": "Additional comment",
               "work_notes": "Work note"
@@ -8147,6 +8474,7 @@
             "title": "Instance URL",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Connection",
             "x_placeholder": "https://acme.service-now.com"
           },
           "auth_type": {
@@ -8158,6 +8486,7 @@
             ],
             "title": "Authentication",
             "type": "string",
+            "x_group": "Connection",
             "x_option_labels": {
               "basic": "Basic (user name and password)",
               "bearer": "Bearer (OAuth access token)"
@@ -8168,6 +8497,7 @@
             "description": "For Basic: the ServiceNow user's name (user_name). May use templates.",
             "title": "Username",
             "type": "string",
+            "x_group": "Connection",
             "x_placeholder": "hegemony.integration",
             "x_show_when": {
               "field": "auth_type",
@@ -8180,6 +8510,7 @@
             "title": "Password or Token",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Connection",
             "x_placeholder": "vault://orgs/acme/secrets/servicenow/password"
           },
           "allow_insecure_auth": {
@@ -8203,6 +8534,7 @@
             "type": "string",
             "x_advanced": true,
             "x_col_span": 2,
+            "x_empty_text": "Public CAs and the organization's",
             "x_placeholder": "-----BEGIN CERTIFICATE-----",
             "x_rows": 4,
             "x_show_when": {
@@ -8217,7 +8549,8 @@
             "minimum": 1,
             "title": "Request Timeout (sec)",
             "type": "integer",
-            "x_advanced": true
+            "x_advanced": true,
+            "x_group": "Timing"
           },
           "short_description": {
             "description": "The change request's one-line title, at most 160 characters. May use templates such as Upgrade {{ inputs.site }}.",
@@ -8225,6 +8558,7 @@
             "title": "Short Description",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Change",
             "x_placeholder": "Upgrade {{ inputs.site }}"
           },
           "description": {
@@ -8233,6 +8567,7 @@
             "title": "Description",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Change",
             "x_rows": 6
           },
           "type": {
@@ -8245,6 +8580,7 @@
             ],
             "title": "Type",
             "type": "string",
+            "x_group": "Change",
             "x_option_labels": {
               "emergency": "Emergency",
               "normal": "Normal",
@@ -8256,6 +8592,8 @@
             "description": "The group the change is assigned to: its name, such as Network, or its sys_id. Empty leaves it unset. A name ServiceNow cannot match is kept as written, without a group, so prefer the sys_id.",
             "title": "Assignment Group",
             "type": "string",
+            "x_empty_text": "Not set",
+            "x_group": "Change",
             "x_placeholder": "Network"
           },
           "cmdb_ci": {
@@ -8263,6 +8601,8 @@
             "description": "The configuration item the change is about: its name or sys_id. Empty leaves it unset. May use templates such as {{ device.name }}.",
             "title": "Configuration Item",
             "type": "string",
+            "x_empty_text": "Not set",
+            "x_group": "Change",
             "x_placeholder": "core-1"
           },
           "start_date": {
@@ -8270,6 +8610,8 @@
             "description": "When the change is planned to start: 2026-12-20 01:00:00 (UTC) or ISO 8601 with an offset, such as 2026-12-20T02:00:00+01:00. Empty leaves it unset.",
             "title": "Planned Start",
             "type": "string",
+            "x_empty_text": "Not set",
+            "x_group": "Schedule",
             "x_placeholder": "2026-12-20 01:00:00"
           },
           "end_date": {
@@ -8277,6 +8619,8 @@
             "description": "When the change is planned to end, in the form of Planned Start. Empty leaves it unset.",
             "title": "Planned End",
             "type": "string",
+            "x_empty_text": "Not set",
+            "x_group": "Schedule",
             "x_placeholder": "2026-12-20 03:00:00"
           },
           "fields": {
@@ -8329,6 +8673,7 @@
             "minLength": 1,
             "title": "Change",
             "type": "string",
+            "x_group": "Change",
             "x_placeholder": "{{ steps.change.output.sys_id }}"
           },
           "url": {
@@ -8337,6 +8682,7 @@
             "title": "Instance URL",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Connection",
             "x_placeholder": "https://acme.service-now.com"
           },
           "auth_type": {
@@ -8348,6 +8694,7 @@
             ],
             "title": "Authentication",
             "type": "string",
+            "x_group": "Connection",
             "x_option_labels": {
               "basic": "Basic (user name and password)",
               "bearer": "Bearer (OAuth access token)"
@@ -8358,6 +8705,7 @@
             "description": "For Basic: the ServiceNow user's name (user_name). May use templates.",
             "title": "Username",
             "type": "string",
+            "x_group": "Connection",
             "x_placeholder": "hegemony.integration",
             "x_show_when": {
               "field": "auth_type",
@@ -8370,6 +8718,7 @@
             "title": "Password or Token",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Connection",
             "x_placeholder": "vault://orgs/acme/secrets/servicenow/password"
           },
           "allow_insecure_auth": {
@@ -8393,6 +8742,7 @@
             "type": "string",
             "x_advanced": true,
             "x_col_span": 2,
+            "x_empty_text": "Public CAs and the organization's",
             "x_placeholder": "-----BEGIN CERTIFICATE-----",
             "x_rows": 4,
             "x_show_when": {
@@ -8407,7 +8757,8 @@
             "minimum": 1,
             "title": "Request Timeout (sec)",
             "type": "integer",
-            "x_advanced": true
+            "x_advanced": true,
+            "x_group": "Timing"
           },
           "fields": {
             "description": "More fields to read, by field name, such as risk, start_date or cmdb_ci; later steps read steps.<id>.output.fields.<field>.value and .display_value. Number, state, approval, short description, type and assignment group are always read.",
@@ -8416,6 +8767,7 @@
             },
             "title": "Fields",
             "type": "array",
+            "x_group": "Change",
             "x_placeholder": "risk"
           },
           "require_state": {
@@ -8425,6 +8777,8 @@
             },
             "title": "Required State",
             "type": "array",
+            "x_empty_text": "Any state",
+            "x_group": "Require",
             "x_placeholder": "-2"
           },
           "require_approval": {
@@ -8434,6 +8788,8 @@
             },
             "title": "Required Approval",
             "type": "array",
+            "x_empty_text": "Any approval",
+            "x_group": "Require",
             "x_placeholder": "approved"
           }
         },
@@ -8475,6 +8831,7 @@
             "minLength": 1,
             "title": "Change",
             "type": "string",
+            "x_group": "Change",
             "x_placeholder": "{{ steps.change.output.sys_id }}"
           },
           "url": {
@@ -8483,6 +8840,7 @@
             "title": "Instance URL",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Connection",
             "x_placeholder": "https://acme.service-now.com"
           },
           "auth_type": {
@@ -8494,6 +8852,7 @@
             ],
             "title": "Authentication",
             "type": "string",
+            "x_group": "Connection",
             "x_option_labels": {
               "basic": "Basic (user name and password)",
               "bearer": "Bearer (OAuth access token)"
@@ -8504,6 +8863,7 @@
             "description": "For Basic: the ServiceNow user's name (user_name). May use templates.",
             "title": "Username",
             "type": "string",
+            "x_group": "Connection",
             "x_placeholder": "hegemony.integration",
             "x_show_when": {
               "field": "auth_type",
@@ -8516,6 +8876,7 @@
             "title": "Password or Token",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Connection",
             "x_placeholder": "vault://orgs/acme/secrets/servicenow/password"
           },
           "allow_insecure_auth": {
@@ -8539,6 +8900,7 @@
             "type": "string",
             "x_advanced": true,
             "x_col_span": 2,
+            "x_empty_text": "Public CAs and the organization's",
             "x_placeholder": "-----BEGIN CERTIFICATE-----",
             "x_rows": 4,
             "x_show_when": {
@@ -8553,13 +8915,16 @@
             "minimum": 1,
             "title": "Request Timeout (sec)",
             "type": "integer",
-            "x_advanced": true
+            "x_advanced": true,
+            "x_group": "Timing"
           },
           "state": {
             "default": "",
             "description": "The state to move the change to: its name as ServiceNow shows it, such as Implement or Closed (ServiceNow matches the case), or its value, such as -1. A change already in it is left alone, so a re-run passes. Empty sets only Other Fields.",
             "title": "State",
             "type": "string",
+            "x_empty_text": "Unchanged",
+            "x_group": "Change",
             "x_placeholder": "Implement"
           },
           "fields": {
@@ -8568,6 +8933,7 @@
             "title": "Other Fields",
             "type": "object",
             "x_col_span": 2,
+            "x_group": "Change",
             "x_rows": 4
           }
         },
@@ -8609,6 +8975,7 @@
             "minLength": 1,
             "title": "Change",
             "type": "string",
+            "x_group": "Change",
             "x_placeholder": "{{ steps.change.output.sys_id }}"
           },
           "url": {
@@ -8617,6 +8984,7 @@
             "title": "Instance URL",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Connection",
             "x_placeholder": "https://acme.service-now.com"
           },
           "auth_type": {
@@ -8628,6 +8996,7 @@
             ],
             "title": "Authentication",
             "type": "string",
+            "x_group": "Connection",
             "x_option_labels": {
               "basic": "Basic (user name and password)",
               "bearer": "Bearer (OAuth access token)"
@@ -8638,6 +9007,7 @@
             "description": "For Basic: the ServiceNow user's name (user_name). May use templates.",
             "title": "Username",
             "type": "string",
+            "x_group": "Connection",
             "x_placeholder": "hegemony.integration",
             "x_show_when": {
               "field": "auth_type",
@@ -8650,6 +9020,7 @@
             "title": "Password or Token",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Connection",
             "x_placeholder": "vault://orgs/acme/secrets/servicenow/password"
           },
           "allow_insecure_auth": {
@@ -8673,6 +9044,7 @@
             "type": "string",
             "x_advanced": true,
             "x_col_span": 2,
+            "x_empty_text": "Public CAs and the organization's",
             "x_placeholder": "-----BEGIN CERTIFICATE-----",
             "x_rows": 4,
             "x_show_when": {
@@ -8687,7 +9059,8 @@
             "minimum": 1,
             "title": "Request Timeout (sec)",
             "type": "integer",
-            "x_advanced": true
+            "x_advanced": true,
+            "x_group": "Timing"
           },
           "until_states": {
             "description": "States that end the wait with success, by value or name, case ignored, such as -2 (Scheduled) or -1 (Implement). Names follow the account's language; values do not.",
@@ -8696,6 +9069,7 @@
             },
             "title": "Until States",
             "type": "array",
+            "x_group": "Wait until",
             "x_placeholder": "-2"
           },
           "until_approvals": {
@@ -8705,6 +9079,7 @@
             },
             "title": "Until Approvals",
             "type": "array",
+            "x_group": "Wait until",
             "x_placeholder": "approved"
           },
           "fail_states": {
@@ -8714,6 +9089,8 @@
             },
             "title": "Fail States",
             "type": "array",
+            "x_empty_text": "No failure states",
+            "x_group": "Wait until",
             "x_placeholder": "4"
           },
           "fail_approvals": {
@@ -8723,6 +9100,7 @@
             },
             "title": "Fail Approvals",
             "type": "array",
+            "x_group": "Wait until",
             "x_placeholder": "rejected"
           },
           "poll_interval_seconds": {
@@ -8731,7 +9109,8 @@
             "maximum": 3600,
             "minimum": 15,
             "title": "Poll Interval (sec)",
-            "type": "integer"
+            "type": "integer",
+            "x_group": "Timing"
           },
           "max_wait_seconds": {
             "default": 3600,
@@ -8739,7 +9118,8 @@
             "maximum": 86400,
             "minimum": 1,
             "title": "Max Wait (sec)",
-            "type": "integer"
+            "type": "integer",
+            "x_group": "Timing"
           }
         },
         "required": [
@@ -8942,6 +9322,7 @@
             "description": "File name on the host. Leave empty to keep the stored file's name.",
             "title": "Destination Filename",
             "type": "string",
+            "x_empty_text": "The stored file's name",
             "x_placeholder": "app-release-1.4.2.tar.gz"
           },
           "verify_checksum": {
@@ -9005,6 +9386,7 @@
             "title": "Command",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Command",
             "x_placeholder": "systemctl is-active nginx"
           },
           "shell": {
@@ -9019,6 +9401,7 @@
             ],
             "title": "Interpreter",
             "type": "string",
+            "x_group": "Command",
             "x_option_labels": {
               "bash": "bash -c",
               "default": "Login shell (as-is; cmd.exe on Windows)",
@@ -9034,6 +9417,7 @@
             "title": "Pattern (regex)",
             "type": "string",
             "x_col_span": 2,
+            "x_group": "Wait until",
             "x_placeholder": "Install state:\\s+COMMITTED"
           },
           "until": {
@@ -9045,6 +9429,7 @@
             ],
             "title": "Wait Until",
             "type": "string",
+            "x_group": "Wait until",
             "x_option_labels": {
               "matches": "Matches",
               "not_matches": "Does not match"
@@ -9059,6 +9444,7 @@
             ],
             "title": "Match Scope",
             "type": "string",
+            "x_group": "Wait until",
             "x_option_labels": {
               "lines": "Any line",
               "output": "Whole output"
@@ -9070,7 +9456,8 @@
             "maximum": 3600,
             "minimum": 1,
             "title": "Poll Interval (sec)",
-            "type": "integer"
+            "type": "integer",
+            "x_group": "Timing"
           },
           "max_wait_seconds": {
             "default": 600,
@@ -9078,7 +9465,8 @@
             "maximum": 86400,
             "minimum": 1,
             "title": "Max Wait (sec)",
-            "type": "integer"
+            "type": "integer",
+            "x_group": "Timing"
           },
           "stable_polls": {
             "default": 1,
@@ -9086,7 +9474,8 @@
             "maximum": 1000,
             "minimum": 1,
             "title": "Stable For (polls)",
-            "type": "integer"
+            "type": "integer",
+            "x_group": "Timing"
           },
           "connect_timeout_seconds": {
             "default": 10,
@@ -9094,7 +9483,8 @@
             "maximum": 120,
             "minimum": 1,
             "title": "Connect Timeout (sec)",
-            "type": "integer"
+            "type": "integer",
+            "x_group": "Timing"
           },
           "command_timeout_seconds": {
             "default": 30,
@@ -9102,7 +9492,8 @@
             "maximum": 600,
             "minimum": 1,
             "title": "Command Timeout (sec)",
-            "type": "integer"
+            "type": "integer",
+            "x_group": "Timing"
           },
           "max_parallel_devices": {
             "default": 10,
@@ -9169,7 +9560,8 @@
             "default": null,
             "description": "Maximum run time of the container, including the image pull. Empty: the step's timeout. A longer time raises the step's timeout to fit.",
             "title": "Timeout (seconds)",
-            "x_advanced": true
+            "x_advanced": true,
+            "x_empty_text": "The step's timeout"
           },
           "memory": {
             "default": "",
@@ -9291,6 +9683,7 @@
             "title": "Secret environment",
             "type": "object",
             "x_col_span": 2,
+            "x_group": "Variables",
             "x_placeholder": "AWS_SECRET_ACCESS_KEY=vault://orgs/acme/secrets/aws/secret-key",
             "x_rows": 2,
             "x_widget": "env-vars"
@@ -9308,6 +9701,7 @@
             "minLength": 1,
             "title": "Plan step",
             "type": "string",
+            "x_group": "Plan",
             "x_step_handler_filter": "tf.plan",
             "x_widget": "step-select"
           },
@@ -9375,7 +9769,8 @@
             "default": null,
             "description": "Maximum run time of the container, including the image pull. Empty: the step's timeout. A longer time raises the step's timeout to fit.",
             "title": "Timeout (seconds)",
-            "x_advanced": true
+            "x_advanced": true,
+            "x_empty_text": "The step's timeout"
           },
           "memory": {
             "default": "",
@@ -9497,6 +9892,7 @@
             "title": "Secret environment",
             "type": "object",
             "x_col_span": 2,
+            "x_group": "Variables",
             "x_placeholder": "AWS_SECRET_ACCESS_KEY=vault://orgs/acme/secrets/aws/secret-key",
             "x_rows": 2,
             "x_widget": "env-vars"
@@ -9517,13 +9913,16 @@
               "terraform"
             ],
             "title": "Engine",
-            "type": "string"
+            "type": "string",
+            "x_group": "Source"
           },
           "source_dir": {
             "default": "",
             "description": "Folder among the flow attachments holding the .tf files, e.g. terraform/network, or an absolute folder inside a Git source, e.g. /sources/infra/network. Leave empty for the attachments root. Commit its .terraform.lock.hcl.",
             "title": "Configuration folder",
             "type": "string",
+            "x_empty_text": "The attachments root",
+            "x_group": "Source",
             "x_placeholder": "terraform/network"
           },
           "state": {
@@ -9535,13 +9934,15 @@
               "ephemeral"
             ],
             "title": "State",
-            "type": "string"
+            "type": "string",
+            "x_group": "State"
           },
           "state_name": {
             "default": "",
             "description": "Name of the managed state in this organization, e.g. network-core. Every flow and laptop using the same name shares one state (and its lock). May use a template, such as network-{{ inputs.site }}, to keep one state per site or environment; the rendered name must follow the same rules. Anyone who can start the run can then pick any state the template can render to, so prefer a choice input over free text.",
             "title": "State name",
             "type": "string",
+            "x_group": "State",
             "x_placeholder": "network-core",
             "x_show_when": {
               "field": "state",
@@ -9553,6 +9954,7 @@
             "description": "Keep the managed state for this run from this plan until the run applies or ends: meanwhile other runs and people cannot lock or change it, so the plan stays valid while the run waits (for an approval, say). Every other flow using the state waits that long. A plan with no changes, or one that fails, ends the hold at once.",
             "title": "Hold the state until apply",
             "type": "boolean",
+            "x_group": "State",
             "x_show_when": {
               "field": "state",
               "value": "managed"
@@ -9573,6 +9975,7 @@
             "title": "Backend settings",
             "type": "object",
             "x_col_span": 2,
+            "x_group": "State",
             "x_rows": 2,
             "x_show_when": {
               "field": "state",
@@ -9588,6 +9991,7 @@
             "title": "Variables",
             "type": "object",
             "x_col_span": 2,
+            "x_group": "Variables",
             "x_placeholder": "service_name={{ inputs.service_name }}",
             "x_rows": 3,
             "x_widget": "env-vars"
@@ -9600,6 +10004,7 @@
             "title": "Secret variables",
             "type": "object",
             "x_col_span": 2,
+            "x_group": "Variables",
             "x_rows": 2,
             "x_widget": "env-vars"
           },
@@ -9688,6 +10093,7 @@
             ],
             "title": "OpenTofu version",
             "type": "string",
+            "x_group": "Source",
             "x_show_when": {
               "field": "engine",
               "value": "opentofu"
@@ -9695,11 +10101,12 @@
           },
           "image": {
             "default": "",
-            "description": "Container image with the tool, run as root with a POSIX sh. Leave empty for the engine's default: ghcr.io/hegemony-sh/opentofu-runner:0.72 (OpenTofu 1.12, or the series OpenTofu version names) for OpenTofu, hashicorp/terraform (Terraform 1.16) for Terraform. An image replaces OpenTofu version, so set only one. The step output names the version that ran (tool_version).",
+            "description": "Container image with the tool, run as root with a POSIX sh. Leave empty for the engine's default: ghcr.io/hegemony-sh/opentofu-runner:0.73 (OpenTofu 1.12, or the series OpenTofu version names) for OpenTofu, hashicorp/terraform (Terraform 1.16) for Terraform. An image replaces OpenTofu version, so set only one. The step output names the version that ran (tool_version).",
             "title": "Image",
             "type": "string",
             "x_advanced": true,
-            "x_placeholder": "ghcr.io/hegemony-sh/opentofu-runner:0.72"
+            "x_empty_text": "The engine's default image",
+            "x_placeholder": "ghcr.io/hegemony-sh/opentofu-runner:0.73"
           },
           "cache_image": {
             "default": true,

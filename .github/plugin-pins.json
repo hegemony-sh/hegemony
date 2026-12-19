@@ -12,7 +12,7 @@
     "commit": "fb0d2766f086197a7f4400d5f3d01be8f4a9e32a"
   },
   "hegemony-step-plugins": {
-    "ref": "v0.72.0",
-    "commit": "65c000a7b04a7b37578b96e117704d5ae16be25d"
+    "ref": "v0.73.0",
+    "commit": "18404866fecb30cf9c82765afa1ccd01f441883c"
   }
 }
