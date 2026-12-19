@@ -19,10 +19,11 @@ Three facts about a plugin repository live in three places and have to agree:
   carry its own version outside that rule (hegemony-step-sdk does, and changes
   it only when its contract changes).
 * ``pyproject.toml`` declares a compatible range for each of those packages,
-  ``hegemony-<pkg>>=X.Y.Z,<X.(Y+1).0``. ``[tool.uv.sources]`` overrides them
-  with the editable checkouts, so uv never enforces the ranges: they are the
-  declared contract for an install without the override, and the release
-  manifest is where that contract is checked against what was actually built.
+  ``hegemony-<pkg>>=X.Y.Z,<X.(Y+1).0``. uv resolves those packages from PyPI
+  within the ranges, and ``uv.lock`` records the versions and hashes the images
+  install. ``task plugins:link`` replaces them in a local ``.venv`` with the
+  editable checkouts; that link bypasses the ranges, so the release manifest
+  still checks the ranges against what was actually built.
 
 This module reads all three and is shared by the release-manifest builder and
 the floor synchroniser; it is deliberately stdlib-only so both entrypoints run
