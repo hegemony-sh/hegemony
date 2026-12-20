@@ -344,10 +344,13 @@ while :; do
     "https://hegemony.example.com/api/audit-logs/export?after_seq=$cursor&limit=1000" \
     || { echo "export failed; resume with after_seq=$cursor" >&2; exit 1; }
   next=$(awk -F': ' 'tolower($1)=="x-hegemony-next-after-seq" {print $2}' headers.txt | tr -d '\r')
-  [ -n "$next" ] || { echo "no cursor header; resume with after_seq=$cursor" >&2; exit 1; }
+  complete=$(awk -F': ' 'tolower($1)=="x-hegemony-export-complete" {print $2}' headers.txt | tr -d '\r')
+  # Keep the page only with a numeric cursor and a true/false completion flag.
+  case $next in ''|*[!0-9]*) echo "bad cursor; resume with after_seq=$cursor" >&2; exit 1 ;; esac
+  case $complete in true|false) ;; *) echo "bad header; resume with after_seq=$cursor" >&2; exit 1 ;; esac
   cat page.ndjson >> audit.ndjson
   cursor=$next
-  grep -qi '^x-hegemony-export-complete: true' headers.txt && break
+  [ "$complete" = true ] && break
 done
 echo "resume next time with after_seq=$cursor"
 ```
