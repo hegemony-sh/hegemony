@@ -227,11 +227,16 @@ export interface paths {
      *
      *     Auditor role required. The caller reads the same entries as in
      *     ``list_audit_logs``: a platform admin every organization's and the
-     *     platform's own, anyone else the active organization's only.
+     *     platform's own, anyone else the active organization's only. A token is a
+     *     platform admin only when it is bound to no organization and has the
+     *     ``admin`` scope; a token bound to an organization exports that
+     *     organization's entries, whatever its scopes.
      *
-     *     Entries come in ``seq`` order, after ``after_seq``. ``seq`` is given after
-     *     an entry commits, so resuming from the last one read never skips an entry
-     *     that committed late. Keep the ``X-Hegemony-Next-After-Seq`` value and ask
+     *     Entries come in ``seq`` order, after ``after_seq``. ``seq`` is given only
+     *     after an entry commits, so resuming from the last one read never skips an
+     *     entry that committed late. Numbers follow the entries' time, not their
+     *     commit order: each call first numbers up to 10,000 entries committed since
+     *     the last call, oldest ``ts`` first. Entries nobody exports stay unnumbered. Keep the ``X-Hegemony-Next-After-Seq`` value and ask
      *     with it next time. With filters, that value moves past entries that did
      *     not match, so a filtered export does not read them again.
      *
@@ -8427,7 +8432,7 @@ export interface components {
       id: string;
       /**
        * Seq
-       * @description Position in the audit journal: 1, 2, 3, ... with no gaps, in commit order. Empty until the entry is numbered, shortly after its transaction commits
+       * @description Position in the audit journal: 1, 2, 3, ... with no gaps. Given only after the entry's transaction commits, by the next export call, which numbers the entries committed since the last one, oldest ts first. Empty until then
        */
       seq?: number | null;
       /**

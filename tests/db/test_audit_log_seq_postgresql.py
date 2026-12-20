@@ -12,7 +12,9 @@
 - the sequencer numbers only committed entries, and two passes at once never
   hand out the same number or leave a gap;
 - after retention deletes the highest-numbered entries, numbering continues
-  above them.
+  above them;
+- an export reads its headers and its page from one snapshot, so a retention
+  delete committing in between cannot hide the gap it made.
 
 Builds an empty database of its own on the server ``HEGEMONY_TEST_DATABASE_URL``
 names and drops it afterwards; the test skips without one.
@@ -21,6 +23,7 @@ names and drops it afterwards; the test skips without one.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import uuid
 from collections.abc import AsyncIterator
@@ -32,7 +35,9 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 
+import apps.api.routers.audit_log as audit_log_router
 from apps.api.services.audit_sequence import sequence_audit_entries
+from apps.api.tenancy import OrgContext
 from tests.db.test_migration_baseline_postgresql import _run
 
 _PG_URL = os.environ.get("HEGEMONY_TEST_DATABASE_URL", "")
@@ -204,3 +209,56 @@ async def test_numbering_continues_above_entries_retention_deleted(engine: Async
         await db.commit()
 
     assert await _numbered(engine) == [("new", 3)]
+
+
+@pytest.mark.asyncio
+async def test_an_export_reads_its_headers_and_page_from_one_snapshot(
+    engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _migrate(engine, "head")
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    async with engine.begin() as connection:
+        for age in (30, 20, 10):
+            await connection.execute(text(_INSERT), {"action": "kept", "age": age})
+
+    retention_ran: list[bool] = []
+
+    async with sessions() as db:
+        execute = db.execute
+
+        async def _execute(statement, *args, **kwargs):
+            # Retention deletes the two oldest entries after the export read
+            # the oldest seq, just before it reads the page.
+            if not retention_ran and "ORDER BY audit_logs.seq" in str(statement):
+                retention_ran.append(True)
+                async with engine.begin() as connection:
+                    await connection.execute(text("SET LOCAL hegemony.audit_maintenance = 'on'"))
+                    await connection.execute(text("DELETE FROM audit_logs WHERE seq <= 2"))
+            return await execute(statement, *args, **kwargs)
+
+        monkeypatch.setattr(db, "execute", _execute)
+        response = await audit_log_router.export_audit_logs(
+            org=OrgContext(
+                org_id=uuid.uuid4(),
+                org_slug="default",
+                org_name="Default",
+                role=None,
+                is_platform_admin=True,
+            ),
+            db=db,
+            after_seq=0,
+            limit=500,
+            format="ndjson",
+            start_date=None,
+            end_date=None,
+            actions=None,
+            outcomes=None,
+            resource_types=None,
+            event_types=None,
+            org_ids=None,
+        )
+
+    assert retention_ran
+    seqs = [json.loads(line)["seq"] for line in bytes(response.body).decode().splitlines()]
+    # The page starts where the header says the log starts, so no gap is hidden.
+    assert seqs == list(range(int(response.headers["X-Hegemony-Oldest-Seq"]), 4))

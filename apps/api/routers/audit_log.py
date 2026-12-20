@@ -18,7 +18,7 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from sqlalchemy import ColumnElement, func, or_, select
+from sqlalchemy import ColumnElement, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core.settings import get_settings
@@ -350,11 +350,16 @@ async def export_audit_logs(
 
     Auditor role required. The caller reads the same entries as in
     ``list_audit_logs``: a platform admin every organization's and the
-    platform's own, anyone else the active organization's only.
+    platform's own, anyone else the active organization's only. A token is a
+    platform admin only when it is bound to no organization and has the
+    ``admin`` scope; a token bound to an organization exports that
+    organization's entries, whatever its scopes.
 
-    Entries come in ``seq`` order, after ``after_seq``. ``seq`` is given after
-    an entry commits, so resuming from the last one read never skips an entry
-    that committed late. Keep the ``X-Hegemony-Next-After-Seq`` value and ask
+    Entries come in ``seq`` order, after ``after_seq``. ``seq`` is given only
+    after an entry commits, so resuming from the last one read never skips an
+    entry that committed late. Numbers follow the entries' time, not their
+    commit order: each call first numbers up to 10,000 entries committed since
+    the last call, oldest ``ts`` first. Entries nobody exports stay unnumbered. Keep the ``X-Hegemony-Next-After-Seq`` value and ask
     with it next time. With filters, that value moves past entries that did
     not match, so a filtered export does not read them again.
 
@@ -367,6 +372,13 @@ async def export_audit_logs(
     batch = SEQUENCE_BATCH_SIZE
     backlog = await sequence_audit_entries(db, batch_size=batch) == batch
     await db.commit()
+
+    # Read the highest number, the oldest kept and the page from one snapshot.
+    # Otherwise a retention delete committing between them could leave
+    # X-Hegemony-Oldest-Seq too low for the page, hiding the gap it made.
+    # It has to be the first statement of the transaction the commit ended.
+    if db.get_bind().dialect.name == "postgresql":
+        await db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
 
     # Every entry numbered up to here is already committed: the sequencer
     # hands out numbers only under its lock, continuing from the highest.

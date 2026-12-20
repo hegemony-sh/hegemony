@@ -7611,8 +7611,10 @@ class AuditLogEntry(BaseModel):
     seq: int | None = Field(
         default=None,
         description=(
-            "Position in the audit journal: 1, 2, 3, ... with no gaps, in commit order. "
-            "Empty until the entry is numbered, shortly after its transaction commits"
+            "Position in the audit journal: 1, 2, 3, ... with no gaps. Given only "
+            "after the entry's transaction commits, by the next export call, which "
+            "numbers the entries committed since the last one, oldest ts first. "
+            "Empty until then"
         ),
     )
     ts: datetime

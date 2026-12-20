@@ -301,14 +301,20 @@ keeps, as NDJSON (one JSON object per line, the default) or as CSV
 (`format=csv`). A call returns at most `limit` entries (500 by default,
 1,000 at most); the client calls again until it has caught up.
 
-Each entry carries a journal position, `seq`: 1, 2, 3, ... with no gaps,
-given in the order entries were committed. The time of an entry (`ts`) is
-not a safe cursor: it is set when the entry is written, and a slow
-transaction can commit an entry older than one already read. `seq` is
-given only once an entry has committed, so a client that resumes after the
-last `seq` it read never misses one. An entry gets its `seq` shortly after
-it commits; each export call first numbers whatever has committed since the
-last call.
+Each entry carries a journal position, `seq`: 1, 2, 3, ... with no gaps.
+The time of an entry (`ts`) is not a safe cursor: it is set when the entry
+is written, and a slow transaction can commit an entry older than one
+already read. `seq` is given only once an entry has committed, so a client
+that resumes after the last `seq` it read never misses one.
+
+Numbers are given on demand: each export call first numbers the entries
+committed since the last call, up to 10,000 of them, oldest `ts` first. So
+`seq` follows the entries' time, not the order their transactions
+committed: an entry whose transaction commits late can get a lower number
+than one that committed before it, if both wait for the same call. An entry
+stays unnumbered until some export call reaches it, and a call that leaves
+entries waiting answers `X-Hegemony-Export-Complete: false`; keep calling
+until it says `true`.
 
 The response headers carry the cursor:
 
@@ -335,10 +341,14 @@ A loop that pulls everything into a file:
 ```bash
 cursor=0
 while :; do
-  curl -sS -D headers.txt -H "Authorization: Bearer $HEGEMONY_TOKEN" \
+  # --fail stops on an HTTP error, so an error page never lands in the file.
+  curl -sS --fail -D headers.txt -o page.ndjson -H "Authorization: Bearer $HEGEMONY_TOKEN" \
     "https://hegemony.example.com/api/audit-logs/export?after_seq=$cursor&limit=1000" \
-    >> audit.ndjson
-  cursor=$(awk -F': ' 'tolower($1)=="x-hegemony-next-after-seq" {print $2}' headers.txt | tr -d '\r')
+    || { echo "export failed; resume with after_seq=$cursor" >&2; exit 1; }
+  next=$(awk -F': ' 'tolower($1)=="x-hegemony-next-after-seq" {print $2}' headers.txt | tr -d '\r')
+  [ -n "$next" ] || { echo "no cursor header; resume with after_seq=$cursor" >&2; exit 1; }
+  cat page.ndjson >> audit.ndjson
+  cursor=$next
   grep -qi '^x-hegemony-export-complete: true' headers.txt && break
 done
 echo "resume next time with after_seq=$cursor"
