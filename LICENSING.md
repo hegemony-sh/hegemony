@@ -119,17 +119,14 @@ The platform's licence process covers the plugin repositories in three places:
 | Their own code's licences | `task licenses:plugins` | Code license texts must be `AGPL-3.0-or-later` or `MIT`. `CC-BY-4.0` is permitted only for the attributed `CODE_OF_CONDUCT.md`; the gate rejects its use in code headers, package metadata or broader REUSE annotations. A third-party file under the repository's top-level `tests/` may keep its upstream `Apache-2.0` licence, because no wheel ships `tests/`; the gate fails if that licence's text is unused or covers any file, package metadata or REUSE annotation outside `tests/`, other than a vendored file (below). |
 | The container images their steps use | `task licenses:plugins`, running each repository's own gate | A plugin repository that builds images under `images/` carries `scripts/check_image_licenses.py` and allowlists in this repository's format. It reviews every image its steps build on, publish or pull by default, and every OS package, Python package and Ansible collection those images install. `task licenses:plugins` runs it against the pinned checkout, so a pin can only move to a release whose images pass. |
 
-<!-- claims-ignore: scripts/gen_gnmi_descriptors.py The path is in hegemony-step-plugins, not in this one. -->
-
 `task licenses:plugins` runs in the licence job of CI, which checks the siblings
 out at their pins, and whenever `.github/plugin-pins.json` changes. A pinned
 release that builds images without the gate fails it. An exception can only be
 recorded in `scripts/check-plugin-licenses.py` against a single pinned ref, and
-it fails as soon as the pin moves. One is recorded: hegemony-step-plugins v0.72.0's
-`scripts/gen_gnmi_descriptors.py` holds, as a string it writes out, the
-Apache-2.0 header of the module it generates. Later releases keep that template
-between `REUSE-IgnoreStart` and `REUSE-IgnoreEnd`, which the gate skips as the
-REUSE tool does.
+it fails as soon as the pin moves. None is recorded. A plugin that writes out
+another licence's header as a template keeps that template between
+`REUSE-IgnoreStart` and `REUSE-IgnoreEnd`, which the gate skips as the REUSE
+tool does.
 
 **Vendored third-party files.** A plugin wheel may ship a third-party file under
 its upstream licence when the file is needed as published, its licence is

@@ -88,11 +88,7 @@ VENDORED_FILES: dict[str, dict[str, str]] = {
 #: releases wrap such a template in REUSE-IgnoreStart/End. It applies only while
 #: ``.github/plugin-pins.json`` pins exactly that ref; once the pin moves, this
 #: script fails until the entry is removed, so the exception cannot outlive it.
-TEMPLATE_HEADERS_AT_REF: dict[str, tuple[str, frozenset[str]]] = {
-    # gen_gnmi_descriptors.py writes _descriptors.py's Apache-2.0 header;
-    # hegemony-step-plugins fixed it after v0.72.0.
-    "hegemony-step-plugins": ("v0.72.0", frozenset({"scripts/gen_gnmi_descriptors.py"})),
-}
+TEMPLATE_HEADERS_AT_REF: dict[str, tuple[str, frozenset[str]]] = {}
 
 #: The directory a third-party test file must sit in, at the repository root.
 TESTS_DIR = "tests"
