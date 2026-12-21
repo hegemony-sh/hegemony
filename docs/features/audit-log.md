@@ -329,10 +329,18 @@ that did not match, so the next call does not read them again.
 
 Which entries a [personal access token](../guides/api-tokens.md) exports
 depends on how it was made. A token bound to an organization with the
-`auditor` scope exports that organization's entries. Every organization's
-entries and the platform's own need a platform admin's token for **Platform
-(all organizations)** with the `admin` scope, which can also change
-anything else; keep such a token to the system that pulls.
+`auditor` scope exports that organization's entries. For every
+organization's entries and the platform's own, a platform admin makes a
+**platform auditor token**: **Platform (all organizations)** with `auditor`
+as its only scope. It reads and exports the whole audit log: every other
+organization-scoped route refuses it with 403, and it cannot change
+anything. Platform routes keep their own policy, so one open to any
+signed-in caller, such as `GET /system/version`, also answers it. Adding a
+second scope such as `viewer` makes it an ordinary platform token, which
+reads no organization; adding `admin` makes it a platform admin's token.
+Send it without `X-Org-Id`. A platform admin's token with the `admin` scope
+also exports everything, but it can change anything too, so prefer the
+platform auditor token for a SIEM.
 
 A loop that pulls everything into a file:
 
@@ -378,8 +386,9 @@ would run as a formula starts with `'`.
 Exporting is the `audit_log:export` action, which the **auditor** role holds
 by default. It reads exactly the entries the caller may read in the list: an
 organization member gets the active organization's entries, a platform
-admin all of them. For an organization member the numbers skip the entries
-of other organizations, so only a platform admin's export shows every `seq`.
+admin or a platform auditor token all of them. For an organization member
+the numbers skip the entries of other organizations, so only a platform-wide
+export shows every `seq`.
 Export calls are not themselves audit entries, since a SIEM polling every
 minute would fill the log with its own reads. Each call is written to the
 structured log instead.
@@ -458,7 +467,8 @@ organization:
   organization. A member of several organizations switches the active one to
   read each.
 - A **platform admin** reads every organization's entries and the platform's
-  own, and filters by organization.
+  own, and filters by organization. So does a **platform auditor token**
+  (see [Exporting the log](#exporting-the-log)), read-only.
 - Retention cleanup (the **Run Cleanup** button and
   `POST /audit-logs/cleanup`) deletes across every organization, so it
   stays with the platform admin; an organization admin does not see the
@@ -474,7 +484,8 @@ app: permission overrides, the choice of which actions ask for a
 secret backends, extensions, platform settings changed under
 [Platform Configuration](platform-configuration.md) (recorded as
 `platform_setting`, with the value before and after), audit retention
-cleanup, and global container images. Only a platform admin sees those. A
+cleanup, and global container images. Only a platform admin, or a platform
+auditor token, sees those. A
 configuration import records each resource it changes under the organization
 it imported into, and the import itself, which also covers the platform's
 sections, at platform level.
