@@ -809,7 +809,8 @@ A platform-scoped request still resolves the organization it names, but the
 middleware also records it in `platform_request_org_id`, and audit entries
 written on a platform route do not take their organization from it (see
 [Multi-tenancy](multi-tenancy.md#audit)): a platform-wide operation stays a
-platform-level entry that only a platform admin reads.
+platform-level entry that only a platform admin, or a platform auditor
+token, reads.
 
 ### Separation of Duties
 

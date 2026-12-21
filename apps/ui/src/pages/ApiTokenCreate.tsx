@@ -234,9 +234,11 @@ export default function ApiTokenCreate() {
                 </SelectContent>
               </Select>
               <p className="text-xs text-muted-foreground">
-                {orgValue === PLATFORM_ORG
-                  ? 'Platform tokens are not bound to an organization; the X-Org-Id header selects the org per request.'
-                  : 'The token is locked to this organization and cannot act outside it.'}
+                {orgValue === PLATFORM_ORG && scopes.length === 1 && scopes[0] === 'auditor'
+                  ? 'This token is not bound to an organization and reads every one; send it without the X-Org-Id header.'
+                  : orgValue === PLATFORM_ORG
+                    ? 'Platform tokens are not bound to an organization; the X-Org-Id header selects the org per request.'
+                    : 'The token is locked to this organization and cannot act outside it.'}
               </p>
             </div>
 
@@ -255,7 +257,7 @@ export default function ApiTokenCreate() {
               {orgValue === PLATFORM_ORG && scopes.length === 1 && scopes[0] === 'auditor' && (
                 <p className="text-xs text-muted-foreground">
                   Platform auditor token: it reads and exports the audit log of every organization
-                  and can do nothing else in an organization. Send it without X-Org-Id.
+                  and can do nothing else in an organization.
                 </p>
               )}
             </div>

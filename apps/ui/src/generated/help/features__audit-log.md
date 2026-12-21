@@ -334,12 +334,15 @@ depends on how it was made. A token bound to an organization with the
 `auditor` scope exports that organization's entries. For every
 organization's entries and the platform's own, a platform admin makes a
 **platform auditor token**: **Platform (all organizations)** with `auditor`
-as its only scope. It reads and exports the whole audit log and nothing
-else: every other organization-scoped route refuses it with 403, and it
-cannot change anything. Adding a second scope makes it an ordinary platform
-token, which reads no organization. Send it without `X-Org-Id`. A platform
-admin's token with the `admin` scope also exports everything, but it can
-change anything too, so prefer the platform auditor token for a SIEM.
+as its only scope. It reads and exports the whole audit log: every other
+organization-scoped route refuses it with 403, and it cannot change
+anything. Platform routes keep their own policy, so one open to any
+signed-in caller, such as `GET /system/version`, also answers it. Adding a
+second scope such as `viewer` makes it an ordinary platform token, which
+reads no organization; adding `admin` makes it a platform admin's token.
+Send it without `X-Org-Id`. A platform admin's token with the `admin` scope
+also exports everything, but it can change anything too, so prefer the
+platform auditor token for a SIEM.
 
 A loop that pulls everything into a file:
 
@@ -483,7 +486,8 @@ app: permission overrides, the choice of which actions ask for a
 secret backends, extensions, platform settings changed under
 [Platform Configuration](platform-configuration.md) (recorded as
 `platform_setting`, with the value before and after), audit retention
-cleanup, and global container images. Only a platform admin sees those. A
+cleanup, and global container images. Only a platform admin, or a platform
+auditor token, sees those. A
 configuration import records each resource it changes under the organization
 it imported into, and the import itself, which also covers the platform's
 sections, at platform level.

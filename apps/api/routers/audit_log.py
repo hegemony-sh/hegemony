@@ -353,8 +353,9 @@ async def export_audit_logs(
     platform's own, anyone else the active organization's only. A token is a
     platform admin only when it is bound to no organization and has the
     ``admin`` scope. A platform auditor token (bound to no organization, with
-    ``auditor`` as its only scope) also reads every organization's entries,
-    and nothing else. A token bound to an organization exports that
+    ``auditor`` as its only scope) also reads every organization's entries
+    and the platform's own, and may call no other organization-scoped route.
+    A token bound to an organization exports that
     organization's entries, whatever its scopes.
 
     Entries come in ``seq`` order, after ``after_seq``. ``seq`` is given only
