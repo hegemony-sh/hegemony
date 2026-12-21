@@ -237,6 +237,12 @@ handler catalog is generated from the pinned wheels), the two release-train
 scripts below, and Renovate. `tests/deploy/test_ci_plugin_pins.py` fails a
 workflow that hardcodes a sibling SHA.
 
+The pinned siblings are hegemony-step-plugins, hegemony-inventory-plugins,
+hegemony-secret-plugins, hegemony-notification-plugins and
+hegemony-audit-sink-plugins; adding one means a pin, an entry in the
+`checkout-siblings` action's default list and in the workflows that pass
+their own, and `SIBLING_REPOS` in `tests/deploy/test_ci_plugin_pins.py`.
+
 The platform installs the plugin packages from PyPI: `uv.lock` records each
 version and its hashes, and the images install exactly those files. The sibling
 checkouts are for the release-train checks and for working on a plugin

@@ -181,6 +181,8 @@ parent) in the [scope matrix](#scope-matrix) below.
 | `internal_idempotency_keys` | Kept answers of services' internal writes, keyed by kind of service; a replay goes only to the same kind of service, method and path ([Repeated Writes](auth.md#repeated-writes)) |
 | `inventory_schema_cache` | Shared API structure of inventory sources; never credentials, rows or custom-field values |
 | `audit_log_sequence` | One counter: the highest audit-log `seq` given, for the whole journal ([Exporting the log](../features/audit-log.md#exporting-the-log)) |
+| `audit_sinks` | Audit stream destinations; each receives every organization's entries, so only a platform admin manages them ([Streaming the log](../features/audit-log.md#streaming-the-log)) |
+| `audit_stream_lease` | Which API instance sends the audit stream; one row, no tenant data |
 | `config_exchange_locks` | Cross-org CX coordination locks |
 | `platform_extensions` | Which installed extensions a platform admin enabled |
 | `platform_setting_overrides` | Platform settings a platform admin changed in the UI ([Platform Configuration](../features/platform-configuration.md)) |

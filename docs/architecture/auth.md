@@ -1175,6 +1175,7 @@ These routes need it:
 | `org_member:manage` | Add, change and remove an organization member |
 | `api_token:manage` | Issue a personal access token |
 | `platform_configuration:manage` | Change or reset a platform setting under Settings → Platform Configuration |
+| `audit_sink:manage` | Add, change and delete an audit stream sink under Settings → Audit Streaming |
 
 The generated [permissions reference](../reference/rbac.md) marks each route.
 Reading, such as listing backends, tokens or the permission matrix, needs no
