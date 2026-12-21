@@ -109,14 +109,34 @@ export function getBlockingOutgoingEdgeForConnection<
 }
 
 /**
+ * Container options stay under `config` when the rest moves: admission refuses
+ * them there on save, and moving them would put them where it admits them.
+ * The same list as the API's `CONTAINER_ADMISSION_FIELDS`.
+ */
+const CONTAINER_ADMISSION_FIELDS = new Set([
+  'egress_mode',
+  'egress_allow',
+  'egress_deny',
+  'network_mode',
+  'attach_docker_socket',
+  'privileged',
+  'pid_mode',
+  'extra_mounts',
+]);
+
+/**
  * A node's handler settings as the editor holds them: `params`, with any
  * settings left under the deprecated `config` key merged underneath.
  *
  * The worker runs a step with `{...config, ...params}` (`container.run` with
  * params alone), and the editor reads only `params`, so a flow imported or
  * written by hand with settings under `config` would open with its fields
- * empty. Merging here shows what the step runs; the next save stores it under
- * `params` and leaves `config` out, as the API does on every save.
+ * empty. Merging here shows what the step runs, and the next save stores it
+ * under `params`, as the API's `fold_step_config_into_params` does. Like it,
+ * this leaves container options under `config`. Only `container.run` is
+ * skipped by name: this mapping has no handler catalog, and other
+ * container-backed steps cannot hold `config` (a save refuses it, an import
+ * drops it).
  */
 function stepSettingsFromApi(apiNode: {
   handler?: string | null;
@@ -129,7 +149,15 @@ function stepSettingsFromApi(apiNode: {
   if (!hasConfig || apiNode.handler === 'container.run') {
     return { ...(config && { config }), ...(params && { params }) };
   }
-  return { params: { ...config, ...params } };
+  const moved: Record<string, unknown> = {};
+  const kept: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(config)) {
+    (CONTAINER_ADMISSION_FIELDS.has(key) ? kept : moved)[key] = value;
+  }
+  return {
+    ...(Object.keys(kept).length > 0 && { config: kept }),
+    params: { ...moved, ...params },
+  };
 }
 
 /**

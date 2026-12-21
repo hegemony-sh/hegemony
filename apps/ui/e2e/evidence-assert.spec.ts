@@ -212,6 +212,25 @@ test.describe('Step editor params', () => {
     expect(assertNode?.config ?? {}).toEqual({});
   });
 
+  test('container options stay under config, as the API leaves them', async ({ page }) => {
+    await openFlowEditor(
+      page,
+      {},
+      { artifact_step_id: 'check-router', target_role: 'core', egress_mode: 'deny-all' },
+    );
+    await openStep(page, 'Assert Version');
+    await openStepSection(page, 'Handler');
+
+    const picker = page.getByRole('combobox', { name: 'Evidence Output' });
+    await picker.click();
+    await page.getByRole('option', { name: 'core / show version' }).click();
+    const nodes = await saveDraft(page);
+    const assertNode = nodes.find((node) => node.id === 'assert-version');
+    expect(assertNode?.params).not.toHaveProperty('egress_mode');
+    expect(assertNode?.params).toMatchObject({ artifact_step_id: 'check-router' });
+    expect(assertNode?.config).toEqual({ egress_mode: 'deny-all' });
+  });
+
   test('a params value wins over the same key under config', async ({ page }) => {
     await openFlowEditor(
       page,

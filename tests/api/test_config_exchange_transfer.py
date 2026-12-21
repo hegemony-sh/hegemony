@@ -333,8 +333,9 @@ class TestSourceOnlyReferences:
         bundle = await _build(db_session, second_org)
         call = _parent_step(yaml.safe_load(bundle.yaml_content), "call")
 
-        assert call["config"] == {"flow_name": "child"}
-        assert "version" not in (call.get("params") or {})
+        # The export writes the stored config under params, without the pin.
+        assert call["params"] == {"flow_name": "child"}
+        assert "config" not in call
         assert sum("pinned version" in w for w in bundle.warnings) == 1
 
     @pytest.mark.asyncio
@@ -361,7 +362,7 @@ class TestSourceOnlyReferences:
 
         # The destination travels by name, and nothing is left to do by hand.
         assert str(destination.id) not in bundle.yaml_content
-        assert _parent_step(data, "say")["config"]["destination_id"] == "other-email"
+        assert _parent_step(data, "say")["params"]["destination_id"] == "other-email"
         assert _names(data, "notification_destinations") == ["other-email"]
         assert not any("destination" in w for w in bundle.warnings)
 
@@ -390,8 +391,8 @@ class TestSourceOnlyReferences:
                 FlowDefinition.org_id == second_org.id, FlowDefinition.name == "parent"
             )
         )
-        # The bundle carried the setting under the deprecated config key (the
-        # source step stored it there); the import moved it to params.
+        # The source step stored the setting under the deprecated config key;
+        # the export and the import carry it under params.
         say = next(n for n in flow.definition_json["graph"]["nodes"] if n["id"] == "say")
         assert say["params"]["destination_id"] == str(copied.id)
         assert copied.id != destination.id

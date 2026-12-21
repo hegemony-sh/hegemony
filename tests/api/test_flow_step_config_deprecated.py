@@ -33,6 +33,7 @@ from apps.api.services.flow_serializer import (
     deserialize_flow_definition,
     legacy_step_config_warnings,
     normalize_for_comparison,
+    serialize_flow_definition,
 )
 from apps.api.services.sync.serialization.layouts.single_yaml import import_single_yaml
 
@@ -142,6 +143,29 @@ class TestLegacyConfigWarnings:
     )
     def test_silent_when_nothing_moves(self, step: dict[str, Any]) -> None:
         assert legacy_step_config_warnings(_graph(step), flow_name="F") == []
+
+
+# ── Exporting a flow (Configuration Exchange, Git push, YAML tab) ───────────
+
+
+class TestExportFoldsConfigIntoParams:
+    def test_a_stored_config_exports_under_params(self) -> None:
+        """A flow saved before the fold existed exports canonical, and stays stored as it was."""
+        stored = _graph(_step(config={"attempts": 3, "hostname": "a"}, params={"attempts": 5}))
+
+        exported = serialize_flow_definition(stored)
+
+        node = _node(exported)
+        assert node["params"] == {"attempts": 5, "hostname": "a"}
+        assert "config" not in node
+        assert _node(stored)["config"] == {"attempts": 3, "hostname": "a"}
+        # So importing the platform's own export does not warn.
+        assert legacy_step_config_warnings(exported, flow_name="F") == []
+
+    def test_container_run_config_still_exports_as_stored(self) -> None:
+        exported = serialize_flow_definition(_graph(_step("container.run", config={"image": "x"})))
+
+        assert _node(exported)["config"] == {"image": "x"}
 
 
 # ── Saving a flow ────────────────────────────────────────────────────────────

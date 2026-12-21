@@ -632,6 +632,10 @@ def serialize_flow_definition(
     edges = graph.get("edges", [])
 
     for node in nodes:
+        # A flow stored before ``config`` was folded on save still holds it:
+        # export it under ``params`` too, so a bundle or Git file is canonical
+        # and its own round trip does not warn.
+        fold_step_config_into_params(node)
         _clean_node(node)
     for edge in edges:
         _clean_edge(edge)

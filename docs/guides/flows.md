@@ -698,10 +698,10 @@ container-backed step types) take settings from `params` only: a save
 refuses their `config`, and an import drops it.
 
 **Migrating:** nothing runs differently, and stored flows are not rewritten
-by a migration. A flow that still holds `config` moves to `params` the next
-time it is saved, imported or pulled; until then, its export and Git file
-still carry `config`. To clear the warnings, move the settings to `params`
-in your bundles and Git files.
+by a migration. A flow that still holds `config` is exported and pushed to Git
+with those settings under `params` already, and is stored that way the next
+time it is saved, imported or pulled. To clear the warnings, move the settings
+to `params` in bundles and Git files written by hand or by an older version.
 
 ## The run form (parameters and targets)
 
