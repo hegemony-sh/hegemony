@@ -26,6 +26,7 @@ import tempfile
 import time
 from collections.abc import Callable
 from contextlib import suppress
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -285,7 +286,9 @@ async def _build_api_backends(db: AsyncSession) -> dict[str, Any]:
 
     Queries enabled secret backends from the DB and builds each via the secret-backend
     registry (factory by ``type``), remapping API-specific AppRole credentials
-    (api_role_id / api_secret_id) before construction.
+    (api_role_id / api_secret_id) before construction. Only the query runs on the
+    event loop: resolving configs can read another backend's secrets over a blocking
+    client, so that and client construction run in a worker thread.
 
     Returns:
         Dict mapping scheme (e.g. "vault") to backend client instances.
@@ -295,10 +298,27 @@ async def _build_api_backends(db: AsyncSession) -> dict[str, Any]:
     result = await db.execute(
         select(SecretBackendModel).where(SecretBackendModel.enabled.is_(True))
     )
-    backends_db = result.scalars().all()
-    if not backends_db:
+    rows = [
+        _BackendRow(tag=row.tag, scheme=row.scheme, type=row.type, config=dict(row.config or {}))
+        for row in result.scalars().all()
+    ]
+    if not rows:
         return {}
+    return await asyncio.to_thread(_build_backends_from_rows, rows)
 
+
+@dataclass(frozen=True, slots=True)
+class _BackendRow:
+    """The columns of a ``SecretBackend`` row the builder needs, detached from the session."""
+
+    tag: str
+    scheme: str
+    type: str
+    config: dict[str, Any]
+
+
+def _build_backends_from_rows(rows: list[_BackendRow]) -> dict[str, Any]:
+    """Resolve each backend's config and build its client; blocking, so run in a thread."""
     from packages.core import get_settings
     from packages.core.secret_backends.registry import (
         apply_component_overrides,
@@ -310,10 +330,9 @@ async def _build_api_backends(db: AsyncSession) -> dict[str, Any]:
     settings = get_settings()
     backends: dict[str, Any] = {}
 
-    def _build_one(backend: SecretBackendModel, resolver: TemplateResolver) -> None:
-        config = backend.config or {}
+    def _build_one(backend: _BackendRow, resolver: TemplateResolver) -> None:
         try:
-            resolved_config: dict[str, Any] = resolver.resolve_value(config)
+            resolved_config: dict[str, Any] = resolver.resolve_value(backend.config)
         except Exception as e:
             logger.warning("Failed to resolve config for backend '%s': %s", backend.tag, e)
             return
@@ -335,11 +354,11 @@ async def _build_api_backends(db: AsyncSession) -> dict[str, Any]:
     builtin_resolver = TemplateResolver(
         backends={}, secrets_dir=settings.secrets_dir, allow_env_and_file=True
     )
-    deferred: list[SecretBackendModel] = []
-    for backend in backends_db:
+    deferred: list[_BackendRow] = []
+    for backend in rows:
         if not is_known_backend_type(backend.type):
             continue
-        if find_secret_ref_schemes(backend.config or {}):
+        if find_secret_ref_schemes(backend.config):
             deferred.append(backend)
             continue
         _build_one(backend, builtin_resolver)

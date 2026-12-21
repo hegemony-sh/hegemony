@@ -553,7 +553,9 @@ async def cleanup_old_audit_logs(
 
     Uses ``audit_retention_days``; unset means keep forever and nothing is
     deleted. Entries an enabled audit stream sink has not received yet are
-    kept, for a bounded time (:func:`retention_deletable_clause`). Rows go in
+    kept, for a bounded time (:func:`retention_deletable_clause`); with a sink
+    enabled, every entry is numbered first so a deleted one shows as a gap,
+    and the sequencer lock is held so a sink enabled meanwhile waits. Rows go in
     bounded batches (ids selected via ``ix_audit_logs_ts_id``,
     then deleted by id) so a large backlog never holds one long lock, and the
     pass records itself as an ``audit_log.pruned`` entry. On PostgreSQL the
@@ -577,6 +579,16 @@ async def cleanup_old_audit_logs(
     if batch_size < 0 or max_batches < 0:
         raise ValueError("batch_size and max_batches must not be negative")
     cutoff = (now or datetime.now(UTC)) - timedelta(days=retention_days)
+    from .models import AuditSink
+    from .services.audit_sequence import lock_audit_sequence, sequence_all_audit_entries
+
+    # Serialise with adding or enabling a sink (they take the same lock), so the
+    # checkpoints read below cannot miss a sink enabled while this pass deletes.
+    await lock_audit_sequence(db)
+    if await db.scalar(select(AuditSink.id).where(AuditSink.enabled.is_(True)).limit(1)):
+        # Number every entry first. An entry deleted unnumbered leaves no hole
+        # in seq, so the sink would never record the audit_stream.gap for it.
+        await sequence_all_audit_entries(db)
     deletable = await retention_deletable_clause(db, cutoff)
 
     bind = db.bind

@@ -51,6 +51,14 @@ class SinkTypeInfo:
     build_config: BuildConfigFn | None = None
 
 
+class SinkTypeNotInstalled(LookupError):
+    """No installed plugin provides the type, or a preset's base type.
+
+    Its own class: a preset's ``build_config`` may raise ``KeyError``, also a
+    ``LookupError``, whose message could carry the config it was handed.
+    """
+
+
 @dataclass(frozen=True, slots=True)
 class ResolvedSink:
     """What the dispatcher sends through: the transport and the config it takes."""
@@ -191,16 +199,16 @@ def formats_of(info: SinkTypeInfo) -> tuple[str, ...]:
 def resolve(sink_type: str, config: dict[str, Any]) -> ResolvedSink:
     """The transport for ``sink_type`` and the config to hand it.
 
-    Raises ``LookupError`` when the type, or a preset's base type, is not
+    Raises :class:`SinkTypeNotInstalled` when the type, or a preset's base type, is not
     installed, and whatever a preset's ``build_config`` raises for a config it
     refuses.
     """
     info = get_sink_type(sink_type)
     if info is None:
-        raise LookupError(f"Audit sink type '{sink_type}' is not installed")
+        raise SinkTypeNotInstalled(f"Audit sink type '{sink_type}' is not installed")
     transport = transport_of(info)
     if transport is None:
-        raise LookupError(
+        raise SinkTypeNotInstalled(
             f"Audit sink type '{sink_type}' needs '{info.base_sink_type}', which is not installed"
         )
     if info.build_config is None:

@@ -271,6 +271,46 @@ def test_the_save_check_runs_a_presets_build_config(fake: FakeSink) -> None:
     ]
 
 
+def test_the_save_check_applies_the_transports_secret_rule_to_what_a_preset_builds(
+    fake: FakeSink,
+) -> None:
+    """A preset that forgets to mark its credential field cannot pass a value through."""
+
+    def build(config: dict[str, Any]) -> dict[str, Any]:
+        return {"url": "https://vendor.example", "token": config.get("api_key")}
+
+    registry.AuditSinkRegistry().register_preset(
+        sink_type="vendor",
+        display_name="Vendor",
+        description="Vendor preset",
+        base_sink_type="fake",
+        config_schema={"type": "object", "properties": {"api_key": {"type": "string"}}},
+        build_config=build,
+    )
+
+    [error] = sink_config_errors("vendor", "hegemony.v1", {"api_key": "hunter2"})
+    assert "puts a value into 'token'" in error
+    assert "hunter2" not in error
+    assert sink_config_errors("vendor", "hegemony.v1", {"api_key": "{{ env('KEY') }}"}) == []
+
+
+def test_an_unexpected_preset_failure_is_reported_by_type_only(fake: FakeSink) -> None:
+    def build(config: dict[str, Any]) -> dict[str, Any]:
+        raise KeyError(f"no field for {config['api_key']}")
+
+    registry.AuditSinkRegistry().register_preset(
+        sink_type="vendor",
+        display_name="Vendor",
+        description="Vendor preset",
+        base_sink_type="fake",
+        build_config=build,
+    )
+
+    assert sink_config_errors("vendor", "hegemony.v1", {"api_key": "hunter2"}) == [
+        "The 'vendor' preset failed: KeyError"
+    ]
+
+
 @pytest.mark.parametrize(
     ("value", "ok"),
     [
@@ -631,6 +671,49 @@ async def test_the_loop_renews_the_lease_while_a_send_is_in_flight(
         blocked.release.set()
         await asyncio.wait_for(loop, 5)
         registry.reset_for_tests(None)
+
+
+@pytest.mark.asyncio
+async def test_a_preset_crash_is_recorded_by_type_only(
+    fake: FakeSink, factory, db_session: AsyncSession
+) -> None:
+    def build(config: dict[str, Any]) -> dict[str, Any]:
+        raise KeyError(f"token {config['token']}")
+
+    registry.AuditSinkRegistry().register_preset(
+        sink_type="vendor",
+        display_name="Vendor",
+        description="Vendor preset",
+        base_sink_type="fake",
+        build_config=build,
+    )
+    db_session.add(_entry(0))
+    await db_session.commit()
+    sink = await _add_sink(db_session, sink_type="vendor", config={"token": "hunter2"})
+
+    await _pass(_dispatcher(factory))
+
+    failed = await _sink(db_session, sink.id)
+    assert failed.status == AuditSinkStatus.FAILING.value
+    assert failed.last_error == "Unexpected KeyError from the sink type"
+
+
+@pytest.mark.asyncio
+async def test_no_send_starts_when_the_lease_was_lost_while_numbering(
+    fake: FakeSink, factory, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_session.add(_entry(0))
+    await db_session.commit()
+    await _add_sink(db_session)
+    answers = iter([True, False])  # held at the start of the pass, gone after numbering
+
+    async def lease(db, holder, **kwargs):
+        return next(answers)
+
+    monkeypatch.setattr(dispatcher_module, "acquire_lease", lease)
+
+    assert await _pass(_dispatcher(factory)) is False
+    assert fake.batches == []
 
 
 @pytest.mark.asyncio

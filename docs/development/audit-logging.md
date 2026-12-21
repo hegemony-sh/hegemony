@@ -88,7 +88,11 @@ keep when changing it:
   entries as `system:audit_stream`, with `org_id` empty.
 - Retention keeps entries an enabled sink still needs
   (`retention_deletable_clause` in `apps/api/audit.py`); any other delete
-  path for audit entries must use it too.
+  path for audit entries must use it too. A retention pass holds the
+  sequencer lock (`lock_audit_sequence`) and, with a sink enabled, numbers
+  every entry before it deletes: an entry deleted unnumbered leaves no hole
+  in `seq`, so no `audit_stream.gap` would record it. Adding or enabling a
+  sink takes the same lock, so a pass cannot miss a sink enabled meanwhile.
 
 ## Safe failure details
 

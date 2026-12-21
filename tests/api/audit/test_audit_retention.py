@@ -248,3 +248,47 @@ async def test_a_disabled_sink_holds_nothing(db_session, monkeypatch):
     await db_session.commit()
 
     assert result.deleted == 2
+
+
+@pytest.mark.asyncio
+async def test_entries_past_the_hold_are_numbered_before_they_go(db_session, monkeypatch):
+    """An entry deleted unnumbered would leave no hole, so no gap would be recorded."""
+    monkeypatch.setattr(get_settings(), "audit_retention_days", 30)
+    monkeypatch.setattr(get_settings(), "audit_stream_max_hold_days", 10)
+    # A failing sink never let the dispatcher number these.
+    db_session.add_all([_row(50), _row(45), _row(1)])
+    db_session.add(_sink(delivered_seq=0))
+    await db_session.commit()
+
+    result = await cleanup_old_audit_logs(db_session)
+    await db_session.commit()
+
+    assert result.deleted == 2
+    [(seq,)] = (
+        await db_session.execute(
+            select(AuditLog.seq).where(AuditLog.event_type == "entity.created")
+        )
+    ).all()
+    # The survivor holds seq 3: seqs 1 and 2 are the hole the sink reports as a gap.
+    assert seq == 3
+
+
+@pytest.mark.asyncio
+async def test_retention_takes_the_lock_that_adding_a_sink_takes(db_session, monkeypatch):
+    import apps.api.services.audit_sequence as audit_sequence
+
+    monkeypatch.setattr(get_settings(), "audit_retention_days", 30)
+    calls: list[str] = []
+    real = audit_sequence.lock_audit_sequence
+
+    async def spy(db):
+        calls.append("lock")
+        await real(db)
+
+    monkeypatch.setattr(audit_sequence, "lock_audit_sequence", spy)
+    db_session.add(_row(50))
+    await db_session.commit()
+
+    await cleanup_old_audit_logs(db_session)
+
+    assert calls == ["lock"]

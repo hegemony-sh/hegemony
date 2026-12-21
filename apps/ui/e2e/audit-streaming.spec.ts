@@ -169,6 +169,49 @@ test.describe('Audit streaming settings page @smoke', () => {
     expect(sinks[0].config).toMatchObject({ url: 'https://splunk.example/services/collector' });
   });
 
+  test('a save in progress cannot be cancelled', async ({ page }) => {
+    await openPage(page, []);
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    // Registered after the shared mocks, so it answers the POST first.
+    await page.route('**/api/settings/audit-sinks', async (route) => {
+      if (route.request().method() !== 'POST') {
+        await route.fallback();
+        return;
+      }
+      await held;
+      await route.fulfill({ status: 201, json: sink({ id: 'sink-9', name: 'Slow' }) });
+    });
+
+    await page.getByRole('button', { name: 'Add sink' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Add Audit Sink' });
+    await dialog.getByLabel('Name').fill('Slow');
+    await dialog.getByRole('combobox', { name: 'Type' }).click();
+    await page.getByRole('option', { name: 'HTTPS' }).click();
+    await dialog.getByLabel('URL').fill('https://slow.example/in');
+    await dialog.getByRole('button', { name: 'Add sink' }).click();
+
+    await expect(dialog.getByRole('button', { name: 'Saving…' })).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    release();
+    await expect(dialog).toHaveCount(0);
+  });
+
+  test('with no sink types the page says why nothing can be added', async ({ page }) => {
+    await setupApiMocks(page);
+    await mockSinks(page, []);
+    await page.route('**/api/settings/audit-sinks/types', async (route) => {
+      await route.fulfill({ status: 200, json: [] });
+    });
+    await page.goto(PAGE_PATH);
+
+    await expect(page.getByText('No audit sink types are available')).toBeVisible({
+      timeout: 15000,
+    });
+  });
+
   test('the connection test result and delete reach the admin', async ({ page }) => {
     await openPage(page, [sink()]);
 

@@ -83,6 +83,8 @@ SYSTEM_ACTOR_KIND = "audit_stream"
 BASE_BACKOFF_SECONDS = 2.0
 #: Longest error text kept on a sink.
 MAX_ERROR_CHARS = 500
+#: Longest the shutdown waits to give the lease up; it expires on its own after that.
+LEASE_RELEASE_TIMEOUT_SECONDS = 5.0
 
 
 def default_holder() -> str:
@@ -268,7 +270,14 @@ class AuditStreamDispatcher:
             numbered = 0
             if snapshots or self._in_flight:
                 numbered = await sequence_audit_entries(db)
+                # Numbering may have waited on the sequencer lock (an export, a
+                # retention pass) past the lease; send only while still holding it.
+                leader = await acquire_lease(db, self.holder)
             await db.commit()
+        if not leader:
+            logger.warning("The audit stream lease passed to another instance while numbering")
+            await self.cancel_sends()
+            return False
         for snapshot in snapshots:
             self._in_flight[snapshot.id] = asyncio.create_task(
                 self._send(snapshot), name=f"audit-sink-{snapshot.name}"
@@ -306,11 +315,16 @@ class AuditStreamDispatcher:
         """Send the next batch to one sink and record the outcome."""
         try:
             resolved = registry.resolve(sink.sink_type, sink.config)
-        except LookupError as exc:
+        except registry.SinkTypeNotInstalled as exc:
             return await self._record_failure(sink, str(exc), permanent=True)
-        except Exception as exc:  # a preset's build_config refused the config
+        except ValueError as exc:  # a preset's build_config refused the config
+            return await self._record_failure(sink, f"Configuration refused: {exc}", permanent=True)
+        except Exception as exc:
+            # Not the documented refusal: the message may carry the config it was
+            # handed, so only the type is kept, as for an unexpected send error.
+            logger.warning("Audit sink %s preset raised %s", sink.name, type(exc).__name__)
             return await self._record_failure(
-                sink, f"Configuration refused: {type(exc).__name__}: {exc}", permanent=True
+                sink, f"Unexpected {type(exc).__name__} from the sink type", permanent=True
             )
         transport = resolved.transport
         if sink.event_format not in transport.formats:
@@ -557,9 +571,12 @@ async def run_dispatcher_loop(
     finally:
         await dispatcher.cancel_sends()
         try:
-            async with session_factory() as db:
-                await release_lease(db, dispatcher.holder)
-                await db.commit()
+            # Bounded: a locked row or a stalled connection must not hold up the
+            # API's shutdown. The lease then simply expires.
+            async with asyncio.timeout(LEASE_RELEASE_TIMEOUT_SECONDS):
+                async with session_factory() as db:
+                    await release_lease(db, dispatcher.holder)
+                    await db.commit()
         except Exception:
             logger.warning("Could not release the audit stream lease", exc_info=True)
 

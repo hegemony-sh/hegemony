@@ -304,7 +304,12 @@ function SinkDialog({ open, sink, types, onOpenChange, onSaved }: SinkDialogProp
           </div>
 
           <DialogFooter>
-            <Button type="button" variant="ghost" onClick={() => onOpenChange(false)}>
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={saving}
+              onClick={() => onOpenChange(false)}
+            >
               Cancel
             </Button>
             <Button type="submit" disabled={!canSubmit}>
@@ -528,8 +533,8 @@ export default function SettingsAuditStreaming() {
 
       {!error && types.length === 0 && (
         <div className="mb-4 rounded-md border border-border bg-muted px-4 py-3 text-sm text-muted-foreground">
-          No audit sink plugin is installed, so no sink can be added. Install
-          hegemony-audit-sink-core or another audit sink plugin in the API image.
+          No audit sink types are available, so no sink can be added. A sink needs a plugin release
+          that registers a sink type (syslog, HTTPS, OTLP or a preset) in the API image.
         </div>
       )}
 

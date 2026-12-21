@@ -12,7 +12,7 @@ from uuid import uuid4
 
 import pytest
 from hegemony_audit_sink_sdk import BatchAck, EventFormat, PermanentDeliveryError
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from apps.api.auth.org_scope import classify_route
 from apps.api.models import AuditLog, AuditSink, PersonalAccessToken
@@ -242,6 +242,53 @@ async def test_a_change_is_checked_like_a_new_sink(transport, api_client) -> Non
     )
 
     assert response.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_an_empty_format_is_refused_not_ignored(transport, api_client) -> None:
+    created = (await api_client.post(URL, json=_body())).json()
+
+    response = await api_client.patch(f"{URL}/{created['id']}", json={"event_format": ""})
+
+    assert response.status_code == 400
+    assert "Format '' is not available" in response.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_a_sink_whose_plugin_is_gone_can_still_be_turned_off(
+    transport, api_client, db_session
+) -> None:
+    created = (await api_client.post(URL, json=_body())).json()
+    await db_session.execute(
+        update(AuditSink).where(AuditSink.name == "siem").values(sink_type="uninstalled")
+    )
+    await db_session.commit()
+
+    off = await api_client.patch(f"{URL}/{created['id']}", json={"enabled": False})
+    renamed = await api_client.patch(f"{URL}/{created['id']}", json={"name": "other"})
+
+    assert off.status_code == 200, off.text
+    assert off.json()["enabled"] is False
+    assert renamed.status_code == 400  # anything else still needs the plugin
+
+
+@pytest.mark.asyncio
+async def test_adding_or_enabling_a_sink_waits_for_retention(
+    transport, api_client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[str] = []
+    real = audit_sinks_router.lock_audit_sequence
+
+    async def spy(db):
+        calls.append("lock")
+        await real(db)
+
+    monkeypatch.setattr(audit_sinks_router, "lock_audit_sequence", spy)
+    created = (await api_client.post(URL, json=_body(enabled=False))).json()
+    await api_client.patch(f"{URL}/{created['id']}", json={"name": "renamed"})
+    await api_client.patch(f"{URL}/{created['id']}", json={"enabled": True})
+
+    assert calls == ["lock", "lock"]  # adding and enabling; a rename does not
 
 
 @pytest.mark.asyncio

@@ -5,7 +5,7 @@
 
 """Add audit_sinks and audit_stream_lease: the audit log push stream.
 
-Revision ID: 014_add_audit_sinks
+Revision ID: 014_audit_sinks
 Revises: 013_add_audit_log_seq
 Create Date: 2026-12-21 13:00:00.000000
 
@@ -28,7 +28,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 # revision identifiers, used by Alembic.
-revision: str = "014_add_audit_sinks"
+revision: str = "014_audit_sinks"
 down_revision: str | None = "013_add_audit_log_seq"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None

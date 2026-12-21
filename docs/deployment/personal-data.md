@@ -125,9 +125,13 @@ until they are permanently deleted.
 - **Copies:** whoever holds `audit_log:export` can pull every entry they may
   read, with all of the fields above, into a SIEM or an archive
   ([Exporting the log](../features/audit-log.md#exporting-the-log)). Each
-  enabled audit sink receives every entry of every organization, with all of
-  the fields above, as soon as it is written
-  ([Streaming the log](../features/audit-log.md#streaming-the-log)). Retention
+  enabled audit sink receives every entry of every organization as soon as it
+  is written ([Streaming the log](../features/audit-log.md#streaming-the-log)).
+  Which fields it gets depends on the sink's format: `hegemony.v1` and
+  `cloudevents.v1` carry all of the fields above; `cef` carries the actor, the
+  client address and user agent, the action, outcome, organization, resource
+  type, id and name, but not the changed values (before and after state) or
+  other details. Retention
   in those systems is theirs, not Hegemony's; list each sink's receiver as a
   recipient in your records of processing.
 - **Why:** accountability and security evidence: who changed what, and which

@@ -9,7 +9,9 @@ The checks a plugin's ``config_schema`` makes possible without running the
 plugin: the type is installed, the format is one it carries and this platform
 writes, every ``required`` property is set, and every property marked
 ``x_secret_ref`` holds a reference rather than a value. A preset's
-``build_config`` also runs, so a config it would refuse is refused on save.
+``build_config`` also runs, so a config it would refuse is refused on save,
+and the config it builds passes the transport's ``x_secret_ref`` rule too: a
+preset that leaves a credential field unmarked cannot slip a value through.
 Whether the receiver accepts the config is what the connection test is for.
 """
 
@@ -63,11 +65,7 @@ def sink_config_errors(sink_type: str, event_format: str, config: Mapping[str, A
         ]
         if missing:
             errors.append("Missing required config fields: " + ", ".join(missing))
-    plain = [
-        name
-        for name in secret_fields(info)
-        if config.get(name) not in (None, "") and not is_sink_secret_ref(config.get(name))
-    ]
+    plain = _plain_values(info, config)
     if plain:
         errors.append(
             "Credential fields "
@@ -76,7 +74,27 @@ def sink_config_errors(sink_type: str, event_format: str, config: Mapping[str, A
         )
     if not errors and info.build_config is not None:
         try:
-            info.build_config(dict(config))
-        except Exception as exc:
+            built = info.build_config(dict(config))
+        except ValueError as exc:
             errors.append(f"The '{sink_type}' preset refused the config: {exc}")
+        except Exception as exc:
+            errors.append(f"The '{sink_type}' preset failed: {type(exc).__name__}")
+        else:
+            transport = registry.transport_of(info)
+            leaked = _plain_values(transport, built) if transport is not None else []
+            if leaked:
+                errors.append(
+                    f"The '{sink_type}' preset puts a value into "
+                    + ", ".join(f"'{name}'" for name in leaked)
+                    + f"; give its credentials as secret references ({REFERENCE_HINT})"
+                )
     return errors
+
+
+def _plain_values(info: registry.SinkTypeInfo, config: Mapping[str, Any]) -> list[str]:
+    """The ``x_secret_ref`` fields of ``info`` that hold a value instead of a reference."""
+    return [
+        name
+        for name in secret_fields(info)
+        if config.get(name) not in (None, "") and not is_sink_secret_ref(config.get(name))
+    ]

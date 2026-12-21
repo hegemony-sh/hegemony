@@ -42,7 +42,8 @@ from ..schemas import (
 from ..services.audit_sequence import (
     SEQUENCE_BATCH_SIZE,
     highest_audit_seq,
-    sequence_audit_entries,
+    lock_audit_sequence,
+    sequence_all_audit_entries,
 )
 from ..services.audit_stream import registry
 from ..services.audit_stream.config import sink_config_errors, writable_formats
@@ -128,13 +129,12 @@ async def create_audit_sink(
     """Add a sink. ``start_from`` picks whether it first receives the log already held."""
     _check(request.sink_type, request.event_format, request.config)
     await _ensure_name_free(db, request.name)
+    # Waits for a retention pass in progress, which then cannot miss this sink.
+    await lock_audit_sequence(db)
     if request.start_from == "now":
         # Entries committed but not numbered yet are part of the log already held:
         # number them first, so "now" starts after them, not before.
-        while (
-            await sequence_audit_entries(db, batch_size=SEQUENCE_BATCH_SIZE) == SEQUENCE_BATCH_SIZE
-        ):
-            pass
+        await sequence_all_audit_entries(db, batch_size=SEQUENCE_BATCH_SIZE)
     highest = await highest_audit_seq(db)
     actor_sub, actor_username = get_actor_info(principal)
     sink = AuditSink(
@@ -176,15 +176,28 @@ async def update_audit_sink(
     principal: CurrentPrincipal,
     db: AsyncSession = Depends(get_db),
 ) -> AuditSinkRead:
-    """Change a sink. Any change makes a retrying or failing sink due again at once."""
+    """Change a sink. Any change makes a retrying or failing sink due again at once.
+
+    Turning a sink off is always allowed, even when its plugin is gone, so an
+    administrator can stop retention holding entries for it without deleting it.
+    """
     sink = await _get(db, sink_id)
     before = entity_to_dict(sink, AUDIT_SINK_AUDIT_FIELDS)
     changes = request.model_dump(exclude_unset=True)
     if changes.get("name") is not None and changes["name"] != sink.name:
         await _ensure_name_free(db, changes["name"], own_id=sink.id)
-    event_format = changes.get("event_format") or sink.event_format
+    # `is not None`, not `or`: an empty format must be checked, not swapped for the old one.
+    event_format = (
+        changes["event_format"] if changes.get("event_format") is not None else sink.event_format
+    )
     config = changes["config"] if changes.get("config") is not None else sink.config
-    _check(sink.sink_type, event_format, config)
+    given = {field for field, value in changes.items() if value is not None}
+    if not (given == {"enabled"} and changes["enabled"] is False):
+        _check(sink.sink_type, event_format, config)
+    if changes.get("enabled") is True and not sink.enabled:
+        # Enabling lowers the checkpoint retention keeps entries for: wait for a
+        # retention pass in progress, as adding a sink does.
+        await lock_audit_sequence(db)
     for field in ("name", "event_format", "config", "enabled"):
         if changes.get(field) is not None:
             setattr(sink, field, changes[field])
@@ -250,10 +263,14 @@ async def test_audit_sink(
     sink = await _get(db, sink_id)
     try:
         resolved = registry.resolve(sink.sink_type, dict(sink.config or {}))
-    except LookupError as exc:
+    except registry.SinkTypeNotInstalled as exc:
         return AuditSinkTestResponse(success=False, message=str(exc))
-    except Exception as exc:
+    except ValueError as exc:
         return AuditSinkTestResponse(success=False, message=f"Configuration refused: {exc}")
+    except Exception as exc:
+        return AuditSinkTestResponse(
+            success=False, message=f"Unexpected {type(exc).__name__} from the sink type"
+        )
     check = resolved.transport.check
     if check is None:
         return AuditSinkTestResponse(
