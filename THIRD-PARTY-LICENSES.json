@@ -153,11 +153,11 @@
       "license": "MIT",
       "source": "declared"
     },
-    "hegemony-audit-sink-core==0.1.0": {
+    "hegemony-audit-sink-core==0.2.0": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-audit-sink-sdk==0.1.0": {
+    "hegemony-audit-sink-sdk==0.2.0": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },

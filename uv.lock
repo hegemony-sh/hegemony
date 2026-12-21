@@ -1083,8 +1083,8 @@ requires-dist = [
     { name = "fastapi", marker = "extra == 'api'", specifier = ">=0.121.0" },
     { name = "google-re2", marker = "extra == 'api'", specifier = ">=1.1" },
     { name = "google-re2", marker = "extra == 'worker'", specifier = ">=1.1" },
-    { name = "hegemony-audit-sink-core", marker = "extra == 'api'", specifier = ">=0.1.0,<0.2.0" },
-    { name = "hegemony-audit-sink-sdk", marker = "extra == 'api'", specifier = ">=0.1.0,<0.2.0" },
+    { name = "hegemony-audit-sink-core", marker = "extra == 'api'", specifier = ">=0.2.0,<0.3.0" },
+    { name = "hegemony-audit-sink-sdk", marker = "extra == 'api'", specifier = ">=0.2.0,<0.3.0" },
     { name = "hegemony-inventory-git", marker = "extra == 'api'", specifier = ">=0.13.0,<0.14.0" },
     { name = "hegemony-inventory-netbox", marker = "extra == 'api'", specifier = ">=0.13.0,<0.14.0" },
     { name = "hegemony-inventory-sdk", specifier = ">=0.13.0,<0.14.0" },
@@ -1233,23 +1233,24 @@ fuzz = [{ name = "atheris", specifier = "==3.0.0" }]
 
 [[package]]
 name = "hegemony-audit-sink-core"
-version = "0.1.0"
+version = "0.2.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "hegemony-audit-sink-sdk" },
+    { name = "httpx" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/18/e8/2744bcd1ad1bc43c97b6028a25ced0104bd3323d41f3bf0bed75f28267e7/hegemony_audit_sink_core-0.1.0.tar.gz", hash = "sha256:eea26c86088203da0a5118337c58b578f02b4315ae911d74d87f09d189225a9b", size = 14067, upload-time = "2026-12-11T21:15:51.295Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/93/cb/dddab6c2e6e1779d469ba34b49600ad62f0de5e04caf5a3ad9071d8776cc/hegemony_audit_sink_core-0.2.0.tar.gz", hash = "sha256:1886c35fabfd33f72e4eac9eab10af65b4d16234270e58c9e8b66199127d83f4", size = 28132, upload-time = "2026-12-21T17:15:33.139Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/24/d4/a31d83db10019d5f64582136d465422b7a5de2b7929d17ce6b709d161620/hegemony_audit_sink_core-0.1.0-py3-none-any.whl", hash = "sha256:0f4e28f9dcaf537f732c5da047225a30e93d03c771b5e3ddbdcdb429ee49ba76", size = 15174, upload-time = "2026-12-11T21:15:48.692Z" },
+    { url = "https://files.pythonhosted.org/packages/aa/ca/03b8a2748021310e14e2f3f52e49f57580bc0ff9b79cf355c219871f35a0/hegemony_audit_sink_core-0.2.0-py3-none-any.whl", hash = "sha256:bfb39e26d725ea9a391811dd1a2b08f2349561fdfdb31766b76b298d4d89d586", size = 32460, upload-time = "2026-12-21T17:15:30.194Z" },
 ]
 
 [[package]]
 name = "hegemony-audit-sink-sdk"
-version = "0.1.0"
+version = "0.2.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/7e/85/b8d3113c879c90e528539f334e6ea0361a10d6418192adba701725a7ea65/hegemony_audit_sink_sdk-0.1.0.tar.gz", hash = "sha256:6ad2ef4e9c47653a47f2a07e173fff965d7856a4ad7b1949761e150fb3b04af2", size = 20413, upload-time = "2026-12-11T21:15:52.18Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f9/d8/66c6b026732fb9c69a0f5bd4ffa29e52850b869facc25902d83f032318bb/hegemony_audit_sink_sdk-0.2.0.tar.gz", hash = "sha256:a24ff24193f16f414f45143cc98b4656224d541387345a94f2a15514a3c99f25", size = 21430, upload-time = "2026-12-21T17:15:34.035Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/f1/ca/78cdc2a9d189375382c85b87498eade5215775e4bba4360b92d4d61d909a/hegemony_audit_sink_sdk-0.1.0-py3-none-any.whl", hash = "sha256:f838bd1b115e1992e54586e0086e45afbda80e25db74bdc545a4bfabbbb85a40", size = 22850, upload-time = "2026-12-11T21:15:50.217Z" },
+    { url = "https://files.pythonhosted.org/packages/70/d2/0606d6f2cd38c8641b1c4bfe7b07a4940e7ac93069c91926e70b4a5994f1/hegemony_audit_sink_sdk-0.2.0-py3-none-any.whl", hash = "sha256:035adb3be41f965f41eff19f7062a91b6b5a99847ebb8df04e604906aad71a23", size = 23212, upload-time = "2026-12-21T17:15:31.338Z" },
 ]
 
 [[package]]
