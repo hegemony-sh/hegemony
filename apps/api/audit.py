@@ -21,7 +21,7 @@ from enum import Enum
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import delete, select, text
+from sqlalchemy import and_, delete, func, or_, select, text
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -513,6 +513,35 @@ class AuditCleanupResult:
     cutoff: datetime | None
 
 
+async def retention_deletable_clause(db: AsyncSession, cutoff: datetime) -> Any:
+    """Which entries retention may delete: older than ``cutoff``, unless a sink still needs them.
+
+    An enabled audit stream sink (``AuditSink``) that has not received an entry
+    yet holds it: retention keeps every entry numbered after the lowest
+    checkpoint among enabled sinks, and every entry not numbered yet, for up to
+    ``HEGEMONY_AUDIT_STREAM_MAX_HOLD_DAYS`` past ``cutoff``. After that they go
+    too, and the sink's next delivery records an ``audit_stream.gap`` entry.
+    A disabled sink holds nothing.
+    """
+    from .models import AuditSink
+
+    lowest = (
+        await db.execute(
+            select(func.min(AuditSink.delivered_seq)).where(AuditSink.enabled.is_(True))
+        )
+    ).scalar_one_or_none()
+    if lowest is None:
+        return AuditLog.ts < cutoff
+    hold_cutoff = cutoff - timedelta(days=get_settings().audit_stream_max_hold_days)
+    return and_(
+        AuditLog.ts < cutoff,
+        or_(
+            AuditLog.ts < hold_cutoff,
+            and_(AuditLog.seq.is_not(None), AuditLog.seq <= lowest),
+        ),
+    )
+
+
 async def cleanup_old_audit_logs(
     db: AsyncSession,
     *,
@@ -523,7 +552,9 @@ async def cleanup_old_audit_logs(
     """Delete audit log entries older than the configured retention period.
 
     Uses ``audit_retention_days``; unset means keep forever and nothing is
-    deleted. Rows go in bounded batches (ids selected via ``ix_audit_logs_ts_id``,
+    deleted. Entries an enabled audit stream sink has not received yet are
+    kept, for a bounded time (:func:`retention_deletable_clause`). Rows go in
+    bounded batches (ids selected via ``ix_audit_logs_ts_id``,
     then deleted by id) so a large backlog never holds one long lock, and the
     pass records itself as an ``audit_log.pruned`` entry. On PostgreSQL the
     append-only trigger is lifted for this transaction only
@@ -546,6 +577,7 @@ async def cleanup_old_audit_logs(
     if batch_size < 0 or max_batches < 0:
         raise ValueError("batch_size and max_batches must not be negative")
     cutoff = (now or datetime.now(UTC)) - timedelta(days=retention_days)
+    deletable = await retention_deletable_clause(db, cutoff)
 
     bind = db.bind
     if bind is not None and bind.dialect.name == "postgresql":
@@ -558,7 +590,7 @@ async def cleanup_old_audit_logs(
             (
                 await db.execute(
                     select(AuditLog.id)
-                    .where(AuditLog.ts < cutoff)
+                    .where(deletable)
                     # (ts, id) is both the index this walks and a total order,
                     # so rows sharing a timestamp are batched deterministically
                     # instead of arbitrarily.

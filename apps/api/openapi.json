@@ -28831,6 +28831,497 @@
                 }
             }
         },
+        "/settings/audit-sinks/types": {
+            "get": {
+                "tags": [
+                    "audit"
+                ],
+                "summary": "List Audit Sink Types",
+                "description": "List the sink types the installed plugins provide, presets included.",
+                "operationId": "list_audit_sink_types_settings_audit_sinks_types_get",
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "items": {
+                                        "$ref": "#/components/schemas/AuditSinkTypeRead"
+                                    },
+                                    "type": "array",
+                                    "title": "Response List Audit Sink Types Settings Audit Sinks Types Get"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized - Missing or invalid authentication token",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden - Insufficient permissions for this operation",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    },
+                    {
+                        "OAuth2": [
+                            "openid",
+                            "profile",
+                            "email"
+                        ]
+                    }
+                ]
+            }
+        },
+        "/settings/audit-sinks": {
+            "get": {
+                "tags": [
+                    "audit"
+                ],
+                "summary": "List Audit Sinks",
+                "description": "List the audit stream sinks with their delivery state, by name.",
+                "operationId": "list_audit_sinks_settings_audit_sinks_get",
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "items": {
+                                        "$ref": "#/components/schemas/AuditSinkRead"
+                                    },
+                                    "type": "array",
+                                    "title": "Response List Audit Sinks Settings Audit Sinks Get"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized - Missing or invalid authentication token",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden - Insufficient permissions for this operation",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    },
+                    {
+                        "OAuth2": [
+                            "openid",
+                            "profile",
+                            "email"
+                        ]
+                    }
+                ]
+            },
+            "post": {
+                "tags": [
+                    "audit"
+                ],
+                "summary": "Create Audit Sink",
+                "description": "Add a sink. ``start_from`` picks whether it first receives the log already held.",
+                "operationId": "create_audit_sink_settings_audit_sinks_post",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/AuditSinkCreate"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "201": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/AuditSinkRead"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized - Missing or invalid authentication token",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden - Insufficient permissions for this operation",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    },
+                    {
+                        "OAuth2": [
+                            "openid",
+                            "profile",
+                            "email"
+                        ]
+                    }
+                ]
+            }
+        },
+        "/settings/audit-sinks/{sink_id}": {
+            "get": {
+                "tags": [
+                    "audit"
+                ],
+                "summary": "Get Audit Sink",
+                "description": "Get one audit stream sink with its delivery state.",
+                "operationId": "get_audit_sink_settings_audit_sinks__sink_id__get",
+                "parameters": [
+                    {
+                        "name": "sink_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid",
+                            "title": "Sink Id"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/AuditSinkRead"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized - Missing or invalid authentication token",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden - Insufficient permissions for this operation",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    },
+                    {
+                        "OAuth2": [
+                            "openid",
+                            "profile",
+                            "email"
+                        ]
+                    }
+                ]
+            },
+            "patch": {
+                "tags": [
+                    "audit"
+                ],
+                "summary": "Update Audit Sink",
+                "description": "Change a sink. Any change makes a retrying or failing sink due again at once.",
+                "operationId": "update_audit_sink_settings_audit_sinks__sink_id__patch",
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    },
+                    {
+                        "OAuth2": [
+                            "openid",
+                            "profile",
+                            "email"
+                        ]
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "sink_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid",
+                            "title": "Sink Id"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/AuditSinkUpdate"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/AuditSinkRead"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized - Missing or invalid authentication token",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden - Insufficient permissions for this operation",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "tags": [
+                    "audit"
+                ],
+                "summary": "Delete Audit Sink",
+                "description": "Delete a sink. Retention no longer keeps entries for it.",
+                "operationId": "delete_audit_sink_settings_audit_sinks__sink_id__delete",
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    },
+                    {
+                        "OAuth2": [
+                            "openid",
+                            "profile",
+                            "email"
+                        ]
+                    }
+                ],
+                "parameters": [
+                    {
+                        "name": "sink_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid",
+                            "title": "Sink Id"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "Successful Response"
+                    },
+                    "401": {
+                        "description": "Unauthorized - Missing or invalid authentication token",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden - Insufficient permissions for this operation",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/settings/audit-sinks/{sink_id}/test": {
+            "post": {
+                "tags": [
+                    "audit"
+                ],
+                "summary": "Test Audit Sink",
+                "description": "Run the sink type's connection test against the saved config.\n\nSends no audit events and changes nothing. The outcome always comes back\nwith HTTP 200 (``success`` and ``message``); only an unknown sink is a 404.",
+                "operationId": "test_audit_sink_settings_audit_sinks__sink_id__test_post",
+                "parameters": [
+                    {
+                        "name": "sink_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "format": "uuid",
+                            "title": "Sink Id"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/AuditSinkTestResponse"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized - Missing or invalid authentication token",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden - Insufficient permissions for this operation",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    },
+                    {
+                        "OAuth2": [
+                            "openid",
+                            "profile",
+                            "email"
+                        ]
+                    }
+                ]
+            }
+        },
         "/settings/permissions": {
             "get": {
                 "tags": [
@@ -35229,7 +35720,7 @@
                             }
                         ],
                         "title": "Seq",
-                        "description": "Position in the audit journal: 1, 2, 3, ... with no gaps. Given only after the entry's transaction commits, by an export call: each call first numbers up to 10,000 committed entries that have no number yet, in (ts, id) order. Empty until a call reaches the entry"
+                        "description": "Position in the audit journal: 1, 2, 3, ... with no gaps. Given only after the entry's transaction commits, by an export call or the audit stream: each numbers up to 10,000 committed entries that have no number yet, in (ts, id) order. Empty until one of them reaches the entry"
                     },
                     "ts": {
                         "type": "string",
@@ -35521,6 +36012,332 @@
                 ],
                 "title": "AuditLogStats",
                 "description": "Statistics about the audit log."
+            },
+            "AuditSinkCreate": {
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "maxLength": 100,
+                        "minLength": 1,
+                        "title": "Name"
+                    },
+                    "sink_type": {
+                        "type": "string",
+                        "maxLength": 100,
+                        "minLength": 1,
+                        "title": "Sink Type"
+                    },
+                    "event_format": {
+                        "type": "string",
+                        "maxLength": 32,
+                        "title": "Event Format",
+                        "default": "hegemony.v1"
+                    },
+                    "config": {
+                        "additionalProperties": true,
+                        "type": "object",
+                        "title": "Config"
+                    },
+                    "enabled": {
+                        "type": "boolean",
+                        "title": "Enabled",
+                        "default": true
+                    },
+                    "start_from": {
+                        "type": "string",
+                        "enum": [
+                            "now",
+                            "beginning"
+                        ],
+                        "title": "Start From",
+                        "description": "now: deliver entries written from now on. beginning: deliver every entry the audit log still holds first",
+                        "default": "now"
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "name",
+                    "sink_type"
+                ],
+                "title": "AuditSinkCreate",
+                "description": "A new audit stream sink."
+            },
+            "AuditSinkRead": {
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "title": "Id"
+                    },
+                    "name": {
+                        "type": "string",
+                        "title": "Name"
+                    },
+                    "sink_type": {
+                        "type": "string",
+                        "title": "Sink Type"
+                    },
+                    "event_format": {
+                        "type": "string",
+                        "title": "Event Format"
+                    },
+                    "config": {
+                        "additionalProperties": true,
+                        "type": "object",
+                        "title": "Config"
+                    },
+                    "enabled": {
+                        "type": "boolean",
+                        "title": "Enabled"
+                    },
+                    "delivered_seq": {
+                        "type": "integer",
+                        "title": "Delivered Seq",
+                        "description": "Every entry numbered up to this reached the sink"
+                    },
+                    "pending": {
+                        "type": "integer",
+                        "title": "Pending",
+                        "description": "Numbered entries the sink has not received yet",
+                        "default": 0
+                    },
+                    "status": {
+                        "type": "string",
+                        "title": "Status",
+                        "description": "healthy, retrying or failing"
+                    },
+                    "consecutive_failures": {
+                        "type": "integer",
+                        "title": "Consecutive Failures"
+                    },
+                    "next_attempt_at": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "format": "date-time"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Next Attempt At"
+                    },
+                    "last_error": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Last Error"
+                    },
+                    "last_error_at": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "format": "date-time"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Last Error At"
+                    },
+                    "last_delivered_at": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "format": "date-time"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Last Delivered At"
+                    },
+                    "created_by": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Created By"
+                    },
+                    "created_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "title": "Created At"
+                    },
+                    "updated_at": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "format": "date-time"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Updated At"
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "id",
+                    "name",
+                    "sink_type",
+                    "event_format",
+                    "config",
+                    "enabled",
+                    "delivered_seq",
+                    "status",
+                    "consecutive_failures",
+                    "created_at"
+                ],
+                "title": "AuditSinkRead",
+                "description": "An audit stream sink with its delivery state."
+            },
+            "AuditSinkTestResponse": {
+                "properties": {
+                    "success": {
+                        "type": "boolean",
+                        "title": "Success"
+                    },
+                    "message": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Message"
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "success"
+                ],
+                "title": "AuditSinkTestResponse",
+                "description": "The outcome of a sink's connection test; always HTTP 200."
+            },
+            "AuditSinkTypeRead": {
+                "properties": {
+                    "sink_type": {
+                        "type": "string",
+                        "title": "Sink Type"
+                    },
+                    "display_name": {
+                        "type": "string",
+                        "title": "Display Name"
+                    },
+                    "description": {
+                        "type": "string",
+                        "title": "Description"
+                    },
+                    "config_schema": {
+                        "additionalProperties": true,
+                        "type": "object",
+                        "title": "Config Schema",
+                        "description": "JSON Schema of the type's config. Properties marked x_secret_ref hold a secret reference, never a value"
+                    },
+                    "formats": {
+                        "items": {
+                            "type": "string"
+                        },
+                        "type": "array",
+                        "title": "Formats",
+                        "description": "Event formats this type carries that this Hegemony version writes"
+                    },
+                    "base_sink_type": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Base Sink Type",
+                        "description": "For a preset: the transport its config is rewritten onto"
+                    },
+                    "can_check": {
+                        "type": "boolean",
+                        "title": "Can Check",
+                        "description": "Whether the type has a connection test"
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "sink_type",
+                    "display_name",
+                    "description",
+                    "formats",
+                    "can_check"
+                ],
+                "title": "AuditSinkTypeRead",
+                "description": "A sink type an installed ``hegemony.audit_sinks`` plugin registered."
+            },
+            "AuditSinkUpdate": {
+                "properties": {
+                    "name": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "maxLength": 100,
+                                "minLength": 1
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Name"
+                    },
+                    "event_format": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "maxLength": 32
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Event Format"
+                    },
+                    "config": {
+                        "anyOf": [
+                            {
+                                "additionalProperties": true,
+                                "type": "object"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Config"
+                    },
+                    "enabled": {
+                        "anyOf": [
+                            {
+                                "type": "boolean"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Enabled"
+                    }
+                },
+                "type": "object",
+                "title": "AuditSinkUpdate",
+                "description": "Changes to an audit stream sink; omitted fields stay as they are.\n\nAny change puts a failing or retrying sink back to healthy and makes it due\nat once, so a corrected configuration is tried straight away."
             },
             "BatchInsertResponse": {
                 "properties": {

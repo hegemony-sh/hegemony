@@ -7612,9 +7612,9 @@ class AuditLogEntry(BaseModel):
         default=None,
         description=(
             "Position in the audit journal: 1, 2, 3, ... with no gaps. Given only "
-            "after the entry's transaction commits, by an export call: each call "
-            "first numbers up to 10,000 committed entries that have no number yet, "
-            "in (ts, id) order. Empty until a call reaches the entry"
+            "after the entry's transaction commits, by an export call or the audit "
+            "stream: each numbers up to 10,000 committed entries that have no number "
+            "yet, in (ts, id) order. Empty until one of them reaches the entry"
         ),
     )
     ts: datetime
@@ -7672,6 +7672,107 @@ class AuditLogFilterOptions(BaseModel):
         description="Organization ids present in the audit log; includes 'platform' "
         "when platform-level entries exist",
     )
+
+
+class AuditSinkTypeRead(BaseModel):
+    """A sink type an installed ``hegemony.audit_sinks`` plugin registered."""
+
+    sink_type: str
+    display_name: str
+    description: str
+    config_schema: dict[str, Any] = Field(
+        default_factory=dict,
+        description=(
+            "JSON Schema of the type's config. Properties marked x_secret_ref hold a "
+            "secret reference, never a value"
+        ),
+    )
+    formats: list[str] = Field(
+        description="Event formats this type carries that this Hegemony version writes"
+    )
+    base_sink_type: str | None = Field(
+        default=None, description="For a preset: the transport its config is rewritten onto"
+    )
+    can_check: bool = Field(description="Whether the type has a connection test")
+
+
+class AuditSinkCreate(BaseModel):
+    """A new audit stream sink."""
+
+    name: str = Field(min_length=1, max_length=100)
+    sink_type: str = Field(min_length=1, max_length=100)
+    event_format: str = Field(default="hegemony.v1", max_length=32)
+    config: dict[str, Any] = Field(default_factory=dict)
+    enabled: bool = True
+    start_from: Literal["now", "beginning"] = Field(
+        default="now",
+        description=(
+            "now: deliver entries written from now on. beginning: deliver every entry "
+            "the audit log still holds first"
+        ),
+    )
+
+    @field_validator("name")
+    @classmethod
+    def _strip_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("name must not be blank")
+        return value
+
+
+class AuditSinkUpdate(BaseModel):
+    """Changes to an audit stream sink; omitted fields stay as they are.
+
+    Any change puts a failing or retrying sink back to healthy and makes it due
+    at once, so a corrected configuration is tried straight away.
+    """
+
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    event_format: str | None = Field(default=None, max_length=32)
+    config: dict[str, Any] | None = None
+    enabled: bool | None = None
+
+    @field_validator("name")
+    @classmethod
+    def _strip_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        if not value:
+            raise ValueError("name must not be blank")
+        return value
+
+
+class AuditSinkRead(BaseModel):
+    """An audit stream sink with its delivery state."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    name: str
+    sink_type: str
+    event_format: str
+    config: dict[str, Any]
+    enabled: bool
+    delivered_seq: int = Field(description="Every entry numbered up to this reached the sink")
+    pending: int = Field(default=0, description="Numbered entries the sink has not received yet")
+    status: str = Field(description="healthy, retrying or failing")
+    consecutive_failures: int
+    next_attempt_at: datetime | None = None
+    last_error: str | None = None
+    last_error_at: datetime | None = None
+    last_delivered_at: datetime | None = None
+    created_by: str | None = None
+    created_at: datetime
+    updated_at: datetime | None = None
+
+
+class AuditSinkTestResponse(BaseModel):
+    """The outcome of a sink's connection test; always HTTP 200."""
+
+    success: bool
+    message: str | None = None
 
 
 class AuditLogStats(BaseModel):

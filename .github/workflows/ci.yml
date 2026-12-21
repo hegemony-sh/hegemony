@@ -525,8 +525,9 @@ jobs:
         uses: ./.github/actions/checkout-siblings
         with:
           repos: >-
-            hegemony-inventory-plugins hegemony-notification-plugins
-            hegemony-secret-plugins hegemony-step-plugins
+            hegemony-audit-sink-plugins hegemony-inventory-plugins
+            hegemony-notification-plugins hegemony-secret-plugins
+            hegemony-step-plugins
 
       - name: Set up Python
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
@@ -621,8 +622,9 @@ jobs:
         uses: ./.github/actions/checkout-siblings
         with:
           repos: >-
-            hegemony-inventory-plugins hegemony-notification-plugins
-            hegemony-secret-plugins hegemony-step-plugins
+            hegemony-audit-sink-plugins hegemony-inventory-plugins
+            hegemony-notification-plugins hegemony-secret-plugins
+            hegemony-step-plugins
 
       - name: Set up Python
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
@@ -804,8 +806,9 @@ jobs:
         uses: ./.github/actions/checkout-siblings
         with:
           repos: >-
-            hegemony-inventory-plugins hegemony-notification-plugins
-            hegemony-secret-plugins hegemony-step-plugins
+            hegemony-audit-sink-plugins hegemony-inventory-plugins
+            hegemony-notification-plugins hegemony-secret-plugins
+            hegemony-step-plugins
 
       - name: Set up Python
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6

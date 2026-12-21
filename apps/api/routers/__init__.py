@@ -7,6 +7,7 @@
 
 from .access_review import router as access_review_router
 from .api_tokens import router as api_tokens_router
+from .audit_sinks import router as audit_sinks_router
 from .auth import router as auth_router
 from .bff import router as bff_router
 from .bff_runs import router as bff_runs_router
@@ -97,6 +98,7 @@ __all__ = [
     "trusted_cas_internal_router",
     "trusted_cas_router",
     "webhooks_router",
+    "audit_sinks_router",
     "settings_router",
     "permissions_router",
     "platform_sync_router",

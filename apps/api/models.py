@@ -48,6 +48,7 @@ from packages.core.enums import (
     ApprovalStatus,
     ArtifactKind,
     AuditOutcome,
+    AuditSinkStatus,
     EventKind,
     MaintenanceJobStatus,
     MaintenanceState,
@@ -2144,6 +2145,81 @@ class AuditLogSequence(Base):
     )
 
     __table_args__ = (CheckConstraint("id = 1", name="ck_audit_log_sequence_single_row"),)
+
+
+class AuditSink(Base):
+    """A platform-wide destination the audit log is streamed to.
+
+    The dispatcher (``apps/api/services/audit_stream``) sends every numbered
+    entry after ``delivered_seq`` to the sink, in ``seq`` order, at least once.
+    ``sink_type`` names a type a ``hegemony.audit_sinks`` plugin registered,
+    a transport or a preset over one. ``config`` holds the type's settings;
+    credentials in it are secret references only, never values.
+
+    ``delivered_seq`` is the checkpoint: every entry numbered up to it reached
+    the sink. Retention keeps entries an enabled sink has not received yet, up
+    to ``HEGEMONY_AUDIT_STREAM_MAX_HOLD_DAYS``. The status columns record how the
+    last attempt went (``AuditSinkStatus``) and when the next one is due.
+    """
+
+    __tablename__ = "audit_sinks"
+
+    id: Mapped[UUIDType] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    sink_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    # One of hegemony_audit_sink_sdk.EventFormat; the platform serialises events in it
+    event_format: Mapped[str] = mapped_column(String(32), nullable=False)
+    config: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    delivered_seq: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default=text("0")
+    )
+    status: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default=AuditSinkStatus.HEALTHY.value,
+        server_default=text(f"'{AuditSinkStatus.HEALTHY.value}'"),
+    )
+    consecutive_failures: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTimeTZ, nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_error_at: Mapped[datetime | None] = mapped_column(DateTimeTZ, nullable=True)
+    last_delivered_at: Mapped[datetime | None] = mapped_column(DateTimeTZ, nullable=True)
+    created_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTimeTZ, default=lambda: datetime.now(UTC), nullable=False
+    )
+    updated_at: Mapped[datetime | None] = mapped_column(DateTimeTZ, nullable=True)
+
+    __table_args__ = (
+        Index("ix_audit_sinks_name", "name", unique=True),
+        CheckConstraint(
+            "status IN (" + ", ".join(f"'{member.value}'" for member in AuditSinkStatus) + ")",
+            name="ck_audit_sinks_status",
+        ),
+        CheckConstraint("delivered_seq >= 0", name="ck_audit_sinks_delivered_seq"),
+    )
+
+
+class AuditStreamLease(Base):
+    """Which API instance runs the audit stream dispatcher (one row, ``id`` 1).
+
+    Every instance runs the loop; only the holder of an unexpired lease sends.
+    The holder renews it each pass. When it stops, another instance takes the
+    lease over once ``expires_at`` has passed.
+    """
+
+    __tablename__ = "audit_stream_lease"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    holder: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTimeTZ, nullable=True)
+
+    __table_args__ = (CheckConstraint("id = 1", name="ck_audit_stream_lease_single_row"),)
 
 
 # ============================================================

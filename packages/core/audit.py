@@ -48,6 +48,7 @@ AUDIT_EVENT_NAMESPACES: frozenset[str] = frozenset(
         "auth",
         "authz",
         "audit_log",
+        "audit_stream",
     }
 )
 

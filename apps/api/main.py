@@ -41,6 +41,7 @@ from .path_redaction import trace_excluded_urls
 from .routers import (
     access_review_router,
     api_tokens_router,
+    audit_sinks_router,
     auth_router,
     bff_router,
     bff_runs_router,
@@ -643,6 +644,16 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # Then this replica follows the switches the other replicas make.
     extension_reconcile_task = asyncio.create_task(extension_service.reconcile_loop(settings))
 
+    # The audit stream: one instance at a time sends (a lease), the rest wait.
+    from .services.audit_stream.dispatcher import run_dispatcher_loop as run_audit_stream_loop
+
+    audit_stream_stop = asyncio.Event()
+    audit_stream_task: asyncio.Task | None = None
+    if settings.audit_stream_enabled:
+        audit_stream_task = asyncio.create_task(
+            run_audit_stream_loop(async_session_factory, audit_stream_stop)
+        )
+
     yield
 
     # Graceful shutdown
@@ -655,6 +666,17 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     with suppress(asyncio.CancelledError):
         await platform_settings_task
     await extension_service.stop_extensions(settings)
+
+    # Stop the audit stream; it gives its lease up so another instance takes over.
+    if audit_stream_task is not None:
+        audit_stream_stop.set()
+        try:
+            await asyncio.wait_for(audit_stream_task, timeout=10)
+        except TimeoutError:
+            audit_stream_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await audit_stream_task
+        logger.info("Audit stream dispatcher stopped")
 
     # Cancel git push dispatcher
     git_push_task.cancel()
@@ -890,6 +912,7 @@ app.include_router(tf_states_internal_router)
 app.include_router(trusted_cas_router)
 app.include_router(trusted_cas_internal_router)
 app.include_router(settings_router)
+app.include_router(audit_sinks_router)
 app.include_router(permissions_router)
 app.include_router(platform_sync_router)
 app.include_router(variable_contexts_router)

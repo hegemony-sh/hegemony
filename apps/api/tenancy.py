@@ -229,6 +229,8 @@ PLATFORM_GLOBAL: frozenset[str] = frozenset(
     {
         "inventory_schema_cache",  # API structure shared across providers; never inventory data.
         "audit_log_sequence",  # one counter for the whole journal; no tenant data
+        "audit_sinks",  # platform-wide stream destinations; each receives every organization
+        "audit_stream_lease",  # which API instance sends the audit stream; no tenant data
         "users",
         "organizations",
         "org_memberships",

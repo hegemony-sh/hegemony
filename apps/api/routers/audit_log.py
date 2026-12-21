@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core.settings import get_settings
 
-from ..audit import cleanup_old_audit_logs
+from ..audit import cleanup_old_audit_logs, retention_deletable_clause
 from ..auth.dependencies import CurrentOrg
 from ..db import get_db
 from ..models import AuditLog as AuditLogModel
@@ -560,7 +560,7 @@ async def get_audit_log_stats(
         eligible_result = await db.execute(
             select(func.count())
             .select_from(AuditLogModel)
-            .where(AuditLogModel.ts < cutoff_date, *scope)
+            .where(await retention_deletable_clause(db, cutoff_date), *scope)
         )
         entries_eligible = eligible_result.scalar() or 0
 

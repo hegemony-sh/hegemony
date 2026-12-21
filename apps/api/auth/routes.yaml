@@ -581,6 +581,18 @@ audit_log:export:
 audit_log:cleanup:
   # Platform-scoped (org_scope.PLATFORM_PATH_PATTERNS): retention spans every organization.
   - POST /audit-logs/cleanup
+audit_sink:view:
+  # Platform-scoped (/settings): sinks receive every organization's entries.
+  - GET /settings/audit-sinks
+  - GET /settings/audit-sinks/types
+  - GET /settings/audit-sinks/{sink_id}
+audit_sink:manage:
+  - POST /settings/audit-sinks
+  - PATCH /settings/audit-sinks/{sink_id}
+  - DELETE /settings/audit-sinks/{sink_id}
+audit_sink:test:
+  # The connection test reaches the receiver.
+  - POST /settings/audit-sinks/{sink_id}/test
 permission:manage:
   - GET /settings/permissions
   - PUT /settings/permissions/override

@@ -9,7 +9,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 # Permissions (RBAC)
 
-Every API route belongs to exactly one **action** - a `resource:verb` key such as `flow:view` or `run:trigger` - declared in `apps/api/auth/actions.yaml` with a default policy and a description. `apps/api/auth/routes.yaml` maps every route to its action, and the loader in `apps/api/auth/permissions.py` flattens the two files into the rule table that `RBACMiddleware` enforces on every request (most specific path wins). A route's default policy is its action's policy. This page lists the 126 actions across 47 resources, in registry order, with the 411 route rules they cover.
+Every API route belongs to exactly one **action** - a `resource:verb` key such as `flow:view` or `run:trigger` - declared in `apps/api/auth/actions.yaml` with a default policy and a description. `apps/api/auth/routes.yaml` maps every route to its action, and the loader in `apps/api/auth/permissions.py` flattens the two files into the rule table that `RBACMiddleware` enforces on every request (most specific path wins). A route's default policy is its action's policy. This page lists the 129 actions across 48 resources, in registry order, with the 418 route rules they cover.
 
 Administrators change who may do what at runtime under **Settings → Permissions**, which has two tabs:
 
@@ -1426,6 +1426,42 @@ Default policy: `admin` — granted to roles `admin`.
 | Methods | Path |
 | --- | --- |
 | POST | `/audit-logs/cleanup` |
+
+## `audit_sink`
+
+### `audit_sink:view`
+
+Browse the audit stream sinks, their configuration (secret references, never values) and how delivery to each is going, and the sink types the installed plugins provide.
+
+Default policy: `admin` — granted to roles `admin`.
+
+| Methods | Path |
+| --- | --- |
+| GET | `/settings/audit-sinks/types` |
+| GET | `/settings/audit-sinks` |
+| GET | `/settings/audit-sinks/{sink_id}` |
+
+### `audit_sink:manage`
+
+Create, edit and delete audit stream sinks; a sink receives every organization's audit log, so changing where it points changes who reads it.
+
+Default policy: `admin` — granted to roles `admin`. Every route needs a fresh sign-in (step-up authentication).
+
+| Methods | Path |
+| --- | --- |
+| POST | `/settings/audit-sinks` |
+| PATCH | `/settings/audit-sinks/{sink_id}` |
+| DELETE | `/settings/audit-sinks/{sink_id}` |
+
+### `audit_sink:test`
+
+Run a sink type's connection test against a saved sink; sends no audit events.
+
+Default policy: `admin` — granted to roles `admin`.
+
+| Methods | Path |
+| --- | --- |
+| POST | `/settings/audit-sinks/{sink_id}/test` |
 
 ## `permission`
 

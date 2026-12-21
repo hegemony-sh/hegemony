@@ -49,10 +49,33 @@ A reader that has seen `seq` N has therefore seen every entry up to N.
   refuses a number given twice.
 - The append-only trigger allows exactly this update: `seq` set once, on an
   entry that has none, with no other column changed.
-- The export route (`GET /audit-logs/export`) runs a pass before it reads.
-  The push stream will run the same function from its own loop.
+- The export route (`GET /audit-logs/export`) runs a pass before it reads,
+  and the audit stream dispatcher
+  (`apps/api/services/audit_stream/dispatcher.py`) runs one at the start of
+  each of its passes.
 - `hegemony.v1` (`apps/api/services/audit_export.py`) is the form an entry
   takes outside the platform. Add fields to it; never rename or remove one.
+
+## The audit stream
+
+The dispatcher sends entries to the platform-wide sinks
+(`audit_sinks`) by `seq`, from a leader loop in the API lifespan. Points to
+keep when changing it:
+
+- Sending happens outside any transaction. Every update of a sink's
+  checkpoint (`delivered_seq`) is conditional on the value it read, so an
+  instance that lost the lease, or an edit saved meanwhile, never moves it
+  back.
+- The checkpoint moves only by what the receiver acknowledged. A sink plugin
+  reports a partial delivery with `BatchAck(accepted)` or a `DeliveryError`'s
+  `accepted`; never let an error path count events it did not confirm.
+- An exception that is not a `DeliveryError` is recorded by its type only:
+  it may carry the request, and so a credential.
+- The dispatcher writes `audit_stream.gap` and `audit_stream.sink_failing`
+  entries as `system:audit_stream`, with `org_id` empty.
+- Retention keeps entries an enabled sink still needs
+  (`retention_deletable_clause` in `apps/api/audit.py`); any other delete
+  path for audit entries must use it too.
 
 ## Safe failure details
 

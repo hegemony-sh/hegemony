@@ -167,6 +167,7 @@ export const ROUTE_HELP: Record<string, readonly string[]> = {
   "settings/registry-credentials/:credentialId": ["docs/features/container-registries.md"],
   "settings/registry-credentials/:credentialId/edit": ["docs/features/container-registries.md"],
   "settings/ssh-host-keys": ["docs/features/ssh-host-keys.md"],
+  "settings/audit-streaming": ["docs/features/audit-log.md"],
   "settings/trusted-cas": ["docs/features/trusted-cas.md"],
   "settings/environment-variables": ["docs/guides/flow-environment-variables.md"],
   "settings/platform-configuration": ["docs/features/platform-configuration.md", "docs/reference/environment-variables.md"],
