@@ -202,10 +202,12 @@ async def resolve_org_context(
 
     # 4b. A platform auditor token has no membership and needs no header: it
     # takes the default org as a placeholder. The audit-log routes, the only
-    # org-scoped routes it may call, read every organization regardless.
+    # org-scoped routes it may call, read every organization regardless, so the
+    # placeholder's active state does not matter: deactivating the default org
+    # must not stop platform-wide audit collection.
     if principal.platform_auditor and org_ref is None:
         org = await get_org_by_ref(get_settings().default_org_slug, session_factory)
-        if org is not None and org.is_active:
+        if org is not None:
             return OrgContext(
                 org_id=org.id,
                 org_slug=org.slug,

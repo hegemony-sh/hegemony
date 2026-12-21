@@ -127,3 +127,19 @@ async def test_a_bound_auditor_token_reads_its_organization_only(
         r = await client.get("/audit-logs", headers=_auth(token))
     assert r.status_code == 200, r.text
     assert {item["org_id"] for item in r.json()["items"]} == {str(second_org.id)}
+
+
+@pytest.mark.asyncio
+async def test_still_reads_when_the_default_org_is_deactivated(db_session, default_org, second_org):
+    # The default org is only a placeholder for this token, so its lifecycle
+    # must not stop platform-wide audit collection.
+    await _seed(db_session, second_org.id)
+    default_org.is_active = False
+    await db_session.commit()
+    token = await _mint_pat(db_session, scopes=["auditor"])
+    async with _client_with_db(db_session) as client:
+        r = await client.get("/audit-logs", headers=_auth(token))
+        denied = await client.get("/variables", headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert {item["org_id"] for item in r.json()["items"]} == {str(second_org.id)}
+    assert denied.status_code == 403

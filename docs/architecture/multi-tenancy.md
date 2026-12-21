@@ -54,8 +54,9 @@ order is:
 4. **Platform-admin default.** A platform admin (see below) with no header
    and no single membership falls back to the `default` org. So does a
    *platform auditor token* (a platform PAT whose scopes are exactly
-   `auditor`) with no header; it may then call only the audit-log routes,
-   which read every organization for it.
+   `auditor`) with no header, even while the `default` org is deactivated,
+   since the org is only a placeholder for it; it may then call only the
+   audit-log routes, which read every organization for it.
 5. **Unresolvable.** No memberships → **403**; multiple memberships with no
    header → **400** (`X-Org-Id` required).
 
