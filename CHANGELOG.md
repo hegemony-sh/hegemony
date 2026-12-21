@@ -1,3 +1,42 @@
+# [1.1.0-rc.5](https://github.com/hegemony-sh/hegemony/compare/v1.1.0-rc.4...v1.1.0-rc.5) (2026-12-21)
+
+
+### Bug Fixes
+
+* **api:** keep audit seq numbers unique across retention and report backlog ([92e2fd4](https://github.com/hegemony-sh/hegemony/commit/92e2fd4ca1fe9bbf88fa481bb6bc73860eeb15c0))
+* **api:** read export headers and page from one snapshot ([79d7b4d](https://github.com/hegemony-sh/hegemony/commit/79d7b4d3bfac06262afc800376b0d9292f4ba2cf))
+* **auth:** keep the platform auditor token working when the default org is off ([52cd274](https://github.com/hegemony-sh/hegemony/commit/52cd27486df2d4ab94ac68e608bd8f4f096c8aea))
+* **auth:** name the missing default org for a platform auditor token ([4f9d90f](https://github.com/hegemony-sh/hegemony/commit/4f9d90fe84623c2e2ee290fbcf9314fae3ee546a))
+* **flows:** check step transport on every node and at commit ([4d446e7](https://github.com/hegemony-sh/hegemony/commit/4d446e70e54e33721e3b40483a558d203d4ed0fe))
+* **inventory:** refuse an empty or blank winrm block from a provider ([6e6647f](https://github.com/hegemony-sh/hegemony/commit/6e6647f40c3516d0ab4f28c8dee8298fc2420b2f))
+* **legal:** hold vendored files' packages and licence texts to the rule ([a1609ed](https://github.com/hegemony-sh/hegemony/commit/a1609edf68a29202101ce361f0f5b5f81b50f9e0))
+* **ui:** count restored sites and refresh totals after a provider sync ([35cac25](https://github.com/hegemony-sh/hegemony/commit/35cac25d1176300e97545de6835dfbb4be7f95a0))
+* **ui:** read and undo step fields that store more than one value ([9464e8e](https://github.com/hegemony-sh/hegemony/commit/9464e8e0a867c2a188ef2b700b4038f26fa4dcea))
+* **ui:** show the insert-variable button when a field frame is hovered ([3029ebf](https://github.com/hegemony-sh/hegemony/commit/3029ebf64534f41ecbc5dd8553329d8b29c60b39))
+* **worker:** check WinRM hosts against the system store without trusted CAs ([d288513](https://github.com/hegemony-sh/hegemony/commit/d288513264e42e440eccf833638920403797a8a4))
+* **worker:** explain a WinRM login that may not open a shell ([912c739](https://github.com/hegemony-sh/hegemony/commit/912c73980483cc4eb345c3d63bfb98bea65302d3))
+* **worker:** give opening a WinRM shell the connect budget ([2d6faa3](https://github.com/hegemony-sh/hegemony/commit/2d6faa3ebf4d4e32582f765d0226d17c0e44fb01))
+* **worker:** hand shell steps their command lines as written ([83440ad](https://github.com/hegemony-sh/hegemony/commit/83440ad90190e010753d868b054138cbb31c45df))
+* **worker:** let later steps read a decision's choice ([58f910a](https://github.com/hegemony-sh/hegemony/commit/58f910a01ee248c62da4bac16404ab7999a40698))
+* **worker:** never drop a queued WinRM stop, and refuse null WinRM options ([0c1ae28](https://github.com/hegemony-sh/hegemony/commit/0c1ae28982ab6973a7b63b92dcff209fd4ac8c9b))
+* **worker:** refuse WinRM redirects and free late or closed shells ([91975e9](https://github.com/hegemony-sh/hegemony/commit/91975e9393a4cd6bf153d3150cca8fd97976eb38))
+
+
+### Features
+
+* **api,ui:** give a device its own gNMI port ([fcb7e08](https://github.com/hegemony-sh/hegemony/commit/fcb7e089cba8736ac92ccc0441313ab856a29feb))
+* **api:** export the audit log in journal order with a resumable cursor ([d5ff76a](https://github.com/hegemony-sh/hegemony/commit/d5ff76a1e263afc039257adf5ed8ca071228a616))
+* **auth:** add a platform auditor token for the audit log ([b1c0774](https://github.com/hegemony-sh/hegemony/commit/b1c0774dd15935c6194ccf4be0cd8899542b8b1e))
+* **flows:** let a step override the device transport ([f4bc9fb](https://github.com/hegemony-sh/hegemony/commit/f4bc9fbf36e2758268fa7d42f773e6ecccb4cb33))
+* **inventory:** carry a device's gNMI port from inventory providers ([97c7567](https://github.com/hegemony-sh/hegemony/commit/97c7567fbedfdec264ee84619b520970ba7754f1))
+* **inventory:** scope object-type record counts to one provider ([2b1e325](https://github.com/hegemony-sh/hegemony/commit/2b1e32597f0ac39497bddee514de323d287d978a))
+* **inventory:** take WinRM devices from inventory providers ([d41ee2e](https://github.com/hegemony-sh/hegemony/commit/d41ee2e2f259e42277f8fd69a76e2a3acb77682e))
+* **ui:** redesign inventory provider pages around health ([adbe3fe](https://github.com/hegemony-sh/hegemony/commit/adbe3feb75ba8ba7cea075b8b2e5e9318d2c58a5))
+* **ui:** replace the step editor tabs with one column of cards ([8aa4751](https://github.com/hegemony-sh/hegemony/commit/8aa4751eefdda4fc524d7c5d3ac32f00e8a97f08))
+* **worker:** check WinRM hosts against the organization's trusted CAs ([8465ce3](https://github.com/hegemony-sh/hegemony/commit/8465ce3de2f1b41146f3c1164f022de2ca655bb6))
+* **worker:** run shell steps on Windows hosts over WinRM ([26d8fca](https://github.com/hegemony-sh/hegemony/commit/26d8fcaeb92c8b23a5971644b5a3b4d6e564f3b3))
+* **worker:** tell shell steps that a WinRM host runs Windows ([bdcfc6f](https://github.com/hegemony-sh/hegemony/commit/bdcfc6f85a440fa3c6d152c718dde905d50f5432)), closes [hegemony-sh/hegemony-step-plugins#193](https://github.com/hegemony-sh/hegemony-step-plugins/issues/193)
+
 # [1.1.0-rc.4](https://github.com/hegemony-sh/hegemony/compare/v1.1.0-rc.3...v1.1.0-rc.4) (2026-12-15)
 
 
