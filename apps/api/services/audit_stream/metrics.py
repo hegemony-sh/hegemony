@@ -8,7 +8,9 @@
 The counters move as the dispatcher records outcomes. The gauges read a
 snapshot the lease holder refreshes from the database at most every
 :data:`STATUS_REFRESH_SECONDS`; an instance without the lease reports no sinks,
-so each sink has one series however many API instances run.
+so each sink has one series however many API instances run. The snapshot
+expires with the lease: an instance whose passes fail or hang stops claiming
+the lease once it would have run out, and reports nothing after that.
 
 Instruments (Prometheus names, as an OpenTelemetry collector's Prometheus
 exporter writes them, in brackets):
@@ -33,6 +35,7 @@ administrator names sinks, never an organization, so they hold no tenant data.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
@@ -68,15 +71,42 @@ class _Snapshot:
     def __init__(self) -> None:
         self.leader = False
         self.sinks: tuple[SinkStatus, ...] = ()
+        # time.monotonic() deadlines: the leader claim lasts until the lease
+        # this instance last confirmed runs out, the sink figures until they
+        # are too old to trust. A pass that fails or hangs stops renewing them.
+        self.leader_until = 0.0
+        self.sinks_until = 0.0
+
+    def current(self) -> tuple[bool, tuple[SinkStatus, ...] | None]:
+        """The leader claim, and the sinks while their figures are fresh (else None)."""
+        now = time.monotonic()
+        leader = self.leader and now < self.leader_until
+        return leader, self.sinks if leader and now < self.sinks_until else None
 
 
 _snapshot = _Snapshot()
 
 
-def publish(*, leader: bool, sinks: Sequence[SinkStatus] = ()) -> None:
-    """Replace what the gauges report: the lease holder's view, or nothing."""
-    _snapshot.leader = leader
-    _snapshot.sinks = tuple(sinks) if leader else ()
+def confirm_leader(valid_for: float) -> None:
+    """Report this instance as lease holder for ``valid_for`` more seconds."""
+    _snapshot.leader = True
+    _snapshot.leader_until = time.monotonic() + valid_for
+
+
+def publish(*, leader: bool, sinks: Sequence[SinkStatus] = (), valid_for: float = 0.0) -> None:
+    """Replace what the gauges report: the lease holder's view, or nothing.
+
+    With ``leader`` the sinks are reported for ``valid_for`` seconds, and only
+    while the leader claim from :func:`confirm_leader` lasts.
+    """
+    if not leader:
+        _snapshot.leader = False
+        _snapshot.leader_until = 0.0
+        _snapshot.sinks = ()
+        _snapshot.sinks_until = 0.0
+        return
+    _snapshot.sinks = tuple(sinks)
+    _snapshot.sinks_until = time.monotonic() + valid_for
 
 
 def _labels(name: str, sink_type: str) -> dict[str, str]:
@@ -84,23 +114,28 @@ def _labels(name: str, sink_type: str) -> dict[str, str]:
 
 
 def _observe_lag(_options: CallbackOptions) -> Iterable[Observation]:
-    for sink in _snapshot.sinks:
+    _leader, sinks = _snapshot.current()
+    for sink in sinks or ():
         if sink.enabled:
             yield Observation(sink.lag, _labels(sink.name, sink.sink_type))
 
 
 def _observe_sinks(_options: CallbackOptions) -> Iterable[Observation]:
-    if not _snapshot.leader:
+    _leader, sinks = _snapshot.current()
+    if sinks is None:
+        # Not the lease holder, or figures too old: report no counts rather
+        # than zeros that would read as "nothing failing".
         return
     counts = dict.fromkeys(STATES, 0)
-    for sink in _snapshot.sinks:
+    for sink in sinks:
         counts[sink.state] = counts.get(sink.state, 0) + 1
     for state, count in counts.items():
         yield Observation(count, {"sink.state": state})
 
 
 def _observe_leader(_options: CallbackOptions) -> Iterable[Observation]:
-    yield Observation(1 if _snapshot.leader else 0)
+    leader, _sinks = _snapshot.current()
+    yield Observation(1 if leader else 0)
 
 
 _meter = metrics.get_meter("hegemony.audit_stream")

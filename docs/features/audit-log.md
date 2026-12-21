@@ -474,6 +474,10 @@ Prometheus at `otel-collector:8889/metrics`, under these names:
 
 Only the instance holding the lease reports the lag and sink counts, at most
 15 seconds old, so each sink has one series however many API instances run.
+An instance whose passes fail (database unreachable, say) stops reporting
+itself as the lease holder at once, and one whose pass hangs stops when the
+lease it last renewed runs out, so `HegemonyAuditStreamNoLeader` fires
+instead of old figures standing in for a stalled stream.
 Lag counts entries the dispatcher has numbered, which happens every poll.
 
 [`deploy/prometheus/audit-stream.rules.yml`](../../deploy/prometheus/audit-stream.rules.yml)

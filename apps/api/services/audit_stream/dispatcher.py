@@ -251,7 +251,7 @@ class AuditStreamDispatcher:
             leader = await acquire_lease(db, self.holder)
             await db.commit()
         if not leader:
-            self._publish_follower()
+            self.publish_follower()
             if self._in_flight:
                 # Another instance sends now; stop ours to keep duplicates rare.
                 logger.warning("The audit stream lease passed to another instance")
@@ -279,10 +279,11 @@ class AuditStreamDispatcher:
                 leader = await acquire_lease(db, self.holder)
             await db.commit()
         if not leader:
-            self._publish_follower()
+            self.publish_follower()
             logger.warning("The audit stream lease passed to another instance while numbering")
             await self.cancel_sends()
             return False
+        metrics.confirm_leader(get_settings().audit_stream_lease_seconds)
         await self._refresh_metrics()
         for snapshot in snapshots:
             self._in_flight[snapshot.id] = asyncio.create_task(
@@ -290,7 +291,8 @@ class AuditStreamDispatcher:
             )
         return numbered > 0
 
-    def _publish_follower(self) -> None:
+    def publish_follower(self) -> None:
+        """Stop reporting this instance as lease holder."""
         metrics.publish(leader=False)
         self._status_read_at = None
 
@@ -318,12 +320,16 @@ class AuditStreamDispatcher:
                     )
                 ).all()
         except Exception:
-            # Metrics never stop delivery; the next pass tries again.
+            # Metrics never stop delivery; the next pass tries again, and the
+            # last figures expire if it keeps failing.
             logger.warning("Could not read the audit sinks for metrics", exc_info=True)
             return
         self._status_read_at = now
         metrics.publish(
             leader=True,
+            valid_for=max(
+                get_settings().audit_stream_lease_seconds, 2 * metrics.STATUS_REFRESH_SECONDS
+            ),
             sinks=[
                 metrics.SinkStatus(
                     name=row.name,
@@ -621,6 +627,9 @@ async def run_dispatcher_loop(
                 raise
             except Exception:
                 logger.exception("Audit stream pass failed")
+                # Whether this instance still holds the lease is unknown, so
+                # stop claiming it; the next pass that confirms it says so again.
+                dispatcher.publish_follower()
                 more = False
             if not more:
                 timeout = min(get_settings().audit_stream_poll_seconds, lease_renew_interval())

@@ -20,12 +20,13 @@ processors:
     timeout: 1s
     send_batch_size: 1024
 
-  # Add resource attributes
+  # Fill deployment.environment only where a process did not set it; the
+  # platform's processes set it from HEGEMONY_ENVIRONMENT.
   resource:
     attributes:
       - key: deployment.environment
         value: dev
-        action: upsert
+        action: insert
 
 exporters:
   # Console/debug output

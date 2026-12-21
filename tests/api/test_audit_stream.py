@@ -935,7 +935,8 @@ def test_the_gauges_report_only_the_lease_holders_view() -> None:
         metrics_module.SinkStatus("siem", "fake", True, AuditSinkStatus.RETRYING.value, 7),
         metrics_module.SinkStatus("old", "fake", False, AuditSinkStatus.HEALTHY.value, 40),
     ]
-    metrics_module.publish(leader=True, sinks=sinks)
+    metrics_module.confirm_leader(60)
+    metrics_module.publish(leader=True, sinks=sinks, valid_for=60)
 
     assert _observed(metrics_module._observe_lag) == {
         (("sink.name", "siem"), ("sink.type", "fake")): 7
@@ -983,8 +984,10 @@ async def test_an_instance_without_the_lease_reports_no_sinks(
     fake: FakeSink, factory, db_session: AsyncSession
 ) -> None:
     await _add_sink(db_session)
+    metrics_module.confirm_leader(60)
     metrics_module.publish(
         leader=True,
+        valid_for=60,
         sinks=[metrics_module.SinkStatus("siem", "fake", True, "healthy", 5)],
     )
     assert await acquire_lease(db_session, "other")
@@ -1032,6 +1035,58 @@ async def test_delivery_outcomes_move_the_counters(
         ("ok", "siem", 1),
         ("fail", "siem", True),
     ]
+
+
+@pytest.mark.usefixtures("no_metrics")
+def test_the_leader_claim_and_figures_expire(monkeypatch) -> None:
+    clock = [1000.0]
+    monkeypatch.setattr(metrics_module.time, "monotonic", lambda: clock[0])
+    metrics_module.confirm_leader(60)
+    metrics_module.publish(
+        leader=True,
+        sinks=[metrics_module.SinkStatus("siem", "fake", True, "healthy", 5)],
+        valid_for=30,
+    )
+
+    clock[0] += 31  # the figures are too old; the lease still holds
+    assert _observed(metrics_module._observe_leader) == {(): 1}
+    assert _observed(metrics_module._observe_lag) == {}
+    assert _observed(metrics_module._observe_sinks) == {}
+
+    clock[0] += 30  # the lease this instance last confirmed has run out
+    assert _observed(metrics_module._observe_leader) == {(): 0}
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("no_metrics")
+async def test_a_failed_pass_stops_the_leader_claim(factory, monkeypatch) -> None:
+    metrics_module.confirm_leader(60)
+    metrics_module.publish(
+        leader=True,
+        sinks=[metrics_module.SinkStatus("siem", "fake", True, "healthy", 5)],
+        valid_for=60,
+    )
+    stop = asyncio.Event()
+
+    async def unreachable(self) -> bool:
+        stop.set()
+        raise OSError("database unreachable")
+
+    monkeypatch.setattr(dispatcher_module.AuditStreamDispatcher, "run_once", unreachable)
+    seen: list[dict] = []
+    publish = metrics_module.publish
+
+    def spy(**kwargs) -> None:
+        seen.append(_observed(metrics_module._observe_leader))
+        publish(**kwargs)
+
+    monkeypatch.setattr(metrics_module, "publish", spy)
+
+    await dispatcher_module.run_dispatcher_loop(factory, stop)
+
+    assert _observed(metrics_module._observe_leader) == {(): 0}
+    # Cleared by the failed pass itself, before the loop's shutdown clears it.
+    assert seen[0] == {(): 1} and len(seen) >= 2
 
 
 def test_metrics_are_exported_only_with_an_endpoint(monkeypatch) -> None:
