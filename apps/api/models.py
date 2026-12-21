@@ -2180,7 +2180,7 @@ class AuditSink(Base):
         String(20),
         nullable=False,
         default=AuditSinkStatus.HEALTHY.value,
-        server_default=text(f"'{AuditSinkStatus.HEALTHY.value}'"),
+        server_default=AuditSinkStatus.HEALTHY.value,
     )
     consecutive_failures: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default=text("0")
