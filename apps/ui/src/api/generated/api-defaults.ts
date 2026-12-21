@@ -25,6 +25,14 @@ export const apiDefaults = {
     kind: 'approval',
     source: 'internal',
   },
+  AuditSinkCreate: {
+    enabled: true,
+    event_format: 'hegemony.v1',
+    start_from: 'now',
+  },
+  AuditSinkRead: {
+    pending: 0,
+  },
   BinaryArtifactListItem: {
     content_deleted: false,
     run_deleted: false,

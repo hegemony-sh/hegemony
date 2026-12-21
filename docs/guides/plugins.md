@@ -44,6 +44,7 @@ versions the platform release pins:
 | Secret backends | Vault/OpenBao, CyberArk Conjur, Infisical and Doppler |
 | Probes | The `hegemony-probe-net` checks |
 | Device transports | netmiko, scrapli, asyncssh and napalm |
+| Audit sinks | `hegemony-audit-sink-core` from `hegemony-audit-sink-plugins` (API image only, where the stream runs) |
 
 Three secret backends are not shipped. Install them as described below,
 with the steps in each plugin's README:
@@ -101,6 +102,11 @@ readable; install the wheel on the API before editing it.
   [notifications](../features/notifications.md).
 - Secret backend types appear under **Settings → Secret Backends** - see
   [secrets](../features/secrets.md).
+- Audit sink types (`hegemony.audit_sinks`, built on
+  `hegemony-audit-sink-sdk`) appear when adding a sink under
+  **Settings → Audit Streaming** - see
+  [streaming the log](../features/audit-log.md#streaming-the-log). They are
+  not listed under **Installed Plugins** yet.
 
 Device transports are different from the other groups: they are not an
 extension point for other parties. A transport is handed device passwords and

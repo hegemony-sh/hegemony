@@ -49,10 +49,50 @@ A reader that has seen `seq` N has therefore seen every entry up to N.
   refuses a number given twice.
 - The append-only trigger allows exactly this update: `seq` set once, on an
   entry that has none, with no other column changed.
-- The export route (`GET /audit-logs/export`) runs a pass before it reads.
-  The push stream will run the same function from its own loop.
+- The export route (`GET /audit-logs/export`) runs a pass before it reads,
+  and the audit stream dispatcher
+  (`apps/api/services/audit_stream/dispatcher.py`) runs one at the start of
+  each of its passes.
 - `hegemony.v1` (`apps/api/services/audit_export.py`) is the form an entry
   takes outside the platform. Add fields to it; never rename or remove one.
+
+## The audit stream
+
+The dispatcher sends entries to the platform-wide sinks
+(`audit_sinks`) by `seq`, from a leader loop in the API lifespan. Points to
+keep when changing it:
+
+- Sending happens outside any transaction. Every update the dispatcher
+  makes to a sink is conditional on the checkpoint (`delivered_seq`) and the
+  `revision` it read (`_unchanged`). An instance that lost the lease never
+  moves the checkpoint back, and the outcome of a send started before an
+  administrator's change never overwrites it: the update route raises
+  `revision`.
+- Each sink sends in its own task, at most one at a time, so a slow receiver
+  holds up only its own sink. A batch that leaves entries behind wakes the
+  loop. The loop passes at least every third of the lease, so the lease is
+  renewed while sends are in flight; losing it cancels them.
+- "Start from now" numbers every waiting entry before it takes the highest
+  `seq`, so entries committed before the sink existed are not sent to it.
+- Sinks reach their receiver through `services.resolve_destination`, which
+  resolves on the event loop's resolver, refuses local and metadata
+  addresses, and returns the addresses to connect to. The sync
+  `check_destination` stays for SDK 0.1 sinks only: it blocks the event loop
+  and lets the sink resolve the name a second time.
+- The checkpoint moves only by what the receiver acknowledged. A sink plugin
+  reports a partial delivery with `BatchAck(accepted)` or a `DeliveryError`'s
+  `accepted`; never let an error path count events it did not confirm.
+- An exception that is not a `DeliveryError` is recorded by its type only:
+  it may carry the request, and so a credential.
+- The dispatcher writes `audit_stream.gap` and `audit_stream.sink_failing`
+  entries as `system:audit_stream`, with `org_id` empty.
+- Retention keeps entries an enabled sink still needs
+  (`retention_deletable_clause` in `apps/api/audit.py`); any other delete
+  path for audit entries must use it too. A retention pass holds the
+  sequencer lock (`lock_audit_sequence`) and, with a sink enabled, numbers
+  every entry before it deletes: an entry deleted unnumbered leaves no hole
+  in `seq`, so no `audit_stream.gap` would record it. Adding or enabling a
+  sink takes the same lock, so a pass cannot miss a sink enabled meanwhile.
 
 ## Safe failure details
 

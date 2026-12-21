@@ -604,3 +604,40 @@ async def test_write_files_and_push_commits_regular_files(tmp_path, monkeypatch)
     assert modes["flows/f/flow.yaml"] == "100644"
     assert modes["untouched"] == "120000"
     assert git(remote, "show", "main:flows/f/flow.yaml") == "name: f\n"
+
+
+@pytest.mark.asyncio
+async def test_api_backends_are_built_off_the_event_loop(db_session, monkeypatch) -> None:
+    """A backend config can read another backend's secret over a blocking client."""
+    import threading
+    from uuid import uuid4
+
+    import packages.core.secret_backends.registry as backend_registry
+    from apps.api.models import SecretBackend
+
+    db_session.add(
+        SecretBackend(
+            id=uuid4(),
+            tag=f"tag_{uuid4().hex[:8]}",
+            scheme="vault",
+            name="Vault",
+            type="vault",
+            is_default=False,
+            enabled=True,
+            read_only=False,
+            config={"url": "https://vault.example"},
+        )
+    )
+    await db_session.commit()
+    built_on: list[threading.Thread] = []
+
+    def build_backend(backend_type, config):
+        built_on.append(threading.current_thread())
+        return object()
+
+    monkeypatch.setattr(backend_registry, "build_backend", build_backend)
+
+    backends = await git_ops._build_api_backends(db_session)
+
+    assert set(backends) == {"vault"}
+    assert built_on and built_on[0] is not threading.main_thread()

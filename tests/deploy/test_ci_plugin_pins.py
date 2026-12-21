@@ -26,6 +26,7 @@ ACTION_PATH = REPO_ROOT / ".github" / "actions" / "checkout-siblings" / "action.
 WORKFLOWS_DIR = REPO_ROOT / ".github" / "workflows"
 
 SIBLING_REPOS = {
+    "hegemony-audit-sink-plugins",
     "hegemony-inventory-plugins",
     "hegemony-notification-plugins",
     "hegemony-secret-plugins",

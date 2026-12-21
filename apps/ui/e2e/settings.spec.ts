@@ -407,6 +407,7 @@ test.describe('Settings and Secrets Smoke @smoke', () => {
       'GET /settings/maintenance/jobs',
       'GET /settings/plugins',
       'GET /settings/extensions',
+      'GET /settings/audit-sinks',
     ];
     await page.route('**/api/auth/capabilities', async (route) => {
       if (route.request().method() !== 'GET') {

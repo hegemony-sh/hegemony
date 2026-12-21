@@ -559,6 +559,21 @@ audit_log:cleanup:
   description: >-
     Delete audit-log entries older than the retention window across every
     organization; platform-scoped so an organization admin cannot satisfy it.
+audit_sink:view:
+  policy: admin
+  description: >-
+    Browse the audit stream sinks, their configuration (secret references,
+    never values) and how delivery to each is going, and the sink types the
+    installed plugins provide.
+audit_sink:manage:
+  policy: admin
+  description: >-
+    Create, edit and delete audit stream sinks; a sink receives every
+    organization's audit log, so changing where it points changes who reads it.
+  step_up: true
+audit_sink:test:
+  policy: admin
+  description: Run a sink type's connection test against a saved sink; sends no audit events.
 permission:manage:
   policy: admin
   description: >-

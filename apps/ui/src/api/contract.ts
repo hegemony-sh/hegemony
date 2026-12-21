@@ -260,6 +260,11 @@ export type FlowCreate = FlowDefinitionCreate;
 
 // --- Audit log ---
 export type AuditLogFilterOptions = components['schemas']['AuditLogFilterOptions'];
+export type AuditSinkRead = components['schemas']['AuditSinkRead'];
+export type AuditSinkCreate = components['schemas']['AuditSinkCreate'];
+export type AuditSinkUpdate = components['schemas']['AuditSinkUpdate'];
+export type AuditSinkTypeRead = components['schemas']['AuditSinkTypeRead'];
+export type AuditSinkTestResponse = components['schemas']['AuditSinkTestResponse'];
 
 // --- Dashboard (Home page) ---
 export type DashboardStats = components['schemas']['DashboardStats'];

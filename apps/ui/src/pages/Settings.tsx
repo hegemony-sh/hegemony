@@ -32,6 +32,7 @@ import {
   Puzzle,
   Shield,
   ShieldCheck,
+  RadioTower,
   SlidersHorizontal,
   UserCog,
   Variable as VariableIcon,
@@ -210,6 +211,15 @@ const tiles: InternalSettingsTile[] = [
     icon: <Activity className="h-6 w-6 shrink-0 text-muted-foreground" />,
     to: '/settings/maintenance',
     requires: { method: 'GET', path: '/settings/maintenance/jobs' },
+  },
+  {
+    title: 'Audit Streaming',
+    group: 'platform',
+    description:
+      'Stream every audit entry, in order, to a SIEM or log collector such as Splunk, Elastic or a syslog server, and watch each destination keep up.',
+    icon: <RadioTower className="h-6 w-6 shrink-0 text-muted-foreground" />,
+    to: '/settings/audit-streaming',
+    requires: { method: 'GET', path: '/settings/audit-sinks' },
   },
   {
     // Organization-scoped: auditors, operators, editors and admins of the active

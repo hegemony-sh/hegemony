@@ -395,6 +395,69 @@ Export calls are not themselves audit entries, since a SIEM polling every
 minute would fill the log with its own reads. Each call is written to the
 structured log instead.
 
+## Streaming the log
+
+Instead of pulling the export, the platform can push every entry to one or
+more **audit sinks**: a SIEM, a log collector or a syslog server. A platform
+admin adds them under **Settings → Audit Streaming**. Sinks are platform-wide:
+each receives every organization's entries, so only a platform admin sees or
+changes them, and adding, changing or deleting one needs a fresh sign-in.
+
+Each sink has a type, an event format and the type's own settings. Types come
+from audit sink plugins (the `hegemony.audit_sinks` entry-point group, see
+[plugins](../guides/plugins.md)); the page lists what the installed plugins
+provide, including presets such as a Splunk or Elastic endpoint built on a
+general transport. The formats this version writes are:
+
+| Format | What the receiver gets |
+| --- | --- |
+| `hegemony.v1` | the export's own JSON object, one per event |
+| `cloudevents.v1` | that object as `data` in a CloudEvents 1.0 envelope (`source` `urn:hegemony:<instance>`, `type` `sh.hegemony.audit.<event_type>`) |
+| `cef` | one ArcSight CEF line, for syslog receivers |
+
+A credential field takes a secret reference, never the value:
+`{{ secret('openbao://siem/token') }}` (any path, since sinks belong to no
+organization), `{{ env('SIEM_TOKEN') }}` or `{{ file('siem-token') }}`. The
+audit entry for a change masks those fields too. TLS trusts the API's system
+store plus `SSL_CERT_FILE` / `SSL_CERT_DIR`; an organization's Trusted CAs do
+not apply, because a sink belongs to no organization. A sink may not point at
+loopback, link-local (cloud metadata) or multicast addresses unless
+`HEGEMONY_AUDIT_STREAM_ALLOW_LOCAL_DESTINATIONS` is on; private ranges are
+fine. The platform looks the host name up, checks every address it answers,
+and the sink connects to those checked addresses, so a DNS answer that changes
+a moment later cannot point it elsewhere. **Test** runs the type's connection
+check against the saved settings and sends no entries.
+
+**Delivery.** One API instance at a time sends (it holds a lease in the
+database, renewed every third of `HEGEMONY_AUDIT_STREAM_LEASE_SECONDS` while
+it sends; another instance takes over within that time when it stops). Every
+`HEGEMONY_AUDIT_STREAM_POLL_SECONDS` it numbers new entries and sends each due
+sink the entries after its checkpoint, in `seq` order, in batches the type
+limits. Each sink sends on its own, so a slow receiver holds up only its own
+sink; a sink with a backlog gets its next batch as soon as the last one is
+confirmed. The checkpoint moves only by what the receiver confirmed, so
+delivery is **at least once**: after a crash a batch may arrive again, and the
+receiver drops repeats by `id`. A new sink starts from **new entries only** or
+from **every entry still held**.
+
+**Failures.** A receiver that is down, slow or busy puts the sink in
+**Retrying**: it waits 2 seconds, then twice as long after each further
+failure, up to `HEGEMONY_AUDIT_STREAM_MAX_BACKOFF_SECONDS`, and at least as
+long as the receiver asked. A refusal that resending will not fix (credentials
+refused, endpoint not found, certificate not trusted) puts it in **Failing**:
+nothing more is sent until an admin saves a change to it, and an
+`audit_stream.sink_failing` entry records the error. The page shows each
+sink's state, its last error and how many entries it has not received yet.
+
+**Retention.** While a sink is enabled, retention keeps the entries it has not
+received, even past `HEGEMONY_AUDIT_RETENTION_DAYS`, for at most
+`HEGEMONY_AUDIT_STREAM_MAX_HOLD_DAYS` more (30 by default). After that they
+are deleted as usual, and the sink's next delivery records an
+`audit_stream.gap` entry (action `prune`, outcome `failure`) naming the
+missing `seq` range, so the receiver can tell a gap from silence. A disabled
+sink holds nothing. `HEGEMONY_AUDIT_STREAM_ENABLED=false` stops the sending
+loop on an instance, for example on a read-only replica.
+
 ## Access decisions
 
 A refused request is recorded too. When a signed-in caller lacks the role,
