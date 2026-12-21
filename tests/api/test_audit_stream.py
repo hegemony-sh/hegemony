@@ -366,6 +366,9 @@ def test_cef_escapes_header_and_extension_values() -> None:
     assert "msg=core\\=1|edge\\nrouter" in line
     assert "\n" not in line
     assert "cn1=7" in line
+    # org_id is empty on this entry, so neither the value nor its label is written.
+    assert "cs1Label" not in line
+    assert "cs2Label=resource_type cs2=device" in line
 
 
 def test_an_unnumbered_entry_or_unsupported_format_is_refused() -> None:

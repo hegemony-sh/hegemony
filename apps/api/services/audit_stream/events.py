@@ -104,14 +104,16 @@ def _cef(obj: dict[str, Any], severity: Severity, when: datetime) -> bytes:
         ("suid", actor["sub"]),
         ("src", client["ip"]),
         ("requestClientApplication", client["user_agent"]),
-        ("cs1Label", "org_id"),
-        ("cs1", obj["org_id"]),
-        ("cs2Label", "resource_type"),
-        ("cs2", resource["type"]),
-        ("cs3Label", "resource_id"),
-        ("cs3", resource["id"]),
-        ("msg", resource["name"]),
     ]
+    # A custom field's label goes only with a value: a label alone tells a receiver nothing.
+    for key, label, value in (
+        ("cs1", "org_id", obj["org_id"]),
+        ("cs2", "resource_type", resource["type"]),
+        ("cs3", "resource_id", resource["id"]),
+    ):
+        if value is not None:
+            extension += [(f"{key}Label", label), (key, value)]
+    extension.append(("msg", resource["name"]))
     header = "|".join(
         _cef_header(part)
         for part in (
