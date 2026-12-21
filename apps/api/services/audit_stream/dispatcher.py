@@ -9,6 +9,9 @@ Every API instance runs :func:`run_dispatcher_loop`; only the instance holding
 the lease in ``audit_stream_lease`` sends. Each pass it:
 
 1. renews (or takes over) the lease, and stops if another instance holds it;
+   while sinks send, it renews the lease again every third of its length, so
+   a slow receiver cannot let it lapse and another instance send the same
+   entries meanwhile;
 2. numbers newly committed entries (the sequencer the export uses too);
 3. for each enabled sink that is due, reads the entries after its checkpoint
    (``delivered_seq``), formats them and hands one batch to the sink's
@@ -85,6 +88,11 @@ MAX_ERROR_CHARS = 500
 def default_holder() -> str:
     """This process's name in the lease: host name, process id and a random part."""
     return f"{socket.gethostname()}:{os.getpid()}:{uuid4().hex[:8]}"
+
+
+def lease_renew_interval() -> float:
+    """Seconds between lease renewals while a pass sends: a third of the lease."""
+    return get_settings().audit_stream_lease_seconds / 3
 
 
 def _now() -> datetime:
@@ -238,8 +246,29 @@ class AuditStreamDispatcher:
         if not snapshots:
             return False
 
-        results = await asyncio.gather(*(self.deliver(snapshot) for snapshot in snapshots))
+        renewer = asyncio.create_task(self._keep_lease())
+        try:
+            results = await asyncio.gather(*(self.deliver(snapshot) for snapshot in snapshots))
+        finally:
+            renewer.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await renewer
         return numbered > 0 or any(result.more for result in results)
+
+    async def _keep_lease(self) -> None:
+        """Renew the lease while a pass sends, until cancelled or the lease is lost."""
+        while True:
+            await asyncio.sleep(lease_renew_interval())
+            try:
+                async with self._session_factory() as db:
+                    held = await acquire_lease(db, self.holder)
+                    await db.commit()
+            except Exception:
+                logger.warning("Could not renew the audit stream lease", exc_info=True)
+                continue
+            if not held:
+                logger.warning("The audit stream lease passed to another instance mid-pass")
+                return
 
     async def deliver(self, sink: _SinkSnapshot) -> DeliveryResult:
         """Send the next batch to one sink and record the outcome."""

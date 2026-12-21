@@ -421,12 +421,14 @@ store plus `SSL_CERT_FILE` / `SSL_CERT_DIR`; an organization's Trusted CAs do
 not apply, because a sink belongs to no organization. A sink may not point at
 loopback, link-local (cloud metadata) or multicast addresses unless
 `HEGEMONY_AUDIT_STREAM_ALLOW_LOCAL_DESTINATIONS` is on; private ranges are
-fine. **Test** runs the type's connection check against the saved settings
+fine. The platform looks the host name up, checks every address it answers,
+and the sink connects to those checked addresses, so a DNS answer that
+changes a moment later cannot point it elsewhere. **Test** runs the type's connection check against the saved settings
 and sends no entries.
 
 **Delivery.** One API instance at a time sends (it holds a lease in the
-database; another takes over within `HEGEMONY_AUDIT_STREAM_LEASE_SECONDS`
-when it stops). Every `HEGEMONY_AUDIT_STREAM_POLL_SECONDS` it numbers new
+database, renewed every third of `HEGEMONY_AUDIT_STREAM_LEASE_SECONDS` while
+it sends; another instance takes over within that time when it stops). Every `HEGEMONY_AUDIT_STREAM_POLL_SECONDS` it numbers new
 entries and sends each due sink the entries after its checkpoint, in `seq`
 order, in batches the type limits. The checkpoint moves only by what the
 receiver confirmed, so delivery is **at least once**: after a crash a batch

@@ -16,10 +16,16 @@ whose ``services`` is a :class:`PlatformSinkServices`:
   the API (``SSL_CERT_FILE`` / ``SSL_CERT_DIR``), with certificate and host
   name checks on and TLS 1.2 at least; a client certificate and key, given as
   references, enable mutual TLS.
-- ``check_destination`` refuses loopback, link-local, unspecified and
-  multicast addresses, cloud metadata endpoints among them, unless
-  ``HEGEMONY_AUDIT_STREAM_ALLOW_LOCAL_DESTINATIONS`` is on. Private ranges are
-  allowed: a SIEM usually sits on the internal network.
+- ``resolve_destination`` looks a host name up without blocking the event
+  loop and returns its addresses, refusing loopback, link-local, unspecified
+  and multicast ones, cloud metadata endpoints among them, unless
+  ``HEGEMONY_AUDIT_STREAM_ALLOW_LOCAL_DESTINATIONS`` is on. The sink connects
+  to those addresses, so a DNS answer that changes after the check cannot
+  point it elsewhere. Private ranges are allowed: a SIEM usually sits on the
+  internal network.
+- ``check_destination`` is the same check for sinks built on SDK 0.1. It
+  resolves with a blocking call and the sink then resolves again, so new
+  sinks use ``resolve_destination``.
 """
 
 from __future__ import annotations
@@ -123,27 +129,76 @@ class PlatformSinkServices:
             _load_client_certificate(context, cert or "", key or "")
         return context
 
+    async def resolve_destination(self, host: str, port: int) -> list[str]:
+        """The addresses of ``host`` a sink may connect to; ``PermissionError`` if none.
+
+        The lookup runs on the event loop's resolver, so a slow DNS server
+        holds up only this sink. Every address must pass: a name that answers
+        one public and one local address is refused.
+        """
+        _check_port(port)
+        literal = _literal_address(host)
+        if literal is not None:
+            addresses = [literal]
+        else:
+            try:
+                infos = await asyncio.get_running_loop().getaddrinfo(
+                    host, port, type=socket.SOCK_STREAM
+                )
+            except socket.gaierror as exc:
+                raise PermissionError(f"Cannot resolve {host}: {exc.strerror}") from exc
+            addresses = _addresses(infos)
+        _vet(host, addresses)
+        return list(dict.fromkeys(str(address) for address in addresses))
+
     def check_destination(self, host: str, port: int) -> None:
-        """Raise ``PermissionError`` when connecting to ``host:port`` is not allowed."""
-        if not 0 < port < 65536:
-            raise PermissionError(f"Port {port} is not a valid destination port")
-        if get_settings().audit_stream_allow_local_destinations:
-            return
-        try:
-            literal = ipaddress.ip_address(host.strip("[]"))
-            addresses: list[ipaddress.IPv4Address | ipaddress.IPv6Address] = [literal]
-        except ValueError:
+        """Raise ``PermissionError`` when connecting to ``host:port`` is not allowed.
+
+        Kept for sinks built on SDK 0.1; it resolves with a blocking call.
+        """
+        _check_port(port)
+        literal = _literal_address(host)
+        if literal is not None:
+            addresses = [literal]
+        else:
             try:
                 infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
             except socket.gaierror as exc:
                 raise PermissionError(f"Cannot resolve {host}: {exc.strerror}") from exc
-            addresses = [ipaddress.ip_address(str(info[4][0]).split("%", 1)[0]) for info in infos]
-        for address in addresses:
-            if is_local_address(address):
-                raise PermissionError(
-                    f"{host} resolves to {address}, a local or metadata address; set "
-                    "HEGEMONY_AUDIT_STREAM_ALLOW_LOCAL_DESTINATIONS to allow it"
-                )
+            addresses = _addresses(infos)
+        _vet(host, addresses)
+
+
+_Address = ipaddress.IPv4Address | ipaddress.IPv6Address
+
+
+def _check_port(port: int) -> None:
+    if not 0 < port < 65536:
+        raise PermissionError(f"Port {port} is not a valid destination port")
+
+
+def _literal_address(host: str) -> _Address | None:
+    try:
+        return ipaddress.ip_address(host.strip("[]"))
+    except ValueError:
+        return None
+
+
+def _addresses(infos: list[Any]) -> list[_Address]:
+    return [ipaddress.ip_address(str(info[4][0]).split("%", 1)[0]) for info in infos]
+
+
+def _vet(host: str, addresses: list[_Address]) -> None:
+    if not addresses:
+        raise PermissionError(f"{host} has no address")
+    if get_settings().audit_stream_allow_local_destinations:
+        return
+    for address in addresses:
+        if is_local_address(address):
+            raise PermissionError(
+                f"{host} resolves to {address}, a local or metadata address; set "
+                "HEGEMONY_AUDIT_STREAM_ALLOW_LOCAL_DESTINATIONS to allow it"
+            )
 
 
 def _load_client_certificate(context: ssl.SSLContext, cert_pem: str, key_pem: str) -> None:

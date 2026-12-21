@@ -66,6 +66,14 @@ keep when changing it:
   checkpoint (`delivered_seq`) is conditional on the value it read, so an
   instance that lost the lease, or an edit saved meanwhile, never moves it
   back.
+- The leader renews its lease in the background while sinks send
+  (`_keep_lease`, every third of the lease), so a slow receiver does not let
+  another instance start sending the same entries.
+- Sinks reach their receiver through `services.resolve_destination`, which
+  resolves on the event loop's resolver, refuses local and metadata
+  addresses, and returns the addresses to connect to. The sync
+  `check_destination` stays for SDK 0.1 sinks only: it blocks the event loop
+  and lets the sink resolve the name a second time.
 - The checkpoint moves only by what the receiver acknowledged. A sink plugin
   reports a partial delivery with `BatchAck(accepted)` or a `DeliveryError`'s
   `accepted`; never let an error path count events it did not confirm.

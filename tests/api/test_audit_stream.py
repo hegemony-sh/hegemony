@@ -7,8 +7,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import json
+import socket
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -30,7 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from apps.api.models import AuditLog, AuditSink, AuditStreamLease
 from apps.api.services.audit_sequence import sequence_audit_entries
-from apps.api.services.audit_stream import registry
+from apps.api.services.audit_stream import dispatcher as dispatcher_module, registry
 from apps.api.services.audit_stream.config import sink_config_errors
 from apps.api.services.audit_stream.dispatcher import (
     AuditStreamDispatcher,
@@ -63,6 +65,9 @@ class _FakeServices:
 
     def check_destination(self, host, port):
         return None
+
+    async def resolve_destination(self, host, port):
+        return [host]
 
 
 class FakeSink:
@@ -310,6 +315,69 @@ def test_the_destination_check_refuses_loopback_unless_allowed(
     services.check_destination("127.0.0.1", 514)
 
 
+def _answers(*addresses: str):
+    """A stand-in for ``loop.getaddrinfo`` that answers ``addresses``."""
+
+    async def getaddrinfo(host, port, *, type=0, **_):
+        return [
+            (socket.AF_INET6 if ":" in a else socket.AF_INET, type, 6, "", (a, port))
+            for a in addresses
+        ]
+
+    return getaddrinfo
+
+
+def _no_blocking_lookup(*_args, **_kwargs):
+    raise AssertionError("resolve_destination must not call the blocking socket.getaddrinfo")
+
+
+@pytest.mark.asyncio
+async def test_resolve_destination_returns_the_vetted_addresses_without_blocking(
+    factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    services = PlatformSinkServices(factory)
+    loop = asyncio.get_running_loop()
+    monkeypatch.setattr(socket, "getaddrinfo", _no_blocking_lookup)
+    monkeypatch.setattr(loop, "getaddrinfo", _answers("192.0.2.10", "2001:db8::1", "192.0.2.10"))
+
+    assert await services.resolve_destination("siem.example", 6514) == [
+        "192.0.2.10",
+        "2001:db8::1",
+    ]
+    assert await services.resolve_destination("[2001:db8::7]", 443) == ["2001:db8::7"]
+
+
+@pytest.mark.asyncio
+async def test_resolve_destination_refuses_a_name_with_any_local_address(
+    factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    services = PlatformSinkServices(factory)
+    loop = asyncio.get_running_loop()
+    monkeypatch.setattr(loop, "getaddrinfo", _answers("192.0.2.10", "169.254.169.254"))
+    with pytest.raises(PermissionError, match="169.254.169.254"):
+        await services.resolve_destination("rebind.example", 443)
+    with pytest.raises(PermissionError, match="valid destination port"):
+        await services.resolve_destination("192.0.2.10", 70000)
+
+    monkeypatch.setattr(get_settings(), "audit_stream_allow_local_destinations", True)
+    assert await services.resolve_destination("rebind.example", 443) == [
+        "192.0.2.10",
+        "169.254.169.254",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_resolve_destination_reports_a_name_that_does_not_resolve(
+    factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def fails(*_args, **_kwargs):
+        raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", fails)
+    with pytest.raises(PermissionError, match="Cannot resolve nowhere.example"):
+        await PlatformSinkServices(factory).resolve_destination("nowhere.example", 443)
+
+
 @pytest.mark.asyncio
 async def test_a_reference_resolves_from_the_environment(
     factory, monkeypatch: pytest.MonkeyPatch
@@ -472,6 +540,41 @@ async def test_only_the_lease_holder_sends(
 
     assert await _dispatcher(factory, holder="me").run_once() is False
     assert fake.batches == []
+
+
+@pytest.mark.asyncio
+async def test_the_lease_is_renewed_while_a_slow_sink_sends(
+    fake: FakeSink, factory, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_session.add(_entry(0))
+    await db_session.commit()
+    await _add_sink(db_session)
+    renewals: list[str] = []
+    real_acquire = dispatcher_module.acquire_lease
+
+    async def counting_acquire(db, holder, **kwargs):
+        renewals.append(holder)
+        return await real_acquire(db, holder, **kwargs)
+
+    monkeypatch.setattr(dispatcher_module, "acquire_lease", counting_acquire)
+    monkeypatch.setattr(dispatcher_module, "lease_renew_interval", lambda: 0.02)
+    slow = fake.send_batch
+
+    async def slow_send(context, batch):
+        await asyncio.sleep(0.2)
+        return await slow(context, batch)
+
+    monkeypatch.setattr(fake, "send_batch", slow_send)
+    registry.reset_for_tests({"fake": _info(fake)})
+
+    await _dispatcher(factory, holder="me").run_once()
+
+    # One renewal opens the pass; the rest came while the sink was still sending.
+    assert len(renewals) >= 3
+    assert set(renewals) == {"me"}
+    count = len(renewals)
+    await asyncio.sleep(0.1)
+    assert len(renewals) == count  # the renewer stops with the pass
 
 
 @pytest.mark.asyncio
