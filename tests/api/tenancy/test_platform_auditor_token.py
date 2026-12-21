@@ -143,3 +143,15 @@ async def test_still_reads_when_the_default_org_is_deactivated(db_session, defau
     assert r.status_code == 200, r.text
     assert {item["org_id"] for item in r.json()["items"]} == {str(second_org.id)}
     assert denied.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_names_the_missing_default_org(db_session, default_org, monkeypatch):
+    # Without the default org the token has no placeholder; the refusal says
+    # so instead of claiming the token has no memberships.
+    monkeypatch.setattr(get_settings(), "default_org_slug", "no-such-org")
+    token = await _mint_pat(db_session, scopes=["auditor"])
+    async with _client_with_db(db_session) as client:
+        r = await client.get("/audit-logs", headers=_auth(token))
+    assert r.status_code == 403
+    assert "default organization 'no-such-org'" in r.text

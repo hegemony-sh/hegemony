@@ -207,15 +207,22 @@ async def resolve_org_context(
     # must not stop platform-wide audit collection.
     if principal.platform_auditor and org_ref is None:
         org = await get_org_by_ref(get_settings().default_org_slug, session_factory)
-        if org is not None:
-            return OrgContext(
-                org_id=org.id,
-                org_slug=org.slug,
-                org_name=org.name,
-                role=None,
-                is_platform_admin=False,
-                is_platform_auditor=True,
+        if org is None:
+            # Say why rather than fall through to "No organization memberships",
+            # which would puzzle whoever holds the token.
+            return OrgResolutionError(
+                403,
+                "A platform auditor token needs the default organization "
+                f"'{get_settings().default_org_slug}', which does not exist",
             )
+        return OrgContext(
+            org_id=org.id,
+            org_slug=org.slug,
+            org_name=org.name,
+            role=None,
+            is_platform_admin=False,
+            is_platform_auditor=True,
+        )
 
     # 5. Unresolvable.
     if len(org_ids) == 0:

@@ -53,6 +53,12 @@ Open the token in the list and revoke it. Revocation takes effect on the
 next request; create a new token instead of trying to recover a lost
 plaintext.
 
+A token keeps working after its owner leaves or loses a role, so revoke
+their tokens when someone is offboarded: `DELETE /api-tokens/by-user/{username}`
+revokes every active token that user owns. This matters most for a platform
+auditor token or a platform admin's `admin` token, which reach every
+organization.
+
 ## Related
 
 - [Secrets](../features/secrets.md) - store tokens your flows need as
