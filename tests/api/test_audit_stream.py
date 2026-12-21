@@ -374,8 +374,9 @@ async def test_resolve_destination_reports_a_name_that_does_not_resolve(
         raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
 
     monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", fails)
-    with pytest.raises(PermissionError, match="Cannot resolve nowhere.example"):
+    with pytest.raises(OSError, match="Cannot resolve nowhere.example") as caught:
         await PlatformSinkServices(factory).resolve_destination("nowhere.example", 443)
+    assert not isinstance(caught.value, PermissionError)  # retried, not a refusal
 
 
 @pytest.mark.asyncio

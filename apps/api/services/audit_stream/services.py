@@ -130,7 +130,10 @@ class PlatformSinkServices:
         return context
 
     async def resolve_destination(self, host: str, port: int) -> list[str]:
-        """The addresses of ``host`` a sink may connect to; ``PermissionError`` if none.
+        """The addresses of ``host`` a sink may connect to.
+
+        Raises ``PermissionError`` when an address is not allowed, and
+        ``OSError`` when the name does not resolve.
 
         The lookup runs on the event loop's resolver, so a slow DNS server
         holds up only this sink. Every address must pass: a name that answers
@@ -146,7 +149,8 @@ class PlatformSinkServices:
                     host, port, type=socket.SOCK_STREAM
                 )
             except socket.gaierror as exc:
-                raise PermissionError(f"Cannot resolve {host}: {exc.strerror}") from exc
+                # A DNS failure may pass: OSError, which a sink retries.
+                raise OSError(f"Cannot resolve {host}: {exc.strerror}") from exc
             addresses = _addresses(infos)
         _vet(host, addresses)
         return list(dict.fromkeys(str(address) for address in addresses))
