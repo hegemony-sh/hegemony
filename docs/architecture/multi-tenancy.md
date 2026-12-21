@@ -52,7 +52,10 @@ order is:
 3. **Sole membership.** No header and the caller belongs to exactly one
    org → that org.
 4. **Platform-admin default.** A platform admin (see below) with no header
-   and no single membership falls back to the `default` org.
+   and no single membership falls back to the `default` org. So does a
+   *platform auditor token* (a platform PAT whose scopes are exactly
+   `auditor`) with no header; it may then call only the audit-log routes,
+   which read every organization for it.
 5. **Unresolvable.** No memberships → **403**; multiple memberships with no
    header → **400** (`X-Org-Id` required).
 
@@ -372,7 +375,9 @@ admins toggle it per org.
 - **Bound PAT** — locked to its org; a conflicting `X-Org-Id` → 403. Org
   admins may mint only org-bound PATs.
 - **Platform PAT** (`NULL` org) — admin-only to mint; selects an org via
-  `X-Org-Id`.
+  `X-Org-Id`. One whose scopes are exactly `auditor` is a platform auditor
+  token: it reads the audit log of every organization and may call no other
+  org-scoped route.
 
 A run step's token (`run_access_tokens`, org derived through its run) is bound
 the same way: to its run's organization, with no header override. Managed

@@ -252,6 +252,12 @@ export default function ApiTokenCreate() {
                 disabled={saving}
                 ariaLabel="Scopes"
               />
+              {orgValue === PLATFORM_ORG && scopes.length === 1 && scopes[0] === 'auditor' && (
+                <p className="text-xs text-muted-foreground">
+                  Platform auditor token: it reads and exports the audit log of every organization
+                  and can do nothing else in an organization. Send it without X-Org-Id.
+                </p>
+              )}
             </div>
 
             <div className="space-y-2">

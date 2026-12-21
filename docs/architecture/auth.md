@@ -647,8 +647,9 @@ The **Audit Log** column is the `audit_log:view` action (`auditor` policy, so
 organization-scoped: a member reads the entries of the active organization -
 listing and filtering them, opening one, its statistics, and an object's
 **History** card - and never another organization's or the platform's own.
-Only a platform admin reads every organization's entries, and only a platform
-admin runs the retention cleanup (`audit_log:cleanup`). Bulk export in journal
+Only a platform admin, or a platform auditor token (an unbound personal access
+token whose one scope is `auditor`), reads every organization's entries, and
+only a platform admin runs the retention cleanup (`audit_log:cleanup`). Bulk export in journal
 order is its own action, `audit_log:export` (`auditor` policy), scoped the same
 way. See [Audit Log](../features/audit-log.md#who-can-see-it).
 
@@ -793,7 +794,12 @@ The audit log is the one org-scoped surface whose rows the ORM tenancy guard
 does not filter (its `org_id` is nullable, for platform-level entries), so its
 router enforces the boundary itself: every `GET /audit-logs…` handler confines
 a caller who is not a platform admin to the active organization's entries (an
-entry of another organization answers 404, as if absent). Its
+entry of another organization answers 404, as if absent). The one exception is
+a platform auditor token: an unbound PAT whose scopes are exactly `auditor`
+(`is_platform_auditor_token`). It resolves the default organization as a
+placeholder, the middleware refuses it on every org-scoped route outside
+`PLATFORM_AUDITOR_ACTIONS` (`audit_log:view`, `audit_log:export`), and the
+audit-log router adds no organization filter for it. Its
 retention cleanup, `POST /audit-logs/cleanup`, deletes across every
 organization and is therefore classified platform-scoped
 (`PLATFORM_PATH_PATTERNS`), so an organization admin cannot satisfy its `admin`

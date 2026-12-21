@@ -76,9 +76,11 @@ from .org_cache import (
 )
 from .org_resolution import (
     ORG_HEADER,
+    PLATFORM_AUDITOR_ACTIONS,
     OrgResolutionError,
     effective_org_roles,
     is_platform_admin,
+    is_platform_auditor_token,
     resolve_org_context,
 )
 from .org_scope import classify_route
@@ -282,6 +284,19 @@ class RBACMiddleware:
                 return
             if result is None:
                 response = self._create_error_response(503, "Organization resolution unavailable")
+                await response(scope, receive, send)
+                return
+            if result.is_platform_auditor and org_rule.action not in PLATFORM_AUDITOR_ACTIONS:
+                # A platform auditor token reads the audit log of every
+                # organization; it may not use the placeholder org for more.
+                response = await self._deny(
+                    request,
+                    org_rule,
+                    403,
+                    "A platform auditor token may only read the audit log",
+                    reason="platform_auditor_scope",
+                    org_id=result.org_id,
+                )
                 await response(scope, receive, send)
                 return
             if org_rule.policy == "roles":
@@ -985,6 +1000,7 @@ class RBACMiddleware:
                 groups=[],
                 is_service_account=False,
                 platform_admin=pat.org_id is None and "admin" in scopes,
+                platform_auditor=is_platform_auditor_token(pat.org_id, scopes),
             )
             request.state.auth_method = "pat"
             request.state.pat_id = pat.id

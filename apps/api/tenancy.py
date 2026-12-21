@@ -109,6 +109,9 @@ class OrgContext:
             has no membership (platform admins and platform PATs).
         is_platform_admin: True when the caller holds the Keycloak realm role
             ``admin`` (platform super-admin, may act across all orgs).
+        is_platform_auditor: True when the caller is a platform auditor token
+            (an unbound PAT whose one scope is ``auditor``). It reads the audit
+            log of every organization and may call nothing else org-scoped.
     """
 
     org_id: UUID
@@ -116,6 +119,7 @@ class OrgContext:
     org_name: str
     role: str | None
     is_platform_admin: bool
+    is_platform_auditor: bool = False
 
 
 class OrgScopedMixin:

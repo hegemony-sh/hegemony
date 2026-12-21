@@ -56,14 +56,14 @@ MAX_AUDIT_FILTER_OPTIONS = 500
 def _org_scope_filters(org: OrgContext) -> list[ColumnElement[bool]]:
     """The filters that confine a caller's view of the log to what they may read.
 
-    A platform admin reads every organization's entries and the platform's own,
-    so nothing is added. Everyone else reads the active organization's entries
+    A platform admin, and a platform auditor token, read every organization's
+    entries and the platform's own, so nothing is added. Everyone else reads the active organization's entries
     only; an org-bound token is confined to its organization the same way.
     Entries written before migration 081 are left out of that view: one written
     on a platform route took the organization the web app had open, so its
     organization cannot be trusted (see ``AuditLog.org_visible``).
     """
-    if org.is_platform_admin:
+    if org.is_platform_admin or org.is_platform_auditor:
         return []
     return [AuditLogModel.org_id == org.org_id, AuditLogModel.org_visible.is_(True)]
 
@@ -352,7 +352,9 @@ async def export_audit_logs(
     ``list_audit_logs``: a platform admin every organization's and the
     platform's own, anyone else the active organization's only. A token is a
     platform admin only when it is bound to no organization and has the
-    ``admin`` scope; a token bound to an organization exports that
+    ``admin`` scope. A platform auditor token (bound to no organization, with
+    ``auditor`` as its only scope) also reads every organization's entries,
+    and nothing else. A token bound to an organization exports that
     organization's entries, whatever its scopes.
 
     Entries come in ``seq`` order, after ``after_seq``. ``seq`` is given only
