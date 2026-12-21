@@ -121,6 +121,7 @@ from ..flow_graph_runtime import (
     TokenState,
     case_outcome,
     decision_option_ids,
+    decision_step_result,
 )
 from ..wait_window_step import STRICT_RETRY, WAIT_WINDOW_HANDLER_ID, WindowWaits
 from .state import GraphExecutionState, LoopExecState
@@ -4400,13 +4401,8 @@ class GraphExecutionEngine:
         comment = decision.get("comment")
         node = runtime.get_node(node_id) or {}
         offered = option in decision_option_ids(node)
-        output = {
-            "decision": "decided",
-            "option": option,
-            "label": label,
-            "actor": actor,
-            "comment": comment,
-        }
+        step_result = decision_step_result(option, label, actor, comment)
+        output = step_result["output"]
         outcome = case_outcome(option) if offered else OUTCOME_CANCELLED
         await workflow.execute_activity(
             update_step_status,
@@ -4414,7 +4410,7 @@ class GraphExecutionEngine:
                 step_run_id,
                 StepStatus.SUCCESS.value if offered else StepStatus.FAILED.value,
                 None if offered else f"Option '{option}' is not offered by this decision",
-                output,
+                step_result,
             ],
             start_to_close_timeout=timedelta(seconds=10),
             retry_policy=RetryPolicy(maximum_attempts=3),

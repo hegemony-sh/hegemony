@@ -100,6 +100,27 @@ def decision_option_ids(node: dict[str, Any]) -> list[str]:
     return [str(o["id"]) for o in options if isinstance(o, dict) and o.get("id")]
 
 
+def decision_step_result(
+    option: str, label: str, actor: str | None, comment: str | None
+) -> dict[str, Any]:
+    """The ``result_json`` of a decided decision step, in the shape other steps use.
+
+    Later steps read the choice as ``steps.<id>.output.option`` (and
+    ``.label``, ``.actor``, ``.comment``), so it goes under ``output``; the
+    step-outputs endpoint serves only that key as a step's output.
+    """
+    return {
+        "summary": f"'{label}' chosen by {actor or 'unknown'}",
+        "output": {
+            "decision": "decided",
+            "option": option,
+            "label": label,
+            "actor": actor,
+            "comment": comment,
+        },
+    }
+
+
 def decision_outcomes(node: dict[str, Any]) -> list[str]:
     """All possible outcomes of a decision node: one per option, then expired and cancelled."""
     outcomes = [case_outcome(option_id) for option_id in decision_option_ids(node)]
