@@ -1,3 +1,11 @@
+# [1.1.0-rc.6](https://github.com/hegemony-sh/hegemony/compare/v1.1.0-rc.5...v1.1.0-rc.6) (2026-12-21)
+
+
+### Bug Fixes
+
+* **deploy:** build worker Go binaries with Go 1.26.12 and x/net 0.64.0 ([719e724](https://github.com/hegemony-sh/hegemony/commit/719e7244877c2f40c63ac3e307aa19236fea26e4))
+* **deploy:** require busybox 1.37.0-r35 in the ui image ([e1f53e1](https://github.com/hegemony-sh/hegemony/commit/e1f53e10775b09f7b9a11d8541e019ba55c91129))
+
 # [1.1.0-rc.5](https://github.com/hegemony-sh/hegemony/compare/v1.1.0-rc.4...v1.1.0-rc.5) (2026-12-21)
 
 
