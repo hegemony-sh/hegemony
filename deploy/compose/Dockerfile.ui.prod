@@ -94,10 +94,13 @@ FROM nginx:alpine@sha256:15306c4d74667b1bc983f3683fd35331b2eceb1325c860df6905b56
 # the day it was first built; the floors below make the fixes this image needs
 # a build requirement rather than whatever the cache holds
 # (CVE-2026-92392: curl and libcurl, fixed in 8.23.0-r0; CVE-2026-117610 and
-# CVE-2026-118370: libexpat, fixed in 2.10.0-r0). Raise or drop a floor when
-# the pinned base above already carries that version.
+# CVE-2026-118370: libexpat, fixed in 2.10.0-r0; CVE-2026-38754 and
+# CVE-2026-124747: busybox, busybox-binsh and ssl_client, all built from the
+# busybox source, fixed in 1.37.0-r35). Raise or drop a floor when the pinned
+# base above already carries that version.
 RUN apk upgrade --no-cache \
-    && apk add --no-cache 'curl>=8.23.0-r0' 'libcurl>=8.23.0-r0' 'libexpat>=2.10.0-r0'
+    && apk add --no-cache 'curl>=8.23.0-r0' 'libcurl>=8.23.0-r0' 'libexpat>=2.10.0-r0' \
+        'busybox>=1.37.0-r35' 'busybox-binsh>=1.37.0-r35' 'ssl_client>=1.37.0-r35'
 
 # Copy built assets from builder stage
 COPY --from=builder /app/dist /usr/share/nginx/html
