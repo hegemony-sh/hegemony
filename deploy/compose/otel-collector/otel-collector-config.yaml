@@ -4,7 +4,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 # OpenTelemetry Collector configuration for Hegemony
-# Receives traces from API and Worker, exports to console/logging
+# Receives traces and metrics from the API, worker and scheduler. Traces go to
+# the console log; metrics are served for Prometheus to scrape on port 8889.
 
 receivers:
   otlp:
@@ -39,9 +40,13 @@ exporters:
   #   tls:
   #     insecure: true
 
-  # Prometheus metrics (optional, for future use)
-  # prometheus:
-  #   endpoint: "0.0.0.0:8889"
+  # Metrics for Prometheus to scrape at otel-collector:8889/metrics. The
+  # names follow Prometheus rules (hegemony.audit_stream.lag becomes
+  # hegemony_audit_stream_lag); deploy/prometheus/ has alert rules for them.
+  prometheus:
+    endpoint: "0.0.0.0:8889"
+    resource_to_telemetry_conversion:
+      enabled: true
 
 extensions:
   health_check:
@@ -56,10 +61,10 @@ service:
       receivers: [otlp]
       processors: [batch, resource]
       exporters: [debug]
-    # metrics:
-    #   receivers: [otlp]
-    #   processors: [batch]
-    #   exporters: [prometheus]
+    metrics:
+      receivers: [otlp]
+      processors: [batch, resource]
+      exporters: [prometheus]
     # logs:
     #   receivers: [otlp]
     #   processors: [batch]

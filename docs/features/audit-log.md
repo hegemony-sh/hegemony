@@ -456,6 +456,39 @@ missing `seq` range, so the receiver can tell a gap from silence. A disabled
 sink holds nothing. `HEGEMONY_AUDIT_STREAM_ENABLED=false` stops the sending
 loop on an instance, for example on a read-only replica.
 
+### Monitoring the stream
+
+With `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` set (the compose examples point it
+at the bundled collector), the API sends these metrics over OTLP
+(OpenTelemetry Protocol) once a minute. The bundled collector serves them for
+Prometheus at `otel-collector:8889/metrics`, under these names:
+
+| Metric | What it counts |
+| --- | --- |
+| `hegemony_audit_stream_lag` | entries an enabled sink has not received yet, per `sink_name` |
+| `hegemony_audit_stream_sinks` | sinks per `sink_state`: `healthy`, `retrying`, `failing` or `disabled` |
+| `hegemony_audit_stream_leader` | 1 on the API instance holding the delivery lease, 0 on the others |
+| `hegemony_audit_stream_delivered_total` | entries receivers confirmed, per sink |
+| `hegemony_audit_stream_failures_total` | failed sends, per sink; `failure_permanent="true"` when the failure stopped the sink |
+| `hegemony_audit_stream_missed_total` | entries retention deleted before the sink received them |
+
+Only the instance holding the lease reports the lag and sink counts, at most
+15 seconds old, so each sink has one series however many API instances run.
+Lag counts entries the dispatcher has numbered, which happens every poll.
+
+[`deploy/prometheus/audit-stream.rules.yml`](../../deploy/prometheus/audit-stream.rules.yml)
+holds ready alert rules; load it through Prometheus `rule_files` and tune the
+thresholds:
+
+| Alert | Fires when |
+| --- | --- |
+| `HegemonyAuditStreamNoLeader` | no instance has held the lease for 5 minutes, so nothing is sent |
+| `HegemonyAuditSinkFailing` | a sink stopped after a permanent error |
+| `HegemonyAuditSinkRetrying` | a sink has been retrying for 15 minutes |
+| `HegemonyAuditSinkDisabled` | a sink has been turned off for an hour, so its receiver misses entries |
+| `HegemonyAuditSinkLagging` | a sink is over 10,000 entries behind and not catching up |
+| `HegemonyAuditSinkMissedEntries` | retention deleted entries a sink never received |
+
 ## Access decisions
 
 A refused request is recorded too. When a signed-in caller lacks the role,

@@ -45,6 +45,7 @@ import logging
 import os
 import random
 import socket
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -68,9 +69,9 @@ from packages.core.enums import AuditAction, AuditOutcome, AuditResourceType, Au
 from ...audit import emit_audit_log
 from ...audit_context import bind_audit_context, system_audit_context
 from ...models import AuditLog, AuditSink, AuditStreamLease
-from ..audit_sequence import sequence_audit_entries
+from ..audit_sequence import highest_audit_seq, sequence_audit_entries
 from ..maintenance import get_rowcount
-from . import registry
+from . import metrics, registry
 from .events import CONTENT_TYPES, build_event
 from .services import PlatformSinkServices
 
@@ -234,6 +235,8 @@ class AuditStreamDispatcher:
         self._in_flight: dict[UUID, asyncio.Task[DeliveryResult]] = {}
         #: Set by a send that left entries behind, so the loop does not wait.
         self.wake = asyncio.Event()
+        #: When the metrics' sink snapshot was last read (``time.monotonic``).
+        self._status_read_at: float | None = None
 
     async def run_once(self) -> bool:
         """One pass: renew the lease, number new entries, start sends for due sinks.
@@ -248,6 +251,7 @@ class AuditStreamDispatcher:
             leader = await acquire_lease(db, self.holder)
             await db.commit()
         if not leader:
+            self._publish_follower()
             if self._in_flight:
                 # Another instance sends now; stop ours to keep duplicates rare.
                 logger.warning("The audit stream lease passed to another instance")
@@ -275,14 +279,62 @@ class AuditStreamDispatcher:
                 leader = await acquire_lease(db, self.holder)
             await db.commit()
         if not leader:
+            self._publish_follower()
             logger.warning("The audit stream lease passed to another instance while numbering")
             await self.cancel_sends()
             return False
+        await self._refresh_metrics()
         for snapshot in snapshots:
             self._in_flight[snapshot.id] = asyncio.create_task(
                 self._send(snapshot), name=f"audit-sink-{snapshot.name}"
             )
         return numbered > 0
+
+    def _publish_follower(self) -> None:
+        metrics.publish(leader=False)
+        self._status_read_at = None
+
+    async def _refresh_metrics(self, *, force: bool = False) -> None:
+        """Hand the gauges this lease holder's view of every sink, at most every 15 s."""
+        now = time.monotonic()
+        if (
+            not force
+            and self._status_read_at is not None
+            and now - self._status_read_at < metrics.STATUS_REFRESH_SECONDS
+        ):
+            return
+        try:
+            async with self._session_factory() as db:
+                highest = await highest_audit_seq(db)
+                rows = (
+                    await db.execute(
+                        select(
+                            AuditSink.name,
+                            AuditSink.sink_type,
+                            AuditSink.enabled,
+                            AuditSink.status,
+                            AuditSink.delivered_seq,
+                        ).order_by(AuditSink.name)
+                    )
+                ).all()
+        except Exception:
+            # Metrics never stop delivery; the next pass tries again.
+            logger.warning("Could not read the audit sinks for metrics", exc_info=True)
+            return
+        self._status_read_at = now
+        metrics.publish(
+            leader=True,
+            sinks=[
+                metrics.SinkStatus(
+                    name=row.name,
+                    sink_type=row.sink_type,
+                    enabled=row.enabled,
+                    status=row.status,
+                    lag=max(0, highest - row.delivered_seq),
+                )
+                for row in rows
+            ],
+        )
 
     async def _send(self, sink: _SinkSnapshot) -> DeliveryResult:
         try:
@@ -438,6 +490,7 @@ class AuditStreamDispatcher:
         )
         if not get_rowcount(result):
             return False
+        metrics.record_missed(sink.name, sink.sink_type, gap[1] - gap[0] + 1)
         with bind_audit_context(system_audit_context(SYSTEM_ACTOR_KIND)):
             await emit_audit_log(
                 db,
@@ -463,7 +516,7 @@ class AuditStreamDispatcher:
     async def _record_success(self, sink: _SinkSnapshot, accepted: int, *, last_seq: int) -> None:
         now = _now()
         async with self._session_factory() as db:
-            await db.execute(
+            result = await db.execute(
                 update(AuditSink)
                 .where(*_unchanged(sink))
                 .values(
@@ -475,6 +528,8 @@ class AuditStreamDispatcher:
                 )
             )
             await db.commit()
+        if get_rowcount(result):
+            metrics.record_delivered(sink.name, sink.sink_type, accepted)
 
     async def _record_failure(
         self,
@@ -526,6 +581,9 @@ class AuditStreamDispatcher:
                         },
                     )
             await db.commit()
+        metrics.record_failure(sink.name, sink.sink_type, permanent=permanent)
+        if accepted and get_rowcount(result):
+            metrics.record_delivered(sink.name, sink.sink_type, accepted)
         log = logger.error if permanent else logger.warning
         log(
             "Audit sink %s %s: %s",
@@ -570,6 +628,7 @@ async def run_dispatcher_loop(
             dispatcher.wake.clear()
     finally:
         await dispatcher.cancel_sends()
+        metrics.publish(leader=False)
         try:
             # Bounded: a locked row or a stalled connection must not hold up the
             # API's shutdown. The lease then simply expires.

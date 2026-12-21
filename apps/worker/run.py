@@ -22,7 +22,7 @@ import dns.resolver
 from temporalio.client import Client
 from temporalio.worker import Worker
 
-from packages.core import get_build_info, get_settings, setup_logging, setup_tracing
+from packages.core import get_build_info, get_settings, setup_logging, setup_metrics, setup_tracing
 from packages.core.service_auth import set_service_kind
 
 from . import env_reporter
@@ -71,6 +71,7 @@ from .secret_registry import StepContextExecutor
 settings = get_settings()
 setup_logging(settings.log_level)
 setup_tracing("hegemony-worker")
+setup_metrics("hegemony-worker")
 # Log in to the API as the workers' Keycloak client. A process that names no
 # kind of service cannot log in at all.
 set_service_kind("worker")
