@@ -224,6 +224,7 @@ ORG_SCOPED_DERIVED: frozenset[str] = frozenset(
 PLATFORM_GLOBAL: frozenset[str] = frozenset(
     {
         "inventory_schema_cache",  # API structure shared across providers; never inventory data.
+        "audit_log_sequence",  # one counter for the whole journal; no tenant data
         "users",
         "organizations",
         "org_memberships",

@@ -2093,8 +2093,17 @@ class AuditLog(Base):
     org_visible: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=text("true")
     )
+    # Position in the journal: 1, 2, 3, ... with no gaps, in the order entries
+    # committed. NULL until the sequencer numbers the entry, after its
+    # transaction commits (apps/api/services/audit_sequence.py). The database
+    # lets this one column be set once; the row stays append-only otherwise.
+    seq: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
     __table_args__ = (
+        # The export cursor, and the guarantee that no two entries share a number
+        Index("ix_audit_logs_seq", "seq", unique=True),
+        # What the sequencer numbers next, oldest first
+        Index("ix_audit_logs_unsequenced", "ts", "id", postgresql_where=text("seq IS NULL")),
         # Hot path: org-scoped audit views ordered by recency
         Index("ix_audit_logs_org_ts", "org_id", "ts"),
         # Default listing and the retention cutoff scan
@@ -2115,6 +2124,26 @@ class AuditLog(Base):
             name="ck_audit_logs_outcome",
         ),
     )
+
+
+class AuditLogSequence(Base):
+    """The highest ``seq`` the sequencer has given, kept apart from the entries.
+
+    One row (``id`` 1). Retention may delete the entries with the highest
+    numbers; deriving the next number from what remains would give out a
+    number a reader has already passed. The sequencer locks this row, reads
+    it, numbers entries after it and stores the new highest in the same
+    transaction (``apps/api/services/audit_sequence.py``).
+    """
+
+    __tablename__ = "audit_log_sequence"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    last_seq: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default=text("0")
+    )
+
+    __table_args__ = (CheckConstraint("id = 1", name="ck_audit_log_sequence_single_row"),)
 
 
 # ============================================================

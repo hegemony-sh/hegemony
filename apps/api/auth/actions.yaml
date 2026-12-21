@@ -547,6 +547,13 @@ audit_log:view:
     Read-only access to the audit log, its statistics and each object's history.
     Organization members see their active organization's entries only; a
     platform admin sees every organization's entries and the platform's own.
+audit_log:export:
+  policy: auditor
+  description: >-
+    Bulk export of the audit log in journal order (NDJSON or CSV), resuming
+    from a cursor; meant for a SIEM or an archive that pulls on a schedule.
+    Reads the same entries as audit_log:view. Each call also numbers entries
+    committed since the last one.
 audit_log:cleanup:
   policy: admin
   description: >-

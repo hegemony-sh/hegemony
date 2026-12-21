@@ -482,6 +482,8 @@ subsystems:
       - apps/api/audit_session.py
       - apps/api/auth/access_audit.py
       - apps/api/routers/audit_log.py
+      - apps/api/services/audit_export.py
+      - apps/api/services/audit_sequence.py
       - apps/api/services/org_provisioning.py
       - packages/core/audit.py
   - id: extensions

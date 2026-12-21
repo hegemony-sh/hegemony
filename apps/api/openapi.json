@@ -629,6 +629,264 @@
                 ]
             }
         },
+        "/audit-logs/export": {
+            "get": {
+                "tags": [
+                    "audit"
+                ],
+                "summary": "Export the audit log in journal order, resuming from a cursor",
+                "description": "Export audit entries in journal order, for a SIEM or an archive to pull.\n\nAuditor role required. The caller reads the same entries as in\n``list_audit_logs``: a platform admin every organization's and the\nplatform's own, anyone else the active organization's only. A token is a\nplatform admin only when it is bound to no organization and has the\n``admin`` scope; a token bound to an organization exports that\norganization's entries, whatever its scopes.\n\nEntries come in ``seq`` order, after ``after_seq``. ``seq`` is given only\nafter an entry commits, so resuming from the last one read never skips an\nentry that committed late. Numbers follow the entries' time, not their\ncommit order: each call first numbers up to 10,000 entries committed since\nthe last call, oldest ``ts`` first. Entries nobody exports stay unnumbered. Keep the ``X-Hegemony-Next-After-Seq`` value and ask\nwith it next time. With filters, that value moves past entries that did\nnot match, so a filtered export does not read them again.\n\nWhen ``X-Hegemony-Oldest-Seq`` is above ``after_seq + 1``, retention has\nremoved entries this client never read. ``X-Hegemony-Export-Complete`` is\nfalse while a page is full or entries are still waiting for a number.",
+                "operationId": "export_audit_logs_audit_logs_export_get",
+                "parameters": [
+                    {
+                        "name": "after_seq",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "description": "Return entries numbered after this; 0 starts at the beginning",
+                            "default": 0,
+                            "title": "After Seq"
+                        },
+                        "description": "Return entries numbered after this; 0 starts at the beginning"
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "maximum": 1000,
+                            "minimum": 1,
+                            "description": "Most entries to return",
+                            "default": 500,
+                            "title": "Limit"
+                        },
+                        "description": "Most entries to return"
+                    },
+                    {
+                        "name": "format",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "enum": [
+                                "ndjson",
+                                "csv"
+                            ],
+                            "type": "string",
+                            "description": "ndjson: one hegemony.v1 object per line; csv: one row per entry",
+                            "default": "ndjson",
+                            "title": "Format"
+                        },
+                        "description": "ndjson: one hegemony.v1 object per line; csv: one row per entry"
+                    },
+                    {
+                        "name": "start_date",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string",
+                                    "format": "date-time"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "description": "Only entries at or after this time",
+                            "title": "Start Date"
+                        },
+                        "description": "Only entries at or after this time"
+                    },
+                    {
+                        "name": "end_date",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string",
+                                    "format": "date-time"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "description": "Only entries at or before this time",
+                            "title": "End Date"
+                        },
+                        "description": "Only entries at or before this time"
+                    },
+                    {
+                        "name": "actions",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "string"
+                                    }
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "description": "Filter by exact action (repeatable)",
+                            "title": "Actions"
+                        },
+                        "description": "Filter by exact action (repeatable)"
+                    },
+                    {
+                        "name": "outcomes",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "string"
+                                    }
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "description": "Filter by exact outcome (repeatable)",
+                            "title": "Outcomes"
+                        },
+                        "description": "Filter by exact outcome (repeatable)"
+                    },
+                    {
+                        "name": "resource_types",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "string"
+                                    }
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "description": "Filter by exact resource type (repeatable)",
+                            "title": "Resource Types"
+                        },
+                        "description": "Filter by exact resource type (repeatable)"
+                    },
+                    {
+                        "name": "event_types",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "string"
+                                    }
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "description": "Filter by exact event type (repeatable)",
+                            "title": "Event Types"
+                        },
+                        "description": "Filter by exact event type (repeatable)"
+                    },
+                    {
+                        "name": "org_ids",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "array",
+                                    "items": {
+                                        "anyOf": [
+                                            {
+                                                "type": "string",
+                                                "format": "uuid"
+                                            },
+                                            {
+                                                "const": "platform",
+                                                "type": "string"
+                                            }
+                                        ]
+                                    }
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "description": "Filter by organization (repeatable; 'platform' matches platform-level entries without an organization)",
+                            "title": "Org Ids"
+                        },
+                        "description": "Filter by organization (repeatable; 'platform' matches platform-level entries without an organization)"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Audit entries in journal order: one hegemony.v1 JSON object per line, or CSV. X-Hegemony-Next-After-Seq is the after_seq to ask with next; X-Hegemony-Export-Complete is true when nothing newer was there yet; X-Hegemony-Oldest-Seq is the lowest seq retention has kept",
+                        "content": {
+                            "application/x-ndjson": {},
+                            "text/csv": {}
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized - Missing or invalid authentication token",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden - Insufficient permissions for this operation",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorDetail"
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    },
+                    {
+                        "OAuth2": [
+                            "openid",
+                            "profile",
+                            "email"
+                        ]
+                    }
+                ]
+            }
+        },
         "/audit-logs/filter-options": {
             "get": {
                 "tags": [
@@ -34960,6 +35218,18 @@
                         "type": "string",
                         "format": "uuid",
                         "title": "Id"
+                    },
+                    "seq": {
+                        "anyOf": [
+                            {
+                                "type": "integer"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Seq",
+                        "description": "Position in the audit journal: 1, 2, 3, ... with no gaps. Given only after the entry's transaction commits, by an export call: each call first numbers up to 10,000 committed entries that have no number yet, in (ts, id) order. Empty until a call reaches the entry"
                     },
                     "ts": {
                         "type": "string",

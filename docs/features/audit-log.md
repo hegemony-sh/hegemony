@@ -290,6 +290,100 @@ overlay sends that log to a SIEM over syslog, Splunk HEC or OTLP, and marks
 these entries so the SIEM can file them apart; see
 [Log Shipping](../deployment/log-shipping.md).
 
+## Exporting the log
+
+`GET /audit-logs/export` hands the log out in bulk, for a SIEM (Security
+Information and Event Management system) or an archive that pulls on a
+schedule. It returns entries in journal order, after a cursor the client
+keeps, as NDJSON (one JSON object per line, the default) or as CSV
+(`format=csv`). A call returns at most `limit` entries (500 by default,
+1,000 at most); the client calls again until it has caught up.
+
+Each entry carries a journal position, `seq`: 1, 2, 3, ... with no gaps.
+The time of an entry (`ts`) is not a safe cursor: it is set when the entry
+is written, and a slow transaction can commit an entry older than one
+already read. `seq` is given only once an entry has committed, so a client
+that resumes after the last `seq` it read never misses one.
+
+Numbers are given on demand: each export call first numbers the entries
+committed since the last call, up to 10,000 of them, oldest `ts` first. So
+`seq` follows the entries' time, not the order their transactions
+committed: an entry whose transaction commits late can get a lower number
+than one that committed before it, if both wait for the same call. An entry
+stays unnumbered until some export call reaches it, and a call that leaves
+entries waiting answers `X-Hegemony-Export-Complete: false`; keep calling
+until it says `true`.
+
+The response headers carry the cursor:
+
+| Header | Meaning |
+| --- | --- |
+| `X-Hegemony-Next-After-Seq` | The `after_seq` to ask with next time. Keep it. |
+| `X-Hegemony-Export-Complete` | `true` when the call reached the newest entry, `false` when more are waiting, either past a full page or still to be numbered. |
+| `X-Hegemony-Oldest-Seq` | The lowest `seq` still kept. Above `after_seq + 1`, retention removed entries this client never read. |
+
+The filters `start_date`, `end_date`, `actions`, `outcomes`,
+`resource_types`, `event_types` and `org_ids` narrow the export as they
+narrow the list. With a filter, the cursor still moves past the entries
+that did not match, so the next call does not read them again.
+
+Which entries a [personal access token](../guides/api-tokens.md) exports
+depends on how it was made. A token bound to an organization with the
+`auditor` scope exports that organization's entries. Every organization's
+entries and the platform's own need a platform admin's token for **Platform
+(all organizations)** with the `admin` scope, which can also change
+anything else; keep such a token to the system that pulls.
+
+A loop that pulls everything into a file:
+
+```bash
+cursor=0
+while :; do
+  # --fail stops on an HTTP error, so an error page never lands in the file.
+  curl -sS --fail -D headers.txt -o page.ndjson -H "Authorization: Bearer $HEGEMONY_TOKEN" \
+    "https://hegemony.example.com/api/audit-logs/export?after_seq=$cursor&limit=1000" \
+    || { echo "export failed; resume with after_seq=$cursor" >&2; exit 1; }
+  next=$(awk -F': ' 'tolower($1)=="x-hegemony-next-after-seq" {print $2}' headers.txt | tr -d '\r')
+  complete=$(awk -F': ' 'tolower($1)=="x-hegemony-export-complete" {print $2}' headers.txt | tr -d '\r')
+  # Keep the page only with a numeric cursor and a true/false completion flag.
+  case $next in ''|*[!0-9]*) echo "bad cursor; resume with after_seq=$cursor" >&2; exit 1 ;; esac
+  case $complete in true|false) ;; *) echo "bad header; resume with after_seq=$cursor" >&2; exit 1 ;; esac
+  cat page.ndjson >> audit.ndjson
+  cursor=$next
+  [ "$complete" = true ] && break
+done
+echo "resume next time with after_seq=$cursor"
+```
+
+Each NDJSON line is a `hegemony.v1` object, the form an entry takes outside
+the platform:
+
+```json
+{"schema":"hegemony.v1","id":"3f6c...","seq":1042,"time":"2026-12-18T09:14:03.120511Z",
+ "org_id":"00000000-0000-0000-0000-000000000001","event_type":"entity.updated",
+ "action":"update","outcome":"success",
+ "actor":{"sub":"kc-alice","username":"alice","auth_method":"jwt"},
+ "client":{"ip":"192.0.2.7","user_agent":"Mozilla/5.0 ..."},
+ "resource":{"type":"device","id":"9b1e...","name":"edge-1"},
+ "details":{"before":{...},"after":{...},"changes":{...}}}
+```
+
+(Shown on several lines here; the export writes each object on one line.)
+`id` stays the same in every export, so a receiver drops duplicates by it.
+Fields are only ever added to `hegemony.v1`; removing or renaming one would
+be a new schema name. The CSV export has one row per entry with the same
+fields flattened, and `details` as one JSON cell. A cell that a spreadsheet
+would run as a formula starts with `'`.
+
+Exporting is the `audit_log:export` action, which the **auditor** role holds
+by default. It reads exactly the entries the caller may read in the list: an
+organization member gets the active organization's entries, a platform
+admin all of them. For an organization member the numbers skip the entries
+of other organizations, so only a platform admin's export shows every `seq`.
+Export calls are not themselves audit entries, since a SIEM polling every
+minute would fill the log with its own reads. Each call is written to the
+structured log instead.
+
 ## Access decisions
 
 A refused request is recorded too. When a signed-in caller lacks the role,
@@ -343,7 +437,9 @@ interval setting. Everyone else who may read the log sees a **Stats** panel
 counting the active organization's entries, without the cleanup.
 
 On PostgreSQL the table is append-only at the database level: a trigger
-refuses every update and delete except from the retention pass. That guards
+refuses every update and delete except from the retention pass, and the one
+update that gives an entry its `seq`: the column may be set once, on an entry
+that has none, with nothing else changed. That guards
 against accidental changes from application code, not against someone
 holding the database credential itself.
 
@@ -383,9 +479,10 @@ configuration import records each resource it changes under the organization
 it imported into, and the import itself, which also covers the platform's
 sections, at platform level.
 
-There is no separate export of the log. The
+Bulk export is a separate action, `audit_log:export`, so an administrator can
+allocate it apart from reading the log (see [Exporting the log](#exporting-the-log)). The
 [permissions reference](../reference/rbac.md) lists the full role matrix, and
-an administrator can reallocate `audit_log:view` under
+an administrator can reallocate `audit_log:view` and `audit_log:export` under
 **Settings → Permissions** like any other action.
 
 ## Related

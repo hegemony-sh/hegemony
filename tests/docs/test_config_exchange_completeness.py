@@ -72,6 +72,7 @@ EXCLUDED: dict[str, str] = {
     "MonitorSample": "run history (probe time series)",
     "ApprovalRequest": "run history (the gate definition lives in the flow)",
     "AuditLog": "audit journal - immutable by design",
+    "AuditLogSequence": "audit journal bookkeeping - the highest seq given, never imported",
     # Operational history and derived state - rebuilt or re-earned, never imported.
     "InventorySyncHistory": "sync history",
     "GitSyncHistory": "sync history and async-push queue",

@@ -7608,6 +7608,15 @@ class AuditLogEntry(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
+    seq: int | None = Field(
+        default=None,
+        description=(
+            "Position in the audit journal: 1, 2, 3, ... with no gaps. Given only "
+            "after the entry's transaction commits, by an export call: each call "
+            "first numbers up to 10,000 committed entries that have no number yet, "
+            "in (ts, id) order. Empty until a call reaches the entry"
+        ),
+    )
     ts: datetime
     org_id: UUID | None = None
     event_type: str
