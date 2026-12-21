@@ -16,6 +16,7 @@ from sqlalchemy import select
 
 from apps.api.auth.org_scope import classify_route
 from apps.api.models import AuditLog, AuditSink, PersonalAccessToken
+from apps.api.routers import audit_sinks as audit_sinks_router
 from apps.api.services import api_tokens as pat_svc
 from apps.api.services.audit_sequence import sequence_audit_entries
 from apps.api.services.audit_stream import registry
@@ -148,6 +149,36 @@ async def test_a_new_sink_starts_now_or_from_the_beginning(
 
 
 @pytest.mark.asyncio
+async def test_starting_now_skips_entries_not_numbered_yet(
+    transport, api_client, db_session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With no sink yet nothing numbers new entries; "now" must still start after them."""
+    db_session.add_all(
+        [
+            AuditLog(
+                id=uuid4(),
+                event_type="entity.created",
+                actor_sub="sub-1",
+                resource_type="device",
+                action="create",
+                outcome="success",
+                details_json={},
+            )
+            for _ in range(5)
+        ]
+    )
+    await db_session.commit()
+    # A backlog bigger than one numbering batch.
+    monkeypatch.setattr(audit_sinks_router, "SEQUENCE_BATCH_SIZE", 2)
+
+    response = await api_client.post(URL, json=_body(name="from-now"))
+
+    assert response.status_code == 201, response.text
+    assert response.json()["delivered_seq"] == 5
+    assert response.json()["pending"] == 0
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("body", "fragment"),
     [
@@ -194,6 +225,9 @@ async def test_a_change_makes_a_failing_sink_due_again_and_is_audited(
     assert response.status_code == 200, response.text
     assert response.json()["status"] == "healthy"
     assert response.json()["consecutive_failures"] == 0
+    db_session.expire_all()
+    revision = await db_session.scalar(select(AuditSink.revision).where(AuditSink.name == "siem"))
+    assert revision == 1  # fences the outcome of a send started before the change
     [updated] = await _audit(db_session, "entity.updated")
     assert updated.details_json["before"]["config"]["url"] == "https://siem.example"
     assert updated.details_json["after"]["config"]["url"] == "https://new.example"

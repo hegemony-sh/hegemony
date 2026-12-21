@@ -39,7 +39,11 @@ from ..schemas import (
     AuditSinkTypeRead,
     AuditSinkUpdate,
 )
-from ..services.audit_sequence import highest_audit_seq
+from ..services.audit_sequence import (
+    SEQUENCE_BATCH_SIZE,
+    highest_audit_seq,
+    sequence_audit_entries,
+)
 from ..services.audit_stream import registry
 from ..services.audit_stream.config import sink_config_errors, writable_formats
 from ..services.audit_stream.services import PlatformSinkServices
@@ -124,6 +128,13 @@ async def create_audit_sink(
     """Add a sink. ``start_from`` picks whether it first receives the log already held."""
     _check(request.sink_type, request.event_format, request.config)
     await _ensure_name_free(db, request.name)
+    if request.start_from == "now":
+        # Entries committed but not numbered yet are part of the log already held:
+        # number them first, so "now" starts after them, not before.
+        while (
+            await sequence_audit_entries(db, batch_size=SEQUENCE_BATCH_SIZE) == SEQUENCE_BATCH_SIZE
+        ):
+            pass
     highest = await highest_audit_seq(db)
     actor_sub, actor_username = get_actor_info(principal)
     sink = AuditSink(
@@ -180,6 +191,7 @@ async def update_audit_sink(
     sink.status = AuditSinkStatus.HEALTHY.value
     sink.consecutive_failures = 0
     sink.next_attempt_at = None
+    sink.revision += 1  # an outcome of a send started before this change is dropped
     sink.updated_at = datetime.now(UTC)
     after = entity_to_dict(sink, AUDIT_SINK_AUDIT_FIELDS)
     await emit_audit_log(

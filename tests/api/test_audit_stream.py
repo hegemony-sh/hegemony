@@ -170,6 +170,13 @@ def _dispatcher(factory, holder: str = "me") -> AuditStreamDispatcher:
     return AuditStreamDispatcher(factory, holder=holder, services=_FakeServices())
 
 
+async def _pass(dispatcher: AuditStreamDispatcher) -> bool:
+    """One pass with its sends finished; ``True`` when work is left over."""
+    more = await dispatcher.run_once()
+    results = await dispatcher.wait_idle()
+    return more or any(result.more for result in results)
+
+
 # ---------------------------------------------------------------------------
 # Registry
 # ---------------------------------------------------------------------------
@@ -481,6 +488,8 @@ def test_backoff_doubles_up_to_the_cap_and_honours_retry_after(
     monkeypatch.setattr("random.uniform", lambda a, b: 0.0)
 
     assert backoff_seconds(1) == 2.0
+    # Days of failures: the exponent is clamped, so the cap applies, not OverflowError.
+    assert 48.0 <= backoff_seconds(5000) <= 72.0
     assert backoff_seconds(3) == 8.0
     assert backoff_seconds(20) == 60.0
     assert backoff_seconds(1, retry_after=30) == 30.0
@@ -499,7 +508,7 @@ async def test_a_pass_sends_numbered_entries_in_order_and_moves_the_checkpoint(
     await db_session.commit()
     sink = await _add_sink(db_session)
 
-    await _dispatcher(factory).run_once()
+    await _pass(_dispatcher(factory))
 
     assert [event.seq for event in fake.batches[0].events] == [1, 2, 3]
     assert fake.batches[0].content_type == "application/json"
@@ -524,7 +533,7 @@ async def test_a_disabled_failing_or_waiting_sink_gets_nothing(
         next_attempt_at=datetime.now(UTC) + timedelta(hours=1),
     )
 
-    await _dispatcher(factory).run_once()
+    await _pass(_dispatcher(factory))
 
     assert fake.batches == []
 
@@ -543,12 +552,62 @@ async def test_only_the_lease_holder_sends(
     assert fake.batches == []
 
 
+class _BlockedSink(FakeSink):
+    """A transport that holds every batch until released."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def send_batch(self, context: AuditSinkContext, batch: AuditEventBatch) -> BatchAck:
+        self.started.set()
+        await self.release.wait()
+        return await super().send_batch(context, batch)
+
+
 @pytest.mark.asyncio
-async def test_the_lease_is_renewed_while_a_slow_sink_sends(
-    fake: FakeSink, factory, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+async def test_a_slow_sink_does_not_hold_up_the_others(
+    fake: FakeSink, factory, db_session: AsyncSession
+) -> None:
+    db_session.add_all([_entry(minute) for minute in range(3)])
+    await db_session.commit()
+    blocked = _BlockedSink()
+    registry.reset_for_tests(
+        {
+            "fake": _info(fake, max_batch_events=1),
+            "slow": _info(blocked, sink_type="slow"),
+        }
+    )
+    await _add_sink(db_session, name="fast")
+    slow = await _add_sink(db_session, name="slow", sink_type="slow")
+    dispatcher = _dispatcher(factory)
+
+    await dispatcher.run_once()
+    await blocked.started.wait()
+    for _ in range(20):  # the loop's passes, without its waits
+        if len(fake.batches) == 3:
+            break
+        await dispatcher.run_once()
+        await asyncio.sleep(0.01)
+
+    # The fast sink got all three single-entry batches while the slow one hung.
+    assert [batch.events[0].seq for batch in fake.batches] == [1, 2, 3]
+    assert blocked.batches == []
+    blocked.release.set()
+    await dispatcher.wait_idle()
+    assert len(blocked.batches) == 1  # one send per sink at a time, never two
+    assert (await _sink(db_session, slow.id)).delivered_seq == 3
+
+
+@pytest.mark.asyncio
+async def test_the_loop_renews_the_lease_while_a_send_is_in_flight(
+    factory, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     db_session.add(_entry(0))
     await db_session.commit()
+    blocked = _BlockedSink()
+    registry.reset_for_tests({"fake": _info(blocked)})
     await _add_sink(db_session)
     renewals: list[str] = []
     real_acquire = dispatcher_module.acquire_lease
@@ -559,23 +618,44 @@ async def test_the_lease_is_renewed_while_a_slow_sink_sends(
 
     monkeypatch.setattr(dispatcher_module, "acquire_lease", counting_acquire)
     monkeypatch.setattr(dispatcher_module, "lease_renew_interval", lambda: 0.02)
-    slow = fake.send_batch
-
-    async def slow_send(context, batch):
+    monkeypatch.setattr(get_settings(), "audit_stream_poll_seconds", 60.0)
+    stop = asyncio.Event()
+    loop = asyncio.create_task(dispatcher_module.run_dispatcher_loop(factory, stop))
+    try:
+        await asyncio.wait_for(blocked.started.wait(), 5)
         await asyncio.sleep(0.2)
-        return await slow(context, batch)
+        # Polling waits 60 s; the lease still renewed every 0.02 s mid-send.
+        assert len(renewals) >= 4
+    finally:
+        stop.set()
+        blocked.release.set()
+        await asyncio.wait_for(loop, 5)
+        registry.reset_for_tests(None)
 
-    monkeypatch.setattr(fake, "send_batch", slow_send)
-    registry.reset_for_tests({"fake": _info(fake)})
 
-    await _dispatcher(factory, holder="me").run_once()
+@pytest.mark.asyncio
+async def test_a_send_started_before_an_admin_change_cannot_undo_it(
+    fake: FakeSink, factory, db_session: AsyncSession
+) -> None:
+    db_session.add(_entry(0))
+    await db_session.commit()
+    sink = await _add_sink(db_session)
+    await sequence_audit_entries(db_session)
+    await db_session.commit()
+    snapshot = _SinkSnapshot.of(await _sink(db_session, sink.id))
+    # The admin fixes the sink while the old configuration's send is in flight.
+    await db_session.execute(
+        update(AuditSink).where(AuditSink.id == sink.id).values(revision=AuditSink.revision + 1)
+    )
+    await db_session.commit()
+    fake.answer = lambda batch: PermanentDeliveryError("401 with the old token")
 
-    # One renewal opens the pass; the rest came while the sink was still sending.
-    assert len(renewals) >= 3
-    assert set(renewals) == {"me"}
-    count = len(renewals)
-    await asyncio.sleep(0.1)
-    assert len(renewals) == count  # the renewer stops with the pass
+    await _dispatcher(factory).deliver(snapshot)
+
+    fixed = await _sink(db_session, sink.id)
+    assert fixed.status == AuditSinkStatus.HEALTHY.value
+    assert fixed.last_error is None
+    assert await _entries(db_session, "audit_stream.sink_failing") == []
 
 
 @pytest.mark.asyncio
@@ -587,11 +667,11 @@ async def test_a_partial_ack_moves_the_checkpoint_by_what_was_accepted(
     sink = await _add_sink(db_session)
     fake.answer = lambda batch: BatchAck(2)
 
-    more = await _dispatcher(factory).run_once()
+    more = await _pass(_dispatcher(factory))
 
     assert more is True
     assert (await _sink(db_session, sink.id)).delivered_seq == 2
-    await _dispatcher(factory).run_once()
+    await _pass(_dispatcher(factory))
     assert [event.seq for event in fake.batches[1].events] == [3]
 
 
@@ -605,7 +685,7 @@ async def test_retrying_keeps_what_was_accepted_and_waits(
     fake.answer = lambda batch: RetryableDeliveryError("503 busy", accepted=1, retry_after=120)
 
     before = datetime.now(UTC)
-    await _dispatcher(factory).run_once()
+    await _pass(_dispatcher(factory))
 
     saved = await _sink(db_session, sink.id)
     assert saved.status == AuditSinkStatus.RETRYING.value
@@ -617,7 +697,7 @@ async def test_retrying_keeps_what_was_accepted_and_waits(
     assert next_attempt >= before + timedelta(seconds=119)
 
     fake.answer = lambda batch: BatchAck(len(batch.events))
-    await _dispatcher(factory).run_once()
+    await _pass(_dispatcher(factory))
     assert len(fake.batches) == 1, "a waiting sink is not sent to before its time"
 
 
@@ -630,7 +710,7 @@ async def test_an_unexpected_exception_keeps_only_its_type(
     sink = await _add_sink(db_session)
     fake.answer = lambda batch: KeyError("Authorization: Bearer leaked")
 
-    await _dispatcher(factory).run_once()
+    await _pass(_dispatcher(factory))
 
     saved = await _sink(db_session, sink.id)
     assert saved.status == AuditSinkStatus.RETRYING.value
@@ -646,7 +726,7 @@ async def test_a_permanent_failure_stops_the_sink_and_is_audited_once(
     sink = await _add_sink(db_session)
     fake.answer = lambda batch: PermanentDeliveryError("401 token refused")
 
-    await _dispatcher(factory).run_once()
+    await _pass(_dispatcher(factory))
 
     saved = await _sink(db_session, sink.id)
     assert saved.status == AuditSinkStatus.FAILING.value
@@ -659,7 +739,7 @@ async def test_a_permanent_failure_stops_the_sink_and_is_audited_once(
     assert failing.actor_sub == "system:audit_stream"
     assert failing.details_json["error"] == "401 token refused"
 
-    await _dispatcher(factory).run_once()
+    await _pass(_dispatcher(factory))
     assert len(fake.batches) == 1
 
 
@@ -671,7 +751,7 @@ async def test_a_sink_whose_plugin_is_gone_fails_permanently(
     await db_session.commit()
     sink = await _add_sink(db_session, sink_type="uninstalled")
 
-    await _dispatcher(factory).run_once()
+    await _pass(_dispatcher(factory))
 
     saved = await _sink(db_session, sink.id)
     assert saved.status == AuditSinkStatus.FAILING.value
@@ -713,7 +793,7 @@ async def test_a_batch_stops_at_the_byte_limit(
     await db_session.commit()
     await _add_sink(db_session)
 
-    more = await _dispatcher(factory).run_once()
+    more = await _pass(_dispatcher(factory))
 
     assert [event.seq for event in fake.batches[0].events] == [1]
     assert more is True
@@ -735,7 +815,7 @@ async def test_a_checkpoint_moved_during_a_send_is_not_overwritten(
 
     registry.reset_for_tests({"fake": _info(fake, send_batch=send_while_another_instance_delivers)})
 
-    await _dispatcher(factory).run_once()
+    await _pass(_dispatcher(factory))
 
     saved = await _sink(db_session, sink.id)
     assert saved.delivered_seq == 2

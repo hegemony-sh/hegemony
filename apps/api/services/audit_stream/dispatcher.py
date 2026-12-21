@@ -9,13 +9,14 @@ Every API instance runs :func:`run_dispatcher_loop`; only the instance holding
 the lease in ``audit_stream_lease`` sends. Each pass it:
 
 1. renews (or takes over) the lease, and stops if another instance holds it;
-   while sinks send, it renews the lease again every third of its length, so
-   a slow receiver cannot let it lapse and another instance send the same
-   entries meanwhile;
+   passes come at least every third of the lease, so it is renewed while
+   sends are in flight;
 2. numbers newly committed entries (the sequencer the export uses too);
-3. for each enabled sink that is due, reads the entries after its checkpoint
-   (``delivered_seq``), formats them and hands one batch to the sink's
-   transport, all sinks side by side so a slow one holds up no other.
+3. for each enabled sink that is due and has no send in flight, starts a
+   task that reads the entries after its checkpoint (``delivered_seq``),
+   formats them and hands one batch to the sink's transport. Each sink runs
+   on its own, so a slow receiver holds up no other sink: a sink whose batch
+   left entries behind wakes the loop for its next one.
 
 Delivery is at least once. The checkpoint moves only by what the receiver
 confirmed (``BatchAck.accepted``, or ``accepted`` on a delivery error), so a
@@ -39,7 +40,6 @@ administrator saved during a send is never overwritten.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import dataclasses
 import logging
 import os
@@ -91,7 +91,7 @@ def default_holder() -> str:
 
 
 def lease_renew_interval() -> float:
-    """Seconds between lease renewals while a pass sends: a third of the lease."""
+    """Longest wait between passes, which renew the lease: a third of it."""
     return get_settings().audit_stream_lease_seconds / 3
 
 
@@ -114,7 +114,9 @@ def backoff_seconds(failures: int, *, retry_after: float | None = None) -> float
     ``retry_after``.
     """
     cap = float(get_settings().audit_stream_max_backoff_seconds)
-    delay = min(cap, BASE_BACKOFF_SECONDS * (2 ** max(0, failures - 1)))
+    # Clamp the exponent: 2.0 ** 1024 overflows a float long before the cap applies.
+    exponent = min(max(0, failures - 1), 32)
+    delay = min(cap, BASE_BACKOFF_SECONDS * (2.0**exponent))
     delay *= 1 + random.uniform(-0.2, 0.2)  # noqa: S311 - jitter, not security
     if retry_after is not None:
         delay = max(delay, retry_after)
@@ -164,6 +166,7 @@ class _SinkSnapshot:
     delivered_seq: int
     status: str
     consecutive_failures: int
+    revision: int
 
     @classmethod
     def of(cls, sink: AuditSink) -> _SinkSnapshot:
@@ -176,7 +179,23 @@ class _SinkSnapshot:
             delivered_seq=sink.delivered_seq,
             status=sink.status,
             consecutive_failures=sink.consecutive_failures,
+            revision=sink.revision,
         )
+
+
+def _unchanged(sink: _SinkSnapshot) -> tuple[Any, ...]:
+    """The sink still has the checkpoint and the administrator revision it was read with.
+
+    Every update the dispatcher makes is conditional on this: an instance that
+    lost the lease cannot move the checkpoint back, and the outcome of a send
+    started before an administrator's change (which raises ``revision``)
+    cannot overwrite that change.
+    """
+    return (
+        AuditSink.id == sink.id,
+        AuditSink.delivered_seq == sink.delivered_seq,
+        AuditSink.revision == sink.revision,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -210,65 +229,78 @@ class AuditStreamDispatcher:
         self._session_factory = session_factory
         self.holder = holder or default_holder()
         self._services: AuditSinkServices = services or PlatformSinkServices(session_factory)
+        self._in_flight: dict[UUID, asyncio.Task[DeliveryResult]] = {}
+        #: Set by a send that left entries behind, so the loop does not wait.
+        self.wake = asyncio.Event()
 
     async def run_once(self) -> bool:
-        """One pass. Returns ``True`` when work is left over, so the loop does not wait."""
+        """One pass: renew the lease, number new entries, start sends for due sinks.
+
+        Each due sink without a send in flight gets its own task, so a slow
+        receiver holds up only its own sink: the others start their next batch
+        as soon as their last one is recorded (the task sets :attr:`wake` when
+        it has more to send). Returns ``True`` when entries were numbered, so
+        the loop runs again at once. :meth:`wait_idle` awaits the sends.
+        """
         async with self._session_factory() as db:
             leader = await acquire_lease(db, self.holder)
             await db.commit()
         if not leader:
+            if self._in_flight:
+                # Another instance sends now; stop ours to keep duplicates rare.
+                logger.warning("The audit stream lease passed to another instance")
+                await self.cancel_sends()
             return False
 
         async with self._session_factory() as db:
-            sinks = (
-                (
-                    await db.execute(
-                        select(AuditSink)
-                        .where(
-                            AuditSink.enabled.is_(True),
-                            AuditSink.status != AuditSinkStatus.FAILING.value,
-                            or_(
-                                AuditSink.next_attempt_at.is_(None),
-                                AuditSink.next_attempt_at <= _now(),
-                            ),
-                        )
-                        .order_by(AuditSink.name)
-                    )
-                )
-                .scalars()
-                .all()
+            query = select(AuditSink).where(
+                AuditSink.enabled.is_(True),
+                AuditSink.status != AuditSinkStatus.FAILING.value,
+                or_(
+                    AuditSink.next_attempt_at.is_(None),
+                    AuditSink.next_attempt_at <= _now(),
+                ),
             )
+            if self._in_flight:
+                query = query.where(AuditSink.id.not_in(list(self._in_flight)))
+            sinks = (await db.execute(query.order_by(AuditSink.name))).scalars().all()
             snapshots = [_SinkSnapshot.of(sink) for sink in sinks]
             numbered = 0
-            if snapshots:
+            if snapshots or self._in_flight:
                 numbered = await sequence_audit_entries(db)
             await db.commit()
-        if not snapshots:
-            return False
+        for snapshot in snapshots:
+            self._in_flight[snapshot.id] = asyncio.create_task(
+                self._send(snapshot), name=f"audit-sink-{snapshot.name}"
+            )
+        return numbered > 0
 
-        renewer = asyncio.create_task(self._keep_lease())
+    async def _send(self, sink: _SinkSnapshot) -> DeliveryResult:
         try:
-            results = await asyncio.gather(*(self.deliver(snapshot) for snapshot in snapshots))
+            result = await self.deliver(sink)
+        except Exception:
+            logger.exception("Audit stream delivery to %s failed", sink.name)
+            result = DeliveryResult(sink_id=sink.id, error="delivery failed")
         finally:
-            renewer.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await renewer
-        return numbered > 0 or any(result.more for result in results)
+            self._in_flight.pop(sink.id, None)
+        if result.more:
+            self.wake.set()
+        return result
 
-    async def _keep_lease(self) -> None:
-        """Renew the lease while a pass sends, until cancelled or the lease is lost."""
-        while True:
-            await asyncio.sleep(lease_renew_interval())
-            try:
-                async with self._session_factory() as db:
-                    held = await acquire_lease(db, self.holder)
-                    await db.commit()
-            except Exception:
-                logger.warning("Could not renew the audit stream lease", exc_info=True)
-                continue
-            if not held:
-                logger.warning("The audit stream lease passed to another instance mid-pass")
-                return
+    async def wait_idle(self) -> list[DeliveryResult]:
+        """Wait for every send in flight; their results, in no particular order."""
+        results: list[DeliveryResult] = []
+        while self._in_flight:
+            results.extend(await asyncio.gather(*list(self._in_flight.values())))
+        return results
+
+    async def cancel_sends(self) -> None:
+        """Stop every send in flight; their batches are sent again later."""
+        tasks = list(self._in_flight.values())
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        self._in_flight.clear()
 
     async def deliver(self, sink: _SinkSnapshot) -> DeliveryResult:
         """Send the next batch to one sink and record the outcome."""
@@ -388,9 +420,7 @@ class AuditStreamDispatcher:
         self, db: AsyncSession, sink: _SinkSnapshot, gap: tuple[int, int]
     ) -> bool:
         result = await db.execute(
-            update(AuditSink)
-            .where(AuditSink.id == sink.id, AuditSink.delivered_seq == sink.delivered_seq)
-            .values(delivered_seq=gap[1])
+            update(AuditSink).where(*_unchanged(sink)).values(delivered_seq=gap[1])
         )
         if not get_rowcount(result):
             return False
@@ -421,7 +451,7 @@ class AuditStreamDispatcher:
         async with self._session_factory() as db:
             await db.execute(
                 update(AuditSink)
-                .where(AuditSink.id == sink.id, AuditSink.delivered_seq == sink.delivered_seq)
+                .where(*_unchanged(sink))
                 .values(
                     delivered_seq=last_seq,
                     status=AuditSinkStatus.HEALTHY.value,
@@ -464,11 +494,7 @@ class AuditStreamDispatcher:
                 seconds=backoff_seconds(failures, retry_after=retry_after)
             )
         async with self._session_factory() as db:
-            result = await db.execute(
-                update(AuditSink)
-                .where(AuditSink.id == sink.id, AuditSink.delivered_seq == sink.delivered_seq)
-                .values(**values)
-            )
+            result = await db.execute(update(AuditSink).where(*_unchanged(sink)).values(**values))
             if get_rowcount(result) and permanent and sink.status != AuditSinkStatus.FAILING.value:
                 with bind_audit_context(system_audit_context(SYSTEM_ACTOR_KIND)):
                     await emit_audit_log(
@@ -507,7 +533,11 @@ async def run_dispatcher_loop(
     session_factory: async_sessionmaker[AsyncSession],
     stop_event: asyncio.Event | None = None,
 ) -> None:
-    """Run passes until cancelled (or ``stop_event`` is set), waiting when idle."""
+    """Run passes until cancelled (or ``stop_event`` is set), waiting when idle.
+
+    The wait between passes is at most a third of the lease, so the lease is
+    renewed while sends are still in flight.
+    """
     dispatcher = AuditStreamDispatcher(session_factory)
     stop_event = stop_event or asyncio.Event()
     logger.info("Audit stream dispatcher started as %s", dispatcher.holder)
@@ -521,14 +551,25 @@ async def run_dispatcher_loop(
                 logger.exception("Audit stream pass failed")
                 more = False
             if not more:
-                with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(
-                        stop_event.wait(), timeout=get_settings().audit_stream_poll_seconds
-                    )
+                timeout = min(get_settings().audit_stream_poll_seconds, lease_renew_interval())
+                await _wait_any(stop_event, dispatcher.wake, timeout=timeout)
+            dispatcher.wake.clear()
     finally:
+        await dispatcher.cancel_sends()
         try:
             async with session_factory() as db:
                 await release_lease(db, dispatcher.holder)
                 await db.commit()
         except Exception:
             logger.warning("Could not release the audit stream lease", exc_info=True)
+
+
+async def _wait_any(*events: asyncio.Event, timeout: float) -> None:
+    """Return when any of ``events`` is set, or after ``timeout`` seconds."""
+    waiters = [asyncio.create_task(event.wait()) for event in events]
+    try:
+        await asyncio.wait(waiters, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for waiter in waiters:
+            waiter.cancel()
+        await asyncio.gather(*waiters, return_exceptions=True)

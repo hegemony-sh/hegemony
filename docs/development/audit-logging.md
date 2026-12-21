@@ -62,13 +62,18 @@ The dispatcher sends entries to the platform-wide sinks
 (`audit_sinks`) by `seq`, from a leader loop in the API lifespan. Points to
 keep when changing it:
 
-- Sending happens outside any transaction. Every update of a sink's
-  checkpoint (`delivered_seq`) is conditional on the value it read, so an
-  instance that lost the lease, or an edit saved meanwhile, never moves it
-  back.
-- The leader renews its lease in the background while sinks send
-  (`_keep_lease`, every third of the lease), so a slow receiver does not let
-  another instance start sending the same entries.
+- Sending happens outside any transaction. Every update the dispatcher
+  makes to a sink is conditional on the checkpoint (`delivered_seq`) and the
+  `revision` it read (`_unchanged`). An instance that lost the lease never
+  moves the checkpoint back, and the outcome of a send started before an
+  administrator's change never overwrites it: the update route raises
+  `revision`.
+- Each sink sends in its own task, at most one at a time, so a slow receiver
+  holds up only its own sink. A batch that leaves entries behind wakes the
+  loop. The loop passes at least every third of the lease, so the lease is
+  renewed while sends are in flight; losing it cancels them.
+- "Start from now" numbers every waiting entry before it takes the highest
+  `seq`, so entries committed before the sink existed are not sent to it.
 - Sinks reach their receiver through `services.resolve_destination`, which
   resolves on the event loop's resolver, refuses local and metadata
   addresses, and returns the addresses to connect to. The sync

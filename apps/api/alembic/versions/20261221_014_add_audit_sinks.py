@@ -49,6 +49,7 @@ def upgrade() -> None:
         sa.Column(
             "consecutive_failures", sa.Integer(), nullable=False, server_default=sa.text("0")
         ),
+        sa.Column("revision", sa.Integer(), nullable=False, server_default=sa.text("0")),
         sa.Column("next_attempt_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("last_error", sa.Text(), nullable=True),
         sa.Column("last_error_at", sa.DateTime(timezone=True), nullable=True),

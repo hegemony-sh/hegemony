@@ -2160,6 +2160,8 @@ class AuditSink(Base):
     the sink. Retention keeps entries an enabled sink has not received yet, up
     to ``HEGEMONY_AUDIT_STREAM_MAX_HOLD_DAYS``. The status columns record how the
     last attempt went (``AuditSinkStatus``) and when the next one is due.
+    ``revision`` counts administrator changes; the dispatcher's updates are
+    conditional on it.
     """
 
     __tablename__ = "audit_sinks"
@@ -2183,6 +2185,11 @@ class AuditSink(Base):
         server_default=AuditSinkStatus.HEALTHY.value,
     )
     consecutive_failures: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    # Raised by every administrator change. The dispatcher records an outcome only
+    # for the revision it sent with, so a send started before a fix cannot undo it.
+    revision: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default=text("0")
     )
     next_attempt_at: Mapped[datetime | None] = mapped_column(DateTimeTZ, nullable=True)
