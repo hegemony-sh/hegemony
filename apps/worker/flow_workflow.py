@@ -59,6 +59,7 @@ with workflow.unsafe.imports_passed_through():
         OUTCOME_REJECTED,
         GraphRuntime,
         case_outcome,
+        decision_step_result,
     )
     from .graph_engine.engine import (
         _PATCH_TIMED_OUT_APPROVAL_TAKES_KEPT_DECISION,
@@ -971,20 +972,15 @@ class FlowExecutionWorkflow:
             str(o["id"]) for o in step.get("options") or [] if isinstance(o, dict) and o.get("id")
         ]
         offered = option in offered_ids
-        output = {
-            "decision": "decided",
-            "option": option,
-            "label": label,
-            "actor": actor,
-            "comment": comment,
-        }
+        step_result = decision_step_result(option, label, actor, comment)
+        output = step_result["output"]
         await workflow.execute_activity(
             update_step_status,
             args=[
                 step_run_id,
                 StepStatus.SUCCESS.value if offered else StepStatus.FAILED.value,
                 None if offered else f"Option '{option}' is not offered by this decision",
-                output,
+                step_result,
             ],
             start_to_close_timeout=timedelta(seconds=20),
             retry_policy=RetryPolicy(maximum_attempts=3),

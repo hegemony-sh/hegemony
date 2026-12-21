@@ -165,7 +165,8 @@ person's subject ID or username. Actors that are not people appear as `system`,
   events whose messages name the decider and quote a rejection's comment. A
   decision step's request stores the same two fields, plus the option picked
   (`chosen_option`, an id from the flow, not personal data); its step result
-  repeats the decider and comment as `actor` and `comment`.
+  repeats the decider and comment as `output.actor` and `output.comment`, and
+  names the decider in its `summary`.
   An [external approval](../features/external-approvals.md) stores the
   external system's display name of the person who decided it in
   `decided_by` (`<provider>:<name>`) and their comment from the ticket, plus
