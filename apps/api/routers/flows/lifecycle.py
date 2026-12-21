@@ -126,7 +126,11 @@ from ...services.egress_admission import (
 )
 from ...services.flow_interface import compile_interface_graph, get_registry
 from ...services.flow_outputs import get_flow_output_definitions
-from ...services.flow_serializer import definition_diff_details, serialize_flow_definition
+from ...services.flow_serializer import (
+    definition_diff_details,
+    fold_step_config_into_params,
+    serialize_flow_definition,
+)
 from ...services.flow_versioning import (
     build_persisted_draft_state,
     commit_flow_draft_snapshot,
@@ -924,6 +928,8 @@ def _graph_definition_json(graph: FlowGraphDefinition | None) -> dict[str, Any] 
     An empty canvas-note list is left out, so a graph without notes is stored
     exactly as it was before notes existed and its draft hash does not move.
     Approval, decision, pause and wait-window nodes without a handler get theirs.
+    Settings under the deprecated ``config`` key are stored in ``params``
+    (:func:`fold_step_config_into_params`).
     """
     if graph is None:
         return None
@@ -931,6 +937,7 @@ def _graph_definition_json(graph: FlowGraphDefinition | None) -> dict[str, Any] 
     for node in dumped.get("nodes") or []:
         if not node.get("handler") and node.get("type") in _IMPLIED_HANDLERS:
             node["handler"] = _IMPLIED_HANDLERS[node["type"]]
+        fold_step_config_into_params(node)
     if not dumped.get("annotations"):
         dumped.pop("annotations", None)
     return dumped
@@ -2169,6 +2176,7 @@ async def _check_yaml_edit(
             (validation.errors, True),
             (validation.warnings, False),
             (reference_warnings, False),
+            (parsed.config_warnings, False),
         )
         for issue in (parsed.locate.issue_for_message(message) for message in messages)
     ]

@@ -42593,13 +42593,14 @@
                         "additionalProperties": true,
                         "type": "object",
                         "title": "Config",
-                        "description": "Handler-specific config"
+                        "description": "Deprecated: use params. The older key for the step's handler settings. A save or import moves its keys into params (a key in both keeps the params value) and leaves config empty; container-backed steps refuse it.",
+                        "deprecated": true
                     },
                     "params": {
                         "additionalProperties": true,
                         "type": "object",
                         "title": "Params",
-                        "description": "Step params with templating: {{inputs.var}}, {{device.field}}"
+                        "description": "The step's handler settings, with templating: {{inputs.var}}, {{device.field}}"
                     },
                     "mounted_files": {
                         "anyOf": [

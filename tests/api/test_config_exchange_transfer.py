@@ -34,8 +34,8 @@ from apps.api.services.sync.serialization.layouts.single_yaml import import_sing
 from apps.api.tenancy import DEFAULT_ORG_SLUG, current_org_id
 
 
-def _step(node_id: str, handler: str, config: dict) -> dict:
-    return {"id": node_id, "type": "step", "name": node_id, "handler": handler, "config": config}
+def _step(node_id: str, handler: str, params: dict) -> dict:
+    return {"id": node_id, "type": "step", "name": node_id, "handler": handler, "params": params}
 
 
 def _flow(name: str, *steps: dict, form: dict | None = None) -> dict:
@@ -268,7 +268,7 @@ class TestBundleContents:
 
         parent = next(f for f in data["flows"] if f["name"] == "parent")
         call = next(n for n in parent["definition"]["graph"]["nodes"] if n["id"] == "call")
-        assert call["config"] == {"flow_name": "child"}
+        assert call["params"] == {"flow_name": "child"}
         assert any("pinned version" in w for w in bundle.warnings)
 
     @pytest.mark.asyncio
@@ -390,8 +390,10 @@ class TestSourceOnlyReferences:
                 FlowDefinition.org_id == second_org.id, FlowDefinition.name == "parent"
             )
         )
+        # The bundle carried the setting under the deprecated config key (the
+        # source step stored it there); the import moved it to params.
         say = next(n for n in flow.definition_json["graph"]["nodes"] if n["id"] == "say")
-        assert say["config"]["destination_id"] == str(copied.id)
+        assert say["params"]["destination_id"] == str(copied.id)
         assert copied.id != destination.id
 
     @pytest.mark.asyncio

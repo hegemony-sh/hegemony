@@ -109,6 +109,30 @@ export function getBlockingOutgoingEdgeForConnection<
 }
 
 /**
+ * A node's handler settings as the editor holds them: `params`, with any
+ * settings left under the deprecated `config` key merged underneath.
+ *
+ * The worker runs a step with `{...config, ...params}` (`container.run` with
+ * params alone), and the editor reads only `params`, so a flow imported or
+ * written by hand with settings under `config` would open with its fields
+ * empty. Merging here shows what the step runs; the next save stores it under
+ * `params` and leaves `config` out, as the API does on every save.
+ */
+function stepSettingsFromApi(apiNode: {
+  handler?: string | null;
+  config?: Record<string, unknown> | null;
+  params?: Record<string, unknown> | null;
+}): { config?: Record<string, unknown>; params?: Record<string, unknown> } {
+  const config = apiNode.config ?? undefined;
+  const params = apiNode.params ?? undefined;
+  const hasConfig = !!config && Object.keys(config).length > 0;
+  if (!hasConfig || apiNode.handler === 'container.run') {
+    return { ...(config && { config }), ...(params && { params }) };
+  }
+  return { params: { ...config, ...params } };
+}
+
+/**
  * Convert API graph definition to React Flow nodes and edges
  */
 export function apiToReactFlow(definition: FlowGraphDefinition): {
@@ -125,8 +149,7 @@ export function apiToReactFlow(definition: FlowGraphDefinition): {
       // Copy optional fields
       ...(Object.keys(tags).length > 0 && { tags }),
       ...(apiNode.handler && { handler: apiNode.handler }),
-      ...(apiNode.config && { config: apiNode.config }),
-      ...(apiNode.params && { params: apiNode.params }),
+      ...stepSettingsFromApi(apiNode),
       ...(apiNode.policy && { policy: apiNode.policy }),
       ...(apiNode.target_selectors && {
         target_selectors: apiNode.target_selectors,

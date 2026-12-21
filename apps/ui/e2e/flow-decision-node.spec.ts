@@ -278,7 +278,7 @@ test.describe('Decision node', () => {
     expect(graph.nodes.find((n) => n.id === 'pick')?.params ?? {}).toEqual({});
   });
 
-  test('an older config.external is shown, and moved to params on edit', async ({ page }) => {
+  test('an older config.external is shown, and saved under params on edit', async ({ page }) => {
     const saved = await mockFlowRoutes(page, (pick) => ({
       ...pick,
       config: {
@@ -295,12 +295,13 @@ test.describe('Decision node', () => {
     await expect(fields.getByLabel(/Issue Key/)).toHaveValue('OPS-7');
 
     // People decide now: neither params nor config may keep Jira deciding.
+    // The rest of config is saved under params, the one canonical key.
     await decidedBy.click();
     await page.getByRole('option', { name: 'People in Hegemony' }).click();
     const graph = await save(page, saved);
     const pick = graph.nodes.find((n) => n.id === 'pick');
-    expect(pick?.params ?? {}).toEqual({});
-    expect(pick?.config).toEqual({ keep: 'me' });
+    expect(pick?.params ?? {}).toEqual({ keep: 'me' });
+    expect(pick?.config ?? {}).toEqual({});
   });
 
   test("the provider fields' variable picker knows the flow", async ({ page }) => {
