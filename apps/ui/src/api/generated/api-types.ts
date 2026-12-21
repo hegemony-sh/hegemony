@@ -6779,6 +6779,9 @@ export interface paths {
     /**
      * Update Audit Sink
      * @description Change a sink. Any change makes a retrying or failing sink due again at once.
+     *
+     *     Turning a sink off is always allowed, even when its plugin is gone, so an
+     *     administrator can stop retention holding entries for it without deleting it.
      */
     patch: operations['update_audit_sink_settings_audit_sinks__sink_id__patch'];
     trace?: never;

@@ -29099,7 +29099,7 @@
                     "audit"
                 ],
                 "summary": "Update Audit Sink",
-                "description": "Change a sink. Any change makes a retrying or failing sink due again at once.",
+                "description": "Change a sink. Any change makes a retrying or failing sink due again at once.\n\nTurning a sink off is always allowed, even when its plugin is gone, so an\nadministrator can stop retention holding entries for it without deleting it.",
                 "operationId": "update_audit_sink_settings_audit_sinks__sink_id__patch",
                 "security": [
                     {
