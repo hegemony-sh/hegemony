@@ -12,10 +12,10 @@ whose ``services`` is a :class:`PlatformSinkServices`:
   platform-wide and only a platform admin configures them, so a reference may
   be ``{{ secret('…') }}`` outside any organization's namespace, or
   ``{{ env('…') }}`` / ``{{ file('…') }}`` as for other platform settings.
-- ``ssl_context`` trusts the system store and the CA bundle the operator gave
-  the API (``SSL_CERT_FILE`` / ``SSL_CERT_DIR``), with certificate and host
-  name checks on and TLS 1.2 at least; a client certificate and key, given as
-  references, enable mutual TLS.
+- ``ssl_context`` trusts the public CAs shipped with httpx, or instead of them
+  the CA bundle the operator gave the API (``SSL_CERT_FILE``, else
+  ``SSL_CERT_DIR``), with certificate and host name checks on and TLS 1.2 at
+  least; a client certificate and key, given as references, enable mutual TLS.
 - ``resolve_destination`` looks a host name up without blocking the event
   loop and returns its addresses, refusing loopback, link-local, unspecified
   and multicast ones, cloud metadata endpoints among them, unless

@@ -416,9 +416,12 @@ general transport. The formats this version writes are:
 A credential field takes a secret reference, never the value:
 `{{ secret('openbao://siem/token') }}` (any path, since sinks belong to no
 organization), `{{ env('SIEM_TOKEN') }}` or `{{ file('siem-token') }}`. The
-audit entry for a change masks those fields too. TLS trusts the API's system
-store plus `SSL_CERT_FILE` / `SSL_CERT_DIR`; an organization's Trusted CAs do
-not apply, because a sink belongs to no organization. A sink may not point at
+audit entry for a change masks those fields too. TLS trusts the public CAs
+(certificate authorities) that ship with the API. For a receiver with a
+private CA, set `SSL_CERT_FILE` (one bundle file) or `SSL_CERT_DIR` (a
+directory) on the API. Either one **replaces** the public CAs, so put them in
+your bundle as well if another sink needs them. An organization's Trusted CAs
+do not apply, because a sink belongs to no organization. A sink may not point at
 loopback, link-local (cloud metadata) or multicast addresses unless
 `HEGEMONY_AUDIT_STREAM_ALLOW_LOCAL_DESTINATIONS` is on; private ranges are
 fine. The platform looks the host name up, checks every address it answers,

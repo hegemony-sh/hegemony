@@ -68,6 +68,10 @@ class FakeSync:
         self.calls.append({"provider_id": provider_id, "trigger_source": trigger_source})
         if self.busy:
             raise SyncConflictError(provider_id)
+        if self.status == "error":
+            # The real sync undoes its changes, which expires every row the
+            # caller loaded before.
+            await db.rollback()
         now = datetime.now(UTC)
         row = await db.get(InventoryProviderConfig, provider_id)
         row.last_sync_at = now
@@ -319,15 +323,17 @@ async def test_a_failed_sync_is_reported_and_audited_as_a_failure(
 ):
     await _provider(db_session, default_org.id)
     run, step_run = await _step(db_session, default_org.id)
+    run_id = run.id
     fake_sync.status = "error"
 
     response = await _sync(api_client, run, step_run, provider=PROVIDER_ID)
 
-    assert response.status_code == 200
+    assert response.status_code == 200, response.text
     assert response.json()["status"] == "error"
     assert response.json()["error_message"] == "provider timed out"
     [audit] = await _audits(db_session)
     assert audit.outcome == "failure"
+    assert audit.actor_username == f"run:{run_id}/refresh"
 
 
 @pytest.mark.asyncio
