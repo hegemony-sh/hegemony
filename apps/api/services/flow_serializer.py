@@ -207,12 +207,16 @@ def fold_step_config_into_params(node: dict) -> list[str]:
     keys = _foldable_config_keys(node)
     if not keys:
         return []
+    # New maps rather than edits in place: a YAML alias (``config: *shared``)
+    # can hand several nodes the same dict, and deepcopy keeps that sharing.
     config = node["config"]
     params = node.get("params")
-    merged = {key: config.pop(key) for key in keys}
+    moved = set(keys)
+    merged = {key: config[key] for key in keys}
     if isinstance(params, dict):
         merged.update(params)
     node["params"] = merged
+    node["config"] = {key: value for key, value in config.items() if key not in moved}
     return sorted(keys)
 
 

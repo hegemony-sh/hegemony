@@ -3383,8 +3383,9 @@ def _loop_structure_errors(
             if member_node.get("type") == FlowGraphNodeType.STEP.value and handler.startswith(
                 "monitor."
             ):
-                config = member_node.get("config") or {}
-                if config.get("schedule_mode") == "until_join":
+                # The settings the worker runs with: config under params.
+                settings = _merged_step_config(handler, member_node)
+                if settings.get("schedule_mode") == "until_join":
                     errors.append(
                         f"Loop node '{head_id}': until_join monitor '{member}' is not allowed "
                         "inside a loop body"

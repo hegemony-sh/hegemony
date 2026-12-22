@@ -114,6 +114,25 @@ class TestHydrateFoldsConfigIntoParams:
         assert node["params"] == {"attempts": 3}
         assert node["config"] == {"privileged": True}
 
+    def test_steps_sharing_one_config_through_a_yaml_alias_each_keep_it(self) -> None:
+        """A YAML alias hands both steps the same dict, and deepcopy keeps the sharing."""
+        shared = {"attempts": 3}
+        definition = _graph(_step(config=shared))
+        definition["graph"]["nodes"].append(
+            {
+                "id": "t",
+                "type": "step",
+                "name": "Again",
+                "handler": "probe.connectivity",
+                "config": shared,
+            }
+        )
+
+        hydrated = deserialize_flow_definition(definition)
+
+        assert _node(hydrated, "s")["params"] == {"attempts": 3}
+        assert _node(hydrated, "t")["params"] == {"attempts": 3}
+
     def test_a_legacy_file_compares_equal_to_its_current_twin(self) -> None:
         """A Git file still using config must not read as a change on every pull."""
         legacy = normalize_for_comparison(_graph(_step(config={"attempts": 3})))
