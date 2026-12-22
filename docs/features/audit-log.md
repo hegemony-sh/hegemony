@@ -483,11 +483,25 @@ collector drops a series two minutes after its last update
 still counts as the lease holder for up to that long.
 The sink alerts read only the series of the instances reporting themselves
 as lease holder. A former holder that is still running reports 0 with its next
-export (once a minute by default), and from then on its last figures raise no
-alert. One that died keeps
+export (once a minute by default), and from the first evaluation after
+Prometheus scrapes that export its last figures raise no alert. One that died keeps
 reporting 1 until the collector drops it, so for up to two minutes its last
 figures (read from the same database, at most that old) count as well. `promtool test rules
 deploy/prometheus/audit-stream.rules.test.yml` checks the rules.
+
+The rules tell instances apart by the `job` and `instance` labels the
+collector sets from each process. Prometheus renames those to `exported_job`
+and `exported_instance` unless the scrape job for the collector sets
+`honor_labels: true`, and without them every instance looks like the lease
+holder:
+
+```yaml
+scrape_configs:
+  - job_name: otel-collector
+    honor_labels: true
+    static_configs:
+      - targets: ["otel-collector:8889"]
+```
 Lag counts every committed entry an enabled sink has not received, numbered
 or not.
 
