@@ -421,8 +421,9 @@ organization), `{{ env('SIEM_TOKEN') }}` or `{{ file('siem-token') }}`. The
 audit entry for a change masks those fields too. TLS trusts the public CAs
 (certificate authorities) that ship with the API. For a receiver with a
 private CA, set `SSL_CERT_FILE` (one bundle file) or `SSL_CERT_DIR` (a
-directory) on the API. Either one **replaces** the public CAs, so put them in
-your bundle as well if another sink needs them. An organization's Trusted CAs
+directory prepared with `openssl rehash`) on the API. The directory is ignored
+while `SSL_CERT_FILE` is set. Either one **replaces** the public CAs, so
+include them as well if another sink needs them. An organization's Trusted CAs
 do not apply, because a sink belongs to no organization. A sink may not point at
 loopback, link-local (cloud metadata) or multicast addresses unless
 `HEGEMONY_AUDIT_STREAM_ALLOW_LOCAL_DESTINATIONS` is on; private ranges are
