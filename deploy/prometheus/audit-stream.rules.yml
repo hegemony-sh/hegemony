@@ -8,6 +8,12 @@
 # serves them at otel-collector:8889/metrics. Load this file through
 # `rule_files` and tune the thresholds to your volume.
 # See docs/features/audit-log.md, "Monitoring the stream".
+#
+# The sink alerts read only the series of the instance that reports itself as
+# lease holder (`and on (job, instance) (... leader == 1)`): after a handover the
+# collector keeps the former holder's last sink figures until metric_expiration,
+# and those must not raise or hold an alert. Test the rules with
+#   promtool test rules deploy/prometheus/audit-stream.rules.test.yml
 
 groups:
   - name: hegemony-audit-stream
@@ -28,7 +34,9 @@ groups:
       - alert: HegemonyAuditSinkFailing
         # A receiver refused in a way resending will not fix. Nothing more is
         # sent until an admin saves a change to the sink.
-        expr: max(hegemony_audit_stream_sinks{sink_state="failing"}) > 0
+        expr: >-
+          max(hegemony_audit_stream_sinks{sink_state="failing"}
+            and on (job, instance) (hegemony_audit_stream_leader == 1)) > 0
         for: 1m
         labels:
           severity: critical
@@ -40,7 +48,9 @@ groups:
 
       - alert: HegemonyAuditSinkRetrying
         # The receiver has been down, slow or busy for a while.
-        expr: max(hegemony_audit_stream_sinks{sink_state="retrying"}) > 0
+        expr: >-
+          max(hegemony_audit_stream_sinks{sink_state="retrying"}
+            and on (job, instance) (hegemony_audit_stream_leader == 1)) > 0
         for: 15m
         labels:
           severity: warning
@@ -53,7 +63,9 @@ groups:
       - alert: HegemonyAuditSinkDisabled
         # A turned-off sink holds nothing back from retention, so its receiver
         # misses entries for as long as it stays off.
-        expr: max(hegemony_audit_stream_sinks{sink_state="disabled"}) > 0
+        expr: >-
+          max(hegemony_audit_stream_sinks{sink_state="disabled"}
+            and on (job, instance) (hegemony_audit_stream_leader == 1)) > 0
         for: 1h
         labels:
           severity: warning
@@ -66,8 +78,10 @@ groups:
       - alert: HegemonyAuditSinkLagging
         # Many entries waiting and the count not falling.
         expr: >-
-          max by (sink_name) (hegemony_audit_stream_lag) > 10000
-          and max by (sink_name) (delta(hegemony_audit_stream_lag[15m])) >= 0
+          max by (sink_name) (hegemony_audit_stream_lag
+            and on (job, instance) (hegemony_audit_stream_leader == 1)) > 10000
+          and max by (sink_name) (delta(hegemony_audit_stream_lag[15m])
+            and on (job, instance) (hegemony_audit_stream_leader == 1)) >= 0
         for: 15m
         labels:
           severity: warning

@@ -483,6 +483,10 @@ instead of old figures standing in for a stalled stream. The bundled
 collector drops a series two minutes after its last update
 (`metric_expiration`), so an instance that stopped without a clean shutdown
 still counts as the lease holder for up to that long.
+The sink alerts read only the series of the instance reporting itself as
+lease holder, so the figures a former holder left in the collector after a
+handover raise no alert. `promtool test rules
+deploy/prometheus/audit-stream.rules.test.yml` checks the rules.
 Lag counts every committed entry an enabled sink has not received, numbered
 or not.
 
