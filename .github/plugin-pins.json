@@ -1,7 +1,7 @@
 {
   "hegemony-audit-sink-plugins": {
-    "ref": "v0.2.0",
-    "commit": "a7e5225f5e725572e711353049e2d47fd8e61a50"
+    "ref": "v0.2.1",
+    "commit": "701b3a6f69d62c20d3cb5daaa99df38836a9c7ef"
   },
   "hegemony-inventory-plugins": {
     "ref": "v0.13.0",

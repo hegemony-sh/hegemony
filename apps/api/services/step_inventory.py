@@ -179,6 +179,9 @@ async def sync_provider(
             "provider's settings ('Flows may sync this provider')",
         )
     provider_id, provider_name, provider_type = row.id, row.name, row.provider_type
+    # Read before the sync: a failed one rolls the session back, which expires
+    # these rows, and an expired row cannot load itself again in async code.
+    org_id, step_id = run.org_id, step_run.step_id
 
     def outcome(status: StepSyncStatus, result: SyncResult | None) -> StepSyncOutcome:
         return StepSyncOutcome(
@@ -205,7 +208,7 @@ async def sync_provider(
         await db.refresh(row)
         return outcome("busy", None)
 
-    actor = run_step_ref(run.id, step_run.step_id)
+    actor = run_step_ref(run_id, step_id)
     await emit_audit_log(
         db=db,
         event_type="entity.synced",
@@ -214,9 +217,9 @@ async def sync_provider(
         resource_type="inventory_provider_config",
         resource_id=provider_id,
         resource_name=provider_name,
-        actor_sub=f"run:{run.id}",
+        actor_sub=f"run:{run_id}",
         actor_username=actor,
-        org_id=run.org_id,
+        org_id=org_id,
         after_state={
             "status": result.status,
             "trigger_source": "flow",
@@ -239,8 +242,8 @@ async def sync_provider(
     await db.refresh(row)
     logger.info(
         "Step %s of run %s synced inventory provider %s: %s",
-        step_run.step_id,
-        run.id,
+        step_id,
+        run_id,
         provider_id,
         result.status,
     )
