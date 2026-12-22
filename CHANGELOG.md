@@ -1,3 +1,10 @@
+# [1.1.0-rc.8](https://github.com/hegemony-sh/hegemony/compare/v1.1.0-rc.7...v1.1.0-rc.8) (2026-12-22)
+
+
+### Bug Fixes
+
+* **api:** report why an inventory sync started by a flow failed ([d1468ca](https://github.com/hegemony-sh/hegemony/commit/d1468ca52edbc0a1ef899da564f7a34d46a06d06))
+
 # [1.1.0-rc.7](https://github.com/hegemony-sh/hegemony/compare/v1.1.0-rc.6...v1.1.0-rc.7) (2026-12-22)
 
 
