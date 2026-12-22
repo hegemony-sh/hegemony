@@ -86,6 +86,8 @@ BASE_BACKOFF_SECONDS = 2.0
 MAX_ERROR_CHARS = 500
 #: Longest the shutdown waits to give the lease up; it expires on its own after that.
 LEASE_RELEASE_TIMEOUT_SECONDS = 5.0
+#: Longest a pass waits for the metrics read; the figures then stay as they were.
+METRICS_READ_TIMEOUT_SECONDS = 5.0
 
 
 def default_holder() -> str:
@@ -284,11 +286,14 @@ class AuditStreamDispatcher:
             await self.cancel_sends()
             return False
         metrics.confirm_leader(get_settings().audit_stream_lease_seconds)
-        await self._refresh_metrics()
+        # Start the sends while the lease just confirmed still holds; the
+        # metrics read comes after them and is bounded, so it can neither let
+        # the lease pass before a send starts nor stall the next renewal.
         for snapshot in snapshots:
             self._in_flight[snapshot.id] = asyncio.create_task(
                 self._send(snapshot), name=f"audit-sink-{snapshot.name}"
             )
+        await self._refresh_metrics()
         return numbered > 0
 
     def publish_follower(self) -> None:
@@ -306,7 +311,7 @@ class AuditStreamDispatcher:
         ):
             return
         try:
-            async with self._session_factory() as db:
+            async with asyncio.timeout(METRICS_READ_TIMEOUT_SECONDS), self._session_factory() as db:
                 highest = await highest_audit_seq(db)
                 rows = (
                     await db.execute(

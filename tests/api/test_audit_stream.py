@@ -1089,6 +1089,34 @@ async def test_a_failed_pass_stops_the_leader_claim(factory, monkeypatch) -> Non
     assert seen[0] == {(): 1} and len(seen) >= 2
 
 
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("no_metrics")
+async def test_a_hanging_metrics_read_neither_delays_nor_holds_up_the_sends(
+    fake: FakeSink, factory, db_session: AsyncSession, monkeypatch
+) -> None:
+    db_session.add_all([_entry(0), _entry(1), _entry(2)])
+    await db_session.commit()
+    await _add_sink(db_session)
+    started: list[int] = []
+
+    async def hang(_db) -> int:
+        # The sends were already started when the metrics read begins.
+        started.append(len(dispatcher._in_flight))
+        await asyncio.sleep(30)
+        return 0
+
+    monkeypatch.setattr(dispatcher_module, "highest_audit_seq", hang)
+    monkeypatch.setattr(dispatcher_module, "METRICS_READ_TIMEOUT_SECONDS", 0.05)
+    dispatcher = _dispatcher(factory)
+
+    async with asyncio.timeout(5):
+        await _pass(dispatcher)
+
+    assert started == [1]
+    assert [event.seq for event in fake.batches[0].events] == [1, 2, 3]
+    assert _observed(metrics_module._observe_leader) == {(): 1}
+
+
 def test_metrics_are_exported_only_with_an_endpoint(monkeypatch) -> None:
     from types import SimpleNamespace
 

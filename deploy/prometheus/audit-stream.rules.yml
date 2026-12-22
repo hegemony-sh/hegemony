@@ -79,8 +79,16 @@ groups:
 
       - alert: HegemonyAuditSinkMissedEntries
         # Retention deleted entries before the sink received them; the sink
-        # recorded an audit_stream.gap entry naming the seq range.
-        expr: sum by (sink_name) (increase(hegemony_audit_stream_missed_total[1h])) > 0
+        # recorded an audit_stream.gap entry naming the seq range. increase()
+        # cannot see a counter whose first sample is already above zero (a
+        # process's first gap for a sink), so new series count as well.
+        expr: >-
+          sum by (sink_name) (increase(hegemony_audit_stream_missed_total[1h])) > 0
+          or
+          sum by (sink_name) (
+            hegemony_audit_stream_missed_total
+            unless hegemony_audit_stream_missed_total offset 1h
+          ) > 0
         labels:
           severity: critical
         annotations:
