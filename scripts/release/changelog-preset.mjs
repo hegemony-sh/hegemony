@@ -3,12 +3,19 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// The conventional-changelog preset the release notes are generated with.
+// The conventional-changelog preset that decides the version and writes the
+// release notes.
 //
-// @semantic-release/release-notes-generator loads it through the `config`
-// option in .releaserc.json. It is the default `angular` preset with two
-// corrections to what reaches CHANGELOG.md and the GitHub Release:
+// @semantic-release/commit-analyzer and @semantic-release/release-notes-generator
+// both load it through the `config` option in .releaserc.json, so the version
+// and the notes read a commit the same way. It is the default `angular` preset
+// with three corrections:
 //
+// * `!` before the colon marks a breaking change (`feat(api)!: ...`), as
+//   Conventional Commits says. The angular preset does not know the `!`: it
+//   reads no type from such a header, so the commit released nothing and was
+//   missing from the notes. Without a `BREAKING CHANGE:` footer the subject
+//   becomes the note.
 // * Only `#123`-style references are kept. The generator parses issue
 //   references with the prefixes `#` and `gh-` and links any word after
 //   them, so a commit body that mentions a tool named `gh-aw` would ship as
@@ -31,6 +38,12 @@
 const TRAILER_LINE = /^[A-Z][A-Za-z]*(?:-[A-Za-z]+)+:\s+\S/;
 const ISSUE_NUMBER = /^\d+$/;
 
+// The angular header pattern with an optional `!`, and the same header with
+// the `!` required, which is how conventional-commits-parser recognises a
+// breaking change that has no footer.
+export const HEADER = /^(\w*)(?:\((.*)\))?!?: (.*)$/;
+export const BREAKING_HEADER = /^(\w*)(?:\((.*)\))?!: (.*)$/;
+
 export function stripTrailers(text) {
   const lines = String(text).trimEnd().split("\n");
   while (lines.length > 0) {
@@ -44,7 +57,7 @@ export function stripTrailers(text) {
   return lines.join("\n");
 }
 
-// The two corrections, applied to a commit the angular transform has already
+// The last two corrections, applied to a commit the angular transform has already
 // shaped. Exported on its own so a test can drive it without the release
 // tooling installed; preset() below is the only other caller.
 export function cleanCommit(commit) {
@@ -67,7 +80,12 @@ export default async function preset() {
   const baseTransform = base.writer.transform;
   return {
     ...base,
-    parser: { ...base.parser, issuePrefixes: ["#"] },
+    parser: {
+      ...base.parser,
+      headerPattern: HEADER,
+      breakingHeaderPattern: BREAKING_HEADER,
+      issuePrefixes: ["#"],
+    },
     writer: {
       ...base.writer,
       transform: (commit, context) => {
