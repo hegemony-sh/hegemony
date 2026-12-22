@@ -5,7 +5,12 @@
     { "name": "next", "prerelease": "rc" }
   ],
   "plugins": [
-    "@semantic-release/commit-analyzer",
+    [
+      "@semantic-release/commit-analyzer",
+      {
+        "config": "./scripts/release/changelog-preset.mjs"
+      }
+    ],
     [
       "@semantic-release/release-notes-generator",
       {
