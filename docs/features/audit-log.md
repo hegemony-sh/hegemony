@@ -482,8 +482,9 @@ collector drops a series two minutes after its last update
 (`metric_expiration`), so an instance that stopped without a clean shutdown
 still counts as the lease holder for up to that long.
 The sink alerts read only the series of the instances reporting themselves
-as lease holder. A former holder that is still running reports 0 at once, so
-its last figures raise no alert after a handover. One that died keeps
+as lease holder. A former holder that is still running reports 0 with its next
+export (once a minute by default), and from then on its last figures raise no
+alert. One that died keeps
 reporting 1 until the collector drops it, so for up to two minutes its last
 figures (read from the same database, at most that old) count as well. `promtool test rules
 deploy/prometheus/audit-stream.rules.test.yml` checks the rules.
