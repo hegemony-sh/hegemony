@@ -54,7 +54,7 @@ def _definition(device_default: list[Any], file_ids: list[Any]) -> dict[str, Any
                     "type": "step",
                     "name": "Push image",
                     "handler": "shell.file_download",
-                    "config": {"file_ids": file_ids, "dest_dir": "/tmp"},
+                    "params": {"file_ids": file_ids, "dest_dir": "/tmp"},
                 },
                 {"id": "done", "type": "terminal", "name": "Done", "terminal_status": "success"},
             ],
@@ -90,7 +90,7 @@ def _default(definition: dict[str, Any]) -> list[Any]:
 
 def _file_ids(definition: dict[str, Any]) -> list[Any]:
     push = next(n for n in definition["graph"]["nodes"] if n["id"] == "push")
-    return push["config"]["file_ids"]
+    return push["params"]["file_ids"]
 
 
 async def _inventory(db) -> dict[str, Any]:

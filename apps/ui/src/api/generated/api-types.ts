@@ -12604,14 +12604,15 @@ export interface components {
       policy?: components['schemas']['StepPolicy'] | null;
       /**
        * Config
-       * @description Handler-specific config
+       * @deprecated
+       * @description Deprecated: use params. The older key for the step's handler settings. A save or import moves its keys into params (a key in both keeps the params value) and leaves config empty; container-backed steps refuse it.
        */
       config?: {
         [key: string]: unknown;
       };
       /**
        * Params
-       * @description Step params with templating: {{inputs.var}}, {{device.field}}
+       * @description The step's handler settings, with templating: {{inputs.var}}, {{device.field}}
        */
       params?: {
         [key: string]: unknown;

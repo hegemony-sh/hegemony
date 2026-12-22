@@ -250,7 +250,7 @@ only some of the steps carry are listed underneath, untouched.
 Tags are readable while a step runs, as `{{ tags.env }}` - and the two
 conventional keys the same way, as `{{ tags.phase }}` and `{{ tags.kind }}`;
 there is no shorter form. A tag reaches the work two ways. A step whose
-config or params references one resolves it into that step's input, exactly
+settings reference one resolves it into that step's input, exactly
 like any other template variable, so changing the tag changes what that step
 is handed. And the handler always receives the whole map as `ctx.tags`, so a
 handler can read a tag the author never referenced in a template. Tags are
@@ -679,6 +679,27 @@ warning in the step's events, naming the field and the problem. Text from
 the settings that a message would quote is shown as `[redacted]`, as secrets
 are (text shorter than 4 characters excepted). The step still runs, and the
 handler may still fail on that value.
+
+### Where a step keeps its settings
+
+A step's handler settings live under `params` in the flow definition: the
+editor reads and writes them there, and so should a flow written by hand or
+in a bundle. Older flows may keep some settings under `config` instead. That
+key is deprecated. A step still runs with both, `config` merged under
+`params` (a key set in both takes its `params` value), and the editor shows
+the merged values. Saving the flow, importing it through
+[configuration exchange](configuration-exchange.md), pulling it from Git or
+applying it in the YAML tab moves the settings into `params` and leaves
+`config` empty; the import preview, the import result and the YAML tab list
+each step that used `config`. Container steps (`container.run` and other
+container-backed step types) take settings from `params` only: a save
+refuses their `config`, and an import drops it.
+
+**Migrating:** nothing runs differently, and stored flows are not rewritten
+by a migration. A flow that still holds `config` is exported and pushed to Git
+with those settings under `params` already, and is stored that way the next
+time it is saved, imported or pulled. To clear the warnings, move the settings
+to `params` in bundles and Git files written by hand or by an older version.
 
 ## The run form (parameters and targets)
 
