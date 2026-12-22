@@ -57,8 +57,8 @@ api = [
     # Audit sink SDK and the core sinks (syslog, HTTPS, OTLP). Only the API streams
     # the audit log (apps/api/services/audit_stream); a sink type stays unused until
     # an admin adds a sink of it.
-    "hegemony-audit-sink-sdk>=0.1.0,<0.2.0",
-    "hegemony-audit-sink-core>=0.1.0,<0.2.0",
+    "hegemony-audit-sink-sdk>=0.2.0,<0.3.0",
+    "hegemony-audit-sink-core>=0.2.0,<0.3.0",
     # Inventory providers. Only the API discovers and runs them; the SDK is a
     # base dependency. Each stays unused until an admin adds a provider of its type.
     "hegemony-inventory-netbox>=0.13.0,<0.14.0",

@@ -11,7 +11,7 @@ import logging
 import signal
 import sys
 
-from packages.core import get_build_info, get_settings, setup_logging, setup_tracing
+from packages.core import get_build_info, get_settings, setup_logging, setup_metrics, setup_tracing
 from packages.core.service_auth import set_service_kind
 
 from .scheduler import run_maintenance_loop, run_schedule_loop
@@ -20,6 +20,7 @@ from .scheduler import run_maintenance_loop, run_schedule_loop
 settings = get_settings()
 setup_logging(settings.log_level)
 setup_tracing("hegemony-scheduler")
+setup_metrics("hegemony-scheduler")
 # Log in to the API as the scheduler's own Keycloak client, not the workers'.
 set_service_kind("scheduler")
 

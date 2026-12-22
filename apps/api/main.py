@@ -24,6 +24,7 @@ from packages.core import (
     get_build_info,
     get_settings,
     setup_logging,
+    setup_metrics,
     setup_tracing,
 )
 
@@ -109,6 +110,7 @@ from .temporal_client import get_temporal_client
 settings = get_settings()
 setup_logging(settings.log_level)
 setup_tracing("hegemony-api")
+setup_metrics("hegemony-api")
 
 logger = logging.getLogger(__name__)
 

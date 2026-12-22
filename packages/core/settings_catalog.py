@@ -69,7 +69,7 @@ ENV_ONLY_REASONS: dict[str, str] = {
 #: Sections in the order the UI lists them: (id, title).
 GROUPS: tuple[tuple[str, str], ...] = (
     ("general", "General"),
-    ("tracing", "Tracing"),
+    ("tracing", "Tracing and metrics"),
     ("database", "Database"),
     ("temporal", "Temporal"),
     ("auth", "Sign-in and access"),
@@ -98,7 +98,12 @@ _GROUP_FIELDS: dict[str, tuple[str, ...]] = {
         "ui_base_url",
         "docs_base_url",
     ),
-    "tracing": ("otel_exporter_otlp_endpoint", "otel_traces_exporter", "otel_excluded_urls"),
+    "tracing": (
+        "otel_exporter_otlp_endpoint",
+        "otel_exporter_otlp_metrics_endpoint",
+        "otel_traces_exporter",
+        "otel_excluded_urls",
+    ),
     "database": (
         "database_url",
         "db_pool_size",
@@ -299,8 +304,9 @@ _ENV_ONLY: dict[str, EnvOnlyReason] = {
     "temporal_host": "bootstrap",
     "temporal_namespace": "bootstrap",
     "temporal_task_queue": "bootstrap",
-    # Tracing is set up when a process starts, before it reads the database.
+    # Tracing and metrics are set up when a process starts, before it reads the database.
     "otel_exporter_otlp_endpoint": "bootstrap",
+    "otel_exporter_otlp_metrics_endpoint": "bootstrap",
     "otel_traces_exporter": "bootstrap",
     "otel_excluded_urls": "bootstrap",
     # Workers and the scheduler reach the API at this address, logged in as these

@@ -89,6 +89,16 @@ class Settings(BaseSettings):
             "Env: OTEL_EXPORTER_OTLP_ENDPOINT"
         ),
     )
+    otel_exporter_otlp_metrics_endpoint: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT"),
+        description=(
+            "Full URL that every process sends its metrics to over OTLP/HTTP, path included "
+            "(http://otel-collector:4318/v1/metrics), once a minute unless "
+            "OTEL_METRIC_EXPORT_INTERVAL (milliseconds) says otherwise. Unset sends no "
+            "metrics. Env: OTEL_EXPORTER_OTLP_METRICS_ENDPOINT"
+        ),
+    )
     otel_traces_exporter: str = Field(
         default="",
         validation_alias=AliasChoices("OTEL_TRACES_EXPORTER"),

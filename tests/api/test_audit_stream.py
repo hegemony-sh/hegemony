@@ -32,7 +32,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from apps.api.models import AuditLog, AuditSink, AuditStreamLease
 from apps.api.services.audit_sequence import sequence_audit_entries
-from apps.api.services.audit_stream import dispatcher as dispatcher_module, registry
+from apps.api.services.audit_stream import (
+    dispatcher as dispatcher_module,
+    metrics as metrics_module,
+    registry,
+)
 from apps.api.services.audit_stream.config import sink_config_errors
 from apps.api.services.audit_stream.dispatcher import (
     AuditStreamDispatcher,
@@ -904,3 +908,331 @@ async def test_a_checkpoint_moved_during_a_send_is_not_overwritten(
     assert saved.delivered_seq == 2
     assert saved.status == AuditSinkStatus.HEALTHY.value
     assert await _entries(db_session, "audit_stream.sink_failing") == []
+
+
+# ---------------------------------------------------------------------------
+# Metrics
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def no_metrics() -> Any:
+    metrics_module.publish(leader=False)
+    yield metrics_module
+    metrics_module.publish(leader=False)
+
+
+def _observed(callback) -> dict[tuple[tuple[str, Any], ...], int | float]:
+    return {
+        tuple(sorted((observation.attributes or {}).items())): observation.value
+        for observation in callback(None)
+    }
+
+
+@pytest.mark.usefixtures("no_metrics")
+def test_the_gauges_report_only_the_lease_holders_view() -> None:
+    sinks = [
+        metrics_module.SinkStatus("siem", "fake", True, AuditSinkStatus.RETRYING.value, 7),
+        metrics_module.SinkStatus("old", "fake", False, AuditSinkStatus.HEALTHY.value, 40),
+    ]
+    metrics_module.confirm_leader(60)
+    metrics_module.publish(leader=True, sinks=sinks, valid_for=60)
+
+    assert _observed(metrics_module._observe_lag) == {
+        (("sink.name", "siem"), ("sink.type", "fake")): 7
+    }
+    states = _observed(metrics_module._observe_sinks)
+    assert states[(("sink.state", "retrying"),)] == 1
+    assert states[(("sink.state", "disabled"),)] == 1
+    assert states[(("sink.state", "failing"),)] == 0
+    assert _observed(metrics_module._observe_leader) == {(): 1}
+
+    metrics_module.publish(leader=False, sinks=sinks)
+
+    assert _observed(metrics_module._observe_lag) == {}
+    assert _observed(metrics_module._observe_sinks) == {}
+    assert _observed(metrics_module._observe_leader) == {(): 0}
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("no_metrics")
+async def test_a_pass_publishes_each_sinks_lag_and_state(
+    fake: FakeSink, factory, db_session: AsyncSession
+) -> None:
+    db_session.add_all([_entry(0), _entry(1), _entry(2)])
+    await db_session.commit()
+    await _add_sink(db_session, name="siem")
+    await _add_sink(db_session, name="broken", status=AuditSinkStatus.FAILING.value)
+    await _add_sink(db_session, name="off", enabled=False)
+
+    await _pass(_dispatcher(factory))
+
+    # Read once the entries are numbered and before the sends: 3 waiting each.
+    assert _observed(metrics_module._observe_lag) == {
+        (("sink.name", "broken"), ("sink.type", "fake")): 3,
+        (("sink.name", "siem"), ("sink.type", "fake")): 3,
+    }
+    states = _observed(metrics_module._observe_sinks)
+    assert states[(("sink.state", "healthy"),)] == 1
+    assert states[(("sink.state", "failing"),)] == 1
+    assert states[(("sink.state", "disabled"),)] == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("no_metrics")
+async def test_an_instance_without_the_lease_reports_no_sinks(
+    fake: FakeSink, factory, db_session: AsyncSession
+) -> None:
+    await _add_sink(db_session)
+    metrics_module.confirm_leader(60)
+    metrics_module.publish(
+        leader=True,
+        valid_for=60,
+        sinks=[metrics_module.SinkStatus("siem", "fake", True, "healthy", 5)],
+    )
+    assert await acquire_lease(db_session, "other")
+    await db_session.commit()
+
+    await _dispatcher(factory, holder="me").run_once()
+
+    assert _observed(metrics_module._observe_lag) == {}
+    assert _observed(metrics_module._observe_leader) == {(): 0}
+
+
+@pytest.mark.asyncio
+async def test_delivery_outcomes_move_the_counters(
+    fake: FakeSink, factory, db_session: AsyncSession, monkeypatch
+) -> None:
+    counted: list[tuple[str, str, Any]] = []
+    monkeypatch.setattr(
+        metrics_module, "record_delivered", lambda name, _type, n: counted.append(("ok", name, n))
+    )
+    monkeypatch.setattr(
+        metrics_module,
+        "record_failure",
+        lambda name, _type, *, permanent: counted.append(("fail", name, permanent)),
+    )
+    monkeypatch.setattr(
+        metrics_module, "record_missed", lambda name, _type, n: counted.append(("missed", name, n))
+    )
+    db_session.add_all([_entry(minute) for minute in range(5)])
+    await db_session.commit()
+    sink = await _add_sink(db_session)
+    await sequence_audit_entries(db_session)
+    await db_session.commit()
+    await db_session.execute(delete(AuditLog).where(AuditLog.seq <= 2))
+    await db_session.commit()
+    fake.answer = lambda batch: RetryableDeliveryError("503 busy", accepted=1)
+    dispatcher = _dispatcher(factory)
+
+    await dispatcher.deliver(_SinkSnapshot.of(await _sink(db_session, sink.id)))
+    fake.answer = lambda batch: PermanentDeliveryError("401 token refused")
+    await dispatcher.deliver(_SinkSnapshot.of(await _sink(db_session, sink.id)))
+
+    assert counted == [
+        ("missed", "siem", 2),
+        ("fail", "siem", False),
+        ("ok", "siem", 1),
+        ("fail", "siem", True),
+    ]
+
+
+@pytest.mark.usefixtures("no_metrics")
+def test_the_leader_claim_and_figures_expire(monkeypatch) -> None:
+    clock = [1000.0]
+    monkeypatch.setattr(metrics_module.time, "monotonic", lambda: clock[0])
+    metrics_module.confirm_leader(60)
+    metrics_module.publish(
+        leader=True,
+        sinks=[metrics_module.SinkStatus("siem", "fake", True, "healthy", 5)],
+        valid_for=30,
+    )
+
+    clock[0] += 31  # the figures are too old; the lease still holds
+    assert _observed(metrics_module._observe_leader) == {(): 1}
+    assert _observed(metrics_module._observe_lag) == {}
+    assert _observed(metrics_module._observe_sinks) == {}
+
+    clock[0] += 30  # the lease this instance last confirmed has run out
+    assert _observed(metrics_module._observe_leader) == {(): 0}
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("no_metrics")
+async def test_a_failed_pass_stops_the_leader_claim(factory, monkeypatch) -> None:
+    metrics_module.confirm_leader(60)
+    metrics_module.publish(
+        leader=True,
+        sinks=[metrics_module.SinkStatus("siem", "fake", True, "healthy", 5)],
+        valid_for=60,
+    )
+    stop = asyncio.Event()
+
+    async def unreachable(self) -> bool:
+        stop.set()
+        raise OSError("database unreachable")
+
+    monkeypatch.setattr(dispatcher_module.AuditStreamDispatcher, "run_once", unreachable)
+    seen: list[dict] = []
+    publish = metrics_module.publish
+
+    def spy(**kwargs) -> None:
+        seen.append(_observed(metrics_module._observe_leader))
+        publish(**kwargs)
+
+    monkeypatch.setattr(metrics_module, "publish", spy)
+
+    await dispatcher_module.run_dispatcher_loop(factory, stop)
+
+    assert _observed(metrics_module._observe_leader) == {(): 0}
+    # Cleared by the failed pass itself, before the loop's shutdown clears it.
+    assert seen[0] == {(): 1} and len(seen) >= 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("no_metrics")
+async def test_a_hanging_metrics_read_neither_delays_nor_holds_up_the_sends(
+    fake: FakeSink, factory, db_session: AsyncSession, monkeypatch
+) -> None:
+    db_session.add_all([_entry(0), _entry(1), _entry(2)])
+    await db_session.commit()
+    await _add_sink(db_session)
+    started: list[int] = []
+
+    async def hang(_db) -> int:
+        # The sends were already started when the metrics read begins.
+        started.append(len(dispatcher._in_flight))
+        await asyncio.sleep(30)
+        return 0
+
+    monkeypatch.setattr(dispatcher_module, "highest_audit_seq", hang)
+    monkeypatch.setattr(dispatcher_module, "METRICS_READ_TIMEOUT_SECONDS", 0.05)
+    dispatcher = _dispatcher(factory)
+
+    async with asyncio.timeout(5):
+        await _pass(dispatcher)
+
+    assert started == [1]
+    assert [event.seq for event in fake.batches[0].events] == [1, 2, 3]
+    assert _observed(metrics_module._observe_leader) == {(): 1}
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("no_metrics")
+async def test_lag_counts_entries_not_numbered_yet(
+    fake: FakeSink, factory, db_session: AsyncSession
+) -> None:
+    # A failing sink is never due, so nothing numbers the new entries.
+    await _add_sink(db_session, status=AuditSinkStatus.FAILING.value)
+    db_session.add_all([_entry(0), _entry(1)])
+    await db_session.commit()
+    await sequence_audit_entries(db_session)
+    await db_session.commit()
+    db_session.add_all([_entry(2), _entry(3), _entry(4)])
+    await db_session.commit()
+    dispatcher = _dispatcher(factory)
+    metrics_module.confirm_leader(60)
+
+    await dispatcher._refresh_metrics(force=True)
+
+    assert _observed(metrics_module._observe_lag) == {
+        (("sink.name", "siem"), ("sink.type", "fake")): 5
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_permanent_error_on_a_sink_saved_meanwhile_does_not_count_as_stopping_it(
+    fake: FakeSink, factory, db_session: AsyncSession, monkeypatch
+) -> None:
+    counted: list[bool] = []
+    monkeypatch.setattr(
+        metrics_module,
+        "record_failure",
+        lambda _name, _type, *, permanent: counted.append(permanent),
+    )
+    db_session.add(_entry(0))
+    await db_session.commit()
+    await sequence_audit_entries(db_session)
+    await db_session.commit()
+    sink = await _add_sink(db_session)
+    snapshot = _SinkSnapshot.of(await _sink(db_session, sink.id))
+    saved = await _sink(db_session, sink.id)
+    saved.revision += 1  # an admin saved the sink while the send was out
+    await db_session.commit()
+    fake.answer = lambda batch: PermanentDeliveryError("401 token refused")
+
+    await _dispatcher(factory).deliver(snapshot)
+
+    assert counted == [False]
+    assert (await _sink(db_session, sink.id)).status == AuditSinkStatus.HEALTHY.value
+
+
+@pytest.mark.asyncio
+async def test_a_gap_that_rolls_back_is_not_counted(
+    fake: FakeSink, factory, db_session: AsyncSession, monkeypatch
+) -> None:
+    missed: list[int] = []
+    monkeypatch.setattr(metrics_module, "record_missed", lambda _n, _t, count: missed.append(count))
+
+    async def broken_audit(*_args, **_kwargs) -> None:
+        raise RuntimeError("audit write failed")
+
+    monkeypatch.setattr(dispatcher_module, "emit_audit_log", broken_audit)
+    db_session.add_all([_entry(minute) for minute in range(5)])
+    await db_session.commit()
+    sink = await _add_sink(db_session)
+    await sequence_audit_entries(db_session)
+    await db_session.commit()
+    await db_session.execute(delete(AuditLog).where(AuditLog.seq <= 2))
+    await db_session.commit()
+
+    with pytest.raises(RuntimeError):
+        await _dispatcher(factory).deliver(_SinkSnapshot.of(await _sink(db_session, sink.id)))
+
+    assert missed == []
+    assert (await _sink(db_session, sink.id)).delivered_seq == 0
+
+
+def test_metrics_are_exported_only_with_an_endpoint(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from packages.core import otel
+
+    installed: list[Any] = []
+    monkeypatch.setattr(otel.metrics, "set_meter_provider", installed.append)
+    settings = SimpleNamespace(otel_exporter_otlp_metrics_endpoint=None, environment="test")
+    monkeypatch.setattr(otel, "get_settings", lambda: settings)
+
+    assert otel.setup_metrics("hegemony-api") is False
+    assert installed == []
+
+    settings.otel_exporter_otlp_metrics_endpoint = "http://otel-collector:4318/v1/metrics"
+    assert otel.setup_metrics("hegemony-api") is True
+    [provider] = installed
+    assert provider.__class__.__name__ == "MeterProvider"
+    provider.shutdown(timeout_millis=100)
+
+
+def test_the_alert_rules_use_only_exported_metrics() -> None:
+    """The shipped Prometheus rules must name metrics the module documents."""
+    import re
+    from pathlib import Path
+
+    import yaml
+
+    root = Path(__file__).resolve().parents[2]
+    rules = yaml.safe_load((root / "deploy/prometheus/audit-stream.rules.yml").read_text())
+    documented = set(re.findall(r"``(hegemony_audit_stream_\w+)``", metrics_module.__doc__ or ""))
+    used = {
+        name
+        for rule in rules["groups"][0]["rules"]
+        for name in re.findall(r"hegemony_audit_stream_\w+", rule["expr"])
+    }
+    states = {
+        state
+        for rule in rules["groups"][0]["rules"]
+        for state in re.findall(r'sink_state="(\w+)"', rule["expr"])
+    }
+
+    assert used and used <= documented
+    assert states <= set(metrics_module.STATES)

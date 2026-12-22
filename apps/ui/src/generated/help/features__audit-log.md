@@ -458,6 +458,69 @@ missing `seq` range, so the receiver can tell a gap from silence. A disabled
 sink holds nothing. `HEGEMONY_AUDIT_STREAM_ENABLED=false` stops the sending
 loop on an instance, for example on a read-only replica.
 
+### Monitoring the stream
+
+With `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` set (the compose examples point it
+at the bundled collector), the API sends these metrics over OTLP
+(OpenTelemetry Protocol) once a minute. The bundled collector serves them for
+Prometheus at `otel-collector:8889/metrics`, under these names:
+
+| Metric | What it counts |
+| --- | --- |
+| `hegemony_audit_stream_lag` | entries an enabled sink has not received yet, per `sink_name` |
+| `hegemony_audit_stream_sinks` | sinks per `sink_state`: `healthy`, `retrying`, `failing` or `disabled` |
+| `hegemony_audit_stream_leader` | 1 on the API instance holding the delivery lease, 0 on the others |
+| `hegemony_audit_stream_delivered_total` | entries receivers confirmed, per sink |
+| `hegemony_audit_stream_failures_total` | failed sends, per sink; `failure_permanent="true"` when the failure stopped the sink |
+| `hegemony_audit_stream_missed_total` | entries retention deleted before the sink received them |
+
+Only the instance holding the lease reports the lag and sink counts, at most
+15 seconds old, so each sink has one series however many API instances run.
+An instance whose passes fail (database unreachable, say) stops reporting
+itself as the lease holder at once, and one whose pass hangs stops when the
+lease it last renewed runs out, so `HegemonyAuditStreamNoLeader` fires
+instead of old figures standing in for a stalled stream. The bundled
+collector drops a series two minutes after its last update
+(`metric_expiration`), so an instance that stopped without a clean shutdown
+still counts as the lease holder for up to that long.
+The sink alerts read only the series of the instances reporting themselves
+as lease holder. A former holder that is still running reports 0 with its next
+export (once a minute by default), and from the first evaluation after
+Prometheus scrapes that export its last figures raise no alert. One that died keeps
+reporting 1 until the collector drops it, so for up to two minutes its last
+figures (read from the same database, at most that old) count as well. `promtool test rules
+deploy/prometheus/audit-stream.rules.test.yml` checks the rules.
+
+The rules tell instances apart by the `job` and `instance` labels the
+collector sets from each process. Prometheus renames those to `exported_job`
+and `exported_instance` unless the scrape job for the collector sets
+`honor_labels: true`, and without them every instance looks like the lease
+holder:
+
+```yaml
+scrape_configs:
+  - job_name: otel-collector
+    honor_labels: true
+    static_configs:
+      - targets: ["otel-collector:8889"]
+```
+
+Lag counts every committed entry an enabled sink has not received, numbered
+or not.
+
+[`deploy/prometheus/audit-stream.rules.yml`](../../deploy/prometheus/audit-stream.rules.yml)
+holds ready alert rules; load it through Prometheus `rule_files` and tune the
+thresholds:
+
+| Alert | Fires when |
+| --- | --- |
+| `HegemonyAuditStreamNoLeader` | no instance has held the lease for 5 minutes, so nothing is sent |
+| `HegemonyAuditSinkFailing` | a sink stopped after a permanent error |
+| `HegemonyAuditSinkRetrying` | a sink has been retrying for 15 minutes |
+| `HegemonyAuditSinkDisabled` | a sink has been turned off for an hour, so its receiver misses entries |
+| `HegemonyAuditSinkLagging` | a sink is over 10,000 entries behind and not catching up |
+| `HegemonyAuditSinkMissedEntries` | retention deleted entries a sink never received |
+
 ## Access decisions
 
 A refused request is recorded too. When a signed-in caller lacks the role,
