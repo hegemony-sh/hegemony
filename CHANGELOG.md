@@ -1,3 +1,30 @@
+# [1.1.0-rc.7](https://github.com/hegemony-sh/hegemony/compare/v1.1.0-rc.6...v1.1.0-rc.7) (2026-12-22)
+
+
+### Bug Fixes
+
+* **api,ui:** export step config under params, keep container options ([79e0d48](https://github.com/hegemony-sh/hegemony/commit/79e0d48cf75485d91f47e127ae7ea7596990063f))
+* **api,ui:** keep step settings under params, deprecate config ([b15e71f](https://github.com/hegemony-sh/hegemony/commit/b15e71f7ca0a80bb1df9fe8ab3eb100786f4f506))
+* **api,ui:** leave malformed params to the schema, keep __proto__ keys ([f4bcc3e](https://github.com/hegemony-sh/hegemony/commit/f4bcc3e39974ff773aeb9cea0d0c786844ebad72))
+* **api:** close the retention, preset and lease gaps in the audit stream ([ad90dfe](https://github.com/hegemony-sh/hegemony/commit/ad90dfeebf4fb0d9445558d60d715b04d0dd8bad))
+* **api:** correct audit stream lag, counters and collector config ([54b90d9](https://github.com/hegemony-sh/hegemony/commit/54b90d9880a7b124f48520e9621403f5bc8dac00))
+* **api:** keep the stream lease during sends and resolve sinks off the loop ([eaf7e2c](https://github.com/hegemony-sh/hegemony/commit/eaf7e2c9c3fc310b97bd62efcd2f987287acacff))
+* **api:** read merged step settings in the loop check, keep aliases ([d974e1c](https://github.com/hegemony-sh/hegemony/commit/d974e1c76b5b58a8c219c15d6e5c78753748a792))
+* **api:** regenerate the API contract for the disable-only sink update ([431b30d](https://github.com/hegemony-sh/hegemony/commit/431b30d6e8ddb371277f44819d831fa1bad77c81))
+* **api:** report a sink host that does not resolve as a failure that may pass ([0a64808](https://github.com/hegemony-sh/hegemony/commit/0a64808db41dbb0f6199bb77d8c80392add878df))
+* **api:** send to each audit sink on its own and fence outcomes by revision ([2fd4c07](https://github.com/hegemony-sh/hegemony/commit/2fd4c075a73ab6f1f88824ce90f6e073edac13c0))
+* **api:** start audit sends before the metrics read ([10ee4b8](https://github.com/hegemony-sh/hegemony/commit/10ee4b84fc1976961f559a4df5b97c47397b295f))
+* **api:** stop claiming the audit stream lease when passes fail ([f190762](https://github.com/hegemony-sh/hegemony/commit/f1907623256c6970de0d5a504c822f3f0a0f0d52))
+* **api:** write a CEF field label only with its value ([5768267](https://github.com/hegemony-sh/hegemony/commit/5768267f1df3b6b47ae8940c282186889000bd05))
+* **db:** give audit_sinks.status a plain string server default ([6d35ae0](https://github.com/hegemony-sh/hegemony/commit/6d35ae07577dac9144f6a232ff9cc0555a14a686))
+* **deploy:** read audit sink alerts from the lease holder only ([9dc2c06](https://github.com/hegemony-sh/hegemony/commit/9dc2c06f39e514fba64a78322a6fc573e42e6520))
+
+
+### Features
+
+* **api:** export audit stream metrics and ship alert rules ([5bcb5b9](https://github.com/hegemony-sh/hegemony/commit/5bcb5b9e8ccd7bc9b4c2b4ae9e33d89816958e0c))
+* **api:** stream the audit log to platform-wide sinks ([42f767e](https://github.com/hegemony-sh/hegemony/commit/42f767eb51d073aeb998956a7d9de0c2bbcb0a06))
+
 # [1.1.0-rc.6](https://github.com/hegemony-sh/hegemony/compare/v1.1.0-rc.5...v1.1.0-rc.6) (2026-12-21)
 
 
