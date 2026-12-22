@@ -504,6 +504,7 @@ scrape_configs:
     static_configs:
       - targets: ["otel-collector:8889"]
 ```
+
 Lag counts every committed entry an enabled sink has not received, numbered
 or not.
 
