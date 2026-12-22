@@ -46,8 +46,16 @@ exporters:
   # hegemony_audit_stream_lag); deploy/prometheus/ has alert rules for them.
   prometheus:
     endpoint: "0.0.0.0:8889"
-    resource_to_telemetry_conversion:
-      enabled: true
+    # Resource attributes (deployment.environment, service.version) become
+    # labels; service.name and service.instance.id already become job and
+    # instance.
+    resource_constant_labels:
+      included: ["*"]
+      excluded: [service.name, service.instance.id, service.namespace]
+    # Drop a series two minutes after its last update (the default is five),
+    # so a stopped instance stops counting as the lease holder soon. Keep it
+    # above OTEL_METRIC_EXPORT_INTERVAL (60 s) and the scrape interval.
+    metric_expiration: 2m
 
 extensions:
   health_check:

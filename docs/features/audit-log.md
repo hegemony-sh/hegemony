@@ -477,8 +477,12 @@ Only the instance holding the lease reports the lag and sink counts, at most
 An instance whose passes fail (database unreachable, say) stops reporting
 itself as the lease holder at once, and one whose pass hangs stops when the
 lease it last renewed runs out, so `HegemonyAuditStreamNoLeader` fires
-instead of old figures standing in for a stalled stream.
-Lag counts entries the dispatcher has numbered, which happens every poll.
+instead of old figures standing in for a stalled stream. The bundled
+collector drops a series two minutes after its last update
+(`metric_expiration`), so an instance that stopped without a clean shutdown
+still counts as the lease holder for up to that long.
+Lag counts every committed entry an enabled sink has not received, numbered
+or not.
 
 [`deploy/prometheus/audit-stream.rules.yml`](../../deploy/prometheus/audit-stream.rules.yml)
 holds ready alert rules; load it through Prometheus `rule_files` and tune the

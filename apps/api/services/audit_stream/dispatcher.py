@@ -60,7 +60,7 @@ from hegemony_audit_sink_sdk import (
     PermanentDeliveryError,
     RetryableDeliveryError,
 )
-from sqlalchemy import or_, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from packages.core import get_settings
@@ -313,6 +313,14 @@ class AuditStreamDispatcher:
         try:
             async with asyncio.timeout(METRICS_READ_TIMEOUT_SECONDS), self._session_factory() as db:
                 highest = await highest_audit_seq(db)
+                # Entries are numbered only while some sink is due, so a sink
+                # that is failing or backing off would otherwise hide newer
+                # ones; every unnumbered entry is newer than the highest seq.
+                unnumbered = (
+                    await db.execute(
+                        select(func.count()).select_from(AuditLog).where(AuditLog.seq.is_(None))
+                    )
+                ).scalar_one()
                 rows = (
                     await db.execute(
                         select(
@@ -341,7 +349,7 @@ class AuditStreamDispatcher:
                     sink_type=row.sink_type,
                     enabled=row.enabled,
                     status=row.status,
-                    lag=max(0, highest - row.delivered_seq),
+                    lag=max(0, highest - row.delivered_seq) + unnumbered,
                 )
                 for row in rows
             ],
@@ -420,6 +428,9 @@ class AuditStreamDispatcher:
                 await db.commit()
                 if not moved:
                     return DeliveryResult(sink_id=sink.id)
+                # Counted once the checkpoint is committed, so a pass that
+                # rolls back and finds the same gap again counts it once.
+                metrics.record_missed(sink.name, sink.sink_type, gap[1] - gap[0] + 1)
                 sink = dataclasses.replace(sink, delivered_seq=first_seq - 1)
             settings = get_settings()
             events: list[AuditEvent] = []
@@ -501,7 +512,6 @@ class AuditStreamDispatcher:
         )
         if not get_rowcount(result):
             return False
-        metrics.record_missed(sink.name, sink.sink_type, gap[1] - gap[0] + 1)
         with bind_audit_context(system_audit_context(SYSTEM_ACTOR_KIND)):
             await emit_audit_log(
                 db,
@@ -592,7 +602,11 @@ class AuditStreamDispatcher:
                         },
                     )
             await db.commit()
-        metrics.record_failure(sink.name, sink.sink_type, permanent=permanent)
+        # "permanent" means the failure stopped the sink; a sink an admin saved
+        # meanwhile was not changed, so the attempt counts as an ordinary one.
+        metrics.record_failure(
+            sink.name, sink.sink_type, permanent=permanent and bool(get_rowcount(result))
+        )
         if accepted and get_rowcount(result):
             metrics.record_delivered(sink.name, sink.sink_type, accepted)
         log = logger.error if permanent else logger.warning

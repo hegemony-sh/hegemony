@@ -1117,6 +1117,82 @@ async def test_a_hanging_metrics_read_neither_delays_nor_holds_up_the_sends(
     assert _observed(metrics_module._observe_leader) == {(): 1}
 
 
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("no_metrics")
+async def test_lag_counts_entries_not_numbered_yet(
+    fake: FakeSink, factory, db_session: AsyncSession
+) -> None:
+    # A failing sink is never due, so nothing numbers the new entries.
+    await _add_sink(db_session, status=AuditSinkStatus.FAILING.value)
+    db_session.add_all([_entry(0), _entry(1)])
+    await db_session.commit()
+    await sequence_audit_entries(db_session)
+    await db_session.commit()
+    db_session.add_all([_entry(2), _entry(3), _entry(4)])
+    await db_session.commit()
+    dispatcher = _dispatcher(factory)
+    metrics_module.confirm_leader(60)
+
+    await dispatcher._refresh_metrics(force=True)
+
+    assert _observed(metrics_module._observe_lag) == {
+        (("sink.name", "siem"), ("sink.type", "fake")): 5
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_permanent_error_on_a_sink_saved_meanwhile_does_not_count_as_stopping_it(
+    fake: FakeSink, factory, db_session: AsyncSession, monkeypatch
+) -> None:
+    counted: list[bool] = []
+    monkeypatch.setattr(
+        metrics_module,
+        "record_failure",
+        lambda _name, _type, *, permanent: counted.append(permanent),
+    )
+    db_session.add(_entry(0))
+    await db_session.commit()
+    await sequence_audit_entries(db_session)
+    await db_session.commit()
+    sink = await _add_sink(db_session)
+    snapshot = _SinkSnapshot.of(await _sink(db_session, sink.id))
+    saved = await _sink(db_session, sink.id)
+    saved.revision += 1  # an admin saved the sink while the send was out
+    await db_session.commit()
+    fake.answer = lambda batch: PermanentDeliveryError("401 token refused")
+
+    await _dispatcher(factory).deliver(snapshot)
+
+    assert counted == [False]
+    assert (await _sink(db_session, sink.id)).status == AuditSinkStatus.HEALTHY.value
+
+
+@pytest.mark.asyncio
+async def test_a_gap_that_rolls_back_is_not_counted(
+    fake: FakeSink, factory, db_session: AsyncSession, monkeypatch
+) -> None:
+    missed: list[int] = []
+    monkeypatch.setattr(metrics_module, "record_missed", lambda _n, _t, count: missed.append(count))
+
+    async def broken_audit(*_args, **_kwargs) -> None:
+        raise RuntimeError("audit write failed")
+
+    monkeypatch.setattr(dispatcher_module, "emit_audit_log", broken_audit)
+    db_session.add_all([_entry(minute) for minute in range(5)])
+    await db_session.commit()
+    sink = await _add_sink(db_session)
+    await sequence_audit_entries(db_session)
+    await db_session.commit()
+    await db_session.execute(delete(AuditLog).where(AuditLog.seq <= 2))
+    await db_session.commit()
+
+    with pytest.raises(RuntimeError):
+        await _dispatcher(factory).deliver(_SinkSnapshot.of(await _sink(db_session, sink.id)))
+
+    assert missed == []
+    assert (await _sink(db_session, sink.id)).delivered_seq == 0
+
+
 def test_metrics_are_exported_only_with_an_endpoint(monkeypatch) -> None:
     from types import SimpleNamespace
 
