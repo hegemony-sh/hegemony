@@ -310,6 +310,11 @@ def test_the_version_and_the_notes_read_commits_with_the_same_preset() -> None:
         ("feat(api)!: drop a route", ["feat", "api", "drop a route"], True),
         ("fix!: drop a route", ["fix", None, "drop a route"], True),
         ("feat(api): add a route", ["feat", "api", "add a route"], False),
+        (
+            "fix(parser): handle feat(api)!: headers",
+            ["fix", "parser", "handle feat(api)!: headers"],
+            False,
+        ),
         ("fix(ui): stop! wait: retry", ["fix", "ui", "stop! wait: retry"], False),
     ],
 )

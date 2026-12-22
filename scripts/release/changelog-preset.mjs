@@ -40,9 +40,10 @@ const ISSUE_NUMBER = /^\d+$/;
 
 // The angular header pattern with an optional `!`, and the same header with
 // the `!` required, which is how conventional-commits-parser recognises a
-// breaking change that has no footer.
-export const HEADER = /^(\w*)(?:\((.*)\))?!?: (.*)$/;
-export const BREAKING_HEADER = /^(\w*)(?:\((.*)\))?!: (.*)$/;
+// breaking change that has no footer. The scope stops at its closing
+// parenthesis, so a `!:` quoted in the subject marks nothing.
+export const HEADER = /^(\w*)(?:\(([^)]*)\))?!?: (.*)$/;
+export const BREAKING_HEADER = /^(\w*)(?:\(([^)]*)\))?!: (.*)$/;
 
 export function stripTrailers(text) {
   const lines = String(text).trimEnd().split("\n");

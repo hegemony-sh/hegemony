@@ -794,7 +794,7 @@ def print_summary(root: Path, summary: Summary, *, failed: bool) -> None:
         _say("Next:")
         _say(f"  - run the tests: uv run pytest {tests} tests/docs tests/release -q")
         _say(f'  - review the diff and commit, e.g. "build(deps): pin {short} {version}"')
-        _say('    (use "fix(deps): ..." when the bump brings a security fix, or it ships nothing)')
+        _say('    (use "fix(deps): ..." for a security fix in a plugin that ships)')
         if files is not None and any(line.endswith(LICENSES_RELATIVE_PATH) for line in files):
             _say(
                 f"  - {LICENSES_RELATIVE_PATH} changed, which the docs freshness check maps to "
