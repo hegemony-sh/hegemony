@@ -2863,11 +2863,23 @@ class FlowGraphNode(BaseModel):
     # Policy (contains timeout_sec, retries, on_failure, etc.)
     policy: StepPolicy | None = Field(None, description="Step execution policy")
 
-    # Handler-specific configuration
-    config: dict[str, Any] = Field(default_factory=dict, description="Handler-specific config")
+    # Handler settings. ``params`` is the one place for them; ``config`` is the
+    # older key, folded into ``params`` on every save and import
+    # (services/flow_serializer.fold_step_config_into_params).
+    config: dict[str, Any] = Field(
+        default_factory=dict,
+        deprecated="Use params. config is folded into params when the flow is saved or imported.",
+        description=(
+            "Deprecated: use params. The older key for the step's handler settings. A save "
+            "or import moves its keys into params (a key in both keeps the params value) "
+            "and leaves config empty; container-backed steps refuse it."
+        ),
+    )
     params: dict[str, Any] = Field(
         default_factory=dict,
-        description="Step params with templating: {{inputs.var}}, {{device.field}}",
+        description=(
+            "The step's handler settings, with templating: {{inputs.var}}, {{device.field}}"
+        ),
     )
 
     # File attachment mounting (for container handler steps)

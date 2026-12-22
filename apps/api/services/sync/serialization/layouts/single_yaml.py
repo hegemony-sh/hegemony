@@ -75,7 +75,11 @@ from ....egress_admission import (
     refuse_host_access_additions_for_import,
     refuse_host_access_attachment_changes_for_import,
 )
-from ....flow_serializer import FLOW_DEFAULTS, deserialize_flow_definition
+from ....flow_serializer import (
+    FLOW_DEFAULTS,
+    deserialize_flow_definition,
+    legacy_step_config_warnings,
+)
 from ....flow_versioning import (
     commit_flow_draft_snapshot,
     flow_draft_needs_commit,
@@ -1810,6 +1814,13 @@ async def import_single_yaml(
         _normalize_display_names(bundle, result)
         if not result.success:
             return result
+        # Flattening hydrates each flow, which moves settings under the
+        # deprecated ``config`` key into ``params``: read which steps had
+        # them first, so a dry run and an import both say so.
+        for flow in bundle.flows:
+            result.warnings.extend(
+                legacy_step_config_warnings(flow.definition, flow_name=flow.name)
+            )
         family_payloads = _to_import_payloads(
             bundle, force_schedule_disabled=force_schedule_disabled
         )

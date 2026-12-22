@@ -42,7 +42,7 @@ from ..schemas import (
     InterfaceGraph,
 )
 from ..schemas_config_exchange import FlowBundle
-from .flow_serializer import deserialize_flow_definition
+from .flow_serializer import deserialize_flow_definition, legacy_step_config_warnings
 from .sync._shared.yaml_safe import CheckedSafeLoader
 
 #: Values a text may stand for once its aliases (``*name``) are expanded. An
@@ -126,6 +126,9 @@ class ParsedFlowYaml:
     request: FlowDefinitionCreate
     root: yaml.Node
     locate: _Locator = field(repr=False)
+    #: Steps whose settings were under the deprecated ``config`` key and are
+    #: saved under ``params`` (see ``legacy_step_config_warnings``).
+    config_warnings: list[str] = field(default_factory=list)
 
 
 # ── Positions ────────────────────────────────────────────────
@@ -675,4 +678,7 @@ def parse_flow_yaml(text: str, current_text: str) -> ParsedFlowYaml:
         request = FlowDefinitionCreate.model_validate(payload)
     except ValidationError as exc:
         raise FlowYamlError(_validation_issues(exc, locate)) from exc
-    return ParsedFlowYaml(request=request, root=root, locate=locate)
+    config_warnings = legacy_step_config_warnings(definition, flow_name=str(flow.get("name") or ""))
+    return ParsedFlowYaml(
+        request=request, root=root, locate=locate, config_warnings=config_warnings
+    )
