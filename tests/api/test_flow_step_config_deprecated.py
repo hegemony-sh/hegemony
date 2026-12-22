@@ -248,6 +248,30 @@ async def test_the_yaml_tab_warns_about_config(db_session: AsyncSession) -> None
     assert check.changed is False
 
 
+async def test_the_yaml_tab_still_refuses_malformed_params(db_session: AsyncSession) -> None:
+    """A list under params is a mistake to report, not a slot for config to fill."""
+    flow = FlowDefinition(
+        name="Typo", definition_json=_graph(_step(params={"attempts": 3})), version=1
+    )
+    db_session.add(flow)
+    await db_session.commit()
+    preview = (await get_flow_yaml_preview(flow_id=flow.id, version=None, db=db_session)).body
+    data = yaml.safe_load(preview)
+    node = _node(data["flows"][0]["definition"])
+    node["config"] = node.pop("params")
+    node["params"] = ["attempts"]
+
+    check = await check_flow_yaml(
+        flow_id=flow.id,
+        request=FlowYamlCheckRequest(yaml=yaml.safe_dump(data, sort_keys=False)),
+        principal=_principal(),
+        db=db_session,
+    )
+
+    assert not check.valid
+    assert any("params" in e.message for e in check.errors), check.errors
+
+
 # ── Configuration Exchange import ────────────────────────────────────────────
 
 

@@ -231,6 +231,25 @@ test.describe('Step editor params', () => {
     expect(assertNode?.config).toEqual({ egress_mode: 'deny-all' });
   });
 
+  test('a config key named __proto__ is kept as a setting', async ({ page }) => {
+    // JSON.parse makes "__proto__" an own key, as the API response does; an
+    // object literal would set the prototype instead.
+    const config = JSON.parse(
+      '{"artifact_step_id": "check-router", "target_role": "core", ' +
+        '"command": "show version", "__proto__": {"keep": "me"}}',
+    ) as Record<string, unknown>;
+    await openFlowEditor(page, {}, config);
+    await openStep(page, 'Assert Version');
+    await openStepSection(page, 'Handler');
+    const picker = page.getByRole('combobox', { name: 'Evidence Output' });
+    await picker.click();
+    await page.getByRole('option', { name: 'core / show ip route' }).click();
+
+    const nodes = await saveDraft(page);
+    const params = nodes.find((node) => node.id === 'assert-version')?.params ?? {};
+    expect(Object.getOwnPropertyDescriptor(params, '__proto__')?.value).toEqual({ keep: 'me' });
+  });
+
   test('a params value wins over the same key under config', async ({ page }) => {
     await openFlowEditor(
       page,

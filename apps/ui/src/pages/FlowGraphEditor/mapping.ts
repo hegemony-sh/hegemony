@@ -149,8 +149,9 @@ function stepSettingsFromApi(apiNode: {
   if (!hasConfig || apiNode.handler === 'container.run') {
     return { ...(config && { config }), ...(params && { params }) };
   }
-  const moved: Record<string, unknown> = {};
-  const kept: Record<string, unknown> = {};
+  // No prototype, so a key named `__proto__` is kept as a setting.
+  const moved: Record<string, unknown> = Object.create(null);
+  const kept: Record<string, unknown> = Object.create(null);
   for (const [key, value] of Object.entries(config)) {
     (CONTAINER_ADMISSION_FIELDS.has(key) ? kept : moved)[key] = value;
   }

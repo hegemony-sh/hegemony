@@ -185,9 +185,14 @@ def _foldable_config_keys(node: dict) -> list[str]:
     Container options (:data:`CONTAINER_ADMISSION_FIELDS`) stay where they
     are on every node for the same reason: admission refuses or drops them
     there.
+
+    None when ``params`` is there but is not a mapping: replacing it would
+    hide the mistake from the schema check that reports it.
     """
     config = node.get("config")
     if not isinstance(config, dict) or not config:
+        return []
+    if "params" in node and not isinstance(node["params"], dict):
         return []
     if is_container_backed_handler(node.get("handler")):
         return []
