@@ -426,6 +426,14 @@ admin:
   # Audit log retention cleanup (every organization). Platform-classified path,
   # so only a platform admin satisfies it.
   - POST /audit-logs/cleanup
+  # Audit stream sinks (platform-wide)
+  - GET /settings/audit-sinks
+  - GET /settings/audit-sinks/types
+  - GET /settings/audit-sinks/{sink_id}
+  - POST /settings/audit-sinks
+  - PATCH /settings/audit-sinks/{sink_id}
+  - DELETE /settings/audit-sinks/{sink_id}
+  - POST /settings/audit-sinks/{sink_id}/test
   # Devices
   - POST /devices
   - POST /devices/bulk/delete

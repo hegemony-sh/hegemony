@@ -211,6 +211,11 @@ import type {
   CapabilityItem,
   CapabilitiesResponse,
   VersionInfo,
+  AuditSinkRead,
+  AuditSinkCreate,
+  AuditSinkUpdate,
+  AuditSinkTypeRead,
+  AuditSinkTestResponse,
 } from './contract';
 import type { ProviderSchema } from '@/lib/secrets/types';
 import { parseStepUpChallenge, requestStepUp } from '@/auth/stepUp';
@@ -2053,6 +2058,63 @@ export async function deleteTrustedCa(caId: string): Promise<void> {
   if (!response.ok) {
     await handleResponse<void>(response);
   }
+}
+
+// ---------------------------------------------------------------------------
+// Audit stream sinks (platform-wide destinations the audit log is streamed to)
+// ---------------------------------------------------------------------------
+
+export async function listAuditSinkTypes(): Promise<AuditSinkTypeRead[]> {
+  const response = await fetch(`${API_BASE}/settings/audit-sinks/types`, {
+    headers: createHeaders(),
+  });
+  return handleResponse<AuditSinkTypeRead[]>(response);
+}
+
+export async function listAuditSinks(): Promise<AuditSinkRead[]> {
+  const response = await fetch(`${API_BASE}/settings/audit-sinks`, {
+    headers: createHeaders(),
+  });
+  return handleResponse<AuditSinkRead[]>(response);
+}
+
+export async function createAuditSink(sink: AuditSinkCreate): Promise<AuditSinkRead> {
+  const response = await fetch(`${API_BASE}/settings/audit-sinks`, {
+    method: 'POST',
+    headers: createHeaders('application/json'),
+    body: JSON.stringify(sink),
+  });
+  return handleResponse<AuditSinkRead>(response);
+}
+
+export async function updateAuditSink(
+  sinkId: string,
+  sink: AuditSinkUpdate,
+): Promise<AuditSinkRead> {
+  const response = await fetch(`${API_BASE}/settings/audit-sinks/${sinkId}`, {
+    method: 'PATCH',
+    headers: createHeaders('application/json'),
+    body: JSON.stringify(sink),
+  });
+  return handleResponse<AuditSinkRead>(response);
+}
+
+export async function deleteAuditSink(sinkId: string): Promise<void> {
+  const response = await fetch(`${API_BASE}/settings/audit-sinks/${sinkId}`, {
+    method: 'DELETE',
+    headers: createHeaders(),
+  });
+  if (!response.ok) {
+    await handleResponse<void>(response);
+  }
+}
+
+export async function testAuditSink(sinkId: string): Promise<AuditSinkTestResponse> {
+  const response = await fetch(`${API_BASE}/settings/audit-sinks/${sinkId}/test`, {
+    method: 'POST',
+    headers: createHeaders(),
+  });
+  return handleResponse<AuditSinkTestResponse>(response);
 }
 
 // ---------------------------------------------------------------------------

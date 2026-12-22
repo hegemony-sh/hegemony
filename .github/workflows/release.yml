@@ -114,8 +114,9 @@ jobs:
         uses: ./.github/actions/checkout-siblings
         with:
           repos: >-
-            hegemony-inventory-plugins hegemony-notification-plugins
-            hegemony-secret-plugins hegemony-step-plugins
+            hegemony-audit-sink-plugins hegemony-inventory-plugins
+            hegemony-notification-plugins hegemony-secret-plugins
+            hegemony-step-plugins
 
       # No token in the remote URL: written there, it sits in .git/config for
       # every later step to read. semantic-release authenticates its pushes

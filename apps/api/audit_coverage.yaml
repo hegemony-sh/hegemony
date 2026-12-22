@@ -670,6 +670,18 @@ audited:
     resource_type: permission_override
     actions: [create, update]
     snapshot: both
+  - route: POST /settings/audit-sinks
+    resource_type: audit_sink
+    actions: [create]
+    snapshot: after
+  - route: DELETE /settings/audit-sinks/{sink_id}
+    resource_type: audit_sink
+    actions: [delete]
+    snapshot: before
+  - route: PATCH /settings/audit-sinks/{sink_id}
+    resource_type: audit_sink
+    actions: [update]
+    snapshot: both
   - route: POST /settings/secrets-backends
     resource_type: secret_backend
     actions: [create]
@@ -904,6 +916,8 @@ exempt:
     reason: read-only validation
   - route: POST /secrets/{secret_id}/duplicate
     reason: not implemented; answers 501
+  - route: POST /settings/audit-sinks/{sink_id}/test
+    reason: connectivity probe; sends no audit events and nothing changes
   - route: POST /settings/secrets-backends/{backend_id}/test
     reason: connectivity probe; nothing changes
   - route: POST /variable-contexts

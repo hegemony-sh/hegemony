@@ -104,3 +104,31 @@ async def sequence_audit_entries(db: AsyncSession, *, batch_size: int = SEQUENCE
             .values(last_seq=highest + len(ids))
         )
     return len(ids)
+
+
+async def lock_audit_sequence(db: AsyncSession) -> None:
+    """Take the sequencer's row lock until the transaction ends.
+
+    Besides numbering, the lock orders retention against audit stream sinks:
+    retention takes it before it reads the sinks' checkpoints and holds it
+    while it deletes, and adding or enabling a sink takes it too. So a sink
+    enabled while a retention pass runs waits for the pass, and the next pass
+    sees it.
+    """
+    await _lock_highest(db)
+
+
+async def sequence_all_audit_entries(
+    db: AsyncSession, *, batch_size: int = SEQUENCE_BATCH_SIZE
+) -> int:
+    """Number every committed entry that has none yet, in passes of ``batch_size``.
+
+    For the few places that must know every entry committed so far has a
+    number (starting a sink from now, retention). The caller commits.
+    """
+    total = 0
+    while True:
+        numbered = await sequence_audit_entries(db, batch_size=batch_size)
+        total += numbered
+        if numbered < batch_size:
+            return total

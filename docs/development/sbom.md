@@ -175,7 +175,8 @@ its `pkg:pypi/...` package URL and the hashes `uv.lock` verifies; the local
 registry extension carries none, since a `pkg:pypi/...` would name a registry
 release that may not be these bytes. Those licences are checked where they are stated, by
 `task licenses:plugins`, which also runs each plugin repository's own image
-licence gate at its pin; the images a plugin repository publishes (today
+licence gate at its pin (all five pinned repositories, the audit sink one
+included); the images a plugin repository publishes (today
 `ghcr.io/hegemony-sh/ansible-runner`, `ghcr.io/hegemony-sh/opentofu-runner` and
 `ghcr.io/hegemony-sh/git-runner`)
 are outside these bills of materials and carry their own notices (see

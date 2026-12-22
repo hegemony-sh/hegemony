@@ -164,6 +164,9 @@ Which API routes write an entry to the [audit log](../features/audit-log.md), an
 | `PUT` | `/settings/permissions/actions/step-up` | `permission_step_up_override` | `create`, `update` | both |
 | `PUT` | `/settings/permissions/actions/override` | `permission_action_override` | `create`, `update` | both |
 | `PUT` | `/settings/permissions/override` | `permission_override` | `create`, `update` | both |
+| `POST` | `/settings/audit-sinks` | `audit_sink` | `create` | after |
+| `DELETE` | `/settings/audit-sinks/{sink_id}` | `audit_sink` | `delete` | before |
+| `PATCH` | `/settings/audit-sinks/{sink_id}` | `audit_sink` | `update` | both |
 | `POST` | `/settings/secrets-backends` | `secret_backend` | `create` | after |
 | `DELETE` | `/settings/secrets-backends/{backend_id}` | `secret_backend` | `delete` | before |
 | `PATCH` | `/settings/secrets-backends/{backend_id}` | `secret_backend` | `update` | both |
@@ -259,6 +262,7 @@ Routes that change nothing durable, or whose effects another record already capt
 | `POST` | `/notifications/destinations/test-config` | read-only probe of a submitted config |
 | `POST` | `/schedules/validate-cron` | read-only validation |
 | `POST` | `/secrets/{secret_id}/duplicate` | not implemented; answers 501 |
+| `POST` | `/settings/audit-sinks/{sink_id}/test` | connectivity probe; sends no audit events and nothing changes |
 | `POST` | `/settings/secrets-backends/{backend_id}/test` | connectivity probe; nothing changes |
 | `POST` | `/variable-contexts` | read-only query carried in a POST body |
 | `POST` | `/variable-contexts/validate` | read-only validation |

@@ -12,8 +12,9 @@ import pytest
 from sqlalchemy import func, select
 
 from apps.api.audit import cleanup_old_audit_logs
-from apps.api.models import AuditLog
+from apps.api.models import AuditLog, AuditSink
 from apps.api.routers.audit_log import run_audit_log_cleanup
+from apps.api.services.audit_sequence import sequence_audit_entries
 from apps.api.services.maintenance import JobSpec, _run_claimed_job, build_default_registry
 from apps.api.services.maintenance.jobs.audit_log_retention import run as retention_job
 from packages.core.enums import MaintenanceJobStatus
@@ -170,3 +171,124 @@ async def test_a_negative_bound_is_refused(db_session, monkeypatch):
     monkeypatch.setattr(get_settings(), "audit_retention_days", 1)
     with pytest.raises(ValueError):
         await cleanup_old_audit_logs(db_session, batch_size=-1)
+
+
+# ---------------------------------------------------------------------------
+# Audit stream hold
+# ---------------------------------------------------------------------------
+
+
+def _sink(*, delivered_seq: int, enabled: bool = True) -> AuditSink:
+    return AuditSink(
+        id=uuid4(),
+        name=f"siem-{uuid4().hex[:6]}",
+        sink_type="fake",
+        event_format="hegemony.v1",
+        config={},
+        enabled=enabled,
+        delivered_seq=delivered_seq,
+        status="healthy",
+        consecutive_failures=0,
+        created_at=datetime.now(UTC),
+    )
+
+
+async def _numbered_rows(db, ages: list[int]) -> None:
+    db.add_all([_row(age) for age in ages])
+    await db.commit()
+    await sequence_audit_entries(db)
+    await db.commit()
+
+
+async def _ages_left(db) -> list[int]:
+    rows = await db.execute(select(AuditLog.ts).where(AuditLog.event_type == "entity.created"))
+    now = datetime.now(UTC)
+    return sorted(round((now - ts.replace(tzinfo=UTC)).days) for (ts,) in rows)
+
+
+@pytest.mark.asyncio
+async def test_retention_keeps_what_an_enabled_sink_has_not_received(db_session, monkeypatch):
+    monkeypatch.setattr(get_settings(), "audit_retention_days", 30)
+    monkeypatch.setattr(get_settings(), "audit_stream_max_hold_days", 30)
+    # Oldest first, so seq 1 is 50 days old and seq 3 is 40 days old.
+    await _numbered_rows(db_session, [50, 45, 40, 1])
+    db_session.add_all([_sink(delivered_seq=1), _sink(delivered_seq=0, enabled=False)])
+    await db_session.commit()
+
+    result = await cleanup_old_audit_logs(db_session)
+    await db_session.commit()
+
+    assert result.deleted == 1
+    assert await _ages_left(db_session) == [1, 40, 45]
+
+
+@pytest.mark.asyncio
+async def test_the_hold_ends_after_the_maximum(db_session, monkeypatch):
+    monkeypatch.setattr(get_settings(), "audit_retention_days", 30)
+    monkeypatch.setattr(get_settings(), "audit_stream_max_hold_days", 10)
+    await _numbered_rows(db_session, [50, 45, 35, 1])
+    db_session.add(_sink(delivered_seq=0))
+    await db_session.commit()
+
+    result = await cleanup_old_audit_logs(db_session)
+    await db_session.commit()
+
+    assert result.deleted == 2
+    assert await _ages_left(db_session) == [1, 35]
+
+
+@pytest.mark.asyncio
+async def test_a_disabled_sink_holds_nothing(db_session, monkeypatch):
+    monkeypatch.setattr(get_settings(), "audit_retention_days", 30)
+    await _numbered_rows(db_session, [50, 45, 1])
+    db_session.add(_sink(delivered_seq=0, enabled=False))
+    await db_session.commit()
+
+    result = await cleanup_old_audit_logs(db_session)
+    await db_session.commit()
+
+    assert result.deleted == 2
+
+
+@pytest.mark.asyncio
+async def test_entries_past_the_hold_are_numbered_before_they_go(db_session, monkeypatch):
+    """An entry deleted unnumbered would leave no hole, so no gap would be recorded."""
+    monkeypatch.setattr(get_settings(), "audit_retention_days", 30)
+    monkeypatch.setattr(get_settings(), "audit_stream_max_hold_days", 10)
+    # A failing sink never let the dispatcher number these.
+    db_session.add_all([_row(50), _row(45), _row(1)])
+    db_session.add(_sink(delivered_seq=0))
+    await db_session.commit()
+
+    result = await cleanup_old_audit_logs(db_session)
+    await db_session.commit()
+
+    assert result.deleted == 2
+    [(seq,)] = (
+        await db_session.execute(
+            select(AuditLog.seq).where(AuditLog.event_type == "entity.created")
+        )
+    ).all()
+    # The survivor holds seq 3: seqs 1 and 2 are the hole the sink reports as a gap.
+    assert seq == 3
+
+
+@pytest.mark.asyncio
+async def test_retention_takes_the_lock_that_adding_a_sink_takes(db_session, monkeypatch):
+    import apps.api.services.audit_sequence as audit_sequence
+
+    monkeypatch.setattr(get_settings(), "audit_retention_days", 30)
+    calls: list[str] = []
+    real = audit_sequence.lock_audit_sequence
+
+    async def spy(db):
+        calls.append("lock")
+        await real(db)
+
+    monkeypatch.setattr(audit_sequence, "lock_audit_sequence", spy)
+    db_session.add(_row(50))
+    await db_session.commit()
+
+    await cleanup_old_audit_logs(db_session)
+
+    assert calls == ["lock"]

@@ -428,6 +428,16 @@ SIEM with the `logs` overlay, which has Docker send every line to the
 collector, and set `HEGEMONY_AUDIT_LOG_MIRROR=true` so the audit trail goes
 with them. See [Log Shipping](log-shipping.md).
 
+For the audit log itself, an audit sink is the stronger path: entries go to
+the SIEM in order, at least once, with retries and an `audit_stream.gap` entry
+if retention ever outruns delivery
+([Streaming the log](../features/audit-log.md#streaming-the-log)). In
+production, use TLS (syslog over TLS or HTTPS), keep the sink's credential in
+a secret store rather than an environment variable, and leave
+`HEGEMONY_AUDIT_STREAM_ALLOW_LOCAL_DESTINATIONS` off. Behind several API
+replicas only one sends at a time; set `HEGEMONY_AUDIT_STREAM_INSTANCE_ID` so
+the receiver can tell this deployment from others.
+
 ## Multi-replica deployments
 
 BFF session tickets (used to authenticate SSE/EventSource connections) are

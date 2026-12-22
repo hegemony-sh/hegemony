@@ -94,10 +94,11 @@ until a reviewer adds it.
 
 ## First-party plugin repositories
 
-The step handlers, inventory providers, secret backends and notification
-transports ship from four sibling repositories that the platform pins in
-`.github/plugin-pins.json`: hegemony-step-plugins, hegemony-inventory-plugins,
-hegemony-secret-plugins and hegemony-notification-plugins. They are Hegemony's
+The step handlers, inventory providers, secret backends, notification
+transports and audit sinks ship from five sibling repositories that the
+platform pins in `.github/plugin-pins.json`: hegemony-step-plugins,
+hegemony-inventory-plugins, hegemony-secret-plugins,
+hegemony-notification-plugins and hegemony-audit-sink-plugins. They are Hegemony's
 own code, under the same terms as this repository: `AGPL-3.0-or-later`, with
 contributions signed off under the DCO. Each has its own `LICENSING.md`.
 

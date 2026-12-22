@@ -73,6 +73,11 @@ EXCLUDED: dict[str, str] = {
     "ApprovalRequest": "run history (the gate definition lives in the flow)",
     "AuditLog": "audit journal - immutable by design",
     "AuditLogSequence": "audit journal bookkeeping - the highest seq given, never imported",
+    "AuditSink": (
+        "platform audit stream destinations: their delivery position belongs to this "
+        "deployment's journal, so a platform admin recreates them under Settings"
+    ),
+    "AuditStreamLease": "audit stream leader bookkeeping, never imported",
     # Operational history and derived state - rebuilt or re-earned, never imported.
     "InventorySyncHistory": "sync history",
     "GitSyncHistory": "sync history and async-push queue",

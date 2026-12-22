@@ -1124,6 +1124,90 @@ class Settings(BaseSettings):
         ),
     )
 
+    audit_stream_enabled: bool = Field(
+        default=True,
+        description=(
+            "Run the audit stream dispatcher in this API process. It sends the audit log to "
+            "the sinks configured under Settings; with none configured it does no work. "
+            "Every instance runs it and one at a time sends (a lease in the database). "
+            "Env: HEGEMONY_AUDIT_STREAM_ENABLED"
+        ),
+    )
+
+    audit_stream_poll_seconds: float = Field(
+        default=2.0,
+        gt=0,
+        le=300,
+        description=(
+            "Seconds the audit stream dispatcher waits between passes when it has nothing "
+            "left to send. Env: HEGEMONY_AUDIT_STREAM_POLL_SECONDS"
+        ),
+    )
+
+    audit_stream_lease_seconds: int = Field(
+        default=30,
+        ge=5,
+        le=3600,
+        description=(
+            "How long the API instance running the audit stream dispatcher holds its lease "
+            "without renewing it; another instance takes over after that. "
+            "Env: HEGEMONY_AUDIT_STREAM_LEASE_SECONDS"
+        ),
+    )
+
+    audit_stream_send_timeout_seconds: float = Field(
+        default=30.0,
+        gt=0,
+        le=600,
+        description=(
+            "Upper bound in seconds for one batch sent to an audit sink; a send that takes "
+            "longer counts as a failure that may pass and is retried. "
+            "Env: HEGEMONY_AUDIT_STREAM_SEND_TIMEOUT_SECONDS"
+        ),
+    )
+
+    audit_stream_max_backoff_seconds: int = Field(
+        default=300,
+        ge=1,
+        le=86400,
+        description=(
+            "Longest wait in seconds between retries to an audit sink that keeps failing. "
+            "Env: HEGEMONY_AUDIT_STREAM_MAX_BACKOFF_SECONDS"
+        ),
+    )
+
+    audit_stream_max_hold_days: int = Field(
+        default=30,
+        ge=1,
+        description=(
+            "Retention keeps audit entries an enabled sink has not received yet, for at "
+            "most this many days past their retention period. After that they are deleted "
+            "and the sink's next delivery records an audit_stream.gap entry. "
+            "Env: HEGEMONY_AUDIT_STREAM_MAX_HOLD_DAYS"
+        ),
+    )
+
+    audit_stream_instance_id: str = Field(
+        default="hegemony",
+        min_length=1,
+        max_length=128,
+        pattern=r"^[A-Za-z0-9._-]+$",
+        description=(
+            "Names this installation in streamed audit events: the CloudEvents source "
+            "(urn:hegemony:<id>), the syslog host name and request headers. "
+            "Env: HEGEMONY_AUDIT_STREAM_INSTANCE_ID"
+        ),
+    )
+
+    audit_stream_allow_local_destinations: bool = Field(
+        default=False,
+        description=(
+            "Let audit sinks connect to loopback and link-local addresses, cloud metadata "
+            "endpoints included. Off by default; turn on only for a receiver on the API's "
+            "own host. Env: HEGEMONY_AUDIT_STREAM_ALLOW_LOCAL_DESTINATIONS"
+        ),
+    )
+
     audit_denial_throttle_seconds: int = Field(
         default=10,
         ge=0,

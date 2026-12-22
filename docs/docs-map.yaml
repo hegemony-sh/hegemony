@@ -405,6 +405,11 @@ ui_routes:
     watch:
       - apps/ui/src/pages/SettingsSshHostKeys.tsx
       - apps/ui/src/components/ssh-host-keys/*
+  - route: "settings/audit-streaming"
+    docs:
+      - docs/features/audit-log.md
+    watch:
+      - apps/ui/src/pages/SettingsAuditStreaming.tsx
   - route: "settings/trusted-cas"
     docs:
       - docs/features/trusted-cas.md
@@ -484,6 +489,8 @@ subsystems:
       - apps/api/routers/audit_log.py
       - apps/api/services/audit_export.py
       - apps/api/services/audit_sequence.py
+      - apps/api/services/audit_stream/*.py
+      - apps/api/routers/audit_sinks.py
       - apps/api/services/org_provisioning.py
       - packages/core/audit.py
   - id: extensions

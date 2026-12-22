@@ -6711,6 +6711,104 @@ export interface paths {
     patch: operations['update_secrets_backend_settings_secrets_backends__backend_id__patch'];
     trace?: never;
   };
+  '/settings/audit-sinks/types': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Audit Sink Types
+     * @description List the sink types the installed plugins provide, presets included.
+     */
+    get: operations['list_audit_sink_types_settings_audit_sinks_types_get'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/settings/audit-sinks': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List Audit Sinks
+     * @description List the audit stream sinks with their delivery state, by name.
+     */
+    get: operations['list_audit_sinks_settings_audit_sinks_get'];
+    put?: never;
+    /**
+     * Create Audit Sink
+     * @description Add a sink. ``start_from`` picks whether it first receives the log already held.
+     */
+    post: operations['create_audit_sink_settings_audit_sinks_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/settings/audit-sinks/{sink_id}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Get Audit Sink
+     * @description Get one audit stream sink with its delivery state.
+     */
+    get: operations['get_audit_sink_settings_audit_sinks__sink_id__get'];
+    put?: never;
+    post?: never;
+    /**
+     * Delete Audit Sink
+     * @description Delete a sink. Retention no longer keeps entries for it.
+     */
+    delete: operations['delete_audit_sink_settings_audit_sinks__sink_id__delete'];
+    options?: never;
+    head?: never;
+    /**
+     * Update Audit Sink
+     * @description Change a sink. Any change makes a retrying or failing sink due again at once.
+     *
+     *     Turning a sink off is always allowed, even when its plugin is gone, so an
+     *     administrator can stop retention holding entries for it without deleting it.
+     */
+    patch: operations['update_audit_sink_settings_audit_sinks__sink_id__patch'];
+    trace?: never;
+  };
+  '/settings/audit-sinks/{sink_id}/test': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Test Audit Sink
+     * @description Run the sink type's connection test against the saved config.
+     *
+     *     Sends no audit events and changes nothing. The outcome always comes back
+     *     with HTTP 200 (``success`` and ``message``); only an unknown sink is a 404.
+     */
+    post: operations['test_audit_sink_settings_audit_sinks__sink_id__test_post'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/settings/permissions': {
     parameters: {
       query?: never;
@@ -8435,7 +8533,7 @@ export interface components {
       id: string;
       /**
        * Seq
-       * @description Position in the audit journal: 1, 2, 3, ... with no gaps. Given only after the entry's transaction commits, by an export call: each call first numbers up to 10,000 committed entries that have no number yet, in (ts, id) order. Empty until a call reaches the entry
+       * @description Position in the audit journal: 1, 2, 3, ... with no gaps. Given only after the entry's transaction commits, by an export call or the audit stream: each numbers up to 10,000 committed entries that have no number yet, in (ts, id) order. Empty until one of them reaches the entry
        */
       seq?: number | null;
       /**
@@ -8540,6 +8638,158 @@ export interface components {
       retention_days: number | null;
       /** Entries Eligible For Cleanup */
       entries_eligible_for_cleanup: number;
+    };
+    /**
+     * AuditSinkCreate
+     * @description A new audit stream sink.
+     */
+    AuditSinkCreate: {
+      /** Name */
+      name: string;
+      /** Sink Type */
+      sink_type: string;
+      /**
+       * Event Format
+       * @default hegemony.v1
+       */
+      event_format: string;
+      /** Config */
+      config?: {
+        [key: string]: unknown;
+      };
+      /**
+       * Enabled
+       * @default true
+       */
+      enabled: boolean;
+      /**
+       * Start From
+       * @description now: deliver entries written from now on. beginning: deliver every entry the audit log still holds first
+       * @default now
+       * @enum {string}
+       */
+      start_from: 'now' | 'beginning';
+    };
+    /**
+     * AuditSinkRead
+     * @description An audit stream sink with its delivery state.
+     */
+    AuditSinkRead: {
+      /**
+       * Id
+       * Format: uuid
+       */
+      id: string;
+      /** Name */
+      name: string;
+      /** Sink Type */
+      sink_type: string;
+      /** Event Format */
+      event_format: string;
+      /** Config */
+      config: {
+        [key: string]: unknown;
+      };
+      /** Enabled */
+      enabled: boolean;
+      /**
+       * Delivered Seq
+       * @description Every entry numbered up to this reached the sink
+       */
+      delivered_seq: number;
+      /**
+       * Pending
+       * @description Numbered entries the sink has not received yet
+       * @default 0
+       */
+      pending: number;
+      /**
+       * Status
+       * @description healthy, retrying or failing
+       */
+      status: string;
+      /** Consecutive Failures */
+      consecutive_failures: number;
+      /** Next Attempt At */
+      next_attempt_at?: string | null;
+      /** Last Error */
+      last_error?: string | null;
+      /** Last Error At */
+      last_error_at?: string | null;
+      /** Last Delivered At */
+      last_delivered_at?: string | null;
+      /** Created By */
+      created_by?: string | null;
+      /**
+       * Created At
+       * Format: date-time
+       */
+      created_at: string;
+      /** Updated At */
+      updated_at?: string | null;
+    };
+    /**
+     * AuditSinkTestResponse
+     * @description The outcome of a sink's connection test; always HTTP 200.
+     */
+    AuditSinkTestResponse: {
+      /** Success */
+      success: boolean;
+      /** Message */
+      message?: string | null;
+    };
+    /**
+     * AuditSinkTypeRead
+     * @description A sink type an installed ``hegemony.audit_sinks`` plugin registered.
+     */
+    AuditSinkTypeRead: {
+      /** Sink Type */
+      sink_type: string;
+      /** Display Name */
+      display_name: string;
+      /** Description */
+      description: string;
+      /**
+       * Config Schema
+       * @description JSON Schema of the type's config. Properties marked x_secret_ref hold a secret reference, never a value
+       */
+      config_schema?: {
+        [key: string]: unknown;
+      };
+      /**
+       * Formats
+       * @description Event formats this type carries that this Hegemony version writes
+       */
+      formats: string[];
+      /**
+       * Base Sink Type
+       * @description For a preset: the transport its config is rewritten onto
+       */
+      base_sink_type?: string | null;
+      /**
+       * Can Check
+       * @description Whether the type has a connection test
+       */
+      can_check: boolean;
+    };
+    /**
+     * AuditSinkUpdate
+     * @description Changes to an audit stream sink; omitted fields stay as they are.
+     *
+     *     Any change puts a failing or retrying sink back to healthy and makes it due
+     *     at once, so a corrected configuration is tried straight away.
+     */
+    AuditSinkUpdate: {
+      /** Name */
+      name?: string | null;
+      /** Event Format */
+      event_format?: string | null;
+      /** Config */
+      config?: {
+        [key: string]: unknown;
+      } | null;
+      /** Enabled */
+      enabled?: boolean | null;
     };
     /**
      * BatchInsertResponse
@@ -39863,6 +40113,331 @@ export interface operations {
         };
         content: {
           'application/json': components['schemas']['SecretBackendRead'];
+        };
+      };
+      /** @description Unauthorized - Missing or invalid authentication token */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Forbidden - Insufficient permissions for this operation */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  list_audit_sink_types_settings_audit_sinks_types_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AuditSinkTypeRead'][];
+        };
+      };
+      /** @description Unauthorized - Missing or invalid authentication token */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Forbidden - Insufficient permissions for this operation */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+    };
+  };
+  list_audit_sinks_settings_audit_sinks_get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AuditSinkRead'][];
+        };
+      };
+      /** @description Unauthorized - Missing or invalid authentication token */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Forbidden - Insufficient permissions for this operation */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+    };
+  };
+  create_audit_sink_settings_audit_sinks_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['AuditSinkCreate'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AuditSinkRead'];
+        };
+      };
+      /** @description Unauthorized - Missing or invalid authentication token */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Forbidden - Insufficient permissions for this operation */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  get_audit_sink_settings_audit_sinks__sink_id__get: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        sink_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AuditSinkRead'];
+        };
+      };
+      /** @description Unauthorized - Missing or invalid authentication token */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Forbidden - Insufficient permissions for this operation */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  delete_audit_sink_settings_audit_sinks__sink_id__delete: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        sink_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Unauthorized - Missing or invalid authentication token */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Forbidden - Insufficient permissions for this operation */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  update_audit_sink_settings_audit_sinks__sink_id__patch: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        sink_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['AuditSinkUpdate'];
+      };
+    };
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AuditSinkRead'];
+        };
+      };
+      /** @description Unauthorized - Missing or invalid authentication token */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Forbidden - Insufficient permissions for this operation */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorDetail'];
+        };
+      };
+      /** @description Validation Error */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['HTTPValidationError'];
+        };
+      };
+    };
+  };
+  test_audit_sink_settings_audit_sinks__sink_id__test_post: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        sink_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AuditSinkTestResponse'];
         };
       };
       /** @description Unauthorized - Missing or invalid authentication token */

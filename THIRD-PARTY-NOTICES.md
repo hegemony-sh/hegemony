@@ -255,7 +255,7 @@ assessment of each.
 
 The first-party plugin repositories (hegemony-step-plugins,
 hegemony-inventory-plugins, hegemony-secret-plugins,
-hegemony-notification-plugins) are Hegemony's own code, not third-party
+hegemony-notification-plugins, hegemony-audit-sink-plugins) are Hegemony's own code, not third-party
 software; see [LICENSING.md](LICENSING.md#first-party-plugin-repositories). Their
 wheels are installed into the images above, so their Python dependencies are
 part of the dependency list those images carry.

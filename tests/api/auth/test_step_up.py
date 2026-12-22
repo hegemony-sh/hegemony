@@ -78,6 +78,9 @@ class TestRegistry:
             ("PATCH", "/orgs/{org_ref}/members/{user_id}"),
             ("DELETE", "/orgs/{org_ref}/members/{user_id}"),
             ("POST", "/api-tokens"),
+            ("POST", "/settings/audit-sinks"),
+            ("PATCH", "/settings/audit-sinks/{sink_id}"),
+            ("DELETE", "/settings/audit-sinks/{sink_id}"),
         }
 
     def test_reads_of_a_flagged_action_stay_open(self):

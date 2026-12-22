@@ -754,6 +754,7 @@ USES: tuple[Use, ...] = (
 
 #: Where a use's files live when they are not in this repository.
 REPOSITORY_URLS = {
+    "hegemony-audit-sink-plugins": "https://github.com/hegemony-sh/hegemony-audit-sink-plugins",
     "hegemony-notification-plugins": "https://github.com/hegemony-sh/hegemony-notification-plugins",
     "hegemony-secret-plugins": "https://github.com/hegemony-sh/hegemony-secret-plugins",
     "hegemony-step-plugins": "https://github.com/hegemony-sh/hegemony-step-plugins",
