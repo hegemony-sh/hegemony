@@ -570,6 +570,7 @@ async def test_the_wait_for_a_first_request_is_bounded(monkeypatch: pytest.Monke
         (429, "0", [1.0]),
         (429, "Wed, 21 Oct 9999999999 07:28:00 GMT", [1.0]),
         (429, None, [1.0]),
+        (429, "9" * 400, []),
         (429, "3600", []),  # too long to sit out: the 429 is the answer
         (503, "7", [1.0]),  # an outage keeps the usual back-off
     ],

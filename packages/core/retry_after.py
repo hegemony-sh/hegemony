@@ -18,6 +18,9 @@ from typing import Any
 #: retrying early: a request sent before the server allows one is refused again.
 MAX_RETRY_AFTER_SECONDS = 30.0
 
+#: A year. No more is ever reported, so that any wait fits a ``timedelta``.
+_LONGEST_WAIT_SECONDS = 365 * 86400.0
+
 
 def retry_after_headers(seconds: float) -> dict[str, str]:
     """The header asking a caller to wait ``seconds``, rounded up to at least one."""
@@ -37,7 +40,9 @@ def parse_retry_after(value: str | None) -> float | None:
         if when.tzinfo is None:
             when = when.replace(tzinfo=UTC)
         seconds = when.timestamp() - time.time()
-    return max(seconds, 0.0) if math.isfinite(seconds) else None
+    if math.isnan(seconds):
+        return None
+    return min(max(seconds, 0.0), _LONGEST_WAIT_SECONDS)
 
 
 def rate_limit_wait(response: Any) -> float | None:
