@@ -13,10 +13,12 @@ Tests cover:
 """
 
 import contextlib
+from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from jinja2 import TemplateSyntaxError
+from temporalio.exceptions import ApplicationError
 
 from apps.worker.flow_activities import (
     ApprovalInput,
@@ -1286,3 +1288,22 @@ class TestEmitRunEventStrict:
             with patch("apps.worker.flow_activities.activity"):
                 with pytest.raises(WindowWaitApiError):
                     await emit_run_event_strict("run-1", "a", None, "msg", {})
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("retry_after", "delay"),
+        [
+            ("45", timedelta(seconds=45)),
+            # More than a timedelta holds.
+            ("9" * 15, timedelta(days=365)),
+        ],
+    )
+    async def test_a_rate_limited_api_sets_the_retry_delay(self, retry_after, delay):
+        client = self._client(429)
+        client.request.return_value.headers = {"Retry-After": retry_after}
+        with patch("apps.worker.flow_activities._get_http_client", return_value=client):
+            with patch("apps.worker.flow_activities.activity"):
+                with pytest.raises(ApplicationError) as exc:
+                    await emit_run_event_strict("run-1", "a", None, "msg", {})
+        assert exc.value.next_retry_delay == delay
+        assert not exc.value.non_retryable

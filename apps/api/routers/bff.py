@@ -40,6 +40,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 
 from packages.core import get_settings
+from packages.core.retry_after import retry_after_headers
 
 from ..auth import CurrentPrincipal
 from ..auth.principal import Principal
@@ -110,7 +111,16 @@ class TicketValidationResponse(BaseModel):
         **AUTH_ERROR_RESPONSES,
         **TICKET_STORE_ERROR_RESPONSES,
         400: {"description": "Auth disabled - BFF tickets not available", "model": ErrorDetail},
-        429: {"description": "Rate limit exceeded - too many active tickets", "model": ErrorDetail},
+        429: {
+            "description": "Rate limit exceeded - too many active tickets",
+            "model": ErrorDetail,
+            "headers": {
+                "Retry-After": {
+                    "description": "Seconds until the first active ticket expires.",
+                    "schema": {"type": "string", "example": "120"},
+                }
+            },
+        },
     },
 )
 async def create_session_ticket(
@@ -164,10 +174,15 @@ async def create_session_ticket(
         raise _ticket_store_unavailable("create_session_ticket", exc) from exc
 
     if not within_limit:
+        try:
+            wait = await store.seconds_until_expiry(principal.sub)
+        except TICKET_STORE_BACKEND_ERROR_TYPES as exc:
+            raise _ticket_store_unavailable("create_session_ticket", exc) from exc
         logger.warning(f"User {principal.username} exceeded max tickets ({MAX_TICKETS_PER_USER})")
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail=f"Too many active tickets. Maximum: {MAX_TICKETS_PER_USER}",
+            headers=retry_after_headers(wait if wait is not None else 1),
         )
 
     logger.debug(f"Created session ticket for {principal.username}, expires {expires_at}")

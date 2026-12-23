@@ -770,6 +770,8 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    # A UI on another origin can read only the headers named here.
+    expose_headers=["Retry-After"],
 )
 
 

@@ -113,6 +113,8 @@ async def test_concurrency_limit_rejects_once_slots_are_full(db_session: AsyncSe
         )
     assert exc.value.status_code == 429
     assert "concurrent" in str(exc.value.detail)
+    # Nobody knows when a run will finish, so no wait is promised.
+    assert exc.value.headers is None
 
 
 @pytest.mark.asyncio
@@ -211,6 +213,26 @@ async def test_rate_limit_counts_only_the_trailing_window(db_session: AsyncSessi
         )
     assert exc.value.status_code == 429
     assert "per 600s" in str(exc.value.detail)
+    # The run of 60 s ago leaves the 600 s window in 540 s.
+    assert exc.value.headers == {"Retry-After": "541"}
+    await enforce_run_limits(
+        db_session,
+        flow_id=flow.id,
+        org_id=default_org.id,
+        definition=definition,
+        now=now + timedelta(seconds=541),
+    )
+
+    # With the limit since lowered to 1, both runs have to leave: 570 s.
+    with pytest.raises(HTTPException) as exc:
+        await enforce_run_limits(
+            db_session,
+            flow_id=flow.id,
+            org_id=default_org.id,
+            definition=_definition(max_runs_per_window=1, window_seconds=600),
+            now=now,
+        )
+    assert exc.value.headers == {"Retry-After": "571"}
 
 
 # ── Cooldown ──────────────────────────────────────────────────────────────────
@@ -235,6 +257,7 @@ async def test_cooldown_blocks_until_it_elapses(db_session: AsyncSession, defaul
         )
     assert exc.value.status_code == 429
     assert "cooldown" in str(exc.value.detail)
+    assert exc.value.headers == {"Retry-After": "91"}
 
     # Once the cooldown has passed the same flow is admitted again.
     await enforce_run_limits(

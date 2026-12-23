@@ -1264,6 +1264,35 @@ class TestEndWritesAndServiceLogin:
             await _with_end_write_retries(write, "the end of monitor m")
         assert calls == 1
 
+    @pytest.mark.parametrize(("retry_after", "waits"), [("7", [7.0]), ("3600", [])])
+    async def test_a_rate_limited_end_write_waits_as_asked(self, monkeypatch, retry_after, waits):
+        import httpx
+
+        from apps.worker import monitor_handlers
+
+        slept: list[float] = []
+
+        async def sleep(seconds: float) -> None:
+            slept.append(seconds)
+
+        monkeypatch.setattr(monitor_handlers.asyncio, "sleep", sleep)
+        request = httpx.Request("PATCH", "http://api/x")
+        answers = [
+            httpx.Response(429, headers={"Retry-After": retry_after}, request=request),
+            httpx.Response(200, request=request),
+        ]
+
+        async def write() -> str:
+            answers.pop(0).raise_for_status()
+            return "done"
+
+        if waits:
+            assert await monitor_handlers._with_end_write_retries(write, "the end") == "done"
+        else:
+            with pytest.raises(httpx.HTTPStatusError):
+                await monitor_handlers._with_end_write_retries(write, "the end")
+        assert slept == waits
+
 
 class TestStopPastTheWait:
     """A stop that outlasts its wait still closes the monitor's step."""

@@ -1343,6 +1343,15 @@
                     },
                     "429": {
                         "description": "Rate limit exceeded - too many active tickets",
+                        "headers": {
+                            "Retry-After": {
+                                "description": "Seconds until the first active ticket expires.",
+                                "schema": {
+                                    "type": "string",
+                                    "example": "120"
+                                }
+                            }
+                        },
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -30791,6 +30800,15 @@
                     },
                     "429": {
                         "description": "Rate limit exceeded",
+                        "headers": {
+                            "Retry-After": {
+                                "description": "Seconds to wait before retrying. Absent when the flow is at its concurrent-run limit, since no one knows when a run will finish.",
+                                "schema": {
+                                    "type": "string",
+                                    "example": "1"
+                                }
+                            }
+                        },
                         "content": {
                             "application/json": {
                                 "schema": {

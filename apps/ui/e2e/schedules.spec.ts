@@ -651,3 +651,38 @@ test.describe('Schedules Page @smoke', () => {
     });
   });
 });
+
+test.describe('Rate-limited queries', () => {
+  for (const [retryAfter, retried] of [
+    ['3', true],
+    ['3600', false],
+    ['9'.repeat(400), false], // too long for a number
+  ] as const) {
+    test(`a 429 with Retry-After ${retryAfter.slice(0, 8)} is ${retried ? 'retried after the wait' : 'not retried'}`, async ({
+      page,
+    }) => {
+      await setupApiMocks(page);
+      const calls: number[] = [];
+      await page.route(/\/api\/schedules(\?.*)?$/, async (route) => {
+        if (route.request().url().includes('deleted')) return route.fallback();
+        calls.push(Date.now());
+        if (calls.length > 1) return route.fallback();
+        await route.fulfill({
+          status: 429,
+          headers: { 'Retry-After': retryAfter },
+          json: { detail: 'Rate limit exceeded' },
+        });
+      });
+      await page.goto('/triggers/schedules');
+
+      if (retried) {
+        await expect.poll(() => calls.length, { timeout: 15000 }).toBeGreaterThan(1);
+        expect(calls[1] - calls[0]).toBeGreaterThanOrEqual(2900);
+      } else {
+        await expect(page.getByText(/Rate limit exceeded/).first()).toBeVisible({ timeout: 15000 });
+        await page.waitForTimeout(2000); // past the usual 1 s backoff
+        expect(calls).toHaveLength(1);
+      }
+    });
+  }
+});

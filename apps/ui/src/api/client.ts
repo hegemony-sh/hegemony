@@ -436,12 +436,20 @@ function formatApiErrorDetail(detail: unknown): string | null {
 class ApiError<TPayload = unknown> extends Error {
   status: number;
   payload: TPayload | null;
+  /** The wait the answer's Retry-After header asked for, or null. */
+  retryAfterSeconds: number | null;
 
-  constructor(message: string, status: number, payload: TPayload | null) {
+  constructor(
+    message: string,
+    status: number,
+    payload: TPayload | null,
+    retryAfterSeconds: number | null = null,
+  ) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.payload = payload;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
@@ -493,7 +501,23 @@ async function buildApiError(response: Response): Promise<ApiError> {
     getApiErrorMessage(response.status, payload, rawText),
     response.status,
     payload,
+    parseRetryAfter(response.headers.get('Retry-After')),
   );
+}
+
+/** Seconds a Retry-After value (seconds or an HTTP date) asks for, or null if unusable. */
+function parseRetryAfter(value: string | null): number | null {
+  const text = value?.trim();
+  if (!text) return null;
+  const seconds = /^\d+$/.test(text) ? Number(text) : (Date.parse(text) - Date.now()) / 1000;
+  // A number too long to hold becomes Infinity: a long wait, not an unusable one.
+  return Number.isNaN(seconds) ? null : Math.max(seconds, 0);
+}
+
+/** Milliseconds a rate-limited (HTTP 429) answer asked to wait; 0 when it asked for none. */
+export function apiRateLimitWaitMs(error: unknown): number {
+  if (!(error instanceof ApiError) || error.status !== 429) return 0;
+  return (error.retryAfterSeconds ?? 0) * 1000;
 }
 
 async function handleResponse<T>(response: Response): Promise<T> {
