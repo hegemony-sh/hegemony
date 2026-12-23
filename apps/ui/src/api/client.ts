@@ -510,7 +510,8 @@ function parseRetryAfter(value: string | null): number | null {
   const text = value?.trim();
   if (!text) return null;
   const seconds = /^\d+$/.test(text) ? Number(text) : (Date.parse(text) - Date.now()) / 1000;
-  return Number.isFinite(seconds) ? Math.max(seconds, 0) : null;
+  // A number too long to hold becomes Infinity: a long wait, not an unusable one.
+  return Number.isNaN(seconds) ? null : Math.max(seconds, 0);
 }
 
 /** Milliseconds a rate-limited (HTTP 429) answer asked to wait; 0 when it asked for none. */

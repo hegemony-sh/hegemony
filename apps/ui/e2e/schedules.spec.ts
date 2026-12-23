@@ -656,8 +656,9 @@ test.describe('Rate-limited queries', () => {
   for (const [retryAfter, retried] of [
     ['3', true],
     ['3600', false],
+    ['9'.repeat(400), false], // too long for a number
   ] as const) {
-    test(`a 429 with Retry-After ${retryAfter} is ${retried ? 'retried after the wait' : 'not retried'}`, async ({
+    test(`a 429 with Retry-After ${retryAfter.slice(0, 8)} is ${retried ? 'retried after the wait' : 'not retried'}`, async ({
       page,
     }) => {
       await setupApiMocks(page);
