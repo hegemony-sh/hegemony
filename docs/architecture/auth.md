@@ -1423,7 +1423,8 @@ way.
 
 When a user already holds 10 active (unexpired, unused) tickets:
 
-- `POST /auth/bff/ticket` answers **HTTP 429** (`Too many active tickets. Maximum: 10`) and issues no ticket
+- `POST /auth/bff/ticket` answers **HTTP 429** (`Too many active tickets. Maximum: 10`) and issues no ticket;
+  `Retry-After` gives the seconds until the first of them expires
 - No existing ticket is evicted; the ones the user holds stay valid
 - A slot frees up when a ticket is used or expires (5 minutes at most), so the client can retry
 

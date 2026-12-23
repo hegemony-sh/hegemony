@@ -348,6 +348,18 @@ def test_the_pause_after_a_refused_login_stays_final(keycloak):
     assert during_pause.value.transient is False
 
 
+@pytest.mark.parametrize(("retry_after", "pause"), [("20", 20), ("1", 5), ("3600", 30)])
+def test_a_rate_limited_login_pauses_as_asked(keycloak, retry_after, pause):
+    keycloak.responses.append(httpx.Response(429, headers={"Retry-After": retry_after}))
+    with pytest.raises(ServiceLoginError):
+        service_token()
+    keycloak.clock.now += pause - 1
+    with pytest.raises(ServiceLoginError, match="retrying shortly"):
+        service_token()
+    keycloak.clock.now += 1
+    assert service_token() == "token-1"
+
+
 def test_the_pause_is_measured_from_the_end_of_a_slow_failure(keycloak, monkeypatch):
     real_post = keycloak.post
 

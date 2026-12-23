@@ -18,6 +18,7 @@ from uuid import UUID
 
 import httpx
 
+from packages.core.retry_after import MAX_RETRY_AFTER_SECONDS, rate_limit_wait
 from packages.core.service_auth import (
     ServiceAuth,
     ServiceLoginError,
@@ -48,6 +49,11 @@ def _in_progress(response: httpx.Response) -> bool:
         response.status_code == 503
         and str(headers.get("Idempotent-In-Progress", "")).lower() == "true"
     )
+
+
+def _backoff(attempt: int) -> float:
+    """Seconds before the attempt after ``attempt``, when the API asks for no wait."""
+    return float(min(2**attempt, _API_RETRY_MAX_DELAY_SECONDS))
 
 
 async def _wait_for_first_request(
@@ -163,12 +169,17 @@ async def _get_with_transient_retries(
     """GET with bounded retry for transient worker-to-API failures."""
     response: httpx.Response | None = None
     for attempt in range(_API_RETRY_ATTEMPTS):
+        delay = _backoff(attempt)
         try:
             response = await _send_attempt(
                 lambda sent: client.get(url, headers=sent, timeout=timeout), headers
             )
             if response.status_code not in _API_TRANSIENT_STATUS_CODES:
                 return response
+            asked = rate_limit_wait(response) or 0.0
+            if asked > MAX_RETRY_AFTER_SECONDS:
+                return response
+            delay = max(delay, asked)
         except ServiceLoginError as exc:
             # Keycloak briefly unreachable: the delays below outlast the
             # login's back-off. A refused or missing credential is final.
@@ -180,7 +191,7 @@ async def _get_with_transient_retries(
                 raise
 
         if attempt < _API_RETRY_ATTEMPTS - 1:
-            await asyncio.sleep(min(2**attempt, _API_RETRY_MAX_DELAY_SECONDS))
+            await asyncio.sleep(delay)
 
     assert response is not None
     return response
@@ -216,6 +227,7 @@ async def _post_json_with_transient_retries(
 
     response: httpx.Response | None = None
     for attempt in range(_API_RETRY_ATTEMPTS):
+        delay = _backoff(attempt)
         try:
             response = await send_once()
             if _in_progress(response):
@@ -224,6 +236,10 @@ async def _post_json_with_transient_retries(
                     return response  # waited long enough: the caller decides
             if response.status_code not in _API_TRANSIENT_STATUS_CODES:
                 return response
+            asked = rate_limit_wait(response) or 0.0
+            if asked > MAX_RETRY_AFTER_SECONDS:
+                return response
+            delay = max(delay, asked)
         except ServiceLoginError as exc:
             # Keycloak briefly unreachable: the delays below outlast the
             # login's back-off. A refused or missing credential is final.
@@ -235,7 +251,7 @@ async def _post_json_with_transient_retries(
                 raise
 
         if attempt < _API_RETRY_ATTEMPTS - 1:
-            await asyncio.sleep(min(2**attempt, _API_RETRY_MAX_DELAY_SECONDS))
+            await asyncio.sleep(delay)
 
     assert response is not None
     return response
@@ -262,6 +278,7 @@ async def _delete_with_transient_retries(
 
     response: httpx.Response | None = None
     for attempt in range(_API_RETRY_ATTEMPTS):
+        delay = _backoff(attempt)
         try:
             response = await send_once()
             if _in_progress(response):
@@ -270,6 +287,10 @@ async def _delete_with_transient_retries(
                     return response  # waited long enough: the caller decides
             if response.status_code not in _API_TRANSIENT_STATUS_CODES:
                 return response
+            asked = rate_limit_wait(response) or 0.0
+            if asked > MAX_RETRY_AFTER_SECONDS:
+                return response
+            delay = max(delay, asked)
         except ServiceLoginError as exc:
             # Keycloak briefly unreachable: the delays below outlast the
             # login's back-off. A refused or missing credential is final.
@@ -281,7 +302,7 @@ async def _delete_with_transient_retries(
                 raise
 
         if attempt < _API_RETRY_ATTEMPTS - 1:
-            await asyncio.sleep(min(2**attempt, _API_RETRY_MAX_DELAY_SECONDS))
+            await asyncio.sleep(delay)
 
     assert response is not None
     return response
@@ -593,6 +614,7 @@ async def upload_binary_artifact(
     last_status_code: int | None = None
 
     for attempt in range(_API_RETRY_ATTEMPTS):
+        delay = _backoff(attempt)
         try:
             with open(file_path, "rb") as fh:
                 files = {
@@ -624,6 +646,10 @@ async def upload_binary_artifact(
                     },
                 )
                 return False
+            asked = rate_limit_wait(resp) or 0.0
+            if asked > MAX_RETRY_AFTER_SECONDS:
+                break
+            delay = max(delay, asked)
         except (httpx.HTTPError, OSError) as exc:
             # A refused or missing credential will not pass: stop at once.
             final = isinstance(exc, ServiceLoginError) and not exc.transient
@@ -645,7 +671,7 @@ async def upload_binary_artifact(
                 return False
 
         if attempt < _API_RETRY_ATTEMPTS - 1:
-            await asyncio.sleep(min(2**attempt, _API_RETRY_MAX_DELAY_SECONDS))
+            await asyncio.sleep(delay)
 
     logger.error(
         "Failed to upload binary artifact after transient HTTP retries",

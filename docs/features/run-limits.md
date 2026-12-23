@@ -65,7 +65,9 @@ Run limit reached: This flow allows 2 concurrent run(s) and 2 are already in pro
 ```
 
 429 rather than 400 is deliberate: the request was valid and retrying later is
-the right response.
+the right response. A `Retry-After` header gives the seconds until the rolling
+window or the cooldown admits a run again. The concurrency limit sends none,
+because nobody knows when a run will finish.
 
 - **API / UI** — the error surfaces where any other run-creation failure does.
 - **Webhooks** — the delivery record stores status 429 and the message, so the

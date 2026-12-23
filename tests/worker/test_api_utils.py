@@ -562,6 +562,48 @@ async def test_the_wait_for_a_first_request_is_bounded(monkeypatch: pytest.Monke
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["get", "post", "delete"])
+@pytest.mark.parametrize(
+    ("status", "retry_after", "waits"),
+    [
+        (429, "7", [7.0]),
+        (429, "0", [1.0]),
+        (429, None, [1.0]),
+        (429, "3600", []),  # too long to sit out: the 429 is the answer
+        (503, "7", [1.0]),  # an outage keeps the usual back-off
+    ],
+)
+async def test_a_rate_limited_call_waits_as_asked(
+    monkeypatch: pytest.MonkeyPatch,
+    method: str,
+    status: int,
+    retry_after: str | None,
+    waits: list[float],
+) -> None:
+    sleeps: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+
+    monkeypatch.setattr(api_utils.asyncio, "sleep", sleep)
+    headers = {} if retry_after is None else {"Retry-After": retry_after}
+    answers = [FakeResponse(status, {}, headers), FakeResponse(200, {})]
+
+    async def request(url: str, **kwargs: object) -> FakeResponse:
+        return answers.pop(0)
+
+    helper = {
+        "get": api_utils._get_with_transient_retries,
+        "post": api_utils._post_json_with_transient_retries,
+        "delete": api_utils._delete_with_transient_retries,
+    }[method]
+    client = SimpleNamespace(**{method: request})
+    response = await helper(client, "/x", headers={}, timeout=1)  # type: ignore[arg-type]
+    assert response.status_code == (200 if waits else 429)
+    assert sleeps == waits
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("method", ["post", "delete"])
 async def test_an_ordinary_503_after_the_wait_is_still_retried(
     monkeypatch: pytest.MonkeyPatch, method: str

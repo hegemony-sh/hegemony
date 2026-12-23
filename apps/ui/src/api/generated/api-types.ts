@@ -22212,6 +22212,8 @@ export interface operations {
       /** @description Rate limit exceeded - too many active tickets */
       429: {
         headers: {
+          /** @description Seconds until the first active ticket expires. */
+          'Retry-After'?: string;
           [name: string]: unknown;
         };
         content: {
@@ -40713,6 +40715,8 @@ export interface operations {
       /** @description Rate limit exceeded */
       429: {
         headers: {
+          /** @description Seconds to wait before retrying. Absent when the flow is at its concurrent-run limit, since no one knows when a run will finish. */
+          'Retry-After'?: string;
           [name: string]: unknown;
         };
         content: {
