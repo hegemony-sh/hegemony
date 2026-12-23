@@ -954,6 +954,77 @@ test.describe('File Repositories Page', () => {
     await expect(page.getByRole('cell', { name: 'flaky.bin', exact: true })).toBeVisible();
   });
 
+  test('a rate-limited chunk waits as long as asked and keeps the upload', async ({ page }) => {
+    await page.goto('/file-repositories');
+    await waitForFileRepositoriesPage(page);
+
+    const sentAt: number[] = [];
+    let discarded = 0;
+    await page.route('**/api/file-repositories/*/uploads/*', async (route) => {
+      const method = route.request().method();
+      if (method === 'DELETE') discarded += 1;
+      if (method === 'PATCH') {
+        sentAt.push(Date.now());
+        if (sentAt.length === 1) {
+          // Longer than the usual one second before the second try.
+          await route.fulfill({ status: 429, headers: { 'Retry-After': '3' } });
+          return;
+        }
+      }
+      await route.fallback();
+    });
+
+    await dropFromComputer(page.getByRole('region', { name: 'File upload drop zone' }), [
+      { name: 'limited.bin', content: 'limited bytes' },
+    ]);
+    const panel = page.getByRole('region', { name: 'Uploads' });
+    await expect(panel.getByRole('heading', { name: 'Uploaded 1 of 1 file' })).toBeVisible({
+      timeout: 10_000,
+    });
+    expect(sentAt).toHaveLength(2);
+    expect(sentAt[1] - sentAt[0]).toBeGreaterThanOrEqual(2900);
+    expect(discarded).toBe(0);
+  });
+
+  test('a rate limit too long to wait out ends the upload without discarding it', async ({
+    page,
+  }) => {
+    await page.goto('/file-repositories');
+    await waitForFileRepositoriesPage(page);
+
+    let chunks = 0;
+    let discarded = 0;
+    await page.route('**/api/file-repositories/*/uploads/*', async (route) => {
+      const method = route.request().method();
+      if (method === 'DELETE') discarded += 1;
+      if (method === 'PATCH') {
+        chunks += 1;
+        await route.fulfill({
+          status: 429,
+          headers: { 'Retry-After': '3600' },
+          json: { detail: 'Too many requests' },
+        });
+        return;
+      }
+      await route.fallback();
+    });
+
+    await dropFromComputer(page.getByRole('region', { name: 'File upload drop zone' }), [
+      { name: 'limited.bin', content: 'limited bytes' },
+    ]);
+    await expect(
+      page.getByRole('region', { name: 'Uploads' }).getByText('Too many requests'),
+    ).toBeVisible();
+    expect(chunks).toBe(1);
+    expect(discarded).toBe(0);
+    // Remembered, so the same file goes on from where it stopped.
+    const remembered = await page.evaluate(
+      () =>
+        Object.keys(localStorage).filter((key) => key.startsWith('hegemony.fileUpload:')).length,
+    );
+    expect(remembered).toBe(1);
+  });
+
   test('the same file with other attributes starts a new upload after a reload', async ({
     page,
   }, testInfo) => {

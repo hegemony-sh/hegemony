@@ -378,7 +378,8 @@ async def download_run_source(run_id: str, source_id: str, dest: Path) -> str:
     """Download a run source's tar archive to ``dest`` and return its SHA-256.
 
     Streams to disk, so a large source never sits in memory. Retries
-    transient failures like the other internal reads, and refuses an archive
+    transient failures like the other internal reads (a ``Retry-After`` on
+    HTTP 429 included), and refuses an archive
     whose SHA-256 differs from the one the API names
     (:class:`RunSourceDownloadError`, not retried: the stored archive is wrong).
     """
@@ -387,12 +388,19 @@ async def download_run_source(run_id: str, source_id: str, dest: Path) -> str:
     url = f"/internal/runs/{run_id}/sources/{source_id}/archive"
     for attempt in range(_API_RETRY_ATTEMPTS):
         last = attempt == _API_RETRY_ATTEMPTS - 1
+        delay = _backoff(attempt)
         try:
             async with (
                 httpx.AsyncClient(base_url=base_url, auth=internal_auth()) as client,
                 client.stream("GET", url, timeout=300) as resp,
             ):
-                if resp.status_code in _API_TRANSIENT_STATUS_CODES and not last:
+                asked = rate_limit_wait(resp) or 0.0
+                if (
+                    resp.status_code in _API_TRANSIENT_STATUS_CODES
+                    and not last
+                    and asked <= MAX_RETRY_AFTER_SECONDS
+                ):
+                    delay = max(delay, asked)
                     await resp.aclose()
                 else:
                     resp.raise_for_status()
@@ -421,10 +429,11 @@ async def download_run_source(run_id: str, source_id: str, dest: Path) -> str:
         except ServiceLoginError as exc:
             if not exc.transient or last:
                 raise
+            delay = max(delay, exc.retry_after)
         except httpx.HTTPError:
             if last:
                 raise
-        await asyncio.sleep(min(2**attempt, _API_RETRY_MAX_DELAY_SECONDS))
+        await asyncio.sleep(delay)
     raise RunSourceDownloadError(f"Run source {source_id} could not be downloaded")
 
 

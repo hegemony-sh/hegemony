@@ -1687,6 +1687,7 @@ function sendWithProgress(
           getApiErrorMessage(xhr.status, payload, xhr.responseText || null),
           xhr.status,
           payload,
+          parseRetryAfter(xhr.getResponseHeader('Retry-After')),
         ),
       );
     };
@@ -4096,11 +4097,20 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+/** The longest Retry-After an upload waits out by itself; a longer one ends it, resumable. */
+const MAX_UPLOAD_RETRY_AFTER_MS = 30_000;
+
 /** A lost connection or a server that may answer later: worth another try. */
 function isRetryableUploadError(error: unknown): boolean {
   if (error instanceof DOMException && error.name === 'AbortError') return false;
   if (!(error instanceof ApiError)) return true;
+  if (error.status === 429) return apiRateLimitWaitMs(error) <= MAX_UPLOAD_RETRY_AFTER_MS;
   return error.status === 409 || error.status === 423 || error.status >= 500;
+}
+
+/** The wait before try *failures* + 1: the usual back-off, or longer if a 429 asked for it. */
+function uploadRetryWaitMs(error: unknown, failures: number): number {
+  return Math.max(Math.min(1000 * 2 ** (failures - 1), 16000), apiRateLimitWaitMs(error));
 }
 
 async function getFileUploadStatus(
@@ -4227,7 +4237,7 @@ export async function resumableUploadFile(
       } catch (error) {
         failures += 1;
         if (!isRetryableUploadError(error) || failures >= RESUMABLE_TRIES) throw error;
-        await sleep(Math.min(1000 * 2 ** (failures - 1), 16000), signal);
+        await sleep(uploadRetryWaitMs(error, failures), signal);
         // Ask where the upload is: the chunk may have arrived before the
         // connection dropped, or not at all.
         const status = await getFileUploadStatus(fileRepositoryId, uploadId).catch(() => undefined);
@@ -4264,15 +4274,21 @@ export async function resumableUploadFile(
         );
       } catch (error) {
         if (!isRetryableUploadError(error) || tries >= RESUMABLE_TRIES) throw error;
-        await sleep(Math.min(1000 * 2 ** (tries - 1), 16000), signal);
+        await sleep(uploadRetryWaitMs(error, tries), signal);
       }
     }
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') {
       forget();
       void deleteFileUpload(fileRepositoryId, uploadId);
-    } else if (error instanceof ApiError && error.status !== 409 && error.status < 500) {
-      // Refused for good (too large, not allowed): nothing to resume.
+    } else if (
+      error instanceof ApiError &&
+      error.status !== 409 &&
+      error.status !== 429 &&
+      error.status < 500
+    ) {
+      // Refused for good (too large, not allowed): nothing to resume. A rate
+      // limit (429) is not: what arrived is kept for the next try.
       forget();
       if (error.status !== 404) void deleteFileUpload(fileRepositoryId, uploadId);
     }
