@@ -516,7 +516,7 @@ secret accordingly and rotate it if it leaks.
 | `409 Conflict` | Duplicate idempotency key |
 | `413 Payload Too Large` | Request body exceeds configured max size |
 | `422 Unprocessable Entity` | Trigger rejected: no linked flow (`"No linked flow"`), linked flow deleted, linked flow outside the endpoint's org (and not shared-org), or invalid payload |
-| `429 Too Many Requests` | Endpoint rate limit exceeded, or the request was shed by the ingress limit before processing |
+| `429 Too Many Requests` | Endpoint rate limit exceeded, the request was shed by the ingress limit before processing, or the linked flow is at its [run limits](run-limits.md). `Retry-After` gives the seconds to wait, except at the concurrent-run limit, where the wait is unknown |
 | `503 Service Unavailable` | Secret backend unavailable/unresolvable |
 
 **Success Response** (`202`):
@@ -680,6 +680,11 @@ the endpoint lookup and before every other cost:
 1. If `X-Idempotency-Key` header is present → use its value.
 2. Otherwise → no idempotency enforcement (each request creates a new delivery).
 
+A request refused with `429` does not use up its key: nothing ran, so the caller
+can send the same key again once `Retry-After` has passed. A refusal by the
+endpoint's rate limit or the flow's run limits keeps its delivery record, without
+the key; one by an ingress limit creates no record.
+
 ### DB Constraint
 
 ```sql
@@ -819,7 +824,7 @@ Expected outcomes:
 - `202 Accepted` when token matches and target trigger succeeds.
 - `401 Unauthorized` for missing/invalid `Authorization` header.
 - `409 Conflict` when reusing the same idempotency key for the same endpoint.
-- `429 Too Many Requests` if endpoint rate limit is exceeded.
+- `429 Too Many Requests` with `Retry-After` if endpoint rate limit is exceeded.
 
 Notes:
 

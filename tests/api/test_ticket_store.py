@@ -332,12 +332,12 @@ class _FakeValkey:
         self._purge_if_expired(key)
         self.zsets.setdefault(key, {}).update(mapping)
 
-    async def zrange(self, key, start, stop):
+    async def zrange(self, key, start, stop, withscores=False):
         if self._purge_if_expired(key):
             return []
         members = [
-            member
-            for member, _ in sorted(self.zsets.get(key, {}).items(), key=lambda item: item[1])
+            (member, score) if withscores else member
+            for member, score in sorted(self.zsets.get(key, {}).items(), key=lambda item: item[1])
         ]
         if stop == -1:
             return members[start:]
@@ -374,6 +374,16 @@ def _valkey_store():
 
 
 class TestValkeyTicketStore:
+    @pytest.mark.asyncio
+    async def test_seconds_until_expiry_is_the_first_ticket_to_expire(self):
+        store = _valkey_store()
+        assert await store.seconds_until_expiry("user-1") is None
+        await store.put("t1", _principal(), ttl_seconds=60)
+        await store.put("t2", _principal(), ttl_seconds=300)
+
+        wait = await store.seconds_until_expiry("user-1")
+        assert wait is not None and 50 < wait <= 60
+
     @pytest.mark.asyncio
     async def test_put_consume_round_trip(self):
         store = _valkey_store()

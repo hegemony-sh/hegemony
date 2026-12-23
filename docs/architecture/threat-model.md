@@ -280,7 +280,7 @@ HTTPS or on the management network
 | STRIDE | Threat | Controls in place | Residual risk |
 |---|---|---|---|
 | S | A forged delivery starts a flow | An address with 256 random bits; HMAC-SHA256 over a timestamp and the body, HMAC-SHA512 for NetBox, or a bearer secret; signatures compared in constant time; an optional source address list ([Security](../features/webhooks.md#5-security)) | Accepted: NetBox's signature carries no timestamp; its mitigations are documented ([Signature Algorithm](../features/webhooks.md#signature-algorithm)) |
-| T | A captured delivery is replayed | A replay window on signed timestamps; an idempotency key answered with `409` ([Idempotency](../features/webhooks.md#6-idempotency--concurrency)) | None beyond the row above |
+| T | A captured delivery is replayed | A replay window on signed timestamps; an idempotency key answered with `409`, unless its first delivery was refused with `429` and ran nothing ([Idempotency](../features/webhooks.md#6-idempotency--concurrency)) | None beyond the row above |
 | R | A sender's deliveries cannot be traced | A delivery log per endpoint, and audit entries ([Observability](../features/webhooks.md#7-observability)) | None |
 | D | A flood costs database queries and secret lookups | An instance-wide ceiling before the endpoint lookup, a per-endpoint budget before the body is read, a delivery limit ([Public webhook endpoint](../deployment/production-hardening.md#public-webhook-endpoint)) | The budgets are per process; Operator: an external limiter in front of several replicas |
 | E | A delivery runs something other than its target | An endpoint targets one flow of its own organization, and its runs pass the same admission as manual runs | None |

@@ -9,6 +9,7 @@ import { createBrowserRouter, RouterProvider } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
 
+import { apiRateLimitWaitMs } from './api/client';
 import { AuthProvider } from './auth';
 import { RootLayout, routeChildren } from './App.tsx';
 import { orgSwitchLandingPath } from './lib/orgSwitchLanding';
@@ -17,6 +18,8 @@ import { installServerClockSync } from './lib/serverClock';
 import '@xyflow/react/dist/style.css';
 import 'sonner/dist/styles.css';
 import './index.css';
+
+const MAX_RETRY_DELAY_MS = 30000;
 
 // Custom retry logic: retry more for network errors (API restart), less for HTTP errors
 const shouldRetryQuery = (failureCount: number, error: unknown): boolean => {
@@ -38,6 +41,10 @@ const shouldRetryQuery = (failureCount: number, error: unknown): boolean => {
     if (status >= 400 && status < 500 && status !== 408 && status !== 429) {
       return false;
     }
+    // Asked to wait longer than a page should: show the error, don't retry early
+    if (apiRateLimitWaitMs(error) > MAX_RETRY_DELAY_MS) {
+      return false;
+    }
     // Retry server errors (5xx) up to 3 times
     if (status >= 500) {
       return failureCount < 3;
@@ -47,9 +54,10 @@ const shouldRetryQuery = (failureCount: number, error: unknown): boolean => {
   return failureCount < 1;
 };
 
-// Exponential backoff: 1s, 2s, 4s, 8s, max 30s
-const retryDelay = (attemptIndex: number): number => {
-  return Math.min(1000 * 2 ** attemptIndex, 30000);
+// Exponential backoff: 1s, 2s, 4s, 8s, max 30s; longer when a 429's Retry-After asks for it
+const retryDelay = (attemptIndex: number, error: unknown): number => {
+  const backoff = Math.min(1000 * 2 ** attemptIndex, MAX_RETRY_DELAY_MS);
+  return Math.max(backoff, apiRateLimitWaitMs(error));
 };
 
 const queryDevtoolsDisabledValues = ['0', 'false', 'no', 'off'];

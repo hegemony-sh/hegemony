@@ -257,7 +257,7 @@ them in place.
 ## Webhook deliveries
 
 - **Fields:** the caller's address (`webhook_deliveries.source_ip`), stored in
-  full, with the delivery time, the idempotency key, a hash of the body (not
+  full, with the delivery time, the idempotency key (not for a delivery refused with `429`), a hash of the body (not
   the body), the response status and error, and the runs it started. It is the
   address of the connection that delivered the request, so behind a proxy it
   can be the proxy's; `HEGEMONY_TRUST_PROXY_HEADERS` does not apply to it. The

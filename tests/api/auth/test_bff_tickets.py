@@ -170,6 +170,10 @@ async def test_per_user_ticket_limit_enforced(fresh_store):
         await bff.create_session_ticket(principal)
 
     assert exc_info.value.status_code == 429
+    # The first ticket expires in five minutes, less the time this test took.
+    assert exc_info.value.headers is not None
+    wait = int(exc_info.value.headers["Retry-After"])
+    assert bff.TICKET_TTL_SECONDS - 10 < wait <= bff.TICKET_TTL_SECONDS
     # A different user is unaffected by the limit
     await bff.create_session_ticket(_principal(sub="user-2", username="bob"))
     assert await fresh_store.count_active("user-2") == 1
@@ -190,6 +194,9 @@ async def test_per_user_ticket_limit_uses_atomic_store_check(monkeypatch):
         async def count_active(self, user_sub):
             raise AssertionError("create_session_ticket should not pre-count tickets")
 
+        async def seconds_until_expiry(self, user_sub):
+            return None  # the last ticket was used since: a slot is free now
+
     monkeypatch.setattr(bff, "get_ticket_store", lambda: RejectingStore())
     monkeypatch.setattr(bff, "get_settings", lambda: SimpleNamespace(auth_disabled=False))
 
@@ -197,6 +204,7 @@ async def test_per_user_ticket_limit_uses_atomic_store_check(monkeypatch):
         await bff.create_session_ticket(_principal())
 
     assert exc_info.value.status_code == 429
+    assert exc_info.value.headers == {"Retry-After": "1"}
 
 
 @pytest.mark.asyncio

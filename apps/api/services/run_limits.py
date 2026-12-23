@@ -42,10 +42,11 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core.enums import RunStatus
+from packages.core.retry_after import retry_after_headers
 
 from ..models import FlowDefinition, Run
 from ..schemas import FlowRunLimits
@@ -103,7 +104,8 @@ async def enforce_run_limits(
 ) -> None:
     """Reject the run when the flow's authored admission limits are exceeded.
 
-    Raises ``HTTPException`` 429 with a message naming the limit that was hit.
+    Raises ``HTTPException`` 429 with a message naming the limit that was hit,
+    and ``Retry-After`` when the wait is known (rolling window and cooldown).
     Returns silently when the flow declares no limits, or when this is a nested
     child run (see the module docstring).
     """
@@ -150,6 +152,9 @@ async def enforce_run_limits(
                 "max_runs_per_window",
                 f"This flow allows {limits.max_runs_per_window} run(s) per "
                 f"{limits.window_seconds}s and {started} have started in that window",
+                retry_after=await _seconds_until_window_slot(
+                    db, scope, limits, started=started or 0, moment=moment
+                ),
             )
 
     if limits.cooldown_seconds:
@@ -169,14 +174,46 @@ async def enforce_run_limits(
                     "cooldown_seconds",
                     f"This flow enforces a {limits.cooldown_seconds}s cooldown "
                     f"between runs; try again in {remaining}s",
+                    retry_after=remaining,
                 )
 
 
-def _reject(flow_id: UUID, limit: str, detail: str) -> None:
+async def _seconds_until_window_slot(
+    db: AsyncSession,
+    scope: tuple[ColumnElement[bool], ...],
+    limits: FlowRunLimits,
+    *,
+    started: int,
+    moment: datetime,
+) -> float | None:
+    """Seconds until enough runs have left the rolling window to admit one more."""
+    window = timedelta(seconds=limits.window_seconds)
+    # Usually the oldest run; a later one when the limit was lowered since.
+    leaves = await db.scalar(
+        select(Run.created_at)
+        .where(*scope, Run.created_at >= moment - window)
+        .order_by(Run.created_at)
+        .offset(max(started - limits.max_runs_per_window, 0))
+        .limit(1)
+    )
+    if leaves is None:
+        return None
+    if leaves.tzinfo is None:
+        leaves = leaves.replace(tzinfo=UTC)
+    # The window includes its first instant, so round past it.
+    return int((leaves + window - moment).total_seconds()) + 1
+
+
+def _reject(flow_id: UUID, limit: str, detail: str, *, retry_after: float | None = None) -> None:
+    """Raise the 429. ``retry_after`` is None when nobody knows when a slot frees up."""
     logger.info(
         json.dumps({"action": "run_limit_rejected", "flow_id": str(flow_id), "limit": limit})
     )
     # 429 (not 400): the payload is fine, the flow is simply at capacity, so
     # the caller may retry later. Schedules and webhooks surface it as a
     # skipped trigger rather than a failure.
-    raise HTTPException(status_code=429, detail=f"Run limit reached: {detail}")
+    raise HTTPException(
+        status_code=429,
+        detail=f"Run limit reached: {detail}",
+        headers=None if retry_after is None else retry_after_headers(retry_after),
+    )

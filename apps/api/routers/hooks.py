@@ -27,6 +27,8 @@ from ..services.secret_clients import get_backend_client_for
 from ..services.webhooks import (
     check_global_ingress_limit,
     check_ingress_limit,
+    global_ingress_retry_headers,
+    ingress_retry_headers,
     process_webhook_trigger,
 )
 from ..utils.request_body import read_bounded_body
@@ -43,7 +45,19 @@ WEBHOOK_TRIGGER_RESPONSES = {
     409: {"description": "Duplicate idempotency key", "model": WebhookDuplicateResponse},
     413: {"description": "Webhook payload too large", "model": ErrorDetail},
     422: {"description": "Webhook trigger rejected", "model": ErrorDetail},
-    429: {"description": "Rate limit exceeded", "model": ErrorDetail},
+    429: {
+        "description": "Rate limit exceeded",
+        "model": ErrorDetail,
+        "headers": {
+            "Retry-After": {
+                "description": (
+                    "Seconds to wait before retrying. Absent when the flow is at its "
+                    "concurrent-run limit, since no one knows when a run will finish."
+                ),
+                "schema": {"type": "string", "example": "1"},
+            }
+        },
+    },
     503: {"description": "Webhook secret backend unavailable", "model": ErrorDetail},
 }
 
@@ -182,6 +196,7 @@ async def trigger_webhook(
         return JSONResponse(
             status_code=429,
             content={"detail": _safe_error_detail(429, None)},
+            headers=global_ingress_retry_headers(),
         )
 
     # Look up endpoint by path token
@@ -220,6 +235,7 @@ async def trigger_webhook(
         return JSONResponse(
             status_code=429,
             content={"detail": _safe_error_detail(429, None)},
+            headers=ingress_retry_headers(endpoint.id),
         )
 
     # Read raw body and headers
@@ -242,6 +258,7 @@ async def trigger_webhook(
     ):
         secret_value = await _resolve_webhook_secret_value(db, endpoint)
 
+    response_headers: dict[str, str] = {}
     response, delivery, status_code = await process_webhook_trigger(
         db,
         endpoint,
@@ -253,6 +270,7 @@ async def trigger_webhook(
         source_ip=source_ip,
         resolve_secret_value=secret_value,
         hook_signature=hook_signature,
+        response_headers=response_headers,
     )
 
     log_ctx: dict[str, Any] = {
@@ -317,6 +335,7 @@ async def trigger_webhook(
         raise HTTPException(
             status_code=status_code,
             detail=_safe_error_detail(status_code, delivery.error_detail),
+            headers=response_headers or None,
         )
 
     # Success
