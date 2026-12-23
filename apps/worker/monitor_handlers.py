@@ -139,8 +139,7 @@ async def _with_end_write_retries(write: Callable[[], Awaitable[_T]], what: str)
             # credential is not retried.
             if not exc.transient:
                 raise
-            asked = min(exc.retry_after or 0.0, MAX_RETRY_AFTER_SECONDS)
-            delay = max(delay, LOGIN_RETRY_SECONDS, asked)
+            delay = max(delay, LOGIN_RETRY_SECONDS, exc.retry_after)
             logger.warning(f"Could not log in to record {what}, retrying in {delay}s: {exc}")
         except httpx.HTTPError as exc:
             if not _is_transient(exc):

@@ -181,11 +181,12 @@ async def _get_with_transient_retries(
                 return response
             delay = max(delay, asked)
         except ServiceLoginError as exc:
-            # Keycloak briefly unreachable: the delays below outlast the
-            # login's back-off. A refused or missing credential is final.
-            # (Before httpx.HTTPError, which it is a kind of.)
+            # Keycloak briefly unreachable or rate limiting: try again once
+            # the login's own pause is over. A refused or missing credential
+            # is final. (Before httpx.HTTPError, which it is a kind of.)
             if not exc.transient or attempt == _API_RETRY_ATTEMPTS - 1:
                 raise
+            delay = max(delay, exc.retry_after)
         except httpx.HTTPError:
             if attempt == _API_RETRY_ATTEMPTS - 1:
                 raise
@@ -241,11 +242,12 @@ async def _post_json_with_transient_retries(
                 return response
             delay = max(delay, asked)
         except ServiceLoginError as exc:
-            # Keycloak briefly unreachable: the delays below outlast the
-            # login's back-off. A refused or missing credential is final.
-            # (Before httpx.HTTPError, which it is a kind of.)
+            # Keycloak briefly unreachable or rate limiting: try again once
+            # the login's own pause is over. A refused or missing credential
+            # is final. (Before httpx.HTTPError, which it is a kind of.)
             if not exc.transient or attempt == _API_RETRY_ATTEMPTS - 1:
                 raise
+            delay = max(delay, exc.retry_after)
         except httpx.HTTPError:
             if attempt == _API_RETRY_ATTEMPTS - 1:
                 raise
@@ -292,11 +294,12 @@ async def _delete_with_transient_retries(
                 return response
             delay = max(delay, asked)
         except ServiceLoginError as exc:
-            # Keycloak briefly unreachable: the delays below outlast the
-            # login's back-off. A refused or missing credential is final.
-            # (Before httpx.HTTPError, which it is a kind of.)
+            # Keycloak briefly unreachable or rate limiting: try again once
+            # the login's own pause is over. A refused or missing credential
+            # is final. (Before httpx.HTTPError, which it is a kind of.)
             if not exc.transient or attempt == _API_RETRY_ATTEMPTS - 1:
                 raise
+            delay = max(delay, exc.retry_after)
         except httpx.HTTPError:
             if attempt == _API_RETRY_ATTEMPTS - 1:
                 raise
@@ -669,6 +672,8 @@ async def upload_binary_artifact(
                     },
                 )
                 return False
+            if isinstance(exc, ServiceLoginError):
+                delay = max(delay, exc.retry_after)
 
         if attempt < _API_RETRY_ATTEMPTS - 1:
             await asyncio.sleep(delay)

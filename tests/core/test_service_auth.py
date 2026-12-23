@@ -354,10 +354,53 @@ def test_a_rate_limited_login_pauses_as_asked(keycloak, retry_after, pause):
     with pytest.raises(ServiceLoginError):
         service_token()
     keycloak.clock.now += pause - 1
-    with pytest.raises(ServiceLoginError, match="retrying shortly"):
+    with pytest.raises(ServiceLoginError, match="retrying shortly") as during_pause:
         service_token()
+    assert during_pause.value.retry_after == pytest.approx(1)  # what is left of the pause
     keycloak.clock.now += 1
     assert service_token() == "token-1"
+
+
+@pytest.mark.parametrize("call", ["get", "post", "delete", "upload"])
+@pytest.mark.parametrize(("retry_after", "pause"), [("20", 20), ("3600", 30)])
+async def test_worker_calls_outlast_a_rate_limited_login(
+    keycloak, monkeypatch, tmp_path, call, retry_after, pause
+):
+    from apps.worker import api_utils
+
+    keycloak.responses.append(httpx.Response(429, headers={"Retry-After": retry_after}))
+    slept = []
+
+    async def sleep(seconds):
+        slept.append(seconds)
+        keycloak.clock.now += seconds
+
+    def api(request):
+        assert request.headers["Authorization"] == "Bearer token-1"
+        return httpx.Response(201)
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(api_utils.asyncio, "sleep", sleep)
+    monkeypatch.setattr(
+        api_utils.httpx,
+        "AsyncClient",
+        lambda **kwargs: real_client(**kwargs, transport=httpx.MockTransport(api)),
+    )
+    if call == "upload":
+        artifact = tmp_path / "report.bin"
+        artifact.write_bytes(b"data")
+        assert await api_utils.upload_binary_artifact(
+            run_id="run-1", file_path=str(artifact), name="report.bin"
+        )
+    else:
+        helper = {
+            "get": api_utils._get_with_transient_retries,
+            "post": api_utils._post_json_with_transient_retries,
+            "delete": api_utils._delete_with_transient_retries,
+        }[call]
+        async with api_utils.httpx.AsyncClient(base_url="http://api") as client:
+            assert (await helper(client, "/internal/x", timeout=1)).status_code == 201
+    assert slept == [pause]
 
 
 def test_the_pause_is_measured_from_the_end_of_a_slow_failure(keycloak, monkeypatch):

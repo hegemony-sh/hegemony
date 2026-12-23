@@ -683,8 +683,9 @@ the endpoint lookup and before every other cost:
 2. Otherwise → no idempotency enforcement (each request creates a new delivery).
 
 A request refused with `429` does not use up its key: nothing ran, so the caller
-can send the same key again once `Retry-After` has passed. The refusal's
-delivery record is kept without the key.
+can send the same key again once `Retry-After` has passed. A refusal by the
+endpoint's rate limit or the flow's run limits keeps its delivery record, without
+the key; one by an ingress limit creates no record.
 
 ### DB Constraint
 

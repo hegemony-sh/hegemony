@@ -204,7 +204,8 @@ class ServiceLoginError(httpx.TransportError):
     unreachable or failing, the back-off after such a failure) and False when
     it cannot without a change of configuration (no secret, a refused client).
     Code that retries checks it before treating the error as transient.
-    ``retry_after`` is the wait in seconds a rate-limited login was asked for.
+    ``retry_after`` is how many seconds to wait before a new login can succeed,
+    as far as known (0 when not), and at most ``MAX_RETRY_AFTER_SECONDS``.
     """
 
     def __init__(
@@ -212,7 +213,7 @@ class ServiceLoginError(httpx.TransportError):
     ) -> None:
         super().__init__(message)
         self.transient = transient
-        self.retry_after = retry_after
+        self.retry_after = min(retry_after or 0.0, MAX_RETRY_AFTER_SECONDS)
 
 
 def set_service_kind(kind: ServiceKind) -> None:
@@ -328,8 +329,7 @@ def _back_off(exc: ServiceLoginError) -> None:
     ``Retry-After`` lengthens the pause, up to a cap: every call to the API
     fails while it lasts.
     """
-    asked = min(exc.retry_after or 0.0, MAX_RETRY_AFTER_SECONDS)
-    _state.retry_at = time.monotonic() + max(RETRY_SECONDS, asked)
+    _state.retry_at = time.monotonic() + max(RETRY_SECONDS, exc.retry_after)
     _state.retry_transient = exc.transient
 
 
@@ -404,7 +404,9 @@ def service_token() -> str | None:
             # The same kind as the failure that started the pause: a refused
             # credential stays final while the pause lasts.
             raise ServiceLoginError(
-                "The last Keycloak login failed; retrying shortly", transient=_state.retry_transient
+                "The last Keycloak login failed; retrying shortly",
+                transient=_state.retry_transient,
+                retry_after=_state.retry_at - now,
             )
         else:
             # No usable token: this caller waits for the login.
