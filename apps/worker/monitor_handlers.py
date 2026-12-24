@@ -38,6 +38,7 @@ from packages.core.enums import (
     MonitorStatus,
     MonitorTargetType,
 )
+from packages.core.retry_after import MAX_RETRY_AFTER_SECONDS, rate_limit_wait
 from packages.core.service_auth import RETRY_SECONDS as LOGIN_RETRY_SECONDS, ServiceLoginError
 from packages.core.settings import get_settings
 
@@ -138,11 +139,16 @@ async def _with_end_write_retries(write: Callable[[], Awaitable[_T]], what: str)
             # credential is not retried.
             if not exc.transient:
                 raise
-            delay = max(delay, LOGIN_RETRY_SECONDS)
+            delay = max(delay, LOGIN_RETRY_SECONDS, exc.retry_after)
             logger.warning(f"Could not log in to record {what}, retrying in {delay}s: {exc}")
         except httpx.HTTPError as exc:
             if not _is_transient(exc):
                 raise
+            asked = rate_limit_wait(getattr(exc, "response", None))
+            if asked is not None:
+                if asked > MAX_RETRY_AFTER_SECONDS:
+                    raise
+                delay = max(delay, asked)
             logger.warning(f"Could not record {what}, retrying in {delay}s: {exc}")
         await asyncio.sleep(delay)
     return await write()

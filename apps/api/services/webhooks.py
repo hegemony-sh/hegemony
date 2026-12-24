@@ -27,6 +27,7 @@ from packages.core.enums import (
     WebhookAuthMode,
     WebhookTargetType,
 )
+from packages.core.retry_after import retry_after_headers
 from packages.core.settings import get_settings
 
 from ..audit import emit_audit_log
@@ -72,6 +73,10 @@ class _RateLimitBucket:
             self.tokens -= 1.0
             return True
         return False
+
+    def seconds_until_token(self) -> float:
+        """Seconds until a refused caller finds a token, if nobody else takes it."""
+        return max(1.0 - self.tokens, 0.0) / self.refill_rate
 
 
 _buckets: dict[UUID, _RateLimitBucket] = {}
@@ -140,6 +145,26 @@ def check_rate_limit(endpoint_id: UUID, max_per_minute: int) -> bool:
     else:
         bucket.last_seen = now
     return bucket.allow()
+
+
+def _bucket_retry_headers(bucket: _RateLimitBucket | None) -> dict[str, str]:
+    """``Retry-After`` for a request ``bucket`` refused."""
+    return retry_after_headers(bucket.seconds_until_token() if bucket else 0)
+
+
+def rate_limit_retry_headers(endpoint_id: UUID) -> dict[str, str]:
+    """``Retry-After`` for a request :func:`check_rate_limit` refused."""
+    return _bucket_retry_headers(_buckets.get(endpoint_id))
+
+
+def ingress_retry_headers(endpoint_id: UUID) -> dict[str, str]:
+    """``Retry-After`` for a request :func:`check_ingress_limit` refused."""
+    return _bucket_retry_headers(_ingress_buckets.get(endpoint_id))
+
+
+def global_ingress_retry_headers() -> dict[str, str]:
+    """``Retry-After`` for a request :func:`check_global_ingress_limit` refused."""
+    return _bucket_retry_headers(_global_ingress_bucket)
 
 
 # ---------------------------------------------------------------------------
@@ -660,10 +685,12 @@ async def process_webhook_trigger(
     source_ip: str | None,
     resolve_secret_value: Any | None = None,
     hook_signature: str | None = None,
+    response_headers: dict[str, str] | None = None,
 ) -> tuple[WebhookTriggerResponse | None, "WebhookDeliveryModel", int]:
     """Verify and execute a webhook trigger.
 
-    Returns (response | None, delivery_record, http_status).
+    Returns (response | None, delivery_record, http_status). A 429 adds its
+    ``Retry-After``, when the wait is known, to ``response_headers``.
     The caller is responsible for committing the session and returning the
     HTTP response.
     """
@@ -878,18 +905,20 @@ async def process_webhook_trigger(
     # ── 4. Rate limit ──────────────────────────────────────────────────
     if not check_rate_limit(endpoint.id, endpoint.rate_limit_per_minute):
         logger.warning("Rate limit exceeded", extra=log_ctx)
-        delivery, is_duplicate = await create_delivery(
+        delivery, _ = await create_delivery(
             db,
             endpoint_id=endpoint.id,
-            idempotency_key=idempotency_key,
+            # Not recorded: the caller is told to retry, and a stored key would
+            # answer that retry with 409 although nothing ran.
+            idempotency_key=None,
             signature_valid=sig_valid,
             source_ip=source_ip,
             raw_body=raw_body,
             response_status=429,
             error_detail="Rate limit exceeded",
         )
-        if is_duplicate:
-            return None, delivery, 409
+        if response_headers is not None:
+            response_headers.update(rate_limit_retry_headers(endpoint.id))
         return None, delivery, 429
 
     # ── 5. Resolve the linked flow ─────────────────────────────────────
@@ -1004,6 +1033,11 @@ async def process_webhook_trigger(
         delivery.response_status = exc.status_code
         detail = str(exc.detail) if exc.detail else "Flow trigger failed"
         delivery.error_detail = detail
+        if exc.status_code == 429:
+            # The flow's run limits: nothing ran, so free the key for the retry.
+            delivery.idempotency_key = None
+            if response_headers is not None:
+                response_headers.update(exc.headers or {})
         delivery.processing_duration_ms = int((time.monotonic() - start) * 1000)
         return None, delivery, exc.status_code
 

@@ -61,6 +61,7 @@ except Exception:
 # hegemony-steps-* namespace wheels, loaded via the entry-point group on first
 # registry access. MonitorManager itself stays host-side (monitor_handlers.py),
 # reached lazily where cancellation/cleanup needs it.
+from packages.core.retry_after import rate_limit_wait
 from packages.core.step_handlers import registry as step_handler_registry
 from packages.core.step_handlers.registry import (
     builds_images,
@@ -3535,6 +3536,12 @@ async def _window_wait_call(
     message = f"{method} {endpoint} returned HTTP {status_code}"
     if 400 <= status_code < 500 and status_code not in (408, 429):
         raise ApplicationError(message, type="WindowWaitRefused", non_retryable=True)
+    asked = rate_limit_wait(response)
+    if asked is not None:
+        # Temporal holds the wait, so no cap is needed: no worker sits it out.
+        raise ApplicationError(
+            message, type="WindowWaitApiError", next_retry_delay=timedelta(seconds=max(asked, 1.0))
+        )
     raise WindowWaitApiError(message)
 
 

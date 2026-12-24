@@ -241,7 +241,7 @@ def test_release_notes_come_from_the_repository_preset() -> None:
     preset = REPO_ROOT / config
     assert preset.is_file(), f"{config} is named in .releaserc.json but missing"
     text = preset.read_text(encoding="utf-8")
-    # The two corrections the preset exists for: `#` alone as an issue prefix
+    # Two of the corrections the preset exists for: `#` alone as an issue prefix
     # (the generator's own GitHub default adds `gh-`, which linked `gh-aw` as
     # issue `aw`), and trailers cut from breaking-change notes.
     assert 'issuePrefixes: ["#"]' in text
@@ -294,6 +294,51 @@ process.stdout.write(JSON.stringify(commit));
         ],
         "references": [{"prefix": "#", "issue": "123"}, {"prefix": "gh-", "issue": "45"}],
     }
+
+
+def test_the_version_and_the_notes_read_commits_with_the_same_preset() -> None:
+    """A preset only one of them loads lets a breaking change ship unannounced."""
+    analyzer = _semantic_release_plugin("@semantic-release/commit-analyzer")
+    notes = _semantic_release_plugin("@semantic-release/release-notes-generator")
+    assert analyzer["config"] == notes["config"]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the preset")
+@pytest.mark.parametrize(
+    ("header", "parsed", "breaking"),
+    [
+        ("feat(api)!: drop a route", ["feat", "api", "drop a route"], True),
+        ("fix!: drop a route", ["fix", None, "drop a route"], True),
+        ("feat(api): add a route", ["feat", "api", "add a route"], False),
+        (
+            "fix(parser): handle feat(api)!: headers",
+            ["fix", "parser", "handle feat(api)!: headers"],
+            False,
+        ),
+        ("fix(ui): stop! wait: retry", ["fix", "ui", "stop! wait: retry"], False),
+    ],
+)
+def test_the_preset_reads_the_breaking_change_marker(
+    header: str, parsed: list[str | None], breaking: bool
+) -> None:
+    """``!`` marks a breaking change; the angular pattern read no type from it."""
+    preset = (REPO_ROOT / "scripts" / "release" / "changelog-preset.mjs").as_uri()
+    script = f"""
+import {{ BREAKING_HEADER, HEADER }} from {json.dumps(preset)};
+const header = {json.dumps(header)};
+process.stdout.write(JSON.stringify({{
+  parsed: [...(header.match(HEADER) ?? [])].slice(1).map((part) => part ?? null),
+  breaking: BREAKING_HEADER.test(header),
+}}));
+"""
+    result = subprocess.run(
+        ["node", "--input-type=module", "-e", script],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )
+    assert json.loads(result.stdout) == {"parsed": parsed, "breaking": breaking}
 
 
 def test_the_release_page_tells_a_prerelease_from_a_stable_release() -> None:

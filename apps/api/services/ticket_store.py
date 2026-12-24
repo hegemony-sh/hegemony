@@ -116,6 +116,10 @@ class TicketStore(ABC):
         """Count unexpired tickets currently held by a user."""
 
     @abstractmethod
+    async def seconds_until_expiry(self, user_sub: str) -> float | None:
+        """Seconds until the first of a user's tickets expires; None without tickets."""
+
+    @abstractmethod
     async def aclose(self) -> None:
         """Release any backing resources held by the store."""
 
@@ -222,6 +226,17 @@ class InMemoryTicketStore(TicketStore):
         async with self._lock:
             self._prune_expired()
             return self._count_active_unlocked(user_sub)
+
+    async def seconds_until_expiry(self, user_sub: str) -> float | None:
+        """Read the user's earliest expiry from the dict."""
+        async with self._lock:
+            self._prune_expired()
+            expiries = [
+                exp for principal, exp in self._tickets.values() if principal.sub == user_sub
+            ]
+        if not expiries:
+            return None
+        return max((min(expiries) - datetime.now(UTC)).total_seconds(), 0.0)
 
     async def aclose(self) -> None:
         """In-memory store has no external resources to close."""
@@ -336,6 +351,13 @@ class ValkeyTicketStore(TicketStore):
         user_key = _user_index_key(user_sub)
         await self._prune_stale_user_index_entries(user_key)
         return int(await self._client.zcard(user_key))
+
+    async def seconds_until_expiry(self, user_sub: str) -> float | None:
+        """Read the lowest score (expiry epoch) of the user's index."""
+        first = await self._client.zrange(_user_index_key(user_sub), 0, 0, withscores=True)
+        if not first:
+            return None
+        return max(float(first[0][1]) - datetime.now(UTC).timestamp(), 0.0)
 
     async def aclose(self) -> None:
         """Close the managed Valkey client and its connection pool."""

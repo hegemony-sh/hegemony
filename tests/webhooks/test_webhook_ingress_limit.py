@@ -116,7 +116,15 @@ def _make_request(body: bytes, headers: dict[str, str]) -> Request:
 
 
 async def _post(db_session: AsyncSession, *, idempotency_key: str, token: str = "tok") -> int:
-    """POST to the public trigger endpoint and return the resulting status code.
+    """POST to the public trigger endpoint and return the resulting status code."""
+    status, _ = await _post_for_headers(db_session, idempotency_key=idempotency_key, token=token)
+    return status
+
+
+async def _post_for_headers(
+    db_session: AsyncSession, *, idempotency_key: str, token: str = "tok"
+) -> tuple[int, str | None]:
+    """POST to the public trigger endpoint; the status code and ``Retry-After``.
 
     The handler signals rejections two different ways -- a JSONResponse for the
     duplicate and shed paths, a raised HTTPException for the rest -- so both are
@@ -133,8 +141,10 @@ async def _post(db_session: AsyncSession, *, idempotency_key: str, token: str = 
     try:
         response = await trigger_webhook("token-ingress", request, db=db_session)
     except HTTPException as exc:
-        return exc.status_code
-    return getattr(response, "status_code", 202)
+        return exc.status_code, (exc.headers or {}).get("Retry-After")
+    return getattr(response, "status_code", 202), getattr(response, "headers", {}).get(
+        "Retry-After"
+    )
 
 
 async def _delivery_count(db_session: AsyncSession, endpoint_id) -> int:
@@ -225,6 +235,63 @@ async def test_duplicate_retry_still_conflicts_rather_than_shedding(
 async def _async_value(value):
     """Wrap a value in a coroutine, so it can stand in for an async resolver."""
     return value
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """The limiters' clock, moved by hand, and a secret that resolves to "tok"."""
+    now = [1_000.0]
+    monkeypatch.setattr("apps.api.services.webhooks.time.monotonic", lambda: now[0])
+    monkeypatch.setattr(
+        "apps.api.routers.hooks._resolve_webhook_secret_value",
+        lambda *a, **k: _async_value("tok"),
+    )
+    return now
+
+
+@pytest.mark.asyncio
+async def test_a_rate_limited_caller_can_retry_with_its_key_after_the_wait(
+    db_session: AsyncSession, endpoint: WebhookEndpointModel, clock: list[float]
+):
+    """The promised wait is enough, and the refusal does not use up the key."""
+    await _post(db_session, idempotency_key="first")
+    # One request a minute.
+    assert await _post_for_headers(db_session, idempotency_key="second") == (429, "60")
+
+    clock[0] += 60
+    assert await _post(db_session, idempotency_key="second") not in (409, 429)
+
+
+@pytest.mark.asyncio
+async def test_a_run_limit_passes_its_wait_on_and_frees_the_key(
+    db_session: AsyncSession,
+    endpoint: WebhookEndpointModel,
+    clock: list[float],
+    monkeypatch: pytest.MonkeyPatch,
+):
+    async def at_capacity(*args, **kwargs):
+        raise HTTPException(429, detail="Run limit reached", headers={"Retry-After": "91"})
+
+    monkeypatch.setattr(webhooks_service, "create_run_from_request", at_capacity)
+    assert await _post_for_headers(db_session, idempotency_key="same") == (429, "91")
+    clock[0] += 91
+    # Not 409: the flow is asked again.
+    assert await _post_for_headers(db_session, idempotency_key="same") == (429, "91")
+
+
+@pytest.mark.asyncio
+async def test_both_ingress_limits_say_when_to_retry(
+    db_session: AsyncSession, endpoint: WebhookEndpointModel, clock: list[float]
+):
+    # Ten a minute for the endpoint: the next token takes 6 s.
+    for _ in range(10):
+        await _post(db_session, idempotency_key="replayed")
+    assert await _post_for_headers(db_session, idempotency_key="replayed") == (429, "6")
+
+    shared = webhooks_service._global_ingress_bucket
+    assert shared is not None
+    shared.tokens = 0.0
+    assert await _post_for_headers(db_session, idempotency_key="other") == (429, "1")
 
 
 @pytest.mark.asyncio

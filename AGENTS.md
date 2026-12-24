@@ -233,8 +233,9 @@ Every commit needs a `Signed-off-by:` trailer under the Developer Certificate of
 | Commit prefix | Bump |
 |---|---|
 | `fix(...)` | PATCH |
+| `fix(deps)` for a dependency update that fixes a vulnerability in what ships; `build(deps)` and `chore(deps)` release nothing | PATCH |
 | `feat(...)` | MINOR |
-| `feat(...)!` or `BREAKING CHANGE:` | MAJOR |
+| `!` before the colon on any type, or `BREAKING CHANGE:` | MAJOR |
 
 ### Release Pipeline
 

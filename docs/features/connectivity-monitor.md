@@ -356,7 +356,7 @@ end the monitor recorded stands.
 
 When a monitor ends, the worker records the end on the monitor's record and
 on its step. If the API does not answer (for example while it restarts), the
-worker tries each again for a few seconds. A monitor record that still cannot
+worker tries each again for a few seconds, or as long as a rate limit asks, up to 30 seconds a wait. A monitor record that still cannot
 be written does not keep the step open: the step is still closed with how
 the monitor ended.
 

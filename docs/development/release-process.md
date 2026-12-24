@@ -82,7 +82,10 @@ On dispatch:
    and `hegemony-release.json` attached as an asset.
 
    The notes come from `scripts/release/changelog-preset.mjs`: the standard
-   `angular` preset with two corrections. Only numeric `#123` references are
+   `angular` preset with three corrections. A `!` before the colon marks a
+   breaking change, and its subject becomes the note when there is no
+   `BREAKING CHANGE:` footer. The commit analyzer loads the same preset, so
+   the version and the notes agree. Only numeric `#123` references are
    linked (the generator's GitHub defaults also read a `gh-` prefix), and
    commit trailers such as `Co-Authored-By:` are cut from breaking-change
    notes, which otherwise run to the end of the commit message. Merged pull
@@ -521,7 +524,9 @@ the handlers the release added or removed, and the changed files. Under
   the new version's licence files, update the entry and refresh the map.
 
 Then run the tests the summary suggests, review the diff, and commit it as one
-change, for example `build(deps): pin step plugins 0.56.0`. A changed
+change, for example `build(deps): pin step plugins 0.56.0`. When the bump
+brings a security fix, use `fix(deps)` instead (see
+[Dependency updates that fix a vulnerability](#dependency-updates-that-fix-a-vulnerability)). A changed
 `THIRD-PARTY-LICENSES.json` makes the docs freshness check ask for
 `docs/development/sbom.md`; when the bump only moves versions, add a
 `Docs-Not-Needed: <reason>` trailer instead, and the summary says so. On a Renovate
@@ -732,11 +737,27 @@ semantic-release uses [Conventional Commits](https://www.conventionalcommits.org
 |---|---|---|
 | `fix(...)` | PATCH (1.0.1 → 1.0.2) | `fix(api): handle null device` |
 | `feat(...)` | MINOR (1.0.1 → 1.1.0) | `feat(ui): add device filter` |
-| `feat(...)!` or `BREAKING CHANGE:` | MAJOR (1.0.1 → 2.0.0) | `feat(api)!: rename endpoint` |
+| `!` before the colon, on any type, or a `BREAKING CHANGE:` footer | MAJOR (1.0.1 → 2.0.0) | `feat(api)!: rename endpoint` |
 
 A change that breaks an interface the [Compatibility and Deprecation
 Policy](../operations/compatibility-policy.md) covers needs a major version,
 and must have been deprecated first, as that page describes.
+
+### Dependency updates that fix a vulnerability
+
+`build(deps)` and `chore(deps)` release nothing on their own. That suits a
+routine update, but a security fix committed that way waits until something
+else causes a release. So an update that fixes a vulnerability in what ships
+(a plugin pin, a package or a base image) is a `fix(deps)` commit:
+
+```text
+fix(deps): pin step plugins 0.73.1 for CVE-YYYY-NNNNN
+```
+
+Renovate and Dependabot write `chore(deps)` and `build(deps)` for these too,
+so reword the commit on their branch before you merge it. An update that
+ships nothing, such as a workflow action or a development dependency, keeps
+its usual type.
 
 ## Docker Images (GHCR)
 
