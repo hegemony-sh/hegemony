@@ -19,6 +19,7 @@ import {
   validateFieldValue,
   type ValidationRule,
 } from '../src/pages/FlowInterfaceBuilder/validation';
+import { deviceQueryIssues, deviceQuerySettingsIssues } from '../src/lib/deviceQuery';
 
 interface RuleCases {
   device_count_rules: {
@@ -27,6 +28,8 @@ interface RuleCases {
     ok: boolean | null;
     message?: string;
   }[];
+  device_queries: { value: { query: unknown }; ok: boolean }[];
+  device_query_settings: { config: Record<string, unknown>; default: unknown; ok: boolean }[];
   text_formats: Record<string, { valid: string[]; invalid: string[] }>;
   window_rules: {
     now: string;
@@ -74,6 +77,19 @@ test.describe('Form rules agree with the server', () => {
       const result = evalDevice(item.rule, item.value, {});
       expect(result === null ? null : result.ok, JSON.stringify(item)).toBe(item.ok);
       if (item.message) expect(result?.message).toBe(item.message);
+    }
+  });
+
+  test('device queries and their settings in the form editor', () => {
+    for (const item of cases.device_queries) {
+      const issues = deviceQueryIssues(item.value);
+      expect(issues.length === 0, `${JSON.stringify(item)}: ${JSON.stringify(issues)}`).toBe(
+        item.ok,
+      );
+    }
+    for (const item of cases.device_query_settings) {
+      const issues = deviceQuerySettingsIssues(item.config, item.default);
+      expect(!issues.allowQuery && !issues.maxDevices, JSON.stringify(item)).toBe(item.ok);
     }
   });
 

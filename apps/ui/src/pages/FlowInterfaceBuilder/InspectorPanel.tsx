@@ -35,11 +35,12 @@ import {
   type CsvPreview,
 } from './optionSourceAuthoring';
 import { StringInputWithPicker } from '../../components/flow/StringInputWithPicker';
-import { TargetDevicePickerDialog } from '../../components/flow/TargetDevicePickerDialog';
 import { normalizeDeviceIdList } from '../../lib/deviceIdList';
+import { hasQueryKey } from '../../lib/deviceQuery';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../components/ui/tabs';
 import { Textarea } from '../../components/ui/textarea';
 import { ValidationEditor } from './ValidationEditor';
+import { DeviceDefaultSettings } from './DeviceDefaultSettings';
 import { FileDefaultSetting, FileSourceSettings } from './FileFieldSettings';
 import { countRules, readRoot, type ValidationGroup } from './validation';
 
@@ -78,6 +79,8 @@ interface InspectorPanelProps {
    * or more of a kind, the panel asks whether all or any must hold.
    */
   conditionCounts?: Partial<Record<ConditionKind, number>>;
+  /** The node's config as last saved; undefined for a node not saved yet. */
+  savedConfig?: Record<string, unknown>;
 }
 
 export type ConditionKind = 'visible_when' | 'enabled_when' | 'required_when';
@@ -99,6 +102,7 @@ export function InspectorPanel({
   optionSources = [],
   attachments = [],
   conditionCounts = {},
+  savedConfig,
 }: InspectorPanelProps) {
   if (!node) {
     return (
@@ -446,9 +450,12 @@ export function InspectorPanel({
                       onClick={() => {
                         const nextMultiple = !fieldConfig.multiple;
                         update({
-                          default_value: nextMultiple
-                            ? deviceDefaultIds
-                            : (deviceDefaultIds[0] ?? undefined),
+                          // A query default names no devices, so it stays as it is.
+                          default_value: hasQueryKey(data.default_value)
+                            ? data.default_value
+                            : nextMultiple
+                              ? deviceDefaultIds
+                              : (deviceDefaultIds[0] ?? undefined),
                           config: { ...fieldConfig, multiple: nextMultiple },
                         });
                       }}
@@ -464,29 +471,14 @@ export function InspectorPanel({
                     </button>
                   </div>
 
-                  <Field label="Default devices">
-                    <TargetDevicePickerDialog
-                      role={{
-                        role: (fieldConfig.role as string) || (data.field_id as string) || 'target',
-                        description: (data.description as string | undefined) ?? null,
-                        required: false,
-                        multiple: !!fieldConfig.multiple,
-                      }}
-                      selectedDeviceIds={deviceDefaultIds}
-                      onChange={(ids) =>
-                        update({
-                          default_value: fieldConfig.multiple
-                            ? ids.length > 0
-                              ? ids
-                              : undefined
-                            : (ids[0] ?? undefined),
-                        })
-                      }
-                    />
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      Defaults are selected only when the device is still available at run time.
-                    </p>
-                  </Field>
+                  <DeviceDefaultSettings
+                    key={`${node.id}-device-default`}
+                    data={data}
+                    config={fieldConfig}
+                    update={update}
+                    flowId={flowId}
+                    savedConfig={savedConfig}
+                  />
                 </>
               )}
 

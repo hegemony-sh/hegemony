@@ -1145,6 +1145,11 @@ export function FlowInterfaceBuilder({
                   onClose={() => setEditingNodeId(null)}
                   flowId={flowId}
                   conditionCounts={editingNodeConditionCounts}
+                  savedConfig={
+                    graphData?.graph?.nodes?.find((n) => n.id === editingNodeId)?.data?.config as
+                      | Record<string, unknown>
+                      | undefined
+                  }
                   availableFields={nodes
                     .filter((n) => n.type === 'field' && (n.data?.field_id as string))
                     .map((n) => ({
