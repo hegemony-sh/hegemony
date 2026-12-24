@@ -88,8 +88,8 @@ On dispatch:
    the version and the notes agree. Only numeric `#123` references are
    linked (the generator's GitHub defaults also read a `gh-` prefix), and
    commit trailers such as `Co-Authored-By:` are cut from breaking-change
-   notes, which otherwise run to the end of the commit message. Merged pull
-   requests get the release comment but not the `released` label
+   notes, which otherwise run to the end of the commit message (a note's
+   first line always stays). Merged pull requests get the release comment but not the `released` label
    (`releasedLabels` is off): the label is a `labeled` event, and `ci.yml`
    listens for those, so the label would re-run CI on every merged pull
    request.
