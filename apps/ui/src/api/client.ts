@@ -4125,6 +4125,23 @@ async function getFileUploadStatus(
   return handleResponse<FileUploadStatus>(response);
 }
 
+/** Where an upload is, asked again after a rate limit that is short enough to wait out. */
+async function getFileUploadStatusWhenAllowed(
+  fileRepositoryId: string,
+  uploadId: string,
+  signal?: AbortSignal,
+): Promise<FileUploadStatus | null> {
+  for (let tries = 1; ; tries += 1) {
+    try {
+      return await getFileUploadStatus(fileRepositoryId, uploadId);
+    } catch (error) {
+      const limited = apiErrorStatus(error) === 429 && isRetryableUploadError(error);
+      if (!limited || tries >= RESUMABLE_TRIES) throw error;
+      await sleep(uploadRetryWaitMs(error, tries), signal);
+    }
+  }
+}
+
 async function deleteFileUpload(fileRepositoryId: string, uploadId: string): Promise<void> {
   try {
     await fetch(`${API_BASE}/file-repositories/${fileRepositoryId}/uploads/${uploadId}`, {
@@ -4177,7 +4194,7 @@ export async function resumableUploadFile(
   if (uploadId) {
     // A failed lookup is reported as it is (the upload can be retried and
     // resumed then); only an upload the API no longer has is forgotten.
-    const status = await getFileUploadStatus(fileRepositoryId, uploadId);
+    const status = await getFileUploadStatusWhenAllowed(fileRepositoryId, uploadId, signal);
     if (status?.stored_file) {
       rememberedUploads.forget(memoryKey);
       onProgress?.(file.size, file.size);
@@ -4240,7 +4257,15 @@ export async function resumableUploadFile(
         await sleep(uploadRetryWaitMs(error, failures), signal);
         // Ask where the upload is: the chunk may have arrived before the
         // connection dropped, or not at all.
-        const status = await getFileUploadStatus(fileRepositoryId, uploadId).catch(() => undefined);
+        const status = await getFileUploadStatusWhenAllowed(
+          fileRepositoryId,
+          uploadId,
+          signal,
+        ).catch((statusError: unknown) => {
+          // Still rate limited, or cancelled: no chunk may follow.
+          if (signal?.aborted || apiErrorStatus(statusError) === 429) throw statusError;
+          return undefined;
+        });
         if (status === null) throw error; // discarded (its name was taken, say)
         if (status?.stored_file) {
           forget();
@@ -4253,7 +4278,7 @@ export async function resumableUploadFile(
     // could not store it (it stopped, or the store was unreachable), an empty
     // chunk at the end asks it to try again.
     for (let tries = 1; ; tries += 1) {
-      const status = await getFileUploadStatus(fileRepositoryId, uploadId);
+      const status = await getFileUploadStatusWhenAllowed(fileRepositoryId, uploadId, signal);
       if (status === null) throw new Error('The upload was discarded before its file was stored');
       if (status.stored_file) {
         forget();

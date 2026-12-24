@@ -986,6 +986,39 @@ test.describe('File Repositories Page', () => {
     expect(discarded).toBe(0);
   });
 
+  test('a rate-limited status check is waited out before the next chunk', async ({ page }) => {
+    await page.goto('/file-repositories');
+    await waitForFileRepositoriesPage(page);
+
+    const requests: { method: string; at: number }[] = [];
+    await page.route('**/api/file-repositories/*/uploads/*', async (route) => {
+      const method = route.request().method();
+      requests.push({ method, at: Date.now() });
+      if (requests.length === 1) {
+        await route.fulfill({ status: 429, headers: { 'Retry-After': '1' } });
+      } else if (requests.length === 2) {
+        await route.fulfill({ status: 429, headers: { 'Retry-After': '3' } });
+      } else {
+        await route.fallback();
+      }
+    });
+
+    await dropFromComputer(page.getByRole('region', { name: 'File upload drop zone' }), [
+      { name: 'limited.bin', content: 'limited bytes' },
+    ]);
+    const panel = page.getByRole('region', { name: 'Uploads' });
+    await expect(panel.getByRole('heading', { name: 'Uploaded 1 of 1 file' })).toBeVisible({
+      timeout: 15_000,
+    });
+    expect(requests.slice(0, 4).map(({ method }) => method)).toEqual([
+      'PATCH',
+      'GET',
+      'GET',
+      'PATCH',
+    ]);
+    expect(requests[2].at - requests[1].at).toBeGreaterThanOrEqual(2900);
+  });
+
   test('a rate limit too long to wait out ends the upload without discarding it', async ({
     page,
   }) => {
