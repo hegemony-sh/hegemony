@@ -82,6 +82,17 @@ async def test_the_per_user_cap_holds_and_frees_a_place_on_use(store: ValkeyTick
 
 
 @pytest.mark.asyncio
+async def test_the_wait_for_the_next_ticket_uses_the_clock_of_the_server(
+    store: ValkeyTicketStore,
+) -> None:
+    principal = _principal()
+    assert await store.seconds_until_expiry(principal.sub) is None
+    assert await store.put_if_below_limit("one", principal, 30, 10)
+    wait = await store.seconds_until_expiry(principal.sub)
+    assert wait is not None and 25 < wait <= 30
+
+
+@pytest.mark.asyncio
 async def test_an_expired_ticket_opens_no_more(store: ValkeyTicketStore) -> None:
     principal = _principal()
     await store.put("short", principal, 1)

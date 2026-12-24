@@ -273,6 +273,12 @@ class _FakeValkey:
         self.zsets: dict[str, dict[str, float]] = {}
         self.ttls: dict[str, int] = {}
         self.expires_at: dict[str, float] = {}
+        #: Seconds this server's clock is ahead of the test host's.
+        self.clock_ahead = 0.0
+
+    async def time(self):
+        now = datetime.now(UTC).timestamp() + self.clock_ahead
+        return int(now), int(now % 1 * 1_000_000)
 
     def _purge_if_expired(self, key: str) -> bool:
         expiry = self.expires_at.get(key)
@@ -383,6 +389,17 @@ class TestValkeyTicketStore:
 
         wait = await store.seconds_until_expiry("user-1")
         assert wait is not None and 50 < wait <= 60
+
+    @pytest.mark.asyncio
+    async def test_seconds_until_expiry_uses_the_clock_of_valkey(self):
+        """The admission script scores by Valkey's TIME, so the wait must too."""
+        store = _valkey_store()
+        store._client.clock_ahead = 1000.0
+        seconds, _ = await store._client.time()
+        store._client.zsets[_user_index_key("user-1")] = {"t1": float(seconds + 30)}
+
+        wait = await store.seconds_until_expiry("user-1")
+        assert wait is not None and 25 < wait <= 30
 
     @pytest.mark.asyncio
     async def test_put_consume_round_trip(self):
