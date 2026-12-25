@@ -26,10 +26,11 @@ prefix on purpose; see the comment above ``platform_router``.
 import asyncio
 import logging
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
-from typing import Annotated
+from typing import Annotated, Any
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import Integer, case, cast, extract, func, or_, select, text
@@ -1016,18 +1017,25 @@ platform_router = APIRouter(prefix="/platform", tags=["dashboard"])
 SECRET_PROBE_TIMEOUT_SECONDS = 5.0
 TASK_QUEUE_PROBE_TIMEOUT_SECONDS = 5.0
 
-#: Threads the secret-backend self-tests may occupy, in their own pool.
+#: Most threads the secret-backend health checks may occupy, in their own pool.
 #:
-#: ``asyncio.wait_for`` cancels the await, not the thread: a synchronous
-#: ``client.test()`` that has hung on a dead backend keeps running after the
-#: timeout fires, and its worker is gone until the call returns. On the default
-#: executor — which ``asyncio.to_thread`` uses, and which the rest of the
-#: process shares — a backend that hangs on every 30s refresh would leak a
-#: worker each time until unrelated ``to_thread`` calls started queueing behind
-#: it. A small dedicated pool bounds the damage to these probes: once it is
-#: full the probe times out and reports the backend unhealthy, which is the
-#: truth, instead of degrading the rest of the deployment.
-SECRET_PROBE_MAX_THREADS = 4
+#: ``asyncio.wait_for`` cancels the await, not the thread: a synchronous check
+#: that has hung on a dead backend keeps running after the timeout fires, and
+#: its worker is gone until the call returns. On the default executor — which
+#: ``asyncio.to_thread`` uses, and which the rest of the process shares — a
+#: backend that hangs on every 30s refresh would leak a worker each time until
+#: unrelated ``to_thread`` calls started queueing behind it. Two bounds contain
+#: that: a backend whose check still runs gets no second one (see
+#: ``_secret_probes_running``), so it holds one thread however often the page
+#: refreshes, and this pool caps the total. The cap is far above the number of
+#: backends a deployment has, because a check that waits for a thread spends its
+#: timeout waiting and reports a working backend as unhealthy. Threads are only
+#: started when needed.
+SECRET_PROBE_MAX_THREADS = 32
+
+#: The last check started per backend id, with the client it runs on. A check
+#: that has outlived its timeout is waited for again instead of being doubled.
+_secret_probes_running: dict[UUID, tuple[Any, Future[None]]] = {}
 
 _secret_probe_executor: ThreadPoolExecutor | None = None
 
@@ -1121,13 +1129,31 @@ async def _probe_temporal(request: Request) -> PlatformSubsystem:
     return PlatformSubsystem(status="healthy")
 
 
+def _start_secret_probe(backend_id: UUID, client: Any) -> Future[None]:
+    """The running health check of ``client``, started unless one still runs.
+
+    A plugin's optional ``check_health()`` answers whether secrets can be read
+    now. ``test()`` is the fallback: it proves the configured credentials, which
+    can mean signing in afresh (Bitwarden restarts its command-line process) on
+    the very client that real reads use, too slow and too disruptive to repeat
+    every 30 seconds.
+    """
+    running = _secret_probes_running.get(backend_id)
+    if running is not None and running[0] is client and not running[1].done():
+        return running[1]
+    check = getattr(client, "check_health", None) or client.test
+    future = _get_secret_probe_executor().submit(check)
+    _secret_probes_running[backend_id] = (client, future)
+    return future
+
+
 async def _probe_secret_backends(db: AsyncSession) -> PlatformSubsystem:
     """Check that the enabled secret backends answer their own self-test.
 
-    Read-only: the plugin ``test()`` authenticates and reads configuration,
-    it never writes. Blocking network I/O, so it runs in a thread with a
-    tighter timeout than the admin-triggered test endpoint uses — a dashboard
-    poll must not hang on an unreachable backend.
+    Read-only, and light where the plugin offers it (see
+    :func:`_start_secret_probe`). Blocking network I/O, so it runs in a thread
+    with a tighter timeout than the admin-triggered test endpoint uses — a
+    dashboard poll must not hang on an unreachable backend.
     """
     from ..services.secret_clients import get_backend_client_for
 
@@ -1139,7 +1165,7 @@ async def _probe_secret_backends(db: AsyncSession) -> PlatformSubsystem:
     # Client construction reads the database, so it stays sequential — an
     # AsyncSession is not safe to share across concurrent tasks.
     failures: list[str] = []
-    clients = []
+    clients: list[tuple[SecretBackend, Any]] = []
     for backend in backends:
         try:
             client = await get_backend_client_for(db, backend)
@@ -1155,17 +1181,14 @@ async def _probe_secret_backends(db: AsyncSession) -> PlatformSubsystem:
     # while the refresh lock is held. Sequentially, N unreachable backends cost
     # N timeouts and every concurrent platform-health request waits behind all
     # of them; gathered, the wait is one timeout regardless of N.
-    loop = asyncio.get_running_loop()
-    executor = _get_secret_probe_executor()
-
-    async def probe(client) -> None:
+    async def probe(backend: SecretBackend, client: Any) -> None:
         await asyncio.wait_for(
-            loop.run_in_executor(executor, client.test),
+            asyncio.wrap_future(_start_secret_probe(backend.id, client)),
             timeout=SECRET_PROBE_TIMEOUT_SECONDS,
         )
 
     outcomes = await asyncio.gather(
-        *(probe(client) for _, client in clients), return_exceptions=True
+        *(probe(backend, client) for backend, client in clients), return_exceptions=True
     )
     for (backend, _), outcome in zip(clients, outcomes, strict=True):
         if isinstance(outcome, TimeoutError):
