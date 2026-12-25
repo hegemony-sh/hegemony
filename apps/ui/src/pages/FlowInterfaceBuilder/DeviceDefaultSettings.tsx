@@ -250,7 +250,7 @@ function DeviceQueryEditor({
 }) {
   const entries = editorFilters(value);
   const issues = deviceQueryIssues({ ...value, query: Object.fromEntries(entries) });
-  const keys = entries.map(([key]) => key);
+  const keys = entries.map(([key]) => key.trim());
 
   // A tag name another filter has cannot be stored (keys are unique). It waits
   // here while its filter is stored with a blank name, so the query is invalid
@@ -339,11 +339,12 @@ function DeviceQueryEditor({
  * space, which may be the middle of a name being typed.
  */
 function editorFilters(value: { query: unknown }): [string, unknown][] {
-  const named = queryFilters(value).map(([key, filterValue]): [string, unknown] => {
-    const start = key.trimStart();
-    return [start.startsWith(TAG_PREFIX) ? start : start.trimEnd(), filterValue];
-  });
-  return Object.entries(Object.fromEntries(named));
+  const byName = new Map<string, [string, unknown]>();
+  for (const [key, filterValue] of queryFilters(value)) {
+    const name = key.trim();
+    byName.set(name, [name.startsWith(TAG_PREFIX) ? key.trimStart() : name, filterValue]);
+  }
+  return [...byName.values()];
 }
 
 /** Whether a filter already uses this tag; the server ignores spaces around the name. */
