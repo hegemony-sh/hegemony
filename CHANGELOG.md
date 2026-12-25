@@ -1,3 +1,61 @@
+# [2.0.0-rc.1](https://github.com/hegemony-sh/hegemony/compare/v1.1.0-rc.8...v2.0.0-rc.1) (2026-12-25)
+
+
+### Bug Fixes
+
+* **api:** keep shortening audit details past an earlier digest ([7c4bb8e](https://github.com/hegemony-sh/hegemony/commit/7c4bb8ed9ea099e0f3003c65a82b3c5331fc7290))
+* **api:** let go of a secret backend client when its check ends ([a79e676](https://github.com/hegemony-sh/hegemony/commit/a79e67656dd50f6fe369e896fbbc4711656d7e52))
+* **api:** make two Retry-After values exact ([1c4189f](https://github.com/hegemony-sh/hegemony/commit/1c4189f578171744d7192ce88905b4a1a01f0645))
+* **api:** stop platform health failing secret backends that work ([2e0c7d6](https://github.com/hegemony-sh/hegemony/commit/2e0c7d6c9b32bc6b85ca9db7257057a910796a06))
+* **core:** bound the wait a Retry-After can ask for ([1b204c8](https://github.com/hegemony-sh/hegemony/commit/1b204c8ae50c571ab6ae53b5e8238272953aec98))
+* **core:** survive an unreadable Retry-After date ([87f429c](https://github.com/hegemony-sh/hegemony/commit/87f429cbbefd665a364673a49e67e2ca429c8da1))
+* **deploy:** drop the path after a webhook token in the UI access log ([96009b0](https://github.com/hegemony-sh/hegemony/commit/96009b0fcbc863d17380fceb9b7e32261589b684))
+* **deploy:** supervise ulogd so its last lines reach the log ([4cf0d86](https://github.com/hegemony-sh/hegemony/commit/4cf0d863572b486329ff69a4853df494f959d3cc))
+* **deploy:** write UI access log and egress-nflog log as JSON ([c06ea33](https://github.com/hegemony-sh/hegemony/commit/c06ea33703d0e75e5ae461686d198197dcca8ac4))
+* **deps:** bump es-toolkit to 1.54.0 ([ce932a7](https://github.com/hegemony-sh/hegemony/commit/ce932a739c8aefa8cccd8b293d6be7a09a8cf179)), closes [#199](https://github.com/hegemony-sh/hegemony/issues/199)
+* **inventory:** count only sites a sync changed as updated ([3bc02fa](https://github.com/hegemony-sh/hegemony/commit/3bc02fa8f1789e66da0d86c91dd6405f74a72abb))
+* **release:** count feat! as a breaking change ([4d9a0e4](https://github.com/hegemony-sh/hegemony/commit/4d9a0e44a8c72561e8f57ab23fa9f58b7d27e0ff))
+* **release:** keep a breaking note that looks like a trailer ([3c01e18](https://github.com/hegemony-sh/hegemony/commit/3c01e18590135da9217c3657dd2165dac7ab5bfa))
+* **release:** read the breaking marker only from the header ([2bb491a](https://github.com/hegemony-sh/hegemony/commit/2bb491a596bb9bd7e4877ee4ad02fe8ce02148a4))
+* **ui:** give up on a Retry-After too long for a number ([164e5cd](https://github.com/hegemony-sh/hegemony/commit/164e5cd86878d1aec30002c4667907187ec17b80))
+* **ui:** keep a refused tag name with its own query filter ([c3aaa31](https://github.com/hegemony-sh/hegemony/commit/c3aaa311038ddc47b0c5d56dd08568e38dc37aa5))
+* **ui:** name the default device query in the run form field ([2de98eb](https://github.com/hegemony-sh/hegemony/commit/2de98eb7fb77361068331fe3ccb005347be1f3ac))
+* **ui:** read query filter names the way the server does ([1bcd022](https://github.com/hegemony-sh/hegemony/commit/1bcd0223581c91cc51e7e9473dbd1b6846ea4b4e))
+* **ui:** show one filter for tag names that differ only in spaces ([b773a90](https://github.com/hegemony-sh/hegemony/commit/b773a90e0db4b89640ebdfbc6addcddeb91ecbd3))
+* **ui:** wait out a rate-limited upload status check ([d97c570](https://github.com/hegemony-sh/hegemony/commit/d97c570a6584c0c2b6596bbfceaf46c7009bbff1))
+* **worker,ui:** obey Retry-After in the run-source and upload retries ([b813f33](https://github.com/hegemony-sh/hegemony/commit/b813f337d32ec72b5411f5a50db603ba293adbf0))
+* **worker:** keep a run going when its Pause times out ([4e0afe7](https://github.com/hegemony-sh/hegemony/commit/4e0afe76d9b535db5a045c78053b83fcc87080c4))
+* **worker:** outlast the pause after a rate-limited login ([7cd473d](https://github.com/hegemony-sh/hegemony/commit/7cd473dd6b79bd3941d24849171fcedab93027e5))
+* **worker:** report an unwired failed wait and apply its loop's policy ([a1c68ce](https://github.com/hegemony-sh/hegemony/commit/a1c68cec0459e03d8a295a4358db880b415ca719))
+
+
+### Features
+
+* **api,worker,ui:** send and obey Retry-After on HTTP 429 ([9b4e258](https://github.com/hegemony-sh/hegemony/commit/9b4e258050ea591c78606aa6c26c9a589953b837))
+* **api:** keep audit-mirror log lines under Docker's 16 KiB split ([4ab8b0a](https://github.com/hegemony-sh/hegemony/commit/4ab8b0aa58b8f88e6f99e17493de8b01508ac8c4)), closes [#126](https://github.com/hegemony-sh/hegemony/issues/126)
+* **ui:** edit device queries in the form editor ([12da7a0](https://github.com/hegemony-sh/hegemony/commit/12da7a022f113e757ba043dfaf87ae74d446c699))
+
+
+### Performance Improvements
+
+* **api:** reuse secret backend clients for credential lookups ([ddcab61](https://github.com/hegemony-sh/hegemony/commit/ddcab614c152715ff90204e13a641d3681b27972))
+* **sync:** compare an import only with the live state it names ([afb2dc4](https://github.com/hegemony-sh/hegemony/commit/afb2dc4a33394bc586aa45164eafe78f5533121e))
+
+
+### BREAKING CHANGES
+
+* **release:** and would have made a major version.
+
+Name security fixes in plugins that ship in the pin bump hint.
+* **release:** could ship unnoticed in a patch release.
+
+Teach the repository's preset the marker and load it in the commit
+analyzer too, so the version and the notes read a commit the same way.
+
+Say in the release guide and in the pin bump summary that a dependency
+update fixing a vulnerability is a fix(deps) commit, since build(deps)
+and chore(deps) release nothing.
+
 # [1.1.0-rc.8](https://github.com/hegemony-sh/hegemony/compare/v1.1.0-rc.7...v1.1.0-rc.8) (2026-12-22)
 
 
