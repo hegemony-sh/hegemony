@@ -252,10 +252,36 @@ function DeviceQueryEditor({
   const issues = deviceQueryIssues(value);
   const keys = entries.map(([key]) => key);
 
+  // A tag name another filter has cannot be stored (keys are unique). It waits
+  // here while its filter is stored with a blank name, so the query is invalid
+  // rather than wrong. Only one filter can have the blank name, so this belongs
+  // to that filter wherever it moves.
+  const [takenName, setTakenName] = useState<string | null>(null);
+
+  const store = (next: [string, unknown][], waiting: string | null) => {
+    let stillWaiting = next.some(([key]) => key === TAG_PREFIX) ? waiting : null;
+    let stored = next;
+    if (stillWaiting !== null && !hasTag(next, stillWaiting)) {
+      const freed = `${TAG_PREFIX}${stillWaiting}`;
+      stored = next.map(([key, v]) => [key === TAG_PREFIX ? freed : key, v]);
+      stillWaiting = null;
+    }
+    setTakenName(stillWaiting);
+    onChange(Object.fromEntries(stored));
+  };
   const replaceEntry = (index: number, key: string, filterValue: unknown) =>
-    onChange(
-      Object.fromEntries(entries.map((entry, i) => (i === index ? [key, filterValue] : entry))),
-    );
+    entries.map((entry, i): [string, unknown] => (i === index ? [key, filterValue] : entry));
+
+  const renameTag = (index: number, name: string) => {
+    const [key, filterValue] = entries[index];
+    const others = entries.filter((_, i) => i !== index);
+    const waiting = key === TAG_PREFIX ? null : takenName;
+    if (!hasTag(others, name)) {
+      store(replaceEntry(index, `${TAG_PREFIX}${name}`, filterValue), waiting);
+    } else if (!others.some(([other]) => other === TAG_PREFIX)) {
+      store(replaceEntry(index, TAG_PREFIX, filterValue), name);
+    }
+  };
 
   return (
     <div className="space-y-2" data-testid="device-query-editor">
@@ -270,13 +296,20 @@ function DeviceQueryEditor({
           values={filterValues(filterValue)}
           otherKeys={keys.filter((_, i) => i !== index)}
           issue={issues.find((issue) => issue.filter === key)?.message}
-          onKeyChange={(nextKey, keepValues) =>
-            replaceEntry(index, nextKey, keepValues ? filterValue : [])
+          takenName={key === TAG_PREFIX ? takenName : null}
+          onKindChange={(nextKey) =>
+            store(replaceEntry(index, nextKey, []), key === TAG_PREFIX ? null : takenName)
           }
+          onTagNameChange={(name) => renameTag(index, name)}
           onValuesChange={(values) =>
-            replaceEntry(index, key, values.length === 1 ? values[0] : values)
+            store(replaceEntry(index, key, values.length === 1 ? values[0] : values), takenName)
           }
-          onRemove={() => onChange(Object.fromEntries(entries.filter((_, i) => i !== index)))}
+          onRemove={() =>
+            store(
+              entries.filter((_, i) => i !== index),
+              takenName,
+            )
+          }
         />
       ))}
       {issues
@@ -298,6 +331,11 @@ function DeviceQueryEditor({
       </Button>
     </div>
   );
+}
+
+/** Whether a filter already uses this tag; the server ignores spaces around the name. */
+function hasTag(entries: [string, unknown][], name: string): boolean {
+  return entries.some(([key]) => key.trim() === `${TAG_PREFIX}${name.trim()}`);
 }
 
 /** What the inventory's first devices offer as platforms, tags and sources. */
@@ -324,7 +362,9 @@ function QueryFilterRow({
   values,
   otherKeys,
   issue,
-  onKeyChange,
+  takenName,
+  onKindChange,
+  onTagNameChange,
   onValuesChange,
   onRemove,
 }: {
@@ -332,16 +372,16 @@ function QueryFilterRow({
   values: string[];
   otherKeys: string[];
   issue: string | undefined;
-  onKeyChange: (key: string, keepValues: boolean) => void;
+  /** The name typed for this tag filter that another filter already has. */
+  takenName: string | null;
+  onKindChange: (key: string) => void;
+  onTagNameChange: (name: string) => void;
   onValuesChange: (values: string[]) => void;
   onRemove: () => void;
 }) {
   const suggestions = useInventorySuggestions();
   const isTag = filterKey.startsWith(TAG_PREFIX);
   const known = (SCALAR_FILTERS as readonly string[]).includes(filterKey);
-  // A name another filter has cannot be stored (keys are unique). It stays here
-  // while the stored name is blank, so the query is invalid rather than wrong.
-  const [takenName, setTakenName] = useState<string | null>(null);
   const tagName = takenName ?? filterKey.slice(TAG_PREFIX.length);
   const tagNames = [...suggestions.tags.keys()].sort();
   const listId = useId();
@@ -350,18 +390,6 @@ function QueryFilterRow({
     : known
       ? FILTER_LABELS[filterKey as (typeof SCALAR_FILTERS)[number]]
       : filterKey;
-
-  // Spaces stay while typing, since a tag name may hold them; blur trims the ends.
-  const setTagName = (name: string) => {
-    const taken = otherKeys.some((key) => key.trim() === `${TAG_PREFIX}${name.trim()}`);
-    if (!taken) {
-      setTakenName(null);
-      onKeyChange(`${TAG_PREFIX}${name}`, true);
-    } else if (!otherKeys.includes(TAG_PREFIX)) {
-      setTakenName(name);
-      onKeyChange(TAG_PREFIX, true);
-    }
-  };
 
   return (
     <div
@@ -374,10 +402,7 @@ function QueryFilterRow({
           aria-label="Filter by"
           className="h-8 min-w-0 flex-1 rounded border border-border bg-background px-2 text-sm focus:outline-none focus:ring-1 focus:ring-ring"
           value={isTag ? TAG_PREFIX : filterKey}
-          onChange={(e) => {
-            setTakenName(null);
-            onKeyChange(e.target.value, false);
-          }}
+          onChange={(e) => onKindChange(e.target.value)}
         >
           {filterKey === '' && <option value="">Choose a filter…</option>}
           {!known && !isTag && filterKey !== '' && <option value={filterKey}>{filterKey}</option>}
@@ -397,10 +422,11 @@ function QueryFilterRow({
               className="h-8 min-w-0 flex-1 text-sm font-mono"
               value={tagName}
               list={listId}
-              onChange={(e) => setTagName(e.target.value)}
+              onChange={(e) => onTagNameChange(e.target.value)}
+              // Spaces stay while typing, since a tag name may hold them.
               onBlur={(e) => {
                 const trimmed = e.target.value.trim();
-                if (trimmed !== e.target.value) setTagName(trimmed);
+                if (trimmed !== e.target.value) onTagNameChange(trimmed);
               }}
               placeholder="tag name"
             />

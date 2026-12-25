@@ -224,6 +224,40 @@ test.describe('Device query defaults in the form editor @smoke', () => {
       .toEqual({ query: { 'tag.role': 'edge', 'tag.role 2': 'prod' } });
   });
 
+  test('a refused tag name stays with its own filter', async ({ page }) => {
+    const query = { 'tag.role': 'edge', 'tag.env': 'prod', 'tag.zone': 'a' };
+    const { field } = await openDeviceField(page, {
+      defaultValue: { query },
+      config: { allow_query: true },
+    });
+    const editor = page.getByTestId('device-query-editor');
+    const names = editor.getByLabel('Tag name');
+    const refused = editor.getByText('Another filter already uses the tag "role".');
+
+    // Removing the refused filter must not pass its name to the next one.
+    await names.nth(1).fill('role');
+    await expect(refused).toBeVisible();
+    await editor
+      .getByRole('group')
+      .nth(1)
+      .getByRole('button', { name: /^Remove filter/ })
+      .click();
+    await expect(names).toHaveCount(2);
+    await expect(names.nth(1)).toHaveValue('zone');
+    await expect(refused).toHaveCount(0);
+
+    // Removing the filter that held the name gives it to the one that asked for it.
+    await names.nth(1).fill('role');
+    await expect(refused).toBeVisible();
+    await editor
+      .getByRole('group')
+      .nth(0)
+      .getByRole('button', { name: /^Remove filter/ })
+      .click();
+    await expect(refused).toHaveCount(0);
+    await expect.poll(() => field()?.default_value).toEqual({ query: { 'tag.role': 'a' } });
+  });
+
   test('keeps an existing query through other edits and shows its matches', async ({ page }) => {
     const query = { provider_id: 'netbox:main', 'tag.role': ['edge'], platform: 'ios-xe' };
     const { field } = await openDeviceField(page, {
