@@ -1086,7 +1086,7 @@ requires-dist = [
     { name = "hegemony-audit-sink-core", marker = "extra == 'api'", specifier = ">=0.2.1,<0.3.0" },
     { name = "hegemony-audit-sink-sdk", marker = "extra == 'api'", specifier = ">=0.2.0,<0.3.0" },
     { name = "hegemony-inventory-git", marker = "extra == 'api'", specifier = ">=0.13.0,<0.14.0" },
-    { name = "hegemony-inventory-netbox", marker = "extra == 'api'", specifier = ">=0.13.0,<0.14.0" },
+    { name = "hegemony-inventory-netbox", marker = "extra == 'api'", specifier = ">=0.13.1,<0.14.0" },
     { name = "hegemony-inventory-sdk", specifier = ">=0.13.0,<0.14.0" },
     { name = "hegemony-notification-core-transports", marker = "extra == 'api'", specifier = ">=0.4.0,<0.5.0" },
     { name = "hegemony-notification-core-transports", marker = "extra == 'worker'", specifier = ">=0.4.0,<0.5.0" },
@@ -1200,7 +1200,7 @@ dev = [
     { name = "dnspython", specifier = ">=2.9.2" },
     { name = "fastapi", specifier = ">=0.121.0" },
     { name = "google-re2", specifier = ">=1.1" },
-    { name = "hegemony-inventory-netbox", specifier = ">=0.13.0,<0.14.0" },
+    { name = "hegemony-inventory-netbox", specifier = ">=0.13.1,<0.14.0" },
     { name = "hegemony-transport-asyncssh", specifier = ">=0.72.0,<0.73.0" },
     { name = "hegemony-transport-scrapli", specifier = ">=0.72.0,<0.73.0" },
     { name = "hegemony-transport-support", specifier = ">=0.72.0,<0.73.0" },
@@ -1269,15 +1269,15 @@ wheels = [
 
 [[package]]
 name = "hegemony-inventory-netbox"
-version = "0.13.0"
+version = "0.13.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "hegemony-inventory-sdk" },
     { name = "httpx" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/fb/d7/99e2b214e995dfbf358579bb4093e85ecdb0fb29ac9a5367a50a92021574/hegemony_inventory_netbox-0.13.0.tar.gz", hash = "sha256:1cbdf47ed0b96e35dd5582ca7ab984d112bd1c8568771c18627ced93c9e0e3cd", size = 123336, upload-time = "2026-12-18T00:53:20.763Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d5/66/dfcbd2a30bcb9d128ef704c16a2837f826ce3b7e464b55c0681c862b3455/hegemony_inventory_netbox-0.13.1.tar.gz", hash = "sha256:af96fb0ac070fcaef1379770904e5c2d769703ab7dcb55dcdfd7388fd0974f08", size = 125456, upload-time = "2026-12-23T22:57:51.282Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/6a/ac/7445202f30d50e103ce2b71463078558a3f94377ef9fae4048a0a9eec47f/hegemony_inventory_netbox-0.13.0-py3-none-any.whl", hash = "sha256:83400aaddf57848777e1d7a25e8d2586f95365c7d8a90065ab5acaeacfadef43", size = 114937, upload-time = "2026-12-18T00:53:13.182Z" },
+    { url = "https://files.pythonhosted.org/packages/18/34/3309194724fccc9191ee70638c01e67886cb4c33e2ed765ee3bc515d213b/hegemony_inventory_netbox-0.13.1-py3-none-any.whl", hash = "sha256:61977ca6f158d86606cb45bcc3dbd0cbb9c0a8e1c17513d3b9c44f0b043eb201", size = 115439, upload-time = "2026-12-23T22:57:45.372Z" },
 ]
 
 [[package]]
