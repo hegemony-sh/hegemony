@@ -6,7 +6,7 @@
 """Reusable service for the single-YAML Configuration Exchange layout."""
 
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping, Set
 from datetime import UTC, datetime
 from enum import Enum
 from typing import Any, cast
@@ -668,26 +668,64 @@ def _diff_payloads(
     )
 
 
+#: What to load of each family: the names in question, or ``None`` for all of it.
+_LiveScope = Mapping[PlatformSyncResourceFamily, Set[str] | None]
+
+
+def _live_scope(
+    family_payloads: dict[PlatformSyncResourceFamily, list[dict[str, Any]]],
+) -> _LiveScope:
+    """The live state an import of ``family_payloads`` compares against.
+
+    A family is compared within itself only, so the families a bundle leaves out
+    are not needed. Of the two that are costly to load, only the entries the
+    bundle names are: a secret costs a read from its backend, a flow the
+    translation of its whole definition. An attachment is checked against its
+    flow's definition, so it names that flow.
+    """
+    scope: dict[PlatformSyncResourceFamily, Set[str] | None] = {
+        family: None for family, payloads in family_payloads.items() if payloads
+    }
+    for family, fields in (
+        (PlatformSyncResourceFamily.SECRET, ("name",)),
+        (PlatformSyncResourceFamily.FLOW, ("name", "flow")),
+    ):
+        if family in scope:
+            scope[family] = {
+                value.strip()
+                for payload in family_payloads[family]
+                for field in fields
+                if isinstance(value := payload.get(field), str)
+            }
+    return scope
+
+
 async def _load_live_payload_maps(
     db: AsyncSession,
+    scope: _LiveScope,
     *,
     include_file_catalog: bool = True,
 ) -> dict[PlatformSyncResourceFamily, dict[str, dict[str, Any]]]:
-    """Load live state normalized through the single-YAML contract.
+    """Load the live state in ``scope`` normalized through the single-YAML contract.
 
     Platform-sync adapter export payloads include implementation-only fields
     (for example webhook path tokens or attachment hashes).
     The single-YAML importer must compare against the public contract instead,
-    otherwise idempotent imports become phantom updates.
+    otherwise idempotent imports become phantom updates. The live state is
+    therefore exported and read back as a bundle, as an export and a re-import
+    would, only without writing it out as YAML text (:func:`_as_read_back`).
 
     The live file catalog is included, so a bundle's catalog entries compare
     against the files a repository holds (``_scope_catalog_to_desired``);
     a caller that compares other families only can leave it out.
     """
-    live_yaml = await export_single_yaml(db, include_file_catalog=include_file_catalog)
-    live_data = yaml.safe_load(live_yaml.encode("utf-8"))
+    if not scope:
+        return {}
+    export_bundle = await _build_export_bundle(
+        db, scope=scope, include_file_catalog=include_file_catalog
+    )
     live_payloads = _to_import_payloads(
-        ImportBundle.model_validate(live_data),
+        ImportBundle.model_validate(_as_read_back(_export_data(export_bundle))),
         force_schedule_disabled=False,
     )
     live_maps: dict[PlatformSyncResourceFamily, dict[str, dict[str, Any]]] = {}
@@ -939,21 +977,47 @@ def parse(
     return _to_import_payloads(bundle, force_schedule_disabled=force_schedule_disabled)
 
 
-def dump_export_bundle(export_bundle: ExportBundle) -> str:
-    """Serialize an export bundle to canonical single-layout YAML."""
+def _export_data(export_bundle: ExportBundle) -> dict[str, Any]:
+    """The plain data an export bundle is written as."""
     export_data = export_bundle.model_dump(mode="json", exclude_none=True)
     # A platform setting stored as unset keeps ``value: null``: the field is
     # required, and dropping it would leave an entry no import can read.
     for entry in export_data.get("platform_settings") or []:
         entry.setdefault("value", None)
+    return export_data
+
+
+def _as_read_back(value: Any) -> Any:
+    """``value`` as parsing its YAML text gives it back.
+
+    That is ``value`` itself for JSON data, but for one character: YAML counts
+    U+0085 (next line) as a line break and reads it back as another one. A
+    string that holds it takes the way through the text, so it still equals
+    the same string in an exported bundle.
+    """
+    if isinstance(value, str):
+        return yaml.safe_load(_dump_yaml(value)) if "\x85" in value else value
+    if isinstance(value, dict):
+        return {_as_read_back(key): _as_read_back(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_as_read_back(item) for item in value]
+    return value
+
+
+def _dump_yaml(data: Any) -> str:
     return yaml.dump(
-        export_data,
+        data,
         Dumper=_IndentedDumper,
         default_flow_style=False,
         sort_keys=False,
         allow_unicode=True,
         width=YAML_NO_WRAP,
     )
+
+
+def dump_export_bundle(export_bundle: ExportBundle) -> str:
+    """Serialize an export bundle to canonical single-layout YAML."""
+    return _dump_yaml(_export_data(export_bundle))
 
 
 async def _resolve_active_org_slug(db: AsyncSession) -> str | None:
@@ -1418,7 +1482,9 @@ async def secret_backend_change_routes(
     adapter = ADAPTER_REGISTRY.get(family)
     if adapter is None:
         return []
-    live = (await _load_live_payload_maps(db, include_file_catalog=False)).get(family, {})
+    live = (await _load_live_payload_maps(db, {family: None}, include_file_catalog=False)).get(
+        family, {}
+    )
     routes: set[tuple[str, str]] = set()
     for payload in _to_import_payloads(bundle).get(family, []):
         try:
@@ -1445,6 +1511,32 @@ async def secret_backend_change_routes(
     return sorted(routes)
 
 
+# The sections whose sizes the export log line carries.
+_EXPORT_SUMMARY_SECTIONS = (
+    "organizations",
+    "sites",
+    "devices",
+    "flows",
+    "variables",
+    "flow_attachments",
+    "notification_destinations",
+    "schedules",
+    "webhooks",
+    "git_repositories",
+    "flow_subscriptions",
+    "inventory_providers",
+    "secret_backends",
+    "secrets",
+    "file_repositories",
+    "registry_credentials",
+    "permission_overrides",
+    "permission_action_overrides",
+    "permission_step_up_overrides",
+    "platform_settings",
+    "platform_sync_profiles",
+)
+
+
 async def export_single_yaml(
     db: AsyncSession,
     *,
@@ -1459,13 +1551,62 @@ async def export_single_yaml(
 
     ``skip_unlinked_webhooks`` leaves out a webhook endpoint with no linked
     flow instead of refusing the export. It is for callers that keep only the
-    objects of chosen flows, never for an export meant to be complete.
+    objects of chosen flows (see :func:`export_bundle_data`), never for an
+    export meant to be complete.
 
     Data extraction is delegated entirely to the platform-sync adapters
     (the same code path used by the exploded layout). Adapter payloads
     are validated directly against public ``*Bundle`` models, with a few
     inline conversions for schedule/webhook/attachment shapes that differ
     from the adapter export payloads.
+    """
+    export_bundle = await _build_export_bundle(
+        db,
+        skip_unlinked_webhooks=skip_unlinked_webhooks,
+        include_file_catalog=include_file_catalog,
+    )
+    yaml_content = dump_export_bundle(export_bundle)
+
+    _EXPORT_LOGGER.info(
+        "export_yaml summary",
+        extra={
+            "action": "export_yaml",
+            "schema_version": CURRENT_SCHEMA_VERSION,
+            "organization": export_bundle.organization,
+            **{
+                section: len(getattr(export_bundle, section) or [])
+                for section in _EXPORT_SUMMARY_SECTIONS
+            },
+        },
+    )
+
+    return yaml_content
+
+
+async def export_bundle_data(
+    db: AsyncSession,
+    families: Set[PlatformSyncResourceFamily],
+    *,
+    skip_unlinked_webhooks: bool = False,
+) -> dict[str, Any]:
+    """What parsing :func:`export_single_yaml` gives, for the sections of ``families`` only."""
+    export_bundle = await _build_export_bundle(
+        db, scope=dict.fromkeys(families), skip_unlinked_webhooks=skip_unlinked_webhooks
+    )
+    return _as_read_back(_export_data(export_bundle))
+
+
+async def _build_export_bundle(
+    db: AsyncSession,
+    *,
+    scope: _LiveScope | None = None,
+    skip_unlinked_webhooks: bool = False,
+    include_file_catalog: bool = False,
+) -> ExportBundle:
+    """Gather the export bundle: all of it, or the families and names in ``scope``.
+
+    See :func:`export_single_yaml` for the flags. A scoped bundle leaves the
+    organization directory out: no resource family is compared with it.
     """
     from packages.core.defaults import DEFAULT_DEVICE_MGMT_PORT, DEFAULT_DEVICE_PLATFORM
     from packages.core.enums import PlatformSyncResourceFamily as _Family
@@ -1474,7 +1615,14 @@ async def export_single_yaml(
     from ..adapters.flow import FlowAttachmentPayload
 
     async def _items(family: _Family) -> list:
-        return await get_adapter(family).export_items(db)
+        if scope is None:
+            return await get_adapter(family).export_items(db)
+        if family not in scope:
+            return []
+        names = scope[family]
+        if names is None:
+            return await get_adapter(family).export_items(db)
+        return await get_adapter(family).export_named_items(db, names)
 
     def _opt_dict(value: Any) -> dict[str, Any] | None:
         return value if isinstance(value, dict) and value else None
@@ -1568,7 +1716,7 @@ async def export_single_yaml(
         return WebhookEndpointBundle.model_validate(webhook_payload)
 
     organization_slug = await _resolve_active_org_slug(db)
-    organization_bundles = await _export_organizations(db)
+    organization_bundles = await _export_organizations(db) if scope is None else []
 
     site_items = await _items(_Family.SITE)
     device_items = await _items(_Family.DEVICE)
@@ -1646,7 +1794,11 @@ async def export_single_yaml(
         )
         for item in secret_items
     ]
-    file_catalog = await FileRepositoryAdapter().export_catalog(db) if include_file_catalog else {}
+    file_catalog = (
+        await FileRepositoryAdapter().export_catalog(db)
+        if include_file_catalog and file_repository_items
+        else {}
+    )
     file_repository_bundles: list[FileRepositoryBundle] = [
         FileRepositoryBundle.model_validate(
             {
@@ -1703,7 +1855,7 @@ async def export_single_yaml(
         key=lambda b: (b.flow, b.destination, str(b.event)),
     )
 
-    export_bundle = ExportBundle(
+    return ExportBundle(
         schema_version=CURRENT_SCHEMA_VERSION,
         exported_at=datetime.now(UTC),
         organization=organization_slug,
@@ -1730,40 +1882,6 @@ async def export_single_yaml(
         platform_sync_profiles=platform_sync_profile_bundles,
         flow_defaults=FLOW_DEFAULTS,
     )
-
-    yaml_content = dump_export_bundle(export_bundle)
-
-    _EXPORT_LOGGER.info(
-        "export_yaml summary",
-        extra={
-            "action": "export_yaml",
-            "schema_version": CURRENT_SCHEMA_VERSION,
-            "organization": organization_slug,
-            "organizations": len(organization_bundles),
-            "sites": len(site_bundles),
-            "devices": len(device_bundles),
-            "flows": len(flow_bundles),
-            "variables": len(variable_bundles),
-            "flow_attachments": len(attachment_bundles),
-            "notification_destinations": len(destination_bundles),
-            "schedules": len(schedule_bundles),
-            "webhooks": len(webhook_bundles),
-            "git_repositories": len(git_repo_bundles),
-            "flow_subscriptions": len(subscription_bundles),
-            "inventory_providers": len(inventory_provider_bundles),
-            "secret_backends": len(secret_backend_bundles),
-            "secrets": len(secret_bundles),
-            "file_repositories": len(file_repository_bundles),
-            "registry_credentials": len(registry_credential_bundles),
-            "permission_overrides": len(permission_override_bundles),
-            "permission_action_overrides": len(permission_action_override_bundles),
-            "permission_step_up_overrides": len(permission_step_up_override_bundles),
-            "platform_settings": len(platform_setting_bundles),
-            "platform_sync_profiles": len(platform_sync_profile_bundles),
-        },
-    )
-
-    return yaml_content
 
 
 async def import_single_yaml(
@@ -1868,6 +1986,7 @@ async def import_single_yaml(
         # The live catalog is read only when the bundle carries one to compare.
         live_payload_maps = await _load_live_payload_maps(
             db,
+            _live_scope(family_payloads),
             include_file_catalog=any(
                 repo.files or repo.folders for repo in bundle.file_repositories or []
             ),
@@ -2297,6 +2416,7 @@ async def import_single_yaml(
 __all__ = [
     "access_change_routes",
     "dump_export_bundle",
+    "export_bundle_data",
     "export_single_yaml",
     "import_single_yaml",
     "parse",

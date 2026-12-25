@@ -36,9 +36,10 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 from uuid import UUID
 
-import yaml
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from packages.core.enums import PlatformSyncResourceFamily
 
 from ..models import Device, FlowDefinition, Organization
 from ..schemas_config_exchange import ExportBundle
@@ -50,13 +51,28 @@ from .sync.serialization.adapters.portable_refs import (
     DeviceRef,
     parse_device_ref,
 )
-from .sync.serialization.layouts.single_yaml import dump_export_bundle, export_single_yaml
+from .sync.serialization.layouts.single_yaml import dump_export_bundle, export_bundle_data
 
 TransferReason = Literal["selected", "required", "attached"]
 
 REASON_SELECTED: TransferReason = "selected"
 REASON_REQUIRED: TransferReason = "required"
 REASON_ATTACHED: TransferReason = "attached"
+
+# The sections ``_Builder`` reads. Secrets are not among them: exporting those reads
+# every one from its backend, and a bundle only lists the references it holds.
+_TRANSFER_FAMILIES = frozenset(
+    {
+        PlatformSyncResourceFamily.SITE,
+        PlatformSyncResourceFamily.DEVICE,
+        PlatformSyncResourceFamily.VARIABLE,
+        PlatformSyncResourceFamily.NOTIFICATION_DESTINATION,
+        PlatformSyncResourceFamily.FLOW,
+        PlatformSyncResourceFamily.SCHEDULE,
+        PlatformSyncResourceFamily.WEBHOOK_ENDPOINT,
+        PlatformSyncResourceFamily.FLOW_NOTIFICATION_SUBSCRIPTION,
+    }
+)
 
 _RUN_FLOW_HANDLER = "flow.run"
 _NOTIFY_HANDLER = "flow.notify"
@@ -98,15 +114,14 @@ async def _organization(db: AsyncSession, slug: str, *, role: str) -> Organizati
 
 
 async def _export_organization(db: AsyncSession, org: Organization) -> dict[str, Any]:
-    """Export ``org`` alone, whatever organization the request resolved to."""
+    """What a transfer may take from ``org``, whatever organization the request resolved to."""
     token = current_org_id.set(org.id)
     try:
         # A webhook endpoint whose flow is gone belongs to no flow, so it can
         # never be in the bundle and must not stop the copy.
-        data = yaml.safe_load(await export_single_yaml(db, skip_unlinked_webhooks=True))
+        return await export_bundle_data(db, _TRANSFER_FAMILIES, skip_unlinked_webhooks=True)
     finally:
         current_org_id.reset(token)
-    return data if isinstance(data, dict) else {}
 
 
 async def list_transfer_flows(db: AsyncSession, organization: str) -> list[dict[str, Any]]:
