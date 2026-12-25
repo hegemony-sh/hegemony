@@ -89,6 +89,24 @@ split JSON line gets neither a severity nor the audit mark. Splunk and OTLP
 keep those attributes, so the parts can be joined by `partial_id` there;
 syslog carries only the text.
 
+Mirrored audit entries (`audit_entry_committed`) are kept under that limit: the
+API shortens an entry whose log line would exceed 14 KiB. It first cuts a user
+agent over 256 characters, which then ends in `…`. If the line is still too
+long, it shortens `details_json`: the largest values are replaced by their
+`sha256` digest and size, the `before` and `after` states first and the field
+names in `changes` last; if that is not enough, `details_json` is empty. Only a
+line with shortened details carries `details_truncated: true` and
+`details_original_bytes`, the size of the full `details_json`. The entry's id,
+event type, actor, resource and outcome are always complete.
+
+The database keeps the entry as it was recorded. To fetch it, take `audit.id`
+from the line and call `GET /audit-logs/{id}` with an account that may read the
+[audit log](../features/audit-log.md).
+
+Entries that never reached the database (`audit_entry_rolled_back`,
+`audit_entry_orphaned`, `audit_write_failed`) are not shortened, because the log
+line is their only record. A long one is still split.
+
 ## Which lines are JSON
 
 Only a line that starts with `{` and carries `level` gets a severity; any
@@ -106,9 +124,10 @@ The UI's access log names the path without its query string. The SSE streams
 take a single-use session ticket as `?ticket=`, and nginx cannot mask one
 parameter the way the API does; the API logs every `/api` request again with
 the query string and the ticket masked. The token in a webhook's trigger URL
-is masked in the path, along with the rest of the path after `/hooks/`, and file download links are not logged at all. The
-nginx error log is off for download links; elsewhere an upstream failure is
-logged with the full request line, query string included.
+is masked in the path, along with the rest of the path after `/hooks/`, and
+file download links are not logged at all. The nginx error log is off for
+download links; elsewhere an upstream failure is logged with the full request
+line, query string included.
 
 egress-nflog's packet records do not go to its container log: ulogd writes
 them to the stream file on the shared volume, which the worker reads. The

@@ -323,3 +323,79 @@ def digest_value(value: Any) -> dict[str, Any]:
     """
     canonical = json.dumps(value, sort_keys=True, default=str).encode("utf-8")
     return {"sha256": hashlib.sha256(canonical).hexdigest(), "bytes": len(canonical)}
+
+
+#: Never digested by :func:`shrink_details`: without these an entry stops being
+#: readable at all.
+_DETAILS_KEPT = frozenset({"request", "truncated", "reason", "status_code", "operation"})
+
+_STAND_IN_KEYS = frozenset({"truncated", "sha256", "bytes"})
+
+
+def details_size(value: Any) -> int:
+    """Bytes ``value`` takes as ASCII-only JSON, the most any JSON form of it needs."""
+    return len(json.dumps(value, default=str))
+
+
+def _is_stand_in(value: Any) -> bool:
+    return isinstance(value, dict) and value.keys() == _STAND_IN_KEYS
+
+
+def _stand_in(value: Any) -> dict[str, Any]:
+    """The digest that replaces ``value`` in shortened details."""
+    if _is_stand_in(value):
+        # Already replaced once; a digest of the digest would describe nothing.
+        return value
+    return {"truncated": True, **digest_value(value)}
+
+
+def _digest_heaviest(values: dict[str, Any], keys: list[str], excess: int) -> int:
+    """Digest ``values[key]``, largest first, until ``excess`` bytes are saved.
+
+    Returns the excess that is left. Values that are digests already are
+    skipped. Stops at the first other value no larger than its digest, as
+    replacing that one or any after it would save nothing.
+    """
+    sizes = {key: details_size(values[key]) for key in keys if not _is_stand_in(values[key])}
+    for key in sorted(sizes, key=sizes.__getitem__, reverse=True):
+        if excess <= 0:
+            break
+        stand_in = _stand_in(values[key])
+        saved = sizes[key] - details_size(stand_in)
+        if saved <= 0:
+            break
+        values[key] = stand_in
+        excess -= saved
+    return excess
+
+
+def shrink_details(details: dict[str, Any], limit: int) -> dict[str, Any]:
+    """Return a copy of an entry's details cut down towards ``limit`` bytes.
+
+    Values give way to their digests until the details fit. The snapshots go
+    first, because the field-level ``changes`` already say what moved between
+    them; then the event-specific keys, largest first; then the values inside
+    ``changes``, largest first, keeping the field names, because which fields
+    changed is the last thing worth having; and only then ``changes`` itself.
+    What is left can still be over the limit (very many keys, or a large value
+    under a key that is never digested), so a caller with a hard limit checks.
+    ``details`` itself is not modified.
+    """
+    shrunk = dict(details)
+    for key in ("before", "after"):
+        if key in shrunk:
+            shrunk[key] = _stand_in(shrunk[key])
+
+    own_keys = [
+        key
+        for key in shrunk
+        if key not in _DETAILS_KEPT and key not in ("before", "after", "changes")
+    ]
+    excess = _digest_heaviest(shrunk, own_keys, details_size(shrunk) - limit)
+
+    changes = shrunk.get("changes")
+    if excess > 0 and isinstance(changes, dict) and changes:
+        fields = dict(changes)
+        excess = _digest_heaviest(fields, list(fields), excess)
+        shrunk["changes"] = fields if excess <= 0 else _stand_in(changes)
+    return shrunk
