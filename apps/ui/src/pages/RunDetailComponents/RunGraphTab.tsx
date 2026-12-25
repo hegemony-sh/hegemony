@@ -801,9 +801,19 @@ function RunGraphTabInner({
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
   const [edges, setEdges] = useEdgesState<Edge>([]);
 
-  // Update nodes/edges when computed values change
+  // Update nodes/edges when computed values change. Computed nodes carry no
+  // size, and React Flow hides a node it has no size for until it has measured
+  // it again: without the known size, every status or progress update would
+  // blink the graph and let a click on a node fall through to the canvas. A
+  // node whose size really changes is still re-measured by its ResizeObserver.
   useEffect(() => {
-    setNodes(computedNodes);
+    setNodes((current) => {
+      const measuredById = new Map(current.map((node) => [node.id, node.measured]));
+      return computedNodes.map((node) => {
+        const measured = measuredById.get(node.id);
+        return measured ? { ...node, measured } : node;
+      });
+    });
     setEdges(computedEdges);
   }, [computedNodes, computedEdges, setNodes, setEdges]);
 
