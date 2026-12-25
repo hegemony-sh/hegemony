@@ -14,6 +14,7 @@ paths map that error to HTTP 503 (or a failed test-connection outcome).
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
@@ -24,7 +25,7 @@ from packages.core.templates.resolver import TemplateResolver
 from packages.core.tenancy import is_default_org
 
 from ...models import Organization
-from ..git_ops import _build_api_backends
+from ..secret_clients import get_backend_clients
 from ..shared_org import SHARED_SECRET_SCOPE_ALWAYS, resolve_shared_org
 from .registry import get_storage_kind
 
@@ -65,10 +66,12 @@ async def build_owning_org_resolver(db: AsyncSession, repo: FileRepository) -> T
     per-repository credential refs at ``orgs/<shared-slug>/…`` and run the
     shared org's keys (in custom-credential mode, against any bucket).
     """
-    return await build_org_scoped_resolver(db, repo.org_id)
+    return await build_org_scoped_resolver(db, repo.org_id, (repo.config or {}).values())
 
 
-async def build_org_scoped_resolver(db: AsyncSession, org_id: UUID) -> TemplateResolver:
+async def build_org_scoped_resolver(
+    db: AsyncSession, org_id: UUID, refs: Iterable[object]
+) -> TemplateResolver:
     """Template resolver confined to organization ``org_id``'s secret namespace.
 
     The organization-content resolver every API-side credential reference
@@ -76,6 +79,9 @@ async def build_org_scoped_resolver(db: AsyncSession, org_id: UUID) -> TemplateR
     organization's namespace is admitted on top only for the shared
     organization's own rows, or under ``HEGEMONY_SHARED_ORG_SECRET_SCOPE=always``.
     Paths outside ``orgs/`` resolve for the default organization only.
+
+    ``refs`` holds the references the caller will resolve (other values are ignored):
+    the resolver reaches only the backends they name.
     """
     owning_slug = await db.scalar(select(Organization.slug).where(Organization.id == org_id))
     shared_slug: str | None = None
@@ -87,7 +93,7 @@ async def build_org_scoped_resolver(db: AsyncSession, org_id: UUID) -> TemplateR
             or get_settings().shared_org_secret_scope == SHARED_SECRET_SCOPE_ALWAYS
         ):
             shared_slug = slug
-    backends = await _build_api_backends(db)
+    backends = await get_backend_clients(db, refs)
     return TemplateResolver(
         backends=backends,
         secret_org_scope=owning_slug,

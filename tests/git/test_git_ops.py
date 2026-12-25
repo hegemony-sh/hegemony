@@ -390,13 +390,13 @@ async def _fake_keygen(*args, **kwargs):
 def scoped_git_auth(monkeypatch):
     backend = _RecordingBackend()
 
-    async def _fake_backends(_db):
+    async def _fake_backends(_db, _refs):
         return {"fake": backend}
 
     async def _no_shared_org(_db):
         return None
 
-    monkeypatch.setattr(git_ops, "_build_api_backends", _fake_backends)
+    monkeypatch.setattr(git_ops, "get_backend_clients", _fake_backends)
     monkeypatch.setattr("apps.api.services.shared_org.resolve_shared_org", _no_shared_org)
     monkeypatch.setattr(asyncio, "create_subprocess_exec", _fake_keygen)
     return backend
@@ -637,7 +637,7 @@ async def test_api_backends_are_built_off_the_event_loop(db_session, monkeypatch
 
     monkeypatch.setattr(backend_registry, "build_backend", build_backend)
 
-    backends = await git_ops._build_api_backends(db_session)
+    backends = await git_ops.get_backend_clients(db_session, ["{{ secret('vault://git/token') }}"])
 
     assert set(backends) == {"vault"}
     assert built_on and built_on[0] is not threading.main_thread()
