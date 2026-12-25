@@ -56,7 +56,9 @@ COPY LICENSE /usr/share/doc/hegemony/LICENSE
 COPY LICENSES/ /usr/share/doc/hegemony/LICENSES/
 
 COPY deploy/compose/egress-nflog/ulogd.conf.tmpl /etc/ulogd.conf.tmpl
-COPY deploy/compose/egress-nflog/entrypoint.sh /entrypoint.sh
-RUN chmod +x /entrypoint.sh
+# The entrypoint sources log.sh from its own folder.
+COPY deploy/compose/egress-nflog/entrypoint.sh deploy/compose/egress-nflog/log.sh \
+    /usr/local/lib/egress-nflog/
+RUN chmod +x /usr/local/lib/egress-nflog/entrypoint.sh
 
-ENTRYPOINT ["/entrypoint.sh"]
+ENTRYPOINT ["/usr/local/lib/egress-nflog/entrypoint.sh"]
