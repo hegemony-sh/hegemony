@@ -61,7 +61,7 @@ api = [
     "hegemony-audit-sink-core>=0.2.1,<0.3.0",
     # Inventory providers. Only the API discovers and runs them; the SDK is a
     # base dependency. Each stays unused until an admin adds a provider of its type.
-    "hegemony-inventory-netbox>=0.13.0,<0.14.0",
+    "hegemony-inventory-netbox>=0.13.1,<0.14.0",
     "hegemony-inventory-git>=0.13.0,<0.14.0",
     # Jinja2 template resolution (secrets backend config)
     "jinja2>=3.1.6",
@@ -243,7 +243,7 @@ dev = [
     "httpx>=0.27.0",
     "cronsim>=2.7,<3.0.0",
     # Exercise NetBox discovery and projection across the host/plugin boundary.
-    "hegemony-inventory-netbox>=0.13.0,<0.14.0",
+    "hegemony-inventory-netbox>=0.13.1,<0.14.0",
     # Include API deps for type checking and tests
     "sqlalchemy[asyncio]>=2.0.25",
     "asyncpg>=0.29.0",
