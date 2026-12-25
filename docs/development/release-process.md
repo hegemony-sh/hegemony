@@ -82,9 +82,11 @@ On dispatch:
    and `hegemony-release.json` attached as an asset.
 
    The notes come from `scripts/release/changelog-preset.mjs`: the standard
-   `angular` preset with three corrections. A `!` before the colon marks a
+   `angular` preset with four corrections. A `!` before the colon marks a
    breaking change, and its subject becomes the note when there is no
-   `BREAKING CHANGE:` footer. The commit analyzer loads the same preset, so
+   `BREAKING CHANGE:` footer. That footer counts only in capitals and with its
+   colon, so a sentence in a commit body that happens to start a line with
+   those words marks nothing. The commit analyzer loads the same preset, so
    the version and the notes agree. Only numeric `#123` references are
    linked (the generator's GitHub defaults also read a `gh-` prefix), and
    commit trailers such as `Co-Authored-By:` are cut from breaking-change
@@ -604,8 +606,17 @@ tag `v1.0.0-rc.23` on the first commit, with the note
 `refs/notes/semantic-release-v1.0.0-rc.23` reading `{"channels":["next"]}`,
 is that starting point. It has no GitHub release and no images. Do not delete
 the tag or the note: without them the next candidate would be `1.0.0-rc.1`
-again, and its push would fail. The final `v1.0.0` was never used, and nor was
-any version after it.
+again, and its push would fail. The final `v1.0.0` was never used before this
+repository released it.
+
+`v2.0.0-rc.1` is reserved in the same way. It was released by mistake on
+2026-12-25, from commits that break nothing, and withdrawn: its release and
+tag are deleted, so that `next` continues with `1.1.0-rc.N`. The first real
+candidate of 2.0.0 would be numbered `2.0.0-rc.1` again, and its push would
+fail. Before that release, put a marker tag `v2.0.0-rc.2` on a commit `next`
+already holds, with the note `refs/notes/semantic-release-v2.0.0-rc.2` reading
+`{"channels":["next"]}`; the candidates then start at `2.0.0-rc.3`. Do not add
+the marker earlier: `next` would leave 1.x at its next release.
 
 ## Urgent Fixes
 
