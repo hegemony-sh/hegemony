@@ -68,6 +68,8 @@ interface TargetDevicePickerDialogProps {
   lockedFilters?: LockedDeviceFilters;
   /** Human-readable reason shown next to the locked controls. */
   lockedFiltersHint?: string | null;
+  /** What applies while no device is picked, shown instead of "No devices selected". */
+  emptySummary?: string | null;
 }
 
 function useDebouncedValue<T>(value: T, delayMs: number): T {
@@ -123,6 +125,7 @@ export function TargetDevicePickerDialog({
   disabled = false,
   lockedFilters,
   lockedFiltersHint,
+  emptySummary,
 }: TargetDevicePickerDialogProps) {
   const [open, setOpen] = React.useState(false);
   const [search, setSearch] = React.useState('');
@@ -293,14 +296,17 @@ export function TargetDevicePickerDialog({
 
   const selectedSummary =
     selectedDeviceIds.length === 0
-      ? unavailableDefaultIds.length > 0
-        ? 'No available devices selected'
-        : 'No devices selected'
+      ? emptySummary ||
+        (unavailableDefaultIds.length > 0 ? 'No available devices selected' : 'No devices selected')
       : canSelectMultiple
         ? `${selectedDeviceIds.length} selected`
         : unavailableSelectedSet.has(selectedDeviceIds[0])
           ? `${getShortDeviceIdLabel(selectedDeviceIds[0], { withEllipsis: true })} unavailable`
           : deviceLabel(selectedDeviceIds[0], deviceCache);
+
+  // Unlike a device label, this text appears nowhere else, so it wraps instead
+  // of being cut off.
+  const wrapSummary = selectedDeviceIds.length === 0 && Boolean(emptySummary);
 
   const updateSelection = (nextIds: string[]) => {
     if (!sameIds(nextIds, selectedDeviceIds)) {
@@ -363,11 +369,14 @@ export function TargetDevicePickerDialog({
         className={cn(
           'w-full justify-between gap-3 font-normal',
           selectedDeviceIds.length === 0 && 'text-muted-foreground',
+          wrapSummary && 'h-auto min-h-9 whitespace-normal',
         )}
         disabled={disabled}
         onClick={() => setOpen(true)}
       >
-        <span className="truncate text-left">{selectedSummary}</span>
+        <span className={cn('min-w-0 text-left', wrapSummary ? 'wrap-anywhere' : 'truncate')}>
+          {selectedSummary}
+        </span>
         <SlidersHorizontal className="h-4 w-4 shrink-0 opacity-60" />
       </Button>
 
