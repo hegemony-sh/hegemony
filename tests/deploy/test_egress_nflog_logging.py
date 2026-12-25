@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
 import subprocess
 from pathlib import Path
 
@@ -87,19 +88,100 @@ def test_entrypoint_reports_missing_settings_as_json() -> None:
     assert "HEGEMONY_CONTAINER_EGRESS_NFLOG_GROUP" in line["msg"]
 
 
-def test_entrypoint_writes_no_plain_text_and_keeps_ulogd_as_pid_1() -> None:
+def test_entrypoint_writes_no_plain_text_and_supervises_ulogd() -> None:
     script = ENTRYPOINT.read_text(encoding="utf-8")
     code = [line.split("#", 1)[0] for line in script.splitlines()]
     assert not any(line.strip().startswith("echo ") for line in code)
     assert ":?" not in "\n".join(code)
-    # exec, so ulogd is PID 1 and gets docker stop's signal; its daemon log
-    # (stdout, which ulogd.conf names as its log file, and stderr) goes to the
-    # reader that writes JSON. No -v, which copies every line to stderr too.
-    assert 'exec ulogd -c /etc/ulogd.conf >"$LOG_FIFO" 2>&1' in script
-    assert "ulogd -c /etc/ulogd.conf -v" not in script
-    assert "format_ulogd_log <&3" in script
+    # ulogd's daemon log (stdout, which ulogd.conf names as its log file, and
+    # stderr) goes to the reader through supervise, which passes its status on.
+    # No -v, which copies every line to stderr too.
+    assert "supervise /run/egress-nflog/ulogd.log ulogd -c /etc/ulogd.conf || status=$?" in script
+    assert 'exit "$status"' in script
+    assert " -v" not in "\n".join(code)
     template = TEMPLATE.read_text(encoding="utf-8")
     assert 'logfile="/dev/stdout"' in template
+
+
+#: A ulogd line, as ulogd writes it: ctime, level, source position, message.
+_ULOGD_LINE = "Fri Dec 25 15:00:00 2026 <{level}> ulogd.c:1 {message}"
+
+
+def _supervise_command(tmp_path: Path, stand_in: str) -> list[str]:
+    """``sh -c`` running ``supervise`` on a stand-in for ulogd, as the entrypoint does."""
+    script = tmp_path / "ulogd"
+    script.write_text(f"#!/bin/sh\n{stand_in}", encoding="utf-8")
+    script.chmod(0o755)
+    return [
+        "sh",
+        "-c",
+        f'. "{LOG_LIB}"; set -eu; s=0; supervise "{tmp_path / "log.fifo"}" "{script}" || s=$?; '
+        'exit "$s"',
+    ]
+
+
+def test_a_fatal_error_at_start_is_logged_and_its_status_passed_on(tmp_path: Path) -> None:
+    """ulogd that fails at once: its error was lost when the kernel killed the
+    reader together with ulogd as PID 1. The supervisor waits for the reader,
+    every time, and exits with ulogd's own status for the restart policy."""
+    fatal = _ULOGD_LINE.format(level=8, message="unable to bind to group 32")
+    command = _supervise_command(tmp_path, f"echo '{fatal}' >&2\nexit 3\n")
+    for _ in range(20):
+        result = subprocess.run(command, capture_output=True, text=True, timeout=30, check=False)
+        assert result.returncode == 3
+        (line,) = _lines(result.stdout)
+        assert line["level"] == "CRITICAL"
+        assert line["msg"] == "ulogd.c:1 unable to bind to group 32"
+
+
+def _read_until(proc: subprocess.Popen[str], text: str, timeout: float = 10) -> list[str]:
+    """Lines from ``proc``'s stdout up to and including one that holds ``text``."""
+    import selectors
+    import time
+
+    assert proc.stdout is not None
+    selector = selectors.DefaultSelector()
+    selector.register(proc.stdout, selectors.EVENT_READ)
+    lines: list[str] = []
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if not selector.select(timeout=0.1):
+            continue
+        line = proc.stdout.readline()
+        assert line, f"stdout closed before {text!r}: {lines}"
+        lines.append(line)
+        if text in line:
+            return lines
+    raise AssertionError(f"no line with {text!r} in time: {lines}")
+
+
+def test_signals_reach_ulogd_and_its_last_line_is_logged(tmp_path: Path) -> None:
+    """HUP reaches ulogd (it reopens its log) without stopping anything, and
+    later lines are still logged; TERM stops it promptly, and the line ulogd
+    logs on its way out reaches the log."""
+    stand_in = f"""
+trap 'echo "{_ULOGD_LINE.format(level=5, message="reopened")}"' HUP
+trap 'echo "{_ULOGD_LINE.format(level=5, message="exiting")}"; exit 0' TERM
+echo "{_ULOGD_LINE.format(level=5, message="started")}"
+while :; do sleep 0.1; done
+"""
+    proc = subprocess.Popen(
+        _supervise_command(tmp_path, stand_in), stdout=subprocess.PIPE, text=True
+    )
+    try:
+        _read_until(proc, "started")
+        proc.send_signal(signal.SIGHUP)
+        _read_until(proc, "reopened")
+        assert proc.poll() is None
+        proc.send_signal(signal.SIGHUP)
+        _read_until(proc, "reopened")
+        proc.send_signal(signal.SIGTERM)
+        rest = _read_until(proc, "exiting")
+        assert proc.wait(timeout=5) == 0
+    finally:
+        proc.kill()
+        proc.wait()
+    assert json.loads(rest[-1])["msg"] == "ulogd.c:1 exiting"
 
 
 def test_the_stream_file_the_worker_tails_is_unchanged() -> None:

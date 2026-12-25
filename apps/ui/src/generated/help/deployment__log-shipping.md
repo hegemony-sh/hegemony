@@ -111,10 +111,11 @@ nginx error log is off for download links; elsewhere an upstream failure is
 logged with the full request line, query string included.
 
 egress-nflog's packet records do not go to its container log: ulogd writes
-them to the stream file on the shared volume, which the worker reads. Its
-daemon log reaches the container log through a reader process, which the
-kernel stops together with ulogd: the last line ulogd writes before it exits,
-such as a fatal error at start, can be missing from the log.
+them to the stream file on the shared volume, which the worker reads. The
+entrypoint's shell stays PID 1 and supervises ulogd: it passes `docker stop`'s
+signal and `SIGHUP` on to ulogd, and once ulogd has exited it waits up to five
+seconds for ulogd's last lines, a fatal error at start included, to be logged,
+then exits with ulogd's status.
 
 The development UI (the Vite dev server) writes plain text.
 

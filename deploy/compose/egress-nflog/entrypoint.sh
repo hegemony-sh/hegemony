@@ -5,7 +5,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # Render the ulogd config from the environment, cap the stream file's growth,
-# and hand PID 1 to ulogd.
+# and run ulogd under a supervisor that logs its output as JSON.
 #
 # The size cap is the rotation story, deliberately primitive: ulogd2 has no
 # built-in rotation, and a full logrotate sidecar for one file is more moving
@@ -18,22 +18,11 @@
 # Container log: one JSON object per line on stdout (log.sh). The packet
 # records go to the stream file, as before; that file is the worker's
 # contract and its format does not change here. ulogd's own daemon log is
-# plain text, so ulogd's stdout and stderr go into a FIFO, and a reader
-# started before ulogd turns each line into JSON on the container's stdout.
-# ulogd itself is still exec'd and stays PID 1, so `docker stop` signals it
-# directly. The trade-offs, both limited to ulogd's daemon log (the packet
-# stream file is not affected):
-# - If the reader died, ulogd would go on running and its daemon log would be
-#   dropped without a trace: as PID 1 it ignores SIGPIPE, and it does not stop
-#   on a failed log write. The reader holds the FIFO open for reading and
-#   writing, so it never sees end of file, even when ulogd reopens its log file
-#   on SIGHUP, and it runs without set -e.
-# - When ulogd exits, the kernel kills the reader with it, so the last lines
-#   ulogd wrote may not be read: the line it logs on shutdown, and a fatal
-#   error at start. A container that keeps restarting with no error logged
-#   needs ulogd run by hand in it to see the error. Keeping those lines would
-#   take a shell as PID 1 that waits for the reader, which gives up exec'ing
-#   ulogd.
+# plain text, so this shell stays PID 1 and supervises ulogd (log.sh,
+# supervise): ulogd's stdout and stderr go into a FIFO, a reader turns each
+# line into JSON, signals are passed on to ulogd, and once ulogd has exited
+# the shell waits for the reader to log its last lines, a fatal error at
+# start included, before it exits with ulogd's status.
 set -eu
 
 # log.sh sits beside this script, in the repository and in the image.
@@ -70,21 +59,12 @@ sed -e "s/__NFLOG_GROUP__/${NFLOG_GROUP}/" \
     done
 ) &
 
-LOG_FIFO=/run/egress-nflog/ulogd.log
-mkdir -p "$(dirname "$LOG_FIFO")"
-rm -f "$LOG_FIFO"
-mkfifo -m 0600 "$LOG_FIFO"
-(
-    # Off here: a failed line must not end the reader (see above).
-    set +e
-    exec 3<>"$LOG_FIFO"
-    format_ulogd_log <&3
-) &
-
 log_json INFO "$EGRESS_NFLOG_LOGGER" \
     "starting ulogd: NFLOG group ${NFLOG_GROUP}, stream file ${JSON_FILE}"
 
-# ulogd.conf sets logfile="/dev/stdout", which after this redirection is the
-# FIFO. No -v: it copies every daemon line to stderr as well, which would
-# reach the reader twice.
-exec ulogd -c /etc/ulogd.conf >"$LOG_FIFO" 2>&1
+# ulogd.conf sets logfile="/dev/stdout", which under supervise is the FIFO.
+# No -v: it copies every daemon line to stderr as well, which would reach the
+# reader twice.
+status=0
+supervise /run/egress-nflog/ulogd.log ulogd -c /etc/ulogd.conf || status=$?
+exit "$status"
