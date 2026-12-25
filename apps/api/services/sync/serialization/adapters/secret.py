@@ -14,12 +14,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Set
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import select
+from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core.enums import PlatformSyncResourceFamily
@@ -429,7 +430,18 @@ class SecretAdapter(PlatformSyncAdapter):
         knows which keys to expect; a backend that is missing, disabled, or
         unreadable degrades to an empty key list rather than failing export.
         """
-        rows = (await db.execute(select(Secret).order_by(Secret.name.asc()))).scalars().all()
+        return await self._export_rows(db, select(Secret))
+
+    async def export_named_items(
+        self, db: AsyncSession, names: Set[str]
+    ) -> list[AdapterExportItem]:
+        """Export the secrets called ``names``; the other ones are not read from their backend."""
+        return await self._export_rows(db, select(Secret).where(Secret.name.in_(names)))
+
+    async def _export_rows(
+        self, db: AsyncSession, query: Select[tuple[Secret]]
+    ) -> list[AdapterExportItem]:
+        rows = (await db.execute(query.order_by(Secret.name.asc()))).scalars().all()
         backend_ids = sorted({row.backend_id for row in rows if row.backend_id is not None})
         backends = (
             (await db.execute(select(SecretBackend).where(SecretBackend.id.in_(backend_ids))))
