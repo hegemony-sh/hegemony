@@ -17,7 +17,9 @@ cover what that alone does not:
   that rolls back loses only the entries added since it began; one that is
   released leaves its entries pending until the transaction around it ends.
 - Committed entries are mirrored to the same logger when
-  ``HEGEMONY_AUDIT_LOG_MIRROR`` is on (a second copy for log shipping).
+  ``HEGEMONY_AUDIT_LOG_MIRROR`` is on (a second copy for log shipping). Only
+  this copy is cut to :data:`MIRROR_LINE_BUDGET`: the table has the full
+  entry, while a lost entry's log line is the only record of it.
 - The ORM refuses to update or delete an ``audit_logs`` row at flush time:
   the journal is append-only from application code; retention deletes go
   through :func:`apps.api.audit.cleanup_old_audit_logs`.
@@ -28,12 +30,15 @@ import time without a cycle; audit rows are recognised by their table name.
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
 from sqlalchemy import event
 from sqlalchemy.orm import Session
 
+from packages.core.audit import details_size, shrink_details
+from packages.core.logging_setup import ContextInjectingJsonFormatter
 from packages.core.settings import get_settings
 
 logger = logging.getLogger("hegemony.audit")
@@ -44,6 +49,16 @@ AUDIT_PENDING_KEY = "audit_pending"
 #: pending when it began.
 AUDIT_SAVEPOINT_MARKS_KEY = "audit_savepoint_marks"
 AUDIT_TABLE_NAME = "audit_logs"
+
+#: Most bytes a mirrored entry's log line may take. Docker splits a line over
+#: 16 KiB, and the log shipper cannot join the parts again.
+MIRROR_LINE_BUDGET = 14 * 1024
+#: Characters of the user agent kept in a mirrored line over the budget. It is
+#: the one column besides the details with no length limit of its own.
+MIRROR_USER_AGENT_MAX = 256
+MIRROR_MESSAGE = "audit_entry_committed"
+
+_mirror_formatter = ContextInjectingJsonFormatter()
 
 _guards_installed = False
 
@@ -81,6 +96,64 @@ def entry_payload(entry: Any) -> dict[str, Any]:
         "client_ip": entry.client_ip,
         "user_agent": entry.user_agent,
     }
+
+
+def _mirror_line_size(payload: dict[str, Any]) -> int:
+    """Bytes of the log line that mirrors ``payload``, as the API's handlers write it."""
+    record = logger.makeRecord(
+        logger.name, logging.INFO, "", 0, MIRROR_MESSAGE, (), None, extra={"audit": payload}
+    )
+    return len(_mirror_formatter.format(record).encode("utf-8", "backslashreplace"))
+
+
+def _fits_mirror_line(payload: dict[str, Any]) -> bool:
+    try:
+        return _mirror_line_size(payload) <= MIRROR_LINE_BUDGET
+    except Exception:  # noqa: BLE001 - e.g. nested too deeply to format: shorten it
+        return False
+
+
+def mirror_payload(entry: Any) -> dict[str, Any]:
+    """:func:`entry_payload`, shortened if its log line would exceed the budget.
+
+    The user agent is cut first, then the details give way to digests
+    (:func:`packages.core.audit.shrink_details`), and if that is not enough
+    they are dropped. Shortened details are marked beside them with
+    ``details_truncated`` and ``details_original_bytes``. The other columns
+    are bounded by their width and always kept.
+    """
+    payload = entry_payload(entry)
+    if _fits_mirror_line(payload):
+        return payload
+
+    if payload["user_agent"] and len(payload["user_agent"]) > MIRROR_USER_AGENT_MAX:
+        payload["user_agent"] = payload["user_agent"][:MIRROR_USER_AGENT_MAX] + "…"
+        if _fits_mirror_line(payload):
+            return payload
+
+    details = payload["details_json"]
+    payload["details_json"] = {}
+    payload["details_truncated"] = True
+    try:
+        original = json.dumps(details, default=str, ensure_ascii=False)
+        payload["details_original_bytes"] = len(original.encode("utf-8", "backslashreplace"))
+        room = MIRROR_LINE_BUDGET - _mirror_line_size(payload) + details_size({})
+        shortened = {**payload, "details_json": shrink_details(details, room)}
+    except Exception:  # noqa: BLE001 - details that cannot be shortened are dropped
+        return payload
+    return shortened if _fits_mirror_line(shortened) else payload
+
+
+def _mirror(entry: Any) -> None:
+    """Log one committed entry. Never raises: its transaction has committed."""
+    try:
+        logger.info(MIRROR_MESSAGE, extra={"audit": mirror_payload(entry)})
+    except Exception:  # noqa: BLE001 - the table has the entry; only the copy is lost
+        logger.warning(
+            "audit_entry_mirror_failed",
+            extra={"audit_id": str(entry.__dict__.get("id"))},
+            exc_info=True,
+        )
 
 
 def _drain_pending(session: Session, reason: str, since: int = 0) -> None:
@@ -146,7 +219,7 @@ def install_audit_session_guards() -> None:
             return
         if get_settings().audit_log_mirror:
             for entry in pending:
-                logger.info("audit_entry_committed", extra={"audit": entry_payload(entry)})
+                _mirror(entry)
         pending.clear()
 
     @event.listens_for(Session, "after_rollback")
