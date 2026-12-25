@@ -350,6 +350,38 @@ process.stdout.write(JSON.stringify({{
     assert json.loads(result.stdout) == {"parsed": parsed, "breaking": breaking}
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the preset")
+@pytest.mark.parametrize(
+    ("line", "note"),
+    [
+        ("BREAKING CHANGE: the old field is gone", "the old field is gone"),
+        ("BREAKING-CHANGE: the old field is gone", "the old field is gone"),
+        ("BREAKING CHANGE:", ""),
+        ("breaking change and would have made a major version.", None),
+        ("breaking change: in lower case, this is prose", None),
+        ("BREAKING CHANGE could ship unnoticed", None),
+    ],
+)
+def test_only_a_real_footer_marks_a_breaking_change(line: str, note: str | None) -> None:
+    """Prose that wrapped before "breaking change" once released 2.0.0-rc.1."""
+    preset = (REPO_ROOT / "scripts" / "release" / "changelog-preset.mjs").as_uri()
+    script = f"""
+import {{ notesPattern }} from {json.dumps(preset)};
+const match = {json.dumps(line)}.match(notesPattern("BREAKING CHANGE|BREAKING-CHANGE"));
+console.log(JSON.stringify(match ? match[2] : null));
+"""
+    result = subprocess.run(
+        ["node", "--input-type=module", "-e", script],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert json.loads(result.stdout) == note
+    # The parser uses the pattern only if preset() passes it on.
+    text = (REPO_ROOT / "scripts" / "release" / "changelog-preset.mjs").read_text(encoding="utf-8")
+    assert re.search(r"^ +notesPattern,$", text, re.MULTILINE)
+
+
 def test_the_release_page_tells_a_prerelease_from_a_stable_release() -> None:
     """The GitHub Release body: the notes, then one footer for the reader.
 
