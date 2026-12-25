@@ -735,7 +735,9 @@ async def cancel_run_internal(
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, str]:
     """Best-effort internal cancellation for child runs."""
-    result = await db.execute(select(Run).where(Run.id == run_id))
+    # Locked until the commit: a second cancel that comes meanwhile waits, then
+    # finds the run cancelled, so run.cancelled is sent once.
+    result = await db.execute(select(Run).where(Run.id == run_id).with_for_update())
     run = result.scalar_one_or_none()
     if not run:
         raise HTTPException(status_code=404, detail="Run not found")

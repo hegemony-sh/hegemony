@@ -1481,7 +1481,9 @@ async def cancel_run(
     """
     from sqlalchemy import update
 
-    run = await _get_run_in_org(db, run_id, org)
+    # Locked until the commit: a second cancel that comes meanwhile waits, then
+    # finds the run cancelled, so run.cancelled is sent once.
+    run = await _get_run_in_org(db, run_id, org, lock=True)
     if not run:
         raise HTTPException(status_code=404, detail="Run not found")
 
