@@ -78,8 +78,8 @@ api = [
     "hegemony-secret-sdk>=0.7.1,<0.8.0",
     "hegemony-secret-vault>=0.7.1,<0.8.0",
     "hegemony-secret-conjur>=0.7.1,<0.8.0",
-    "hegemony-secret-infisical>=0.7.1,<0.8.0",
-    "hegemony-secret-doppler>=0.9.0,<0.10.0",
+    "hegemony-secret-infisical>=0.9.1,<0.10.0",
+    "hegemony-secret-doppler>=0.9.1,<0.10.0",
     # Extensions shipped with the platform (extensions/), each off until a
     # platform admin turns it on in Settings -> Extensions. The registry
     # extension runs inside the API only.
@@ -169,8 +169,8 @@ worker = [
     "hegemony-secret-sdk>=0.7.1,<0.8.0",
     "hegemony-secret-vault>=0.7.1,<0.8.0",
     "hegemony-secret-conjur>=0.7.1,<0.8.0",
-    "hegemony-secret-infisical>=0.7.1,<0.8.0",
-    "hegemony-secret-doppler>=0.9.0,<0.10.0",
+    "hegemony-secret-infisical>=0.9.1,<0.10.0",
+    "hegemony-secret-doppler>=0.9.1,<0.10.0",
     # Step-handler wheels (step execution; one per namespace; vendor wheels opt-in).
     "hegemony-steps-general>=0.69.1,<0.70.0",
     "hegemony-steps-probe>=0.73.0,<0.74.0",

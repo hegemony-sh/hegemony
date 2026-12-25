@@ -12,8 +12,8 @@
     "commit": "8aa76d533cc04e508c8ef28d99be8a489c9f00a2"
   },
   "hegemony-secret-plugins": {
-    "ref": "v0.9.0",
-    "commit": "fb0d2766f086197a7f4400d5f3d01be8f4a9e32a"
+    "ref": "v0.9.1",
+    "commit": "9e09209536eacc7c53f2c747ec4953514a8e536f"
   },
   "hegemony-step-plugins": {
     "ref": "v0.73.0",

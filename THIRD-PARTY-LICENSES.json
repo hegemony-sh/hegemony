@@ -197,11 +197,11 @@
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-secret-doppler==0.9.0": {
+    "hegemony-secret-doppler==0.9.1": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
-    "hegemony-secret-infisical==0.7.1": {
+    "hegemony-secret-infisical==0.9.1": {
       "license": "AGPL-3.0-or-later",
       "source": "expression"
     },
