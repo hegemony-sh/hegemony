@@ -1382,7 +1382,9 @@ class TestPauseNodeDispatch:
             params={},
             graph={},
         )
-        runtime = SimpleNamespace(get_next_nodes=lambda node_id, outcome: [])
+        runtime = SimpleNamespace(
+            get_next_nodes=lambda node_id, outcome: [], parallel_loop_frame=lambda token: None
+        )
         return GraphExecutionEngine(wf=wf, runtime=runtime, flow_input=flow_input)  # type: ignore[arg-type]
 
     def _patch_create_step_run(self, monkeypatch) -> None:
@@ -1476,7 +1478,9 @@ class TestStepTags:
             params={},
             graph={},
         )
-        runtime = SimpleNamespace(get_next_nodes=lambda node_id, outcome: [])
+        runtime = SimpleNamespace(
+            get_next_nodes=lambda node_id, outcome: [], parallel_loop_frame=lambda token: None
+        )
         return GraphExecutionEngine(wf=wf, runtime=runtime, flow_input=flow_input)  # type: ignore[arg-type]
 
     def _capture_create_step_run(

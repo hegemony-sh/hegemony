@@ -232,7 +232,9 @@ class TestDecisionEngine:
 
         host._execute_approval_step = _execute_approval_step  # type: ignore[attr-defined]
         engine = _engine(host)
-        assert await engine._execute_approval({"step_id": "pick"}) == "case:go"
+        assert (
+            await engine._execute_approval(GraphExecutionState(), {"step_id": "pick"}) == "case:go"
+        )
 
 
 class TestBlockingDecision:

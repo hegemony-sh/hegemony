@@ -3,7 +3,7 @@
 #
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
-"""A Pause step that times out, through the real workflow and engine.
+"""A Pause or an approval that times out, through the real workflow and engine.
 
 The run's status follows what the run does next: it goes back to RUNNING when
 the run goes on (the Failure output is wired, or another branch still has
@@ -33,7 +33,10 @@ from apps.worker.flow_workflow import (
     FlowExecutionWorkflow,
     FlowInput,
 )
-from apps.worker.graph_engine.engine import GraphExecutionEngine
+from apps.worker.graph_engine.engine import (
+    _PATCH_FAILED_WAIT_RETIRES_ITERATION,
+    GraphExecutionEngine,
+)
 from packages.core.step_handlers import registry as step_handler_registry
 
 
@@ -43,15 +46,20 @@ class _Platform:
     def __init__(self) -> None:
         self.run_statuses: list[tuple[str, str | None, str | None]] = []
         self.steps_run: list[str] = []
+        self.step_runs: list[str] = []
+        self.approvals = 0
 
     @activity.defn(dynamic=True)
     async def any_activity(self, args: Sequence[RawValue]) -> Any:
         name = activity.info().activity_type
         values = [activity.payload_converter().from_payload(arg.payload) for arg in args]
         if name == "create_step_run":
-            return {"step_run_id": f"sr-{values[0]['step_id']}", "sequence": 1}
+            self.step_runs.append(values[0]["step_id"])
+            number = len(self.step_runs)
+            return {"step_run_id": f"sr-{number}", "sequence": number}
         if name == "create_approval_request":
-            return {"approval_id": "appr-1", "status": "PENDING"}
+            self.approvals += 1
+            return {"approval_id": f"appr-{self.approvals}", "status": "PENDING"}
         if name == "update_run_status":
             self.run_statuses.append((values[1], values[2], values[3]))
             return {"success": True, "notification": None}
@@ -248,6 +256,106 @@ async def test_unwired_timeout_on_a_branch_leaves_the_other_branch_running(
     await _replay(handle)
 
 
+async def test_unwired_approval_timeout_fails_the_run_with_its_error(
+    env: WorkflowEnvironment,
+) -> None:
+    platform = _Platform()
+    gate = {"id": "gate", "type": "approval", "config": {"timeout_seconds": 60}}
+    result, handle = await _run(
+        env, platform, _flow([gate], [("start", "start", "gate"), ("gate", "approved", "end")])
+    )
+
+    assert result == {"success": False, "error": "Approval timed out"}
+    assert platform.run_statuses[-1] == ("FAILED", "Approval timed out", "gate")
+    await _replay(handle)
+
+
+async def test_unwired_approval_timeout_on_a_branch_fails_the_run_with_its_error(
+    env: WorkflowEnvironment,
+) -> None:
+    """A branch parks its approval, so it expires on another path of the engine."""
+    platform = _Platform()
+    gate = {"id": "gate", "type": "approval", "config": {"timeout_seconds": 60}}
+    result, handle = await _run(
+        env,
+        platform,
+        _flow(
+            [{"id": "fork", "type": "fork"}, gate],
+            [("start", "start", "fork"), ("fork", "fork", "gate"), ("gate", "approved", "end")],
+        ),
+    )
+
+    assert result == {"success": False, "error": "Approval timed out"}
+    assert platform.run_statuses[-1] == ("FAILED", "Approval timed out", "gate")
+    await _replay(handle)
+
+
+def _parallel_loop_flow(wait: dict[str, Any], success: str, policy: str) -> FlowInput:
+    """Three iterations, two at a time, of a wait whose failure is not wired."""
+    loop = {
+        "id": "loop",
+        "type": "loop",
+        "name": "Sites",
+        "loop_mode": "count",
+        "count": 3,
+        "max_parallel_iterations": 2,
+        "parallel_failure_policy": policy,
+    }
+    return _flow(
+        [loop, wait, {"id": "loop_end", "type": "loop_end", "loop_ref": "loop"}],
+        [
+            ("start", "start", "loop"),
+            ("loop", "iterate", wait["id"]),
+            (wait["id"], success, "loop_end"),
+            ("loop", "done", "end"),
+        ],
+    )
+
+
+_GATE = {"id": "gate", "type": "approval", "config": {"timeout_seconds": 60}}
+
+
+@pytest.mark.parametrize(
+    ("wait", "success", "policy", "waits", "error"),
+    [
+        (_PAUSE, "success", "continue", 3, "step 'hold' failed: Pause timed out"),
+        (_PAUSE, "success", "drain", 2, "step 'hold' failed: Pause timed out"),
+        (_GATE, "approved", "continue", 3, "step 'gate' failed: Approval timed out"),
+    ],
+)
+async def test_unwired_timeout_in_a_parallel_loop_follows_its_failure_policy(
+    env: WorkflowEnvironment, wait: dict, success: str, policy: str, waits: int, error: str
+) -> None:
+    """``continue`` still starts the third iteration, ``drain`` does not; the
+    loop then closes and fails the run, once, naming the failed iterations."""
+    platform = _Platform()
+    result, handle = await _run(env, platform, _parallel_loop_flow(wait, success, policy))
+
+    assert platform.step_runs.count(wait["id"]) == waits
+    assert result["success"] is False
+    assert result["error"].startswith(f"Loop 'Sites' failed: {waits} of 3 iteration(s) failed")
+    assert error in result["error"]
+    statuses = [status for status, _, _ in platform.run_statuses]
+    assert statuses.count("FAILED") == 1
+    assert statuses[-1] == "FAILED"
+    await _replay(handle)
+
+
+async def test_parallel_loop_history_recorded_before_the_patch_replays(
+    env: WorkflowEnvironment, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run whose loop dropped its timed-out iterations replays as it recorded."""
+    platform = _Platform()
+    with monkeypatch.context() as old_code:
+        old_code.setattr(
+            GraphExecutionEngine, "_failed_wait_retires_iteration", lambda self, token: False
+        )
+        _, handle = await _run(env, platform, _parallel_loop_flow(_PAUSE, "success", "continue"))
+
+    assert platform.step_runs.count("hold") == 2
+    await _replay(handle)
+
+
 async def test_history_recorded_before_the_patch_replays(
     env: WorkflowEnvironment, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -255,7 +363,7 @@ async def test_history_recorded_before_the_patch_replays(
     on the way; it replays as it recorded."""
     platform = _Platform()
 
-    async def execute_pause_before_the_patch(self, state, step):
+    async def execute_pause_before_the_patch(self, state, step, token):
         result = await self.wf._execute_pause_step(step, self.flow_input)
         return "success" if result.get("success") else "failure"
 
@@ -267,6 +375,7 @@ async def test_history_recorded_before_the_patch_replays(
     await _replay(handle)
 
 
-def test_patch_id_is_stable() -> None:
-    """Renaming the patch would make every run that recorded it nondeterministic."""
+def test_patch_ids_are_stable() -> None:
+    """Renaming a patch would make every run that recorded it nondeterministic."""
     assert _PATCH_TIMED_OUT_PAUSE_KEEPS_RUN_GOING == "timed-out-pause-keeps-run-going"
+    assert _PATCH_FAILED_WAIT_RETIRES_ITERATION == "failed-wait-retires-iteration"

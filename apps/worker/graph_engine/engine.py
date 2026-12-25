@@ -189,6 +189,14 @@ _PATCH_TIMED_OUT_APPROVAL_TAKES_KEPT_DECISION = "timed-out-approval-takes-kept-d
 # carries on, with execute_step for every sleep step.
 _PATCH_DURABLE_GENERAL_SLEEP = "durable-general-sleep"
 
+# Workflow patch: a Pause, an approval, a decision or a window wait that fails
+# with nowhere to go inside a loop with parallel iterations retires its
+# iteration under the loop's failure policy, as any other step does. Before the
+# patch the iteration was dropped: the loop never closed, its remaining
+# iterations never started, and the run ended without a terminal. A run that
+# did so replays, and carries on, as it recorded.
+_PATCH_FAILED_WAIT_RETIRES_ITERATION = "failed-wait-retires-iteration"
+
 # Limit for each of the sleep step's two activities: rendering the settings
 # (step outputs, secrets) or saving the evidence, each with its own retries.
 _SLEEP_ACTIVITY_TIMEOUT = timedelta(seconds=60)
@@ -721,8 +729,11 @@ class GraphExecutionEngine:
                     next_nodes = runtime.get_next_nodes_with_tokens(node_id, outcome, out_token)
                     for next_id, next_token in next_nodes:
                         state.enqueue(next_id, next_token)
+                    error = state.step_failure_errors.pop(node_id, None)
                     if not next_nodes and node_type in _STEP_LIKE_NODE_TYPES:
-                        self._note_unrouted_failure(state, node_id, outcome)
+                        await self._settle_unrouted_failure(
+                            state, node_id, out_token, outcome, error
+                        )
 
                 # Batch-start all collected parallel steps
                 if pending_parallel_steps:
@@ -2467,7 +2478,7 @@ class GraphExecutionEngine:
         # Handle pause steps - always blocking (pausing the whole run is the point)
         is_pause_step = node_type == NODE_TYPE_PAUSE or step["handler"] == "control.pause"
         if is_pause_step:
-            outcome = await self._execute_pause(state, step)
+            outcome = await self._execute_pause(state, step, token)
             return self._finalize_step_token(token, outcome, node_id)
 
         # Wait-for-window steps park like an approval on a branch: the node
@@ -2486,7 +2497,7 @@ class GraphExecutionEngine:
 
         # Handle approval steps
         if is_approval_step and not is_parallel_approval:
-            outcome = await self._execute_approval(step)
+            outcome = await self._execute_approval(state, step)
             return self._finalize_step_token(token, outcome, node_id)
 
         if is_parallel_approval:
@@ -2500,11 +2511,14 @@ class GraphExecutionEngine:
         # Regular step execution
         return await self._execute_regular_step(state, step, node_id, token, exec_key)
 
-    async def _execute_pause(self, state: GraphExecutionState, step: dict[str, Any]) -> str:
+    async def _execute_pause(
+        self, state: GraphExecutionState, step: dict[str, Any], token: Token | None
+    ) -> str:
         """Execute a pause step (blocks until resume signal or timeout).
 
         A timeout must not fail a run that goes on: down the step's Failure
-        output, or with the work other branches still have.
+        output, with the work other branches still have, or to a parallel
+        loop that applies its failure policy (and then fails the run itself).
 
         Returns:
             Outcome string (success/failure).
@@ -2514,16 +2528,16 @@ class GraphExecutionEngine:
         result = await self.wf._execute_pause_step(
             step,
             self.flow_input,
-            run_goes_on=failure_wired or state.has_pending_work(),
+            run_goes_on=failure_wired
+            or state.has_pending_work()
+            or self._failed_wait_retires_iteration(token),
         )
         if result.get("success"):
             return OUTCOME_SUCCESS
-        if not failure_wired:
-            # A run that ends here reports the Pause's own error.
-            self._note_unrouted_failure(state, node_id, OUTCOME_FAILURE, result.get("error"))
+        state.step_failure_errors[node_id] = result.get("error") or ""
         return OUTCOME_FAILURE
 
-    async def _execute_approval(self, step: dict[str, Any]) -> str:
+    async def _execute_approval(self, state: GraphExecutionState, step: dict[str, Any]) -> str:
         """Execute a non-parallel approval step.
 
         Returns:
@@ -2550,6 +2564,8 @@ class GraphExecutionEngine:
                 rejected_wired=rejected_wired,
                 expired_wired=expired_wired,
             )
+        if result.get("error"):
+            state.step_failure_errors[node_id] = result["error"]
         if result.get("outcome"):
             # A decision: the option picked, or why there was none.
             return str(result["outcome"])
@@ -3569,6 +3585,36 @@ class GraphExecutionEngine:
         state.unrouted_failure_step_id = node_id
         state.unrouted_failure_error = error
 
+    def _failed_wait_retires_iteration(self, token: Token | None) -> bool:
+        """Whether a failed wait on ``token`` goes to its parallel loop's policy."""
+        return self.runtime.parallel_loop_frame(token) is not None and workflow.patched(
+            _PATCH_FAILED_WAIT_RETIRES_ITERATION
+        )
+
+    async def _settle_unrouted_failure(
+        self,
+        state: GraphExecutionState,
+        node_id: str,
+        token: Token | None,
+        outcome: str,
+        error: str | None = None,
+    ) -> None:
+        """Account a wait (Pause, approval, window) that failed with no edge to follow.
+
+        Inside a parallel loop its iteration fails and the loop's policy
+        decides what follows; elsewhere the step is noted, for a run that then
+        ends without reaching a terminal.
+        """
+        if _outcome_completes_token(outcome):
+            return
+        if self._failed_wait_retires_iteration(
+            token
+        ) and await self._note_parallel_iteration_failure(
+            state, node_id, token, error or f"ended as '{outcome}'"
+        ):
+            return
+        self._note_unrouted_failure(state, node_id, outcome, error)
+
     # -------------------------------------------------------------------------
     # Monitor termination helpers
     # -------------------------------------------------------------------------
@@ -4170,7 +4216,9 @@ class GraphExecutionEngine:
             for next_id, next_token in next_nodes:
                 state.enqueue(next_id, next_token)
             if not next_nodes:
-                self._note_unrouted_failure(state, node_id, OUTCOME_EXPIRED)
+                await self._settle_unrouted_failure(
+                    state, node_id, p_token, OUTCOME_EXPIRED, "Approval timed out"
+                )
 
     # -------------------------------------------------------------------------
     # Maintenance-window waits
@@ -4272,7 +4320,7 @@ class GraphExecutionEngine:
             if not next_nodes:
                 # A missed or cancelled window with no failure edge: the run
                 # fails here if it reaches no terminal.
-                self._note_unrouted_failure(state, node_id, outcome)
+                await self._settle_unrouted_failure(state, node_id, token, outcome)
             for next_id, next_token in next_nodes:
                 state.enqueue(next_id, next_token)
 
@@ -4444,7 +4492,13 @@ class GraphExecutionEngine:
             for next_id, next_token in next_nodes:
                 state.enqueue(next_id, next_token)
             if not next_nodes:
-                self._note_unrouted_failure(state, node_id, OUTCOME_REJECTED)
+                await self._settle_unrouted_failure(
+                    state,
+                    node_id,
+                    p_token,
+                    OUTCOME_REJECTED,
+                    f"Approval rejected: {comment or 'No reason given'}",
+                )
 
     async def _apply_decision_choice(
         self,
@@ -4504,8 +4558,17 @@ class GraphExecutionEngine:
             p_token.result = {"outcome": outcome, "node_id": node_id}
         if runtime.get_trigger_limit(node_id) > 0:
             state.trigger_outcomes[self._state_key(node_id, p_token)] = outcome
-        for next_id, next_token in runtime.get_next_nodes_with_tokens(node_id, outcome, p_token):
+        next_nodes = runtime.get_next_nodes_with_tokens(node_id, outcome, p_token)
+        for next_id, next_token in next_nodes:
             state.enqueue(next_id, next_token)
+        if not next_nodes:
+            await self._settle_unrouted_failure(
+                state,
+                node_id,
+                p_token,
+                outcome,
+                f"Option '{option}' is not offered by this decision",
+            )
 
     async def _drain_parallel_completions(self, state: GraphExecutionState) -> None:
         """Process completed parallel activities."""

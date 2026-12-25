@@ -565,6 +565,7 @@ def test_approval_timed_out_with_nothing_wired_fails_the_run(api: FlowApi) -> No
 
     detail = api.wait_finished(run_id)
     assert detail["run"]["status"] == "FAILED"
+    assert detail["run"]["error_message"] == "Approval timed out"
     assert detail["run"]["failed_at_step_id"] == "gate"
     steps = steps_by_id(detail)
     assert [s["status"] for s in steps["gate"]] == ["FAILED"]
@@ -623,6 +624,48 @@ def test_pause_timed_out_with_nothing_wired_fails_the_run(api: FlowApi) -> None:
     assert detail["run"]["failed_at_step_id"] == "hold"
     messages = [e["message"] for e in api.events(run_id)]
     assert len([m for m in messages if m.startswith("Run failed")]) == 1, messages
+
+
+def test_pause_timed_out_in_a_parallel_loop_follows_its_failure_policy(api: FlowApi) -> None:
+    """Under ``continue`` every iteration runs, and the loop then fails the run."""
+    flow_id, _ = api.create_flow(
+        "pause-expire-loop",
+        [
+            START,
+            {
+                "id": "loop",
+                "type": "loop",
+                "name": "Sites",
+                "loop_mode": "count",
+                "count": 3,
+                "max_parallel_iterations": 2,
+                "parallel_failure_policy": "continue",
+            },
+            {
+                "id": "hold",
+                "type": "pause",
+                "name": "hold",
+                "handler": "control.pause",
+                "config": {"timeout_seconds": 2},
+            },
+            {"id": "loop_end", "type": "loop_end", "name": "loop_end", "loop_ref": "loop"},
+            terminal("end"),
+        ],
+        [
+            edge("start", "start", "loop"),
+            edge("loop", "iterate", "hold"),
+            edge("hold", "success", "loop_end"),
+            edge("loop", "done", "end"),
+        ],
+    )
+    run_id = api.start_run(flow_id)
+
+    detail = api.wait_finished(run_id)
+    assert detail["run"]["status"] == "FAILED"
+    assert "3 of 3 iteration(s) failed" in detail["run"]["error_message"]
+    steps = steps_by_id(detail)
+    assert [s["status"] for s in steps["hold"]] == ["FAILED"] * 3
+    assert [s["status"] for s in steps["loop"]] == ["FAILED"]
 
 
 def test_connectivity_monitor_count_mode(api: FlowApi) -> None:
