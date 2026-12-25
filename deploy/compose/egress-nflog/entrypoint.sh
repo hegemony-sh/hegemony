@@ -14,11 +14,36 @@
 # worker only ever reads the tail, so losing the oldest lines costs exactly
 # the history the cap exists to bound. The NFLOG rules are rate-limited at
 # the source, so hitting the cap at all takes a sustained flood.
+#
+# Container log: one JSON object per line on stdout (log.sh). The packet
+# records go to the stream file, as before; that file is the worker's
+# contract and its format does not change here. ulogd's own daemon log is
+# plain text, so ulogd's stdout and stderr go into a FIFO, and a reader
+# started before ulogd turns each line into JSON on the container's stdout.
+# ulogd itself is still exec'd and stays PID 1, so `docker stop` signals it
+# directly. The trade-off: if the reader ever died, ulogd's next log line
+# would hit a FIFO with no reader and SIGPIPE would end ulogd, and the
+# restart policy would start the container again. The reader holds the FIFO
+# open for reading and writing, so it never sees end of file, even when ulogd
+# reopens its log file on SIGHUP.
 set -eu
 
-NFLOG_GROUP="${HEGEMONY_CONTAINER_EGRESS_NFLOG_GROUP:?set HEGEMONY_CONTAINER_EGRESS_NFLOG_GROUP (must match the value the worker uses)}"
-JSON_FILE="${HEGEMONY_CONTAINER_EGRESS_NFLOG_FILE:?set HEGEMONY_CONTAINER_EGRESS_NFLOG_FILE (path on the shared egress-nflog volume)}"
+# log.sh sits beside this script, in the repository and in the image.
+# shellcheck disable=SC1091
+. "$(dirname "$(readlink -f "$0")")/log.sh"
+
+fail() {
+    log_json CRITICAL "$EGRESS_NFLOG_LOGGER" "$1"
+    exit 1
+}
+
+NFLOG_GROUP="${HEGEMONY_CONTAINER_EGRESS_NFLOG_GROUP:-}"
+JSON_FILE="${HEGEMONY_CONTAINER_EGRESS_NFLOG_FILE:-}"
 MAX_BYTES="${HEGEMONY_CONTAINER_EGRESS_NFLOG_MAX_BYTES:-104857600}"
+[ -n "$NFLOG_GROUP" ] \
+    || fail "set HEGEMONY_CONTAINER_EGRESS_NFLOG_GROUP (must match the value the worker uses)"
+[ -n "$JSON_FILE" ] \
+    || fail "set HEGEMONY_CONTAINER_EGRESS_NFLOG_FILE (path on the shared egress-nflog volume)"
 
 mkdir -p "$(dirname "$JSON_FILE")"
 sed -e "s/__NFLOG_GROUP__/${NFLOG_GROUP}/" \
@@ -30,10 +55,28 @@ sed -e "s/__NFLOG_GROUP__/${NFLOG_GROUP}/" \
         size="$(stat -c %s "$JSON_FILE" 2>/dev/null || echo 0)"
         if [ "$size" -gt "$MAX_BYTES" ]; then
             : > "$JSON_FILE"
-            echo "egress-nflog: stream exceeded ${MAX_BYTES} bytes, truncated" >&2
+            log_json WARNING "$EGRESS_NFLOG_LOGGER" \
+                "stream exceeded ${MAX_BYTES} bytes, truncated"
         fi
         sleep 60
     done
 ) &
 
-exec ulogd -c /etc/ulogd.conf -v
+LOG_FIFO=/run/egress-nflog/ulogd.log
+mkdir -p "$(dirname "$LOG_FIFO")"
+rm -f "$LOG_FIFO"
+mkfifo -m 0600 "$LOG_FIFO"
+(
+    # Off here: a failed line must not end the reader (see above).
+    set +e
+    exec 3<>"$LOG_FIFO"
+    format_ulogd_log <&3
+) &
+
+log_json INFO "$EGRESS_NFLOG_LOGGER" \
+    "starting ulogd: NFLOG group ${NFLOG_GROUP}, stream file ${JSON_FILE}"
+
+# ulogd.conf sets logfile="/dev/stdout", which after this redirection is the
+# FIFO. No -v: it copies every daemon line to stderr as well, which would
+# reach the reader twice.
+exec ulogd -c /etc/ulogd.conf >"$LOG_FIFO" 2>&1

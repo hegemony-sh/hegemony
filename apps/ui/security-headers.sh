@@ -29,6 +29,16 @@
 
 set -eu
 
+# A warning as one JSON line, like the rest of the stack's logs
+# (packages/core/logging_setup.py), so the log shipper reads its level. The
+# message may hold an environment value: backslashes and quotes are escaped,
+# and control characters become spaces.
+warn() {
+  msg="$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr '\000-\037' ' ')"
+  printf '{"ts":"%s","level":"WARNING","logger":"hegemony.ui.security_headers","msg":"%s"}\n' \
+    "$(date -u +%Y-%m-%dT%H:%M:%S+00:00)" "$msg" >&2
+}
+
 out="${HEGEMONY_SECURITY_HEADERS_FILE:-/etc/nginx/snippets/security-headers.conf}"
 
 issuer="${HEGEMONY_KEYCLOAK_PUBLIC_ISSUER:-${HEGEMONY_KEYCLOAK_ISSUER:-}}"
@@ -42,7 +52,7 @@ if [ -n "$issuer" ]; then
     # and discovery URLs all sit below it.
     keycloak=" $issuer/"
   else
-    echo "security-headers: the Keycloak issuer '$issuer' is not a plain http(s) URL, so it is left out of the report-only policy" >&2
+    warn "the Keycloak issuer '$issuer' is not a plain http(s) URL, so it is left out of the report-only policy"
   fi
 fi
 
@@ -51,7 +61,7 @@ max_age="${HEGEMONY_UI_HSTS_MAX_AGE:-}"
 if [ -n "$max_age" ]; then
   case "$max_age" in
     *[!0-9]*)
-      echo "security-headers: HEGEMONY_UI_HSTS_MAX_AGE='$max_age' is not a number of seconds; Strict-Transport-Security is not sent" >&2
+      warn "HEGEMONY_UI_HSTS_MAX_AGE='$max_age' is not a number of seconds; Strict-Transport-Security is not sent"
       ;;
     *)
       hsts="add_header Strict-Transport-Security \"max-age=$max_age\" always;"
@@ -70,7 +80,7 @@ case "$enforce" in
     ;;
   false) ;;
   *)
-    echo "security-headers: HEGEMONY_UI_CSP_ENFORCE='$enforce' is neither true nor false; the full Content-Security-Policy stays report-only" >&2
+    warn "HEGEMONY_UI_CSP_ENFORCE='$enforce' is neither true nor false; the full Content-Security-Policy stays report-only"
     ;;
 esac
 
@@ -81,7 +91,7 @@ esac
 # on a read-only file system.
 tmp="$out.$$"
 if ! (mkdir -p "$(dirname "$out")" && printf '' > "$tmp") 2>/dev/null; then
-  echo "security-headers: cannot write $out; the headers written at build time stay in force" >&2
+  warn "cannot write $out; the headers written at build time stay in force"
   exit 0
 fi
 
