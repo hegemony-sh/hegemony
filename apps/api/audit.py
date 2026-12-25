@@ -13,7 +13,6 @@ better; the data rules (vocabulary, redaction, diff, digests) live in
 :mod:`packages.core.audit`. See ``docs/development/audit-logging.md``.
 """
 
-import json
 import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -29,10 +28,12 @@ from packages.core.audit import (
     AUDIT_RESOURCE_NAME_ATTRS,
     compute_changes,
     derive_resource_name,
+    details_size,
     digest_value,
     is_valid_event_type,
     redact_changes,
     redact_for_audit,
+    shrink_details,
 )
 from packages.core.enums import AuditAction, AuditOutcome, AuditResourceType
 from packages.core.extensions import extension_audit_vocabulary
@@ -114,67 +115,18 @@ def _entity_display_name(entity: Any) -> str | None:
     return None
 
 
-#: Keys :func:`_bound_details` gives up last, in the order it gives them up.
-#: The snapshots go first because the ``changes`` map already says what moved
-#: between them; the diff itself goes only when nothing else is left.
-_DETAILS_SHED_ORDER = ("before", "after")
-
-#: Never digested: without these an entry stops being readable at all.
-_DETAILS_KEPT = frozenset({"request", "truncated", "reason", "status_code", "operation"})
-
-
-def _details_size(value: Any) -> int:
-    return len(json.dumps(value, default=str).encode("utf-8"))
-
-
 def _bound_details(details: dict[str, Any]) -> dict[str, Any]:
     """Keep one entry's details under ``audit_details_max_bytes``.
 
-    Over the limit, values give way to their digests until the entry fits,
-    and it is marked ``truncated``. The snapshots go first, because the
-    field-level ``changes`` already say what moved between them; then the
-    event-specific keys, largest first; then the values inside ``changes``,
-    keeping the field names, because which fields changed is the last thing
-    worth having; and only then ``changes`` itself. A caller that hands over
-    one enormous ``extra_details`` value is bounded like any other.
+    Over the limit, values give way to their digests
+    (:func:`packages.core.audit.shrink_details`) and the details are marked
+    ``truncated``. A caller that hands over one enormous ``extra_details``
+    value is bounded like any other.
     """
     limit = get_settings().audit_details_max_bytes
-    if _details_size(details) <= limit:
+    if details_size(details) <= limit:
         return details
-
-    bounded = dict(details)
-    bounded["truncated"] = True
-    for key in _DETAILS_SHED_ORDER:
-        if key in bounded:
-            bounded[key] = {"truncated": True, **digest_value(bounded[key])}
-    if _details_size(bounded) <= limit:
-        return bounded
-
-    heaviest = sorted(
-        (
-            (key, value)
-            for key, value in bounded.items()
-            if key not in _DETAILS_KEPT and key not in _DETAILS_SHED_ORDER and key != "changes"
-        ),
-        key=lambda item: _details_size(item[1]),
-        reverse=True,
-    )
-    for key, value in heaviest:
-        bounded[key] = {"truncated": True, **digest_value(value)}
-        if _details_size(bounded) <= limit:
-            return bounded
-
-    changes = bounded.get("changes")
-    if isinstance(changes, dict) and changes:
-        # Which fields changed is the last thing worth keeping, so the values
-        # go before the field names do.
-        bounded["changes"] = {
-            field: {"truncated": True, **digest_value(change)} for field, change in changes.items()
-        }
-        if _details_size(bounded) <= limit:
-            return bounded
-        bounded["changes"] = {"truncated": True, **digest_value(changes)}
-    return bounded
+    return shrink_details({**details, "truncated": True}, limit)
 
 
 def _audit_context_org() -> UUID | Unscoped:
