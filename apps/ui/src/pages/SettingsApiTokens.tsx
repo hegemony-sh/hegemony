@@ -199,7 +199,7 @@ export default function SettingsApiTokens() {
 
   return (
     <div>
-      <PageHeader title="API Tokens">
+      <PageHeader title="API Tokens" backTo={{ label: 'Settings', to: '/settings' }}>
         <Button onClick={() => navigate('/settings/api-tokens/new')}>
           <KeyRound className="mr-2 h-4 w-4" /> New token
         </Button>
