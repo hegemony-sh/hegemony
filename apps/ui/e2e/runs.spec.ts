@@ -2900,6 +2900,48 @@ test.describe('Run graph while the page loads @smoke', () => {
     expect(await shownGraph?.evaluate((element) => element.isConnected)).toBe(true);
   });
 
+  test('a graph request that fails late keeps the graph an overlapping one loaded', async ({
+    page,
+  }) => {
+    await setupApiMocks(page, { flows: [graphFlow] });
+    await page.route('**/api/runs/graph-run', (route) =>
+      route.fulfill({ json: runResponse('graph-run') }),
+    );
+    let failLater: () => void = () => {};
+    const graphShown = new Promise<void>((resolve) => {
+      failLater = resolve;
+    });
+    let graphRequests = 0;
+    await page.route('**/api/flows/flow-graph/versions/1', async (route) => {
+      graphRequests += 1;
+      if (graphRequests === 1) {
+        // Answer only once a second request is out, so the two overlap.
+        await expect.poll(() => graphRequests).toBeGreaterThan(1);
+        await route.fallback();
+        return;
+      }
+      await graphShown;
+      await route.fulfill({ status: 500, json: { detail: 'Internal error' } });
+    });
+
+    await openRunDetailPage(page, 'graph-run');
+    const graph = page.locator('.react-flow');
+    await expect(graph).toBeVisible();
+    const shownGraph = await graph.elementHandle();
+
+    const lateFailure = page.waitForResponse(
+      (response) => response.url().endsWith('/versions/1') && response.status() === 500,
+    );
+    failLater();
+    await (await lateFailure).finished();
+    // Two frames: enough for the page to render whatever the failure changed.
+    await page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    );
+
+    expect(await shownGraph?.evaluate((element) => element.isConnected)).toBe(true);
+  });
+
   test('a late load of the previous run does not bring its graph back', async ({ page }) => {
     await setupApiMocks(page, { flows: [graphFlow] });
     const held = await holdLaterLoads(page);
