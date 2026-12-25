@@ -64,6 +64,7 @@ with workflow.unsafe.imports_passed_through():
     from .graph_engine.engine import (
         _PATCH_TIMED_OUT_APPROVAL_TAKES_KEPT_DECISION,
         GraphExecutionEngine,
+        swallows_run_cancel,
     )
     from .graph_engine.state import GraphExecutionState
 
@@ -373,6 +374,8 @@ class FlowExecutionWorkflow:
                 retry_policy=RetryPolicy(maximum_attempts=2),
             )
         except Exception as e:
+            if swallows_run_cancel(e):
+                raise
             workflow.logger.warning(f"Failed to stop monitors: {e}")
 
     async def _dispatch_notifications_if_needed(
@@ -469,6 +472,8 @@ class FlowExecutionWorkflow:
                 f"sent={result.sent}, failed={result.failed}"
             )
         except Exception as e:
+            if swallows_run_cancel(e):
+                raise
             workflow.logger.warning(f"Notification dispatch failed: run_id={run_id}, error={e}")
 
     async def _wait_for_activity(

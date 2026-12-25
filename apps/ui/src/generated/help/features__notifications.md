@@ -245,7 +245,7 @@ dataclass with the following fields:
 | `run.started` | Run begins execution | Workflow starts running |
 | `run.paused` | User pauses run | Execution paused, waiting for resume |
 | `run.resumed` | User resumes run, an approval is granted, or a maintenance window opens | Execution continues |
-| `run.cancelled` | User cancels run | Execution stopped by user |
+| `run.cancelled` | User cancels run, or a parent run cancels its child | Execution stopped before it finished; no `run.failed` follows |
 | `run.failed` | Step failure | Run failed during execution |
 | `run.completed` | All steps succeed | Run finished successfully |
 

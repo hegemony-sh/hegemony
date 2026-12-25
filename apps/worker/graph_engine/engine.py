@@ -197,9 +197,49 @@ _PATCH_DURABLE_GENERAL_SLEEP = "durable-general-sleep"
 # did so replays, and carries on, as it recorded.
 _PATCH_FAILED_WAIT_RETIRES_ITERATION = "failed-wait-retires-iteration"
 
+# Workflow patch: cancelling the run ends it cancelled, whatever it was doing.
+# A cancel that lands on a running activity surfaces as an ActivityError. Before
+# the patch the engine took that for a crash and marked the run FAILED (a false
+# run.failed), and the calls that tolerate their own failure (a notification,
+# stopping a monitor) swallowed the cancel, so the run went on. An activity that
+# is cancelled while the run is not fails its step, as a timeout does. A run
+# cancelled before the patch replays as it recorded.
+_PATCH_CANCELLED_RUN_STAYS_CANCELLED = "cancelled-run-stays-cancelled"
+
 # Limit for each of the sleep step's two activities: rendering the settings
 # (step outputs, secrets) or saving the evidence, each with its own retries.
 _SLEEP_ACTIVITY_TIMEOUT = timedelta(seconds=60)
+
+
+def run_is_cancelled() -> bool:
+    """Whether someone cancelled this run, as opposed to one of its activities.
+
+    Asks Temporal for the cancel request itself: the error alone cannot tell,
+    since an activity its join cancelled raises the same one.
+    """
+    return workflow.cancellation_reason() is not None and workflow.patched(
+        _PATCH_CANCELLED_RUN_STAYS_CANCELLED
+    )
+
+
+def swallows_run_cancel(error: BaseException) -> bool:
+    """Whether tolerating ``error`` would lose the run's cancel.
+
+    Temporal delivers a cancel once, to whatever the run awaits then. Code that
+    carries on after a failed activity re-raises when this is true.
+    """
+    return is_cancelled_exception(error) and run_is_cancelled()
+
+
+def _is_run_cancel(error: BaseException) -> bool:
+    """Whether a step's activity error is the run's cancel, not the step's failure."""
+    run_cancelled = workflow.cancellation_reason() is not None
+    activity_cancelled = is_cancelled_exception(error)
+    if run_cancelled == activity_cancelled:
+        return run_cancelled
+    # Before the patch only the error counted.
+    patched = workflow.patched(_PATCH_CANCELLED_RUN_STAYS_CANCELLED)
+    return run_cancelled if patched else activity_cancelled
 
 
 def _activity_error_text(error: BaseException) -> str:
@@ -836,6 +876,12 @@ class GraphExecutionEngine:
             await wf._stop_monitors(run_id)
             raise
         except Exception as e:
+            if run_is_cancelled():
+                # Whoever cancelled the run has recorded that (status, finished
+                # event, notification): report no status over it.
+                workflow.logger.info(f"Workflow cancelled during an activity: {e}")
+                await wf._stop_monitors(run_id)
+                raise TemporalCancelledError("Run cancelled") from e
             workflow.logger.error(f"Graph execution error: {e}")
             await wf._stop_monitors(run_id)
             result: UpdateRunStatusOutput = await workflow.execute_activity(
@@ -1012,7 +1058,9 @@ class GraphExecutionEngine:
                 start_to_close_timeout=timedelta(seconds=10),
                 retry_policy=RetryPolicy(maximum_attempts=3),
             )
-        except ActivityError:
+        except ActivityError as error:
+            if swallows_run_cancel(error):
+                raise
             # Workers share one task queue, so mid-upgrade an older worker,
             # whose update_run_status takes no terminal arguments, can take
             # every attempt. Report the end without them: the run's status
@@ -2877,13 +2925,13 @@ class GraphExecutionEngine:
         """Wait for an until-join monitor's start; why it did not start, or None.
 
         The handler's failed result, or the error the activity failed with
-        after its retries. A cancelled start is raised, not returned: the run
-        is being cancelled, so the step takes no failure edge.
+        after its retries. When the run is being cancelled the error is raised,
+        not returned: the step takes no failure edge.
         """
         try:
             result: StepOutput = await handle
         except Exception as exc:
-            if is_cancelled_exception(exc):
+            if _is_run_cancel(exc):
                 raise
             return exc
         return None if result.success else result
@@ -3464,9 +3512,7 @@ class GraphExecutionEngine:
             # stopped heartbeating, or its worker went away. That is this
             # step's failure, routed like a failed result. Cancelling the run
             # still cancels it.
-            if is_cancelled_exception(error) or not workflow.patched(
-                _PATCH_FOREGROUND_STEP_ACTIVITY_ERROR
-            ):
+            if _is_run_cancel(error) or not workflow.patched(_PATCH_FOREGROUND_STEP_ACTIVITY_ERROR):
                 raise
             error_text = _activity_error_text(error)
             workflow.logger.error(f"Foreground activity {node_id} failed: {error_text}")
@@ -3702,6 +3748,8 @@ class GraphExecutionEngine:
                 )
                 workflow.logger.info(f"Stopped until-join monitor {monitor_node_id} via activity")
             except Exception as e:
+                if swallows_run_cancel(e):
+                    raise
                 workflow.logger.warning(
                     f"Failed to stop monitor {monitor_node_id} via activity: {e}, "
                     "falling back to handle cancel"

@@ -619,6 +619,7 @@ class TestGraphExecutionEngineStepInput:
         error: BaseException,
         *,
         patched: bool = True,
+        run_cancelled: bool = False,
     ) -> tuple[tuple[str, Token | None], list[tuple[object, list[object]]], list[str]]:
         """Run a foreground step whose execute_step activity raises ``error``."""
         flow_input = FlowInput(
@@ -645,6 +646,7 @@ class TestGraphExecutionEngineStepInput:
         base = "apps.worker.graph_engine.engine.workflow"
         monkeypatch.setattr(f"{base}.execute_activity", _fake_execute_activity)
         monkeypatch.setattr(f"{base}.patched", _fake_patched)
+        monkeypatch.setattr(f"{base}.cancellation_reason", lambda: "" if run_cancelled else None)
         monkeypatch.setattr(f"{base}.logger", SimpleNamespace(error=lambda *a, **k: None))
 
         step_input = StepInput(
@@ -737,7 +739,7 @@ class TestGraphExecutionEngineStepInput:
         error = self._activity_error(TemporalCancelledError("cancelled"))
 
         with pytest.raises(ActivityError):
-            await self._run_foreground_step_raising(monkeypatch, error)
+            await self._run_foreground_step_raising(monkeypatch, error, run_cancelled=True)
 
     def test_build_step_input_defaults_run_container_artifacts_to_upstream_steps(self) -> None:
         flow_input = FlowInput(
@@ -1727,6 +1729,7 @@ class TestApprovalParkHistoryChurn:
         monkeypatch.setattr(f"{base}.info", fake_info)
         monkeypatch.setattr(f"{base}.logger", fake_logger)
         monkeypatch.setattr(f"{base}.now", clock)
+        monkeypatch.setattr(f"{base}.cancellation_reason", lambda: None)
         return recorder
 
     def _engine(self, wf: _FakeWorkflowHost, max_parallelism: int = 5) -> GraphExecutionEngine:
