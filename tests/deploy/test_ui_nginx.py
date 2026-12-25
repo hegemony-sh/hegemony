@@ -239,8 +239,14 @@ def test_ui_nginx_access_log_masks_webhook_tokens_in_the_path() -> None:
         return re.sub(r"\$\{(\w+)\}", lambda m: match.group(m.group(1)), replacement)
 
     assert logged("/api/hooks/s3cr3t-token") == f"/api/hooks/{REDACTED}"
-    assert logged("/api/HOOKS/s3cr3t-token/x") == f"/api/HOOKS/{REDACTED}/x"
+    assert logged("/api/HOOKS/s3cr3t-token/x") == f"/api/HOOKS/{REDACTED}"
+    # A map cannot mask every occurrence, so nothing after the first is kept.
+    assert logged("/api/hooks/first/hooks/second") == f"/api/hooks/{REDACTED}"
     assert logged("/api/runs/1/events") == "/api/runs/1/events"
+    fmt = _access_log_format(config)
+    assert '"path":"$hegemony_log_path"' in fmt
+    assert "$request_method $hegemony_log_path $server_protocol" in fmt
+    assert "$uri" not in fmt
     # Taken once, before the rewrites in the /api/ locations and before the SPA
     # fallback's internal redirect to /index.html.
     assert 'if ($hegemony_request_path = "") {' in config

@@ -104,12 +104,15 @@ The UI's access log names the path without its query string. The SSE streams
 take a single-use session ticket as `?ticket=`, and nginx cannot mask one
 parameter the way the API does; the API logs every `/api` request again with
 the query string and the ticket masked. The token in a webhook's trigger URL
-is masked in the path, and file download links are not logged at all. The
+is masked in the path, along with the rest of the path after `/hooks/`, and file download links are not logged at all. The
 nginx error log is off for download links; elsewhere an upstream failure is
 logged with the full request line, query string included.
 
 egress-nflog's packet records do not go to its container log: ulogd writes
-them to the stream file on the shared volume, which the worker reads.
+them to the stream file on the shared volume, which the worker reads. Its
+daemon log reaches the container log through a reader process, which the
+kernel stops together with ulogd: the last line ulogd writes before it exits,
+such as a fatal error at start, can be missing from the log.
 
 The development UI (the Vite dev server) writes plain text.
 

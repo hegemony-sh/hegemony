@@ -21,11 +21,19 @@
 # plain text, so ulogd's stdout and stderr go into a FIFO, and a reader
 # started before ulogd turns each line into JSON on the container's stdout.
 # ulogd itself is still exec'd and stays PID 1, so `docker stop` signals it
-# directly. The trade-off: if the reader ever died, ulogd's next log line
-# would hit a FIFO with no reader and SIGPIPE would end ulogd, and the
-# restart policy would start the container again. The reader holds the FIFO
-# open for reading and writing, so it never sees end of file, even when ulogd
-# reopens its log file on SIGHUP.
+# directly. The trade-offs, both limited to ulogd's daemon log (the packet
+# stream file is not affected):
+# - If the reader died, ulogd would go on running and its daemon log would be
+#   dropped without a trace: as PID 1 it ignores SIGPIPE, and it does not stop
+#   on a failed log write. The reader holds the FIFO open for reading and
+#   writing, so it never sees end of file, even when ulogd reopens its log file
+#   on SIGHUP, and it runs without set -e.
+# - When ulogd exits, the kernel kills the reader with it, so the last lines
+#   ulogd wrote may not be read: the line it logs on shutdown, and a fatal
+#   error at start. A container that keeps restarting with no error logged
+#   needs ulogd run by hand in it to see the error. Keeping those lines would
+#   take a shell as PID 1 that waits for the reader, which gives up exec'ing
+#   ulogd.
 set -eu
 
 # log.sh sits beside this script, in the repository and in the image.
