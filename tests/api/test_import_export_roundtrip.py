@@ -27,6 +27,7 @@ from apps.api.models import (
     FlowNotificationSubscription,
     Schedule,
     Secret,
+    SecretBackend,
     Site,
     Variable,
     WebhookEndpoint,
@@ -35,9 +36,11 @@ from apps.api.schemas_config_exchange import (
     CURRENT_SCHEMA_VERSION,
     ImportRequest,
 )
+from apps.api.services import secret_clients
 from apps.api.services.sync.serialization.layouts.single_yaml import (
     export_single_yaml,
     import_single_yaml,
+    secret_backend_change_routes,
 )
 from packages.core.enums import ScheduleStatus
 
@@ -422,6 +425,71 @@ class TestImportUpsert:
         assert result.webhooks.errors == []
         assert result.webhooks.skipped == 1
         assert result.flow_subscriptions.skipped == 1
+
+    @pytest.mark.asyncio
+    async def test_reimporting_one_section_alone_skips(self, db_session: AsyncSession):
+        """An import loads only the live state its sections need: each must have all of it."""
+        await import_yaml(ImportRequest(yaml_content=FULL_YAML), None, db_session)
+        exported = yaml.safe_load(await export_single_yaml(db_session))
+        sections = [name for name in yaml.safe_load(FULL_YAML) if name != "schema_version"]
+        assert "flow_attachments" in sections
+
+        for section in sections:
+            bundle = _make_yaml(
+                **{section: exported[section], "flow_defaults": exported["flow_defaults"]}
+            )
+            result = await import_yaml(ImportRequest(yaml_content=bundle), None, db_session)
+            summary = getattr(result, section)
+            assert (summary.errors, summary.created, summary.updated) == ([], 0, 0), section
+            assert summary.skipped == len(exported[section]), section
+
+    @pytest.mark.asyncio
+    async def test_a_text_yaml_changes_on_reading_is_no_change(self, db_session: AsyncSession):
+        """YAML reads U+0085 back as a newline, so the bundle can never hold it."""
+        stored = "first\nsecond\x85third"
+        db_session.add(Variable(id=uuid4(), name="motd", value="x", description=stored))
+        await db_session.commit()
+        exported = await export_single_yaml(db_session)
+        assert yaml.safe_load(exported)["variables"][0]["description"] != stored
+
+        result = await import_yaml(ImportRequest(yaml_content=exported), None, db_session)
+        assert (result.variables.updated, result.variables.skipped) == (0, 1)
+
+    @pytest.mark.asyncio
+    async def test_import_reads_only_the_secrets_it_names(
+        self, db_session: AsyncSession, monkeypatch
+    ):
+        """Comparing a secret costs a read from its backend, which logs each one."""
+        reads: list[str] = []
+
+        class Backend:
+            def read(self, path: str) -> dict[str, str]:
+                reads.append(path)
+                return {"token": "x"}
+
+        monkeypatch.setattr(secret_clients, "get_backend_client", lambda *_a, **_kw: Backend())
+        backend = SecretBackend(
+            id=uuid4(), tag="bao", scheme="bao", name="Bao", type="vault", enabled=True, config={}
+        )
+        db_session.add(backend)
+        for name in ("one", "two"):
+            db_session.add(Secret(id=uuid4(), name=name, folder=f"f/{name}", backend_id=backend.id))
+        await db_session.commit()
+        exported = yaml.safe_load(await export_single_yaml(db_session))
+        assert reads == ["f/one", "f/two"]
+        reads.clear()
+
+        backends = _make_yaml(secret_backends=exported["secret_backends"])
+        assert await secret_backend_change_routes(db_session, backends) == []
+        for bundle in (FULL_YAML, backends):
+            result = await import_yaml(ImportRequest(yaml_content=bundle), None, db_session)
+            assert result.success is True
+        assert reads == []
+
+        one = _make_yaml(secrets=[s for s in exported["secrets"] if s["name"] == "one"])
+        result = await import_yaml(ImportRequest(yaml_content=one), None, db_session)
+        assert (result.secrets.skipped, result.secrets.errors) == (1, [])
+        assert reads == ["f/one"]
 
     @pytest.mark.asyncio
     async def test_device_access_config_update(self, db_session: AsyncSession):
