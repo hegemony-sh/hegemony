@@ -367,7 +367,9 @@ async def issue_registry_token(
         )
 
     authorization = request.headers.get("Authorization", "")
-    if authorization and _basic_token(authorization) is None:
+    # Another registry's service name is answered 400 before the credential is read.
+    ours = service is None or service == REGISTRY_SERVICE
+    if ours and authorization and _basic_token(authorization) is None:
         log_auth_failure(
             request,
             getattr(request.state, "rbac_rule", None),

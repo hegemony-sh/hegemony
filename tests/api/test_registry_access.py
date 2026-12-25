@@ -375,6 +375,9 @@ async def test_a_refused_credential_is_recorded_as_a_failed_login(
     assert (await _token(api_client, "hgm_run_not-a-token")).status_code == 401
     malformed = await _token(api_client, None, authorization="Basic %%%")
     assert malformed.status_code == 401
+    # Refused for its service name, before the credential is read: no failed login.
+    other = await _token(api_client, None, service="other", authorization="Basic %%%")
+    assert other.status_code == 400
     assert _auth_failures(caplog) == [
         ("run_token_unknown", logging.WARNING),
         ("invalid_authorization_header", logging.INFO),
