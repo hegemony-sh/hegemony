@@ -42,7 +42,7 @@ interface SettingsProps {
   updateConfig: (patch: Patch) => void;
 }
 
-function Setting({
+export function Setting({
   label,
   htmlFor,
   children,
@@ -61,16 +61,18 @@ function Setting({
   );
 }
 
-function Switch({
+export function Switch({
   label,
   description,
   checked,
   onToggle,
+  disabled = false,
 }: {
   label: string;
   description: ReactNode;
   checked: boolean;
   onToggle: () => void;
+  disabled?: boolean;
 }) {
   return (
     <div className="flex items-center justify-between gap-3 py-1">
@@ -84,7 +86,8 @@ function Switch({
         aria-checked={checked}
         aria-label={label}
         onClick={onToggle}
-        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus:outline-none ${
+        disabled={disabled}
+        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 ${
           checked ? 'bg-primary' : 'bg-muted-foreground/30'
         }`}
       >

@@ -17,8 +17,10 @@ Covers:
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -53,6 +55,13 @@ from apps.api.services.runs import (
     _target_queries_by_role,
 )
 from packages.core.enums import InterfaceNodeKind
+
+#: Cases the form editor's own checks read too (apps/ui/e2e/form-rule-parity.spec.ts).
+_RULE_CASES = json.loads(
+    (Path(__file__).resolve().parents[2] / "apps/ui/e2e/fixtures/form-rule-cases.json").read_text(
+        encoding="utf-8"
+    )
+)
 
 
 def _device(org_id, name, *, platform="ios-xe", tags=None):
@@ -209,6 +218,18 @@ def test_compiler_accepts_a_query_default_on_a_field_that_allows_queries():
 def test_compiler_refuses_bad_query_settings(config, default, message):
     _, problems = compile_interface_graph(_graph(config=config, default=default), get_registry())
     assert any(message in error for error in _errors(problems)), _errors(problems)
+
+
+@pytest.mark.parametrize(
+    ("config", "default", "ok"),
+    [
+        *(({"allow_query": True}, c["value"], c["ok"]) for c in _RULE_CASES["device_queries"]),
+        *((c["config"], c["default"], c["ok"]) for c in _RULE_CASES["device_query_settings"]),
+    ],
+)
+def test_compiler_agrees_with_the_form_editor_on_queries(config, default, ok):
+    _, problems = compile_interface_graph(_graph(config=config, default=default), get_registry())
+    assert (_errors(problems) == []) is ok, _errors(problems)
 
 
 def test_device_field_type_checks_query_settings():
