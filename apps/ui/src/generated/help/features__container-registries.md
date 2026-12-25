@@ -298,7 +298,9 @@ takes only bearer tokens signed by the API, in the handshake every Docker
 client knows: a request without one gets a 401 that names the API's token
 endpoint (`GET /registry/token`) and the scope the request needs, the client
 fetches a token there with its run token as the HTTP Basic password, and
-repeats the request with it. The API signs into the token the part of the
+repeats the request with it. Some clients (containerd, BuildKit) first try
+the optional OAuth2 form, a `POST` to the same address; the API answers 404
+without reading the login, and they go on with `GET`. The API signs into the token the part of the
 requested scopes the step is entitled to: pulls from the paths above, pushes
 only into its organization's cache, never a delete, never the registry's
 catalog. zot verifies the signature with the public key the API writes for

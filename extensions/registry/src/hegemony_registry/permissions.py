@@ -58,7 +58,11 @@ ACTIONS: dict[str, dict[str, str]] = {
 }
 
 ROUTES: dict[str, list[str]] = {
-    "registry:token": ["GET /registry/token"],
+    "registry:token": [
+        "GET /registry/token",
+        # Answers 404 to everyone and reads no credential: clients then use GET.
+        "POST /registry/token",
+    ],
     "image:view": [
         "GET /images/namespaces",
         "GET /images/repositories",
@@ -140,6 +144,12 @@ AUDIT_COVERAGE: dict[str, list[dict[str, object]]] = {
             "resource_type": CONTAINER_IMAGE_RETENTION,
             "actions": ["trigger"],
             "snapshot": "after",
+        },
+    ],
+    "exempt": [
+        {
+            "route": "POST /registry/token",
+            "reason": "Always 404: tells a registry client to use GET. Changes nothing.",
         },
     ],
 }

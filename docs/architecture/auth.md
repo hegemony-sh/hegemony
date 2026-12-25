@@ -369,7 +369,11 @@ is not a live run token with a registry scope; 400 for another registry's
 service name; and otherwise a signed token carrying the part of the
 requested scopes the step is entitled to. What a token leaves out, zot
 refuses with a fresh challenge. Only run tokens are accepted there, never a
-personal access token or a session.
+personal access token or a session. A refused credential is recorded as
+[below](#recording-refusals), by the endpoint itself. A `POST` to the same
+path (the optional OAuth2 form, which containerd and BuildKit try first) gets
+404 whatever it carries, the token specification's sign to use `GET`; its login
+is not read, so it is neither a sign-in nor a failed one.
 
 - The run token is minted when the worker asks for one container-backed
   step's access (`POST /internal/runs/{run_id}/step-access`), with the scope
@@ -715,7 +719,8 @@ caller can only add entries on the left: the right-most entry outside
 ### Recording Refusals
 
 A refused request never reaches a handler, so the middleware is the only place
-that can record it. Three kinds of refusal get a row in the audit table:
+that can record it (the registry's token endpoint checks its own credential and
+records a refusal the same way). Three kinds of refusal get a row in the audit table:
 
 | Refusal | Entry | Actor |
 |---------|-------|-------|
