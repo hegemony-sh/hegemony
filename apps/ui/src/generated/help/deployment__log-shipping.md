@@ -90,13 +90,14 @@ keep those attributes, so the parts can be joined by `partial_id` there;
 syslog carries only the text.
 
 Mirrored audit entries (`audit_entry_committed`) are kept under that limit: the
-API shortens an entry whose log line would exceed 14 KiB. The line then carries
-`details_truncated: true` and `details_original_bytes`, the size of the full
-`details_json`. In `details_json`, the largest values are replaced by their
+API shortens an entry whose log line would exceed 14 KiB. It first cuts a user
+agent over 256 characters, which then ends in `…`. If the line is still too
+long, it shortens `details_json`: the largest values are replaced by their
 `sha256` digest and size, the `before` and `after` states first and the field
-names in `changes` last; if that is not enough, `details_json` is empty. A user
-agent over 256 characters is cut as well. The entry's id, event type, actor,
-resource and outcome are always complete.
+names in `changes` last; if that is not enough, `details_json` is empty. Only a
+line with shortened details carries `details_truncated: true` and
+`details_original_bytes`, the size of the full `details_json`. The entry's id,
+event type, actor, resource and outcome are always complete.
 
 The database keeps the entry as it was recorded. To fetch it, take `audit.id`
 from the line and call `GET /audit-logs/{id}` with an account that may read the

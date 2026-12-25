@@ -337,9 +337,13 @@ def details_size(value: Any) -> int:
     return len(json.dumps(value, default=str))
 
 
+def _is_stand_in(value: Any) -> bool:
+    return isinstance(value, dict) and value.keys() == _STAND_IN_KEYS
+
+
 def _stand_in(value: Any) -> dict[str, Any]:
     """The digest that replaces ``value`` in shortened details."""
-    if isinstance(value, dict) and value.keys() == _STAND_IN_KEYS:
+    if _is_stand_in(value):
         # Already replaced once; a digest of the digest would describe nothing.
         return value
     return {"truncated": True, **digest_value(value)}
@@ -348,11 +352,12 @@ def _stand_in(value: Any) -> dict[str, Any]:
 def _digest_heaviest(values: dict[str, Any], keys: list[str], excess: int) -> int:
     """Digest ``values[key]``, largest first, until ``excess`` bytes are saved.
 
-    Returns the excess that is left. Stops at the first value no larger than
-    its digest, as replacing that one or any after it would save nothing.
+    Returns the excess that is left. Values that are digests already are
+    skipped. Stops at the first other value no larger than its digest, as
+    replacing that one or any after it would save nothing.
     """
-    sizes = {key: details_size(values[key]) for key in keys}
-    for key in sorted(keys, key=sizes.__getitem__, reverse=True):
+    sizes = {key: details_size(values[key]) for key in keys if not _is_stand_in(values[key])}
+    for key in sorted(sizes, key=sizes.__getitem__, reverse=True):
         if excess <= 0:
             break
         stand_in = _stand_in(values[key])
