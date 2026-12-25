@@ -50,13 +50,13 @@ class _Db:
 
 
 def _install(monkeypatch: pytest.MonkeyPatch, backend: _Backend) -> None:
-    async def fake_build(_db: object) -> dict[str, _Backend]:
+    async def fake_build(_db: object, _refs: object) -> dict[str, _Backend]:
         return {"vault": backend}
 
     async def fake_scope(_db: object, org_id: object) -> tuple[str | None, str | None]:
         return ("default" if org_id == DEFAULT_ORG_ID else "acme"), None
 
-    monkeypatch.setattr(token_resolver, "_build_api_backends", fake_build)
+    monkeypatch.setattr(token_resolver, "get_backend_clients", fake_build)
     monkeypatch.setattr(token_resolver, "_resolve_owning_org_scope", fake_scope)
 
 

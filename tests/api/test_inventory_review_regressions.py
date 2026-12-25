@@ -236,10 +236,10 @@ async def test_inventory_tokens_cannot_read_another_org_namespace(db_session, mo
             calls.append(path)
             return {"token": "synthetic-other-org-secret"}
 
-    async def backends(db):
+    async def backends(db, refs):
         return {"vault": Backend()}
 
-    monkeypatch.setattr(token_resolver, "_build_api_backends", backends)
+    monkeypatch.setattr(token_resolver, "get_backend_clients", backends)
     token = current_org_id.set(uuid4())
     try:
         try:
@@ -585,10 +585,10 @@ async def test_inventory_secret_scope_is_the_provider_owner(
             calls.append(path)
             return {"token": "synthetic-token"}
 
-    async def backends(db):
+    async def backends(db, refs):
         return {"vault": Backend()}
 
-    monkeypatch.setattr(token_resolver, "_build_api_backends", backends)
+    monkeypatch.setattr(token_resolver, "get_backend_clients", backends)
     ref = "{{ secret('vault://orgs/" + namespace + "/inventory/token') }}"
 
     async def resolve():
