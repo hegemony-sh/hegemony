@@ -267,6 +267,7 @@ Routes that change nothing durable, or whose effects another record already capt
 | `POST` | `/variable-contexts` | read-only query carried in a POST body |
 | `POST` | `/variable-contexts/validate` | read-only validation |
 | `POST` | `/webhooks/{webhook_id}/test` | read-only validation |
+| `POST` | `/registry/token` | Always 404: tells a registry client to use GET. Changes nothing. |
 
 ## Known gaps
 

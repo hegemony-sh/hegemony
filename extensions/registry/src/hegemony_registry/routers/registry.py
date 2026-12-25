@@ -50,9 +50,11 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from apps.api.auth.access_audit import log_auth_failure, record_access_denied
 from apps.api.db import get_db
 from apps.api.models import Organization
 from apps.api.services.run_tokens import (
+    RunTokenPrincipal,
     RunTokenRefusal,
     lock_run_for_token,
     mint_run_token,
@@ -61,6 +63,7 @@ from apps.api.services.run_tokens import (
     validate_run_token,
 )
 from apps.api.services.statuses import TERMINAL_RUN_STATUSES
+from packages.core.enums import AuditAuthMethod
 from packages.core.extensions import (
     ExtensionContext,
     ImageBuildAccess,
@@ -185,6 +188,34 @@ def _errors(status_code: int, code: str, message: str, **headers: str) -> JSONRe
 def _challenge() -> JSONResponse:
     return _errors(
         401, "UNAUTHORIZED", "a live run token is required", **{"WWW-Authenticate": CHALLENGE}
+    )
+
+
+async def _record_refusal(
+    request: Request, refused: RunTokenPrincipal | RunTokenRefusal, reason: str
+) -> None:
+    """Record a refused credential as the RBAC middleware does for the routes it checks.
+
+    The route has the ``custom`` policy, so the middleware leaves the
+    credential, and with it the record of a failed login, to this endpoint. A
+    token that names a run step gets an audit entry; an unknown one names
+    nobody and goes to the audit log stream only.
+    """
+    rule = getattr(request.state, "rbac_rule", None)
+    detail = "a live run token is required"
+    if refused.run_id is None or refused.step_id is None:
+        log_auth_failure(request, rule, status_code=401, reason=reason, detail=detail)
+        return
+    await record_access_denied(
+        request,
+        rule,
+        status_code=401,
+        reason=reason,
+        detail=detail,
+        org_id=refused.org_id,
+        actor_sub=f"run:{refused.run_id}",
+        actor_username=run_step_ref(refused.run_id, refused.step_id),
+        auth_method=AuditAuthMethod.RUN_TOKEN,
     )
 
 
@@ -314,6 +345,7 @@ async def issue_registry_token(
                 result.reason,
                 extra={"reason": result.reason, "token_id": str(result.token_id or "")},
             )
+            await _record_refusal(request, result, result.reason)
             return None
         if not is_registry_scope(result.scope):
             # A live run token of another kind (a managed-state step's) is
@@ -325,6 +357,7 @@ async def issue_registry_token(
                 result.scope.partition(":")[0],
                 extra={"run_id": str(result.run_id), "step_id": result.step_id},
             )
+            await _record_refusal(request, result, "run_token_wrong_route")
             return None
         return TokenHolder(
             subject=run_step_ref(result.run_id, result.step_id),
@@ -333,14 +366,37 @@ async def issue_registry_token(
             step_id=result.step_id,
         )
 
+    authorization = request.headers.get("Authorization", "")
+    # Another registry's service name is answered 400 before the credential is read.
+    ours = service is None or service == REGISTRY_SERVICE
+    if ours and authorization and _basic_token(authorization) is None:
+        log_auth_failure(
+            request,
+            getattr(request.state, "rbac_rule", None),
+            status_code=401,
+            reason="invalid_authorization_header",
+            detail="not a Basic credential with a password",
+        )
     return await evaluate_token_request(
-        authorization=request.headers.get("Authorization", ""),
+        authorization=authorization,
         service=service,
         scopes=scope,
         signer=signer,
         holder_of=holder_of,
         shared_slug=shared_slug,
     )
+
+
+@router.post("/token", include_in_schema=False)
+async def oauth2_token_not_offered() -> Response:
+    """Tell a client that this token endpoint has no OAuth2 form, so it uses GET.
+
+    containerd and BuildKit first POST a login here (the optional OAuth2 form
+    of the Docker token specification). The specification's answer of a server
+    without it is 404 to the POST, on which they repeat the request as GET.
+    The login in the form is not read: only GET checks one and issues a token.
+    """
+    return _errors(404, "UNSUPPORTED", "no OAuth2 token requests here; use GET")
 
 
 # ---------------------------------------------------------------------------

@@ -20,6 +20,7 @@ be started.
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -27,15 +28,18 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from temporalio import activity
+from temporalio import activity, workflow
 from temporalio.api.enums.v1 import EventType
-from temporalio.client import Client
+from temporalio.client import Client, WorkflowFailureError
 from temporalio.common import RawValue
-from temporalio.worker import Worker
+from temporalio.worker import Replayer, Worker
 
 from apps.worker.flow_activities import APPROVAL_WATCH_HANDLER
 from apps.worker.flow_workflow import FlowExecutionWorkflow, FlowInput
-from apps.worker.graph_engine.engine import watch_failure
+from apps.worker.graph_engine.engine import (
+    _PATCH_CANCELLED_APPROVAL_WATCH_ENDS,
+    watch_failure,
+)
 from packages.core.enums import RunStatus, StepStatus
 from tests.worker.flow.test_durable_sleep_workflow import (  # noqa: F401 (fixtures)
     env,
@@ -57,6 +61,9 @@ class _ApprovalPlatform:
     watch_started: asyncio.Event = field(default_factory=asyncio.Event)
     watch_cancelled: asyncio.Event = field(default_factory=asyncio.Event)
     approvals: int = 0
+    #: Set once the run is past its first approval: its watch then ends, as the
+    #: real one does (the server skips no time while an activity runs).
+    first_approval_over: asyncio.Event = field(default_factory=asyncio.Event)
     #: Watch runs that fail and return before one runs until cancelled.
     failing_watches: int = 0
     #: What the expiry answers: the API kept a decision the workflow never heard.
@@ -79,6 +86,8 @@ class _ApprovalPlatform:
             return {"step_run_id": f"sr-{values[0]['step_id']}", "sequence": len(self.calls)}
         if name == "create_approval_request":
             self.approvals += 1
+            if self.approvals > 1:
+                self.first_approval_over.set()
             return {"approval_id": f"appr-{self.approvals}", "status": "PENDING"}
         if name == "update_run_status":
             return {"success": True, "notification": None}
@@ -94,7 +103,7 @@ class _ApprovalPlatform:
                 }
             self.watch_started.set()
             try:
-                while True:
+                while not self.first_approval_over.is_set():
                     activity.heartbeat("watching")
                     await asyncio.sleep(0.05)
             except asyncio.CancelledError:
@@ -291,7 +300,7 @@ async def test_a_person_decided_approval_runs_no_watch(env, platform, build) -> 
 
 @pytest.mark.parametrize("build", [_single_gate, _gate_in_a_fork, _gate_after_a_step_in_a_fork])
 async def test_a_watch_that_fails_starts_again_while_the_approval_waits(
-    env, platform, build
+    env, platform, build, caplog
 ) -> None:
     """execute_step returns a failure (no exception) when templates cannot be resolved."""
     fake = _ApprovalPlatform(failing_watches=2)
@@ -302,6 +311,111 @@ async def test_a_watch_that_fails_starts_again_while_the_approval_waits(
     assert len(watches) == 3
     assert events.count(EventType.EVENT_TYPE_TIMER_STARTED) >= 2
     assert EventType.EVENT_TYPE_ACTIVITY_TASK_CANCEL_REQUESTED in events
+    # One warning per failure, none for the watch the decision ended.
+    warnings = _watch_warnings(caplog)
+    assert len(warnings) == 2
+    assert all("could not resolve steps.open.output.key" in text for text in warnings)
+
+
+def _watch_warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelno >= logging.WARNING and "External approval watch" in record.getMessage()
+    ]
+
+
+def _gate_then_a_five_minute_wait(gate_timeout: int) -> FlowInput:
+    """The external gate, then a wait longer than a failed watch's first pause.
+
+    The wait is an approval nobody answers, so it ends at its timeout.
+    """
+    gate = _approval_node(EXTERNAL)
+    gate["params"]["timeout_seconds"] = gate_timeout
+    later = _approval_node(None)
+    later["id"] = "later"
+    later["params"]["timeout_seconds"] = 300
+    return _flow(
+        [gate, later],
+        [
+            ("start", "start", "gate"),
+            ("gate", "approved", "later"),
+            ("gate", "rejected", "later"),
+            ("gate", "expired", "later"),
+            ("later", "approved", "end"),
+            ("later", "expired", "end"),
+        ],
+    )
+
+
+async def _settle_and_finish(env, fake: _ApprovalPlatform, how: str) -> Any:
+    """Run the flow above, end its gate as ``how`` says, and return the finished run."""
+    task_queue = f"tq-{uuid.uuid4()}"
+    async with Worker(
+        env.client,
+        task_queue=task_queue,
+        workflows=[FlowExecutionWorkflow],
+        activities=[fake.any_activity],
+    ):
+        handle = await env.client.start_workflow(
+            FlowExecutionWorkflow.run,
+            _gate_then_a_five_minute_wait(2 if how == "expired" else 3600),
+            id=f"wf-{uuid.uuid4()}",
+            task_queue=task_queue,
+        )
+        await asyncio.wait_for(fake.watch_started.wait(), timeout=20)
+        if how == "run cancelled":
+            await handle.cancel()
+            with pytest.raises(WorkflowFailureError):
+                await asyncio.wait_for(handle.result(), timeout=30)
+        else:
+            if how != "expired":
+                await handle.signal(
+                    "approval_decision",
+                    {"approval_id": "appr-1", "decision": how, "actor": "jira:Jane Doe"},
+                )
+            await asyncio.wait_for(handle.result(), timeout=30)
+    return handle
+
+
+def _watch_runs(fake: _ApprovalPlatform) -> int:
+    steps = fake.payloads("execute_step")
+    return sum(step["handler"] == APPROVAL_WATCH_HANDLER for step in steps)
+
+
+@pytest.mark.parametrize("how", ["approve", "reject", "expired", "run cancelled"])
+async def test_a_watch_the_workflow_cancelled_is_over(env, platform, caplog, how) -> None:
+    """No warning, and no second watch in a run that goes on for minutes after."""
+    fake = _ApprovalPlatform()
+
+    handle = await _settle_and_finish(env, fake, how)
+
+    assert _watch_warnings(caplog) == []
+    assert _watch_runs(fake) == 1
+    # The run did reach the wait a restarted watch would have shown up in.
+    assert fake.approvals == (1 if how == "run cancelled" else 2)
+    await Replayer(workflows=[FlowExecutionWorkflow]).replay_workflow(await handle.fetch_history())
+
+
+async def test_a_history_with_a_restarted_watch_replays(env, platform, monkeypatch) -> None:
+    """Before the patch a settled approval's watch started again; such a run replays."""
+    fake = _ApprovalPlatform()
+    patched = workflow.patched
+    with monkeypatch.context() as old_code:
+        old_code.setattr(
+            workflow,
+            "patched",
+            lambda id: id != _PATCH_CANCELLED_APPROVAL_WATCH_ENDS and patched(id),
+        )
+        handle = await _settle_and_finish(env, fake, "approve")
+    assert _watch_runs(fake) == 2
+
+    await Replayer(workflows=[FlowExecutionWorkflow]).replay_workflow(await handle.fetch_history())
+
+
+def test_patch_id_is_stable() -> None:
+    """Renaming the patch would make every run that recorded it nondeterministic."""
+    assert _PATCH_CANCELLED_APPROVAL_WATCH_ENDS == "cancelled-approval-watch-ends"
 
 
 @pytest.mark.parametrize(

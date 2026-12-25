@@ -206,6 +206,13 @@ _PATCH_FAILED_WAIT_RETIRES_ITERATION = "failed-wait-retires-iteration"
 # cancelled before the patch replays as it recorded.
 _PATCH_CANCELLED_RUN_STAYS_CANCELLED = "cancelled-run-stays-cancelled"
 
+# Workflow patch: the watch of an external approval ends when the workflow
+# cancels it. The cancel surfaces as the watch activity's ActivityError, which
+# the watch loop took for a failed watch: it started a timer and, in a run that
+# outlived it, a second watch of an approval already settled. A run that did so
+# before the patch replays, and carries on, as it recorded.
+_PATCH_CANCELLED_APPROVAL_WATCH_ENDS = "cancelled-approval-watch-ends"
+
 # Limit for each of the sleep step's two activities: rendering the settings
 # (step outputs, secrets) or saving the evidence, each with its own retries.
 _SLEEP_ACTIVITY_TIMEOUT = timedelta(seconds=60)
@@ -377,8 +384,10 @@ async def _keep_watching(start: Callable[[], Any], approval_id: str) -> None:
     was away, its provider is not installed on this worker). The approval
     still waits, so the watch starts again after a pause that doubles, up to
     half an hour, with a warning each time. The workflow cancels this task
-    when the approval ends; the cancel reaches the running watch activity.
+    when the approval ends; the cancel reaches the running watch activity,
+    which ends as cancelled, and the watch is over.
     """
+    task = asyncio.current_task()
     delay = APPROVAL_WATCH_RESTART_SECONDS
     while True:
         try:
@@ -390,10 +399,16 @@ async def _keep_watching(start: Callable[[], Any], approval_id: str) -> None:
         failure = watch_failure(result)
         if failure is None:
             return
-        workflow.logger.warning(
-            f"External approval watch ended without a decision (approval_id={approval_id}): "
-            f"{failure}. Starting it again in {delay} s; the approval still waits."
-        )
+        # Ask the task, not the error: only the workflow cancels this task, while
+        # its activity can be cancelled by others with the approval still waiting.
+        settled = task is not None and task.cancelling() > 0
+        if settled and workflow.patched(_PATCH_CANCELLED_APPROVAL_WATCH_ENDS):
+            return
+        if not settled:
+            workflow.logger.warning(
+                f"External approval watch ended without a decision (approval_id={approval_id}): "
+                f"{failure}. Starting it again in {delay} s; the approval still waits."
+            )
         await workflow.sleep(delay)
         delay = min(delay * 2, APPROVAL_WATCH_RESTART_MAX_SECONDS)
 

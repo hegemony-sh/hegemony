@@ -137,6 +137,7 @@ custom:
   - GET /runs/{run_id}/monitors/stream
   - GET /bff/runs/{run_id}/events/stream
   - GET /registry/token
+  - POST /registry/token
 
 # -----------------------------------------------------------------------------
 # VIEWER - Read-only access (admin, editor, operator, auditor, viewer)
