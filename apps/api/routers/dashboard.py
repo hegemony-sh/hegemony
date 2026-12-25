@@ -25,6 +25,7 @@ prefix on purpose; see the comment above ``platform_router``.
 
 import asyncio
 import logging
+import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
@@ -1033,9 +1034,13 @@ TASK_QUEUE_PROBE_TIMEOUT_SECONDS = 5.0
 #: started when needed.
 SECRET_PROBE_MAX_THREADS = 32
 
-#: The last check started per backend id, with the client it runs on. A check
+#: The check now running per backend id, with the client it runs on. A check
 #: that has outlived its timeout is waited for again instead of being doubled.
+#: An entry leaves when its check ends: keeping the client of a deleted backend
+#: would keep what it holds, such as Bitwarden's unlocked command-line process.
+#: Checks end on their own threads, hence the lock.
 _secret_probes_running: dict[UUID, tuple[Any, Future[None]]] = {}
+_secret_probes_lock = threading.Lock()
 
 _secret_probe_executor: ThreadPoolExecutor | None = None
 
@@ -1138,12 +1143,23 @@ def _start_secret_probe(backend_id: UUID, client: Any) -> Future[None]:
     the very client that real reads use, too slow and too disruptive to repeat
     every 30 seconds.
     """
-    running = _secret_probes_running.get(backend_id)
-    if running is not None and running[0] is client and not running[1].done():
-        return running[1]
-    check = getattr(client, "check_health", None) or client.test
-    future = _get_secret_probe_executor().submit(check)
-    _secret_probes_running[backend_id] = (client, future)
+    with _secret_probes_lock:
+        running = _secret_probes_running.get(backend_id)
+        if running is not None and running[0] is client and not running[1].done():
+            return running[1]
+        check = getattr(client, "check_health", None) or client.test
+        future = _get_secret_probe_executor().submit(check)
+        _secret_probes_running[backend_id] = (client, future)
+
+    def forget(ended: Future[None]) -> None:
+        with _secret_probes_lock:
+            # A newer check, on a client built since, may have taken the place.
+            current = _secret_probes_running.get(backend_id)
+            if current is not None and current[1] is ended:
+                del _secret_probes_running[backend_id]
+
+    # Outside the lock: a check that has already ended calls back right here.
+    future.add_done_callback(forget)
     return future
 
 

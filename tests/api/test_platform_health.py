@@ -5,6 +5,7 @@
 
 """Tests for the deployment-wide platform health endpoint."""
 
+import asyncio
 import threading
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -448,6 +449,32 @@ async def test_a_hung_backend_holds_one_thread_however_often_it_is_probed(
         assert (await secret_probe(fixed)).status == "healthy"
     finally:
         release.set()
+
+
+@pytest.mark.asyncio
+async def test_a_client_is_let_go_when_its_check_ends(secret_probe, monkeypatch):
+    """A deleted backend is never probed again, so nothing else would drop its client."""
+    release = threading.Event()
+    slow = _BlockingClient(release)
+    monkeypatch.setattr(dashboard, "SECRET_PROBE_TIMEOUT_SECONDS", 0.05)
+    assert (await secret_probe(slow)).status == "unhealthy"
+    ((_client, check),) = dashboard._secret_probes_running.values()
+
+    # The replaced check ends while the newer one runs, which must stay known.
+    newer = _BlockingClient(threading.Event())
+    assert (await secret_probe(newer)).status == "unhealthy"
+    release.set()
+    check.result(5)
+    ((client, newer_check),) = dashboard._secret_probes_running.values()
+    assert client is newer
+
+    newer.release.set()
+    newer_check.result(5)
+    for _ in range(100):
+        if not dashboard._secret_probes_running:
+            break
+        await asyncio.sleep(0.01)
+    assert dashboard._secret_probes_running == {}
 
 
 @pytest.mark.asyncio
