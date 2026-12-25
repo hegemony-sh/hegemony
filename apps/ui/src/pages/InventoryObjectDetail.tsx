@@ -4,8 +4,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { useMemo, type ReactNode } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft } from 'lucide-react';
+import { Link, useParams } from 'react-router-dom';
 
 import {
   useInventoryObject,
@@ -16,7 +15,6 @@ import { PageHeader } from '../layout/PageHeader';
 import { EmptyState } from '../components/EmptyState';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 import { InventoryReferencedBy } from '@/components/inventory/InventoryReferencedBy';
 import { providerUrl } from '@/lib/inventory-source';
 import { useProviderNames } from '@/lib/useProviderNames';
@@ -88,7 +86,6 @@ function renderValue(value: unknown): ReactNode {
 export default function InventoryObjectDetail() {
   const { objectType, objectId } = useParams<{ objectType: string; objectId: string }>();
   const providerName = useProviderNames();
-  const navigate = useNavigate();
   const { data: types } = useInventoryObjectTypes();
   const { data: object, isLoading, isError } = useInventoryObject(objectType, objectId);
 
@@ -127,11 +124,10 @@ export default function InventoryObjectDetail() {
 
   return (
     <div className="space-y-4">
-      <PageHeader title={object.display_name ?? object.name}>
-        <Button variant="outline" size="sm" onClick={() => navigate(`/inventory/${objectType}`)}>
-          <ArrowLeft className="mr-2 h-4 w-4" /> Back to {backLabel}
-        </Button>
-      </PageHeader>
+      <PageHeader
+        title={object.display_name ?? object.name}
+        backTo={{ label: backLabel, to: `/inventory/${objectType}` }}
+      />
 
       <Card>
         <CardHeader>
