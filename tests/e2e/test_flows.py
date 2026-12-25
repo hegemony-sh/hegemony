@@ -573,6 +573,58 @@ def test_approval_timed_out_with_nothing_wired_fails_the_run(api: FlowApi) -> No
     assert [a["status"] for a in detail["approvals"]] == ["EXPIRED"]
 
 
+def _pause_flow(api: FlowApi, name: str, *, wire_failure: bool) -> str:
+    """A Pause that times out after 3 seconds; Failure (when wired) runs a step."""
+    nodes = [
+        START,
+        {
+            "id": "hold",
+            "type": "pause",
+            "name": "hold",
+            "handler": "control.pause",
+            "config": {"message": "Check the LEDs", "timeout_seconds": 3},
+        },
+        terminal("end"),
+    ]
+    edges = [edge("start", "start", "hold"), edge("hold", "success", "end")]
+    if wire_failure:
+        nodes.append(_sleep("timed_out_step", "handled the timeout"))
+        edges += [
+            edge("hold", "failure", "timed_out_step"),
+            edge("timed_out_step", "success", "end"),
+        ]
+    flow_id, _ = api.create_flow(name, nodes, edges)
+    return flow_id
+
+
+def test_pause_timed_out_follows_the_failure_output(api: FlowApi) -> None:
+    """The step fails and the run goes on: it never fails, and keeps no error."""
+    run_id = api.start_run(_pause_flow(api, "pause-expire-wired", wire_failure=True))
+
+    detail = api.wait_finished(run_id)
+    # A run marked FAILED on the way would be caught here or by its event.
+    assert detail["run"]["status"] == "SUCCESS", detail["run"]["error_message"]
+    assert only_step(detail, "hold")["status"] == "FAILED"
+    assert only_step(detail, "timed_out_step")["status"] == "SUCCESS"
+    messages = [e["message"] for e in api.events(run_id)]
+    assert not any(m.startswith("Run failed") for m in messages), messages
+    assert detail["run"]["error_message"] is None
+    assert detail["run"]["failed_at_step_id"] is None
+    assert detail["run"]["is_paused"] is False
+
+
+def test_pause_timed_out_with_nothing_wired_fails_the_run(api: FlowApi) -> None:
+    """The run fails once, at the Pause and with its error."""
+    run_id = api.start_run(_pause_flow(api, "pause-expire-unwired", wire_failure=False))
+
+    detail = api.wait_finished(run_id)
+    assert detail["run"]["status"] == "FAILED"
+    assert detail["run"]["error_message"] == "Pause timed out"
+    assert detail["run"]["failed_at_step_id"] == "hold"
+    messages = [e["message"] for e in api.events(run_id)]
+    assert len([m for m in messages if m.startswith("Run failed")]) == 1, messages
+
+
 def test_connectivity_monitor_count_mode(api: FlowApi) -> None:
     """A count monitor takes exactly its samples in the background while the flow goes on.
 

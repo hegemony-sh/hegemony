@@ -46,7 +46,7 @@ names the role that would unlock them. See the
 | Step | Runs a handler - a CLI command, an API call, a container, a check. Each step has **Success** and **Failure** outputs so you decide both paths. |
 | Approval | Pauses the run until someone approves or rejects (outputs: Approved, Rejected, Expired), or until an external system such as Jira decides (**Decided by**). See [approvals](approvals.md). |
 | Decision | Pauses the run until someone picks one of the step's options (one output per option, plus Expired), or until an external system picks one. See [decision steps](approvals.md#decision-steps). |
-| Pause | Waits for a person to resume the run, optionally with a timeout. |
+| Pause | Waits for a person to resume the run, optionally with a timeout (outputs: Success when resumed, Failure when it times out). A timeout fails the step; the run goes on from **Failure**, and fails with "Pause timed out" when nothing is wired to it and no other branch takes the run to its end. |
 | Wait for window | Holds the run until the maintenance window picked in the run form opens (outputs: Success, and Failure when the window was missed). See [maintenance windows](../features/maintenance-windows.md). |
 | Branch | Routes by rules (if/elif/else) or by matching one expression's value (switch). Cases are checked in order; unmatched tokens take **Else**. |
 | Loop | Repeats its body: while, until, a fixed count, or for-each over a list. Drop the body inside the frame and end it at the loop's end port. |

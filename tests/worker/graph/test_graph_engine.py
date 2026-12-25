@@ -1382,7 +1382,8 @@ class TestPauseNodeDispatch:
             params={},
             graph={},
         )
-        return GraphExecutionEngine(wf=wf, runtime=object(), flow_input=flow_input)  # type: ignore[arg-type]
+        runtime = SimpleNamespace(get_next_nodes=lambda node_id, outcome: [])
+        return GraphExecutionEngine(wf=wf, runtime=runtime, flow_input=flow_input)  # type: ignore[arg-type]
 
     def _patch_create_step_run(self, monkeypatch) -> None:
         async def _fake_execute_activity(activity, *args, **kwargs):
@@ -1399,7 +1400,7 @@ class TestPauseNodeDispatch:
     ) -> None:
         received: dict[str, dict] = {}
 
-        async def fake_execute_pause_step(step, flow_input):
+        async def fake_execute_pause_step(step, flow_input, **kwargs):
             received["step"] = step
             return {"success": True}
 
@@ -1425,7 +1426,7 @@ class TestPauseNodeDispatch:
     async def test_pause_node_failure_maps_to_failure_outcome_and_token(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        async def fake_execute_pause_step(step, flow_input):
+        async def fake_execute_pause_step(step, flow_input, **kwargs):
             return {"success": False, "failed_at_step_id": "pause-1", "error": "Pause timed out"}
 
         wf = SimpleNamespace(_execute_pause_step=fake_execute_pause_step)
@@ -1449,7 +1450,7 @@ class TestPauseNodeDispatch:
         """A step-typed node with handler control.pause gets pause semantics."""
         called: dict[str, bool] = {}
 
-        async def fake_execute_pause_step(step, flow_input):
+        async def fake_execute_pause_step(step, flow_input, **kwargs):
             called["pause"] = True
             return {"success": True}
 
@@ -1475,7 +1476,8 @@ class TestStepTags:
             params={},
             graph={},
         )
-        return GraphExecutionEngine(wf=wf, runtime=object(), flow_input=flow_input)  # type: ignore[arg-type]
+        runtime = SimpleNamespace(get_next_nodes=lambda node_id, outcome: [])
+        return GraphExecutionEngine(wf=wf, runtime=runtime, flow_input=flow_input)  # type: ignore[arg-type]
 
     def _capture_create_step_run(
         self, monkeypatch: pytest.MonkeyPatch, captured: list[CreateStepRunInput]
@@ -1496,7 +1498,7 @@ class TestStepTags:
         received: dict[str, dict] = {}
         captured: list[CreateStepRunInput] = []
 
-        async def fake_execute_pause_step(step, flow_input):
+        async def fake_execute_pause_step(step, flow_input, **kwargs):
             received["step"] = step
             return {"success": True}
 

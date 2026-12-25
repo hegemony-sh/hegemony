@@ -879,6 +879,8 @@ class GraphExecutionEngine:
         # one did: the run failed there ({{ run.failed_at_step_id }}).
         failed_at_step_id = state.unrouted_failure_step_id
         workflow.logger.error(error_msg, extra={"run_id": run_id, "step_id": failed_at_step_id})
+        if state.unrouted_failure_error:
+            error_msg = state.unrouted_failure_error
 
         result: UpdateRunStatusOutput = await workflow.execute_activity(
             update_run_status,
@@ -2465,7 +2467,7 @@ class GraphExecutionEngine:
         # Handle pause steps - always blocking (pausing the whole run is the point)
         is_pause_step = node_type == NODE_TYPE_PAUSE or step["handler"] == "control.pause"
         if is_pause_step:
-            outcome = await self._execute_pause(step)
+            outcome = await self._execute_pause(state, step)
             return self._finalize_step_token(token, outcome, node_id)
 
         # Wait-for-window steps park like an approval on a branch: the node
@@ -2498,14 +2500,28 @@ class GraphExecutionEngine:
         # Regular step execution
         return await self._execute_regular_step(state, step, node_id, token, exec_key)
 
-    async def _execute_pause(self, step: dict[str, Any]) -> str:
+    async def _execute_pause(self, state: GraphExecutionState, step: dict[str, Any]) -> str:
         """Execute a pause step (blocks until resume signal or timeout).
+
+        A timeout must not fail a run that goes on: down the step's Failure
+        output, or with the work other branches still have.
 
         Returns:
             Outcome string (success/failure).
         """
-        result = await self.wf._execute_pause_step(step, self.flow_input)
-        return OUTCOME_SUCCESS if result.get("success") else OUTCOME_FAILURE
+        node_id = step["step_id"]
+        failure_wired = bool(self.runtime.get_next_nodes(node_id, OUTCOME_FAILURE))
+        result = await self.wf._execute_pause_step(
+            step,
+            self.flow_input,
+            run_goes_on=failure_wired or state.has_pending_work(),
+        )
+        if result.get("success"):
+            return OUTCOME_SUCCESS
+        if not failure_wired:
+            # A run that ends here reports the Pause's own error.
+            self._note_unrouted_failure(state, node_id, OUTCOME_FAILURE, result.get("error"))
+        return OUTCOME_FAILURE
 
     async def _execute_approval(self, step: dict[str, Any]) -> str:
         """Execute a non-parallel approval step.
@@ -3538,16 +3554,20 @@ class GraphExecutionEngine:
         return (outcome, token)
 
     @staticmethod
-    def _note_unrouted_failure(state: GraphExecutionState, node_id: str, outcome: str) -> None:
+    def _note_unrouted_failure(
+        state: GraphExecutionState, node_id: str, outcome: str, error: str | None = None
+    ) -> None:
         """Remember a step whose failure outcome had no edge to follow.
 
         Its token is dropped there. If the run then ends without reaching a
         terminal, the first such step is the one the run failed at. A
         successful outcome with no edge is not a failure and is not noted.
+        ``error``, when given, becomes the error of a run that ends that way.
         """
         if _outcome_completes_token(outcome) or state.unrouted_failure_step_id is not None:
             return
         state.unrouted_failure_step_id = node_id
+        state.unrouted_failure_error = error
 
     # -------------------------------------------------------------------------
     # Monitor termination helpers

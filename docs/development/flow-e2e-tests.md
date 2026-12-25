@@ -28,6 +28,7 @@ They cover the step plugins that need no outside system:
 | `test_failure_edge_recovers_the_run` | A failure edge recovers the run; the next step reads the failed step's output |
 | `test_join_failure_policy` | A failed branch at an any-join that ignores failures, and at an all-join that propagates them |
 | `test_approval_*` | An approval node that waits for a decision made through the API, approved and rejected |
+| `test_pause_timed_out_*` | A Pause that times out: with Failure wired the run goes on and never fails, with nothing wired it fails once at the Pause |
 | `test_connectivity_monitor_count_mode` | `monitor.connectivity` in count mode: the flow goes on while it samples, it takes exactly its samples, one target answers and one does not |
 
 Each test asserts on what the run left behind: the run's status, each step

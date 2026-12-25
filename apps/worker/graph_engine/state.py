@@ -223,6 +223,9 @@ class GraphExecutionState:
     # ends without reaching a terminal failed at this step: it is reported as
     # the run's failed_at_step_id.
     unrouted_failure_step_id: str | None = None
+    # That step's own error, when it is the reason to report for the run in
+    # place of the engine's "ended without reaching a terminal node".
+    unrouted_failure_error: str | None = None
 
     # =========================================================================
     # Helper methods (thin wrappers - no behavior change)

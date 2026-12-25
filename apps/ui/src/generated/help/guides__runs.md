@@ -243,8 +243,8 @@ see [Files in step containers](../features/file-repositories.md#files-in-step-co
 While a run is active you can **Pause** it (if background monitors are
 running you will be asked whether to pause them too), **Resume** it, or
 **Cancel** it from the header. A paused run shows a banner with the pause
-message and, when the pause step defines one, a countdown until it resumes
-automatically. Each pause and resume appears in the **Events** tab with the
+message and, when the pause step defines a timeout, a countdown until it
+times out. Each pause and resume appears in the **Events** tab with the
 name of the person who did it.
 
 To debug a flow, start it in [step mode](../features/step-mode.md): open

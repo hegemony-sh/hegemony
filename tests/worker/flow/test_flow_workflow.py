@@ -279,6 +279,35 @@ class TestExecutePauseStep:
         assert step_statuses == ["RUNNING", "FAILED"]
 
     @pytest.mark.asyncio
+    async def test_timeout_puts_a_run_that_goes_on_back_to_running(self, monkeypatch):
+        """With somewhere to go, the timeout fails the step and not the run:
+        no FAILED status, and the monitors the step paused run again."""
+        wf = flow_workflow_module.FlowExecutionWorkflow()
+        calls = self._setup(monkeypatch, wf)
+
+        async def fake_wait_condition(condition, timeout=None):
+            raise TimeoutError()
+
+        monkeypatch.setattr(flow_workflow_module.workflow, "wait_condition", fake_wait_condition)
+
+        result = await wf._execute_pause_step(
+            _pause_step({"timeout_seconds": 300, "pause_monitors": True}),
+            _pause_flow_input(),
+            run_goes_on=True,
+        )
+
+        assert result == {"success": False, "error": "Pause timed out"}
+        assert self._status_calls(calls, "update_run_status") == [
+            ["run-pause", "PAUSED", None, None],
+            ["run-pause", "RUNNING", None, None],
+        ]
+        step_statuses = [a[1] for a in self._status_calls(calls, "update_step_status")]
+        assert step_statuses == ["RUNNING", "FAILED"]
+        assert self._status_calls(calls, "resume_run_monitors") == [["run-pause"]]
+        assert wf._monitors_paused is False
+        assert wf._is_paused is False
+
+    @pytest.mark.asyncio
     async def test_pause_monitors_config_pauses_and_resumes_monitors(self, monkeypatch):
         wf = flow_workflow_module.FlowExecutionWorkflow()
         calls = self._setup(monkeypatch, wf)
