@@ -25,7 +25,8 @@
 //   footer runs to the end of the commit message, trailers included, so the
 //   notes would carry every `Co-Authored-By:` and `Claude-Session:` line
 //   after each note. Trailing lines of the form `Some-Token: value` are cut
-//   from a note's text; the note itself is untouched.
+//   from a note's text; the note itself is untouched, and so is its first
+//   line, which can look like a trailer (`X-Frame-Options: now required`).
 //
 // Everything else (sections, sorting, templates) is the angular preset's.
 //
@@ -47,7 +48,7 @@ export const BREAKING_HEADER = /^(\w*)(?:\(([^)]*)\))?!: (.*)$/;
 
 export function stripTrailers(text) {
   const lines = String(text).trimEnd().split("\n");
-  while (lines.length > 0) {
+  while (lines.length > 1) {
     const last = lines[lines.length - 1];
     if (last.trim() === "" || TRAILER_LINE.test(last)) {
       lines.pop();

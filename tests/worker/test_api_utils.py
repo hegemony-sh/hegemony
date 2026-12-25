@@ -632,16 +632,21 @@ async def test_an_ordinary_503_after_the_wait_is_still_retried(
 
 
 def _patch_archive_server(monkeypatch: pytest.MonkeyPatch, answers: list) -> list[int]:
-    """Serve a run source archive from ``answers``, one (status, body, sha) per request."""
+    """Serve a run source archive from ``answers``, one (status, body, sha) per request.
+
+    A fourth item in an answer is its ``Retry-After``.
+    """
     import httpx
 
     real_client = httpx.AsyncClient
     seen: list[int] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        status, body, sha = answers[len(seen)]
+        status, body, sha, *retry_after = answers[len(seen)]
         seen.append(status)
         headers = {} if sha is None else {"X-Hegemony-Sha256": sha}
+        if retry_after:
+            headers["Retry-After"] = retry_after[0]
         return httpx.Response(status, content=body, headers=headers)
 
     monkeypatch.setattr(
@@ -671,6 +676,63 @@ async def test_run_source_download_retries_a_transient_status_and_checks_the_sha
     assert await api_utils.download_run_source("run", "src", dest) == sha
     assert dest.read_bytes() == body
     assert seen == [503, 200]
+
+
+@pytest.mark.asyncio
+async def test_run_source_download_waits_as_long_as_a_rate_limit_asks(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    import hashlib
+
+    body = b"tar bytes"
+    sha = hashlib.sha256(body).hexdigest()
+    seen = _patch_archive_server(monkeypatch, [(429, b"", None, "7"), (200, body, sha)])
+    sleep = AsyncMock()
+    monkeypatch.setattr(api_utils.asyncio, "sleep", sleep)
+
+    assert await api_utils.download_run_source("run", "src", tmp_path / "source.tar") == sha
+    assert seen == [429, 200]
+    sleep.assert_awaited_once_with(7.0)
+
+
+@pytest.mark.asyncio
+async def test_run_source_download_gives_up_when_a_rate_limit_asks_too_long(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    import httpx
+
+    seen = _patch_archive_server(monkeypatch, [(429, b"", None, "3600")])
+
+    with pytest.raises(httpx.HTTPStatusError):
+        await api_utils.download_run_source("run", "src", tmp_path / "source.tar")
+    assert seen == [429]
+
+
+@pytest.mark.asyncio
+async def test_run_source_download_outlasts_the_pause_after_a_refused_login(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    import hashlib
+
+    from packages.core.service_auth import ServiceLoginError
+
+    body = b"tar bytes"
+    sha = hashlib.sha256(body).hexdigest()
+    _patch_archive_server(monkeypatch, [(200, body, sha)])
+    sleep = AsyncMock()
+    monkeypatch.setattr(api_utils.asyncio, "sleep", sleep)
+    logins = 0
+
+    def auth() -> None:
+        nonlocal logins
+        logins += 1
+        if logins == 1:
+            raise ServiceLoginError("rate limited", transient=True, retry_after=20.0)
+
+    monkeypatch.setattr(api_utils, "internal_auth", auth)
+
+    assert await api_utils.download_run_source("run", "src", tmp_path / "source.tar") == sha
+    sleep.assert_awaited_once_with(20.0)
 
 
 @pytest.mark.asyncio
