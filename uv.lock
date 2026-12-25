@@ -1086,7 +1086,7 @@ requires-dist = [
     { name = "hegemony-audit-sink-core", marker = "extra == 'api'", specifier = ">=0.2.1,<0.3.0" },
     { name = "hegemony-audit-sink-sdk", marker = "extra == 'api'", specifier = ">=0.2.0,<0.3.0" },
     { name = "hegemony-inventory-git", marker = "extra == 'api'", specifier = ">=0.13.0,<0.14.0" },
-    { name = "hegemony-inventory-netbox", marker = "extra == 'api'", specifier = ">=0.13.0,<0.14.0" },
+    { name = "hegemony-inventory-netbox", marker = "extra == 'api'", specifier = ">=0.13.1,<0.14.0" },
     { name = "hegemony-inventory-sdk", specifier = ">=0.13.0,<0.14.0" },
     { name = "hegemony-notification-core-transports", marker = "extra == 'api'", specifier = ">=0.4.0,<0.5.0" },
     { name = "hegemony-notification-core-transports", marker = "extra == 'worker'", specifier = ">=0.4.0,<0.5.0" },
@@ -1101,10 +1101,10 @@ requires-dist = [
     { name = "hegemony-registry", marker = "extra == 'api'", editable = "extensions/registry" },
     { name = "hegemony-secret-conjur", marker = "extra == 'api'", specifier = ">=0.7.1,<0.8.0" },
     { name = "hegemony-secret-conjur", marker = "extra == 'worker'", specifier = ">=0.7.1,<0.8.0" },
-    { name = "hegemony-secret-doppler", marker = "extra == 'api'", specifier = ">=0.9.0,<0.10.0" },
-    { name = "hegemony-secret-doppler", marker = "extra == 'worker'", specifier = ">=0.9.0,<0.10.0" },
-    { name = "hegemony-secret-infisical", marker = "extra == 'api'", specifier = ">=0.7.1,<0.8.0" },
-    { name = "hegemony-secret-infisical", marker = "extra == 'worker'", specifier = ">=0.7.1,<0.8.0" },
+    { name = "hegemony-secret-doppler", marker = "extra == 'api'", specifier = ">=0.9.1,<0.10.0" },
+    { name = "hegemony-secret-doppler", marker = "extra == 'worker'", specifier = ">=0.9.1,<0.10.0" },
+    { name = "hegemony-secret-infisical", marker = "extra == 'api'", specifier = ">=0.9.1,<0.10.0" },
+    { name = "hegemony-secret-infisical", marker = "extra == 'worker'", specifier = ">=0.9.1,<0.10.0" },
     { name = "hegemony-secret-sdk", marker = "extra == 'api'", specifier = ">=0.7.1,<0.8.0" },
     { name = "hegemony-secret-sdk", marker = "extra == 'worker'", specifier = ">=0.7.1,<0.8.0" },
     { name = "hegemony-secret-vault", marker = "extra == 'api'", specifier = ">=0.7.1,<0.8.0" },
@@ -1200,7 +1200,7 @@ dev = [
     { name = "dnspython", specifier = ">=2.9.2" },
     { name = "fastapi", specifier = ">=0.121.0" },
     { name = "google-re2", specifier = ">=1.1" },
-    { name = "hegemony-inventory-netbox", specifier = ">=0.13.0,<0.14.0" },
+    { name = "hegemony-inventory-netbox", specifier = ">=0.13.1,<0.14.0" },
     { name = "hegemony-transport-asyncssh", specifier = ">=0.72.0,<0.73.0" },
     { name = "hegemony-transport-scrapli", specifier = ">=0.72.0,<0.73.0" },
     { name = "hegemony-transport-support", specifier = ">=0.72.0,<0.73.0" },
@@ -1269,15 +1269,15 @@ wheels = [
 
 [[package]]
 name = "hegemony-inventory-netbox"
-version = "0.13.0"
+version = "0.13.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "hegemony-inventory-sdk" },
     { name = "httpx" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/fb/d7/99e2b214e995dfbf358579bb4093e85ecdb0fb29ac9a5367a50a92021574/hegemony_inventory_netbox-0.13.0.tar.gz", hash = "sha256:1cbdf47ed0b96e35dd5582ca7ab984d112bd1c8568771c18627ced93c9e0e3cd", size = 123336, upload-time = "2026-12-18T00:53:20.763Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d5/66/dfcbd2a30bcb9d128ef704c16a2837f826ce3b7e464b55c0681c862b3455/hegemony_inventory_netbox-0.13.1.tar.gz", hash = "sha256:af96fb0ac070fcaef1379770904e5c2d769703ab7dcb55dcdfd7388fd0974f08", size = 125456, upload-time = "2026-12-23T22:57:51.282Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/6a/ac/7445202f30d50e103ce2b71463078558a3f94377ef9fae4048a0a9eec47f/hegemony_inventory_netbox-0.13.0-py3-none-any.whl", hash = "sha256:83400aaddf57848777e1d7a25e8d2586f95365c7d8a90065ab5acaeacfadef43", size = 114937, upload-time = "2026-12-18T00:53:13.182Z" },
+    { url = "https://files.pythonhosted.org/packages/18/34/3309194724fccc9191ee70638c01e67886cb4c33e2ed765ee3bc515d213b/hegemony_inventory_netbox-0.13.1-py3-none-any.whl", hash = "sha256:61977ca6f158d86606cb45bcc3dbd0cbb9c0a8e1c17513d3b9c44f0b043eb201", size = 115439, upload-time = "2026-12-23T22:57:45.372Z" },
 ]
 
 [[package]]
@@ -1389,28 +1389,28 @@ wheels = [
 
 [[package]]
 name = "hegemony-secret-doppler"
-version = "0.9.0"
+version = "0.9.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "hegemony-secret-sdk" },
     { name = "httpx" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/80/4c/f6b88cc17106ed1c9350234b915165177f470944b8a3a6dce61044a4cb4b/hegemony_secret_doppler-0.9.0.tar.gz", hash = "sha256:adf495b2dd83267a100e523242034d74b732de0f0b6a376edecebfd011615c99", size = 29446, upload-time = "2026-12-10T14:44:38.357Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/aa/27/5e63a32b44554829c548329d6304dfdaf2e64bde8c5702882bec4247f9db/hegemony_secret_doppler-0.9.1.tar.gz", hash = "sha256:3e53033e6d0c519656cc8edf336dae35bf66121fc5003e69822144bfbb0df13a", size = 30115, upload-time = "2026-12-23T22:57:33.651Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/63/14/0abbb06d39ce81bd38ac304854084430e6b01bd2a4d388f3c6e85e6774e2/hegemony_secret_doppler-0.9.0-py3-none-any.whl", hash = "sha256:972bb8ceb077383de52fafc22fe5fb67ccab2023d87f0b94264a8eb7469393aa", size = 30358, upload-time = "2026-12-10T14:44:37.241Z" },
+    { url = "https://files.pythonhosted.org/packages/74/13/2118800d0e43bd5df52f8a986dfa0d65a7b73d9bc6e2899ea79a7d676f6c/hegemony_secret_doppler-0.9.1-py3-none-any.whl", hash = "sha256:538ff6f6f20f2e6ca949ac1cb7aff4fb4dee945420f2fffa29562e4116e4bef6", size = 30458, upload-time = "2026-12-23T22:57:31.108Z" },
 ]
 
 [[package]]
 name = "hegemony-secret-infisical"
-version = "0.7.1"
+version = "0.9.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "hegemony-secret-sdk" },
     { name = "httpx" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/e8/03/54adcbd3b138b1954b9c31771816771bea4eb1c57d708496e2f27caeb9b9/hegemony_secret_infisical-0.7.1.tar.gz", hash = "sha256:0c7117c3a32e93a057091bbdc904d65d811360c87b591e54d2095a0b232ac3de", size = 35952, upload-time = "2026-12-08T13:04:55.616Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/4e/bb/01f64103b92a9a6d413ffd0b5cc65fa2f39fcf788daedc49246a2352a5fc/hegemony_secret_infisical-0.9.1.tar.gz", hash = "sha256:28f1244195fad9108a3ea294bed276e19b1b60589dc4f410ffc196dc015e76c5", size = 36843, upload-time = "2026-12-23T22:57:35.339Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/29/9c/d11a41e75f42c3a52f831cdef2a2887ffd172e812f193c609548b4d55f30/hegemony_secret_infisical-0.7.1-py3-none-any.whl", hash = "sha256:16ba8f82cdae7a9a9c2f23daafc56270378431135cb4d3a7a56393f6cf95f5f8", size = 35942, upload-time = "2026-12-08T13:04:49.698Z" },
+    { url = "https://files.pythonhosted.org/packages/78/ad/09d312103c8191fcc2b1d167be7a5ea96cce4e96089f5658f48652484d70/hegemony_secret_infisical-0.9.1-py3-none-any.whl", hash = "sha256:53d0bde490aeff2853a64e4772e02c6521d3e6373892adba03995bb8929ae266", size = 36042, upload-time = "2026-12-23T22:57:32.338Z" },
 ]
 
 [[package]]
