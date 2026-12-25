@@ -494,4 +494,50 @@ test.describe('Container image pull progress @smoke', () => {
     await expect(page.getByText(IMAGE, { exact: true }).first()).toBeVisible();
     await expect(page.getByText(/9\/12 layers/).first()).toBeVisible();
   });
+
+  test('graph nodes stay visible while a status update lands', async ({ page }) => {
+    // A node hidden even for one frame lets a click fall through to the
+    // canvas, so record every node that is switched to hidden. Nodes that
+    // mount hidden before their first measurement are not style changes and
+    // do not count.
+    await page.addInitScript(() => {
+      const hidden: string[] = [];
+      (window as unknown as { hiddenNodes: string[] }).hiddenNodes = hidden;
+      new MutationObserver((records) => {
+        for (const { target } of records) {
+          if (
+            target instanceof HTMLElement &&
+            target.classList.contains('react-flow__node') &&
+            target.style.visibility === 'hidden'
+          ) {
+            hidden.push(target.dataset.id ?? '');
+          }
+        }
+      }).observe(document, { subtree: true, attributes: true, attributeFilter: ['style'] });
+    });
+
+    let stepStatus = 'RUNNING';
+    await page.route(`**/api/runs/${RUN_ID}`, async (route) => {
+      if (route.request().method() !== 'GET') {
+        await route.fallback();
+        return;
+      }
+      const detail = runDetail(RUN_ID, 'pull-in-progress-test', { completed: false });
+      const step_runs = detail.step_runs.map((sr) => ({ ...sr, status: stepStatus }));
+      await route.fulfill({ status: 200, json: { ...detail, step_runs } });
+    });
+
+    await page.goto(`/runs/${RUN_ID}`);
+    const stepNode = page.locator('.react-flow__node').filter({ hasText: 'Pull Step' });
+    await expect(stepNode.getByText('running', { exact: true })).toBeVisible({ timeout: 15000 });
+
+    // The next run detail poll delivers the new status to the open graph
+    stepStatus = 'SUCCESS';
+    await expect(stepNode.getByText('success', { exact: true })).toBeVisible({ timeout: 10000 });
+
+    const hiddenNodes = await page.evaluate(
+      () => (window as unknown as { hiddenNodes: string[] }).hiddenNodes,
+    );
+    expect(hiddenNodes).toEqual([]);
+  });
 });
