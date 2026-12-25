@@ -1366,6 +1366,80 @@ test.describe('Runs Page', () => {
     expect(createRunRequest()?.params).toEqual({ hostname: 'core-1.example.net' });
   });
 
+  test('a device query shows as the field summary until devices are picked', async ({ page }) => {
+    const { form, compiled_contract } = createDeviceFieldInterface({
+      fieldId: 'fleet',
+      role: 'fleet',
+      label: 'Fleet',
+      multiple: true,
+    });
+    const field = (compiled_contract.fields as Record<string, Record<string, unknown>>).fleet;
+    field.required = false;
+    field.config = { role: 'fleet', allow_query: true };
+    // Long enough that one line cannot hold it.
+    const sites = Array.from({ length: 12 }, (_, i) => `campus-building-${i + 1}`);
+    field.default_value = { query: { 'tag.role': 'edge', 'tag.site': sites } };
+    const device = createDevice({ id: 'device-edge-1', name: 'edge-1' });
+    const flow = createFlow({
+      id: 'flow-query-default',
+      name: 'Query Default Flow',
+      definition_json: createFlowDefinitionJson({ form }),
+    });
+
+    await setupApiMocks(page, { flows: [flow], devices: [device] });
+    await page.route(/\/api\/flows\/[^/]+\/interface(\?.*)?$/, (route) =>
+      route.fulfill({ status: 200, json: { graph: form, compiled_contract } }),
+    );
+    const createRunRequest = await captureRunCreate(page, 'run-query-default');
+
+    await openNewRunPage(page, `?flowId=${flow.id}&version=1`);
+    const summary = page.getByRole('button', {
+      name: `Default: devices matching tag.role = edge, tag.site = ${sites.join(' or ')}`,
+      exact: true,
+    });
+    await expect(summary).toBeVisible();
+    await expect(page.getByTestId('device-query-fleet')).toHaveText(
+      'Matched when the run starts. Pick devices to target those instead.',
+    );
+    // Wrapped, not cut off: the full query stays readable inside the button.
+    const overflow = await summary.evaluate((button) => {
+      const text = button.querySelector('span')!;
+      return [
+        text.scrollWidth - text.clientWidth,
+        button.scrollWidth - button.clientWidth,
+        button.scrollHeight - button.clientHeight,
+      ];
+    });
+    expect(Math.max(...overflow)).toBeLessThanOrEqual(0);
+
+    await summary.click();
+    const dialog = page.getByRole('dialog', { name: /Select devices for fleet/ });
+    await dialog.getByRole('button', { name: 'Select all matching' }).click();
+    await dialog.getByRole('button', { name: 'Done' }).click();
+    await expect(page.getByRole('button', { name: '1 selected' })).toBeVisible();
+    await expect(page.getByTestId('device-query-fleet')).toHaveCount(0);
+
+    // Cleared is not unset: [] is sent, and the API applies no default to it.
+    await page.getByRole('button', { name: 'Remove edge-1' }).click();
+    await expect(page.getByRole('button', { name: 'No devices selected' })).toBeVisible();
+    await expect(page.getByTestId('device-query-fleet')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Start Run' }).click();
+    await expect(page).toHaveURL(/\/runs\/run-query-default$/);
+    expect(createRunRequest()?.params).toEqual({ fleet: [] });
+
+    // A query that is the field's own value, as on a rerun, is no default.
+    const search = new URLSearchParams({
+      rerun: 'true',
+      flowId: flow.id,
+      version: '1',
+      params: JSON.stringify({ fleet: { query: { platform: 'ios-xe' } } }),
+    });
+    await openNewRunPage(page, `?${search.toString()}`);
+    await expect(
+      page.getByRole('button', { name: 'Devices matching platform = ios-xe', exact: true }),
+    ).toBeVisible();
+  });
+
   test('a rerun link whose JSON is not a map does not take the page down', async ({ page }) => {
     const { form, compiled_contract } = createDeviceFieldInterface({
       fieldId: 'device',
