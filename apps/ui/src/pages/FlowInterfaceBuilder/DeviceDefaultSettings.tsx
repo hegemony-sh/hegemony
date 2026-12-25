@@ -248,8 +248,8 @@ function DeviceQueryEditor({
   value: { query: unknown };
   onChange: (filters: Record<string, unknown>) => void;
 }) {
-  const entries = queryFilters(value);
-  const issues = deviceQueryIssues(value);
+  const entries = editorFilters(value);
+  const issues = deviceQueryIssues({ ...value, query: Object.fromEntries(entries) });
   const keys = entries.map(([key]) => key);
 
   // A tag name another filter has cannot be stored (keys are unique). It waits
@@ -331,6 +331,19 @@ function DeviceQueryEditor({
       </Button>
     </div>
   );
+}
+
+/**
+ * The filters under the names the server reads: it ignores spaces around a name,
+ * and of two that then agree the later one counts. A tag name keeps its trailing
+ * space, which may be the middle of a name being typed.
+ */
+function editorFilters(value: { query: unknown }): [string, unknown][] {
+  const named = queryFilters(value).map(([key, filterValue]): [string, unknown] => {
+    const start = key.trimStart();
+    return [start.startsWith(TAG_PREFIX) ? start : start.trimEnd(), filterValue];
+  });
+  return Object.entries(Object.fromEntries(named));
 }
 
 /** Whether a filter already uses this tag; the server ignores spaces around the name. */

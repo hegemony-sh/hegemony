@@ -258,6 +258,21 @@ test.describe('Device query defaults in the form editor @smoke', () => {
     await expect.poll(() => field()?.default_value).toEqual({ query: { 'tag.role': 'a' } });
   });
 
+  test('a stored filter name with spaces around it is the filter the server reads', async ({
+    page,
+  }) => {
+    const { field } = await openDeviceField(page, {
+      defaultValue: { query: { ' platform': 'ios-xe', 'tag.role': 'edge' } },
+      config: { allow_query: true },
+    });
+    const kinds = page.getByTestId('device-query-editor').getByLabel('Filter by');
+    await expect(kinds.nth(0)).toHaveValue('platform');
+    // A second Platform filter would replace the first on the server.
+    await expect(kinds.nth(1).getByRole('option', { name: 'Platform' })).toBeDisabled();
+    await page.getByRole('button', { name: 'Remove filter Tag role' }).click();
+    await expect.poll(() => field()?.default_value).toEqual({ query: { platform: 'ios-xe' } });
+  });
+
   test('keeps an existing query through other edits and shows its matches', async ({ page }) => {
     const query = { provider_id: 'netbox:main', 'tag.role': ['edge'], platform: 'ios-xe' };
     const { field } = await openDeviceField(page, {
