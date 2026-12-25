@@ -2836,3 +2836,139 @@ test.describe('Run step mode @smoke', () => {
     await expect(page.getByText(/^Next step:/)).toHaveCount(0);
   });
 });
+
+test.describe('Run graph while the page loads @smoke', () => {
+  const graphFlow = createFlow({ id: 'flow-graph', name: 'Graph Flow' });
+
+  /** A run detail response; `overrides` go on the run itself. */
+  function runResponse(id: string, overrides: Record<string, unknown> = {}) {
+    return {
+      run: {
+        ...createRunListItem({ id, name: id, status: 'SUCCESS' }),
+        flow_id: graphFlow.id,
+        flow_definition_version: 1,
+        ...overrides,
+      },
+      step_runs: [],
+      events: [],
+      artifacts: [],
+      approvals: [],
+    };
+  }
+
+  /**
+   * Serve `graph-run`: its first load answers at once, every later one only
+   * after `release()`. Those start before the graph is there and answer after
+   * it, under another run name, so the page shows when one has been applied.
+   */
+  async function holdLaterLoads(page: Page) {
+    let release: () => void = () => {};
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let loads = 0;
+    await page.route('**/api/runs/graph-run', async (route) => {
+      loads += 1;
+      if (loads === 1) {
+        await route.fulfill({
+          json: runResponse('graph-run', { parent_run_id: 'plain-run' }),
+        });
+        return;
+      }
+      await released;
+      await route.fulfill({
+        json: runResponse('graph-run', { name: 'graph-run-reloaded' }),
+      });
+    });
+    return { release, loads: () => loads };
+  }
+
+  test('a later load of the same run keeps the graph that is shown', async ({ page }) => {
+    await setupApiMocks(page, { flows: [graphFlow] });
+    const held = await holdLaterLoads(page);
+
+    await openRunDetailPage(page, 'graph-run');
+    const graph = page.locator('.react-flow');
+    await expect(graph).toBeVisible();
+    const shownGraph = await graph.elementHandle();
+    expect(held.loads(), 'a second load must be under way').toBeGreaterThan(1);
+
+    held.release();
+    await expect(page.getByText('graph-run-reloaded')).toBeVisible();
+
+    // The same element, not one mounted again: a new one drops the selection.
+    expect(await shownGraph?.evaluate((element) => element.isConnected)).toBe(true);
+  });
+
+  test('a graph request that fails late keeps the graph an overlapping one loaded', async ({
+    page,
+  }) => {
+    await setupApiMocks(page, { flows: [graphFlow] });
+    await page.route('**/api/runs/graph-run', (route) =>
+      route.fulfill({ json: runResponse('graph-run') }),
+    );
+    let failLater: () => void = () => {};
+    const graphShown = new Promise<void>((resolve) => {
+      failLater = resolve;
+    });
+    let graphRequests = 0;
+    await page.route('**/api/flows/flow-graph/versions/1', async (route) => {
+      graphRequests += 1;
+      if (graphRequests === 1) {
+        // Answer only once a second request is out, so the two overlap.
+        await expect.poll(() => graphRequests).toBeGreaterThan(1);
+        await route.fallback();
+        return;
+      }
+      await graphShown;
+      await route.fulfill({ status: 500, json: { detail: 'Internal error' } });
+    });
+
+    await openRunDetailPage(page, 'graph-run');
+    const graph = page.locator('.react-flow');
+    await expect(graph).toBeVisible();
+    const shownGraph = await graph.elementHandle();
+
+    const lateFailure = page.waitForResponse(
+      (response) => response.url().endsWith('/versions/1') && response.status() === 500,
+    );
+    failLater();
+    await (await lateFailure).finished();
+    // Two frames: enough for the page to render whatever the failure changed.
+    await page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    );
+
+    expect(await shownGraph?.evaluate((element) => element.isConnected)).toBe(true);
+  });
+
+  test('a late load of the previous run does not bring its graph back', async ({ page }) => {
+    await setupApiMocks(page, { flows: [graphFlow] });
+    const held = await holdLaterLoads(page);
+    let plainLoads = 0;
+    await page.route('**/api/runs/plain-run', async (route) => {
+      plainLoads += 1;
+      // Only the first load is answered: a reload would paper over the late one.
+      if (plainLoads > 1) return;
+      await route.fulfill({ json: runResponse('plain-run', { flow_id: null }) });
+    });
+
+    await openRunDetailPage(page, 'graph-run');
+    await expect(page.locator('.react-flow')).toBeVisible();
+    expect(held.loads(), 'a second load must be under way').toBeGreaterThan(1);
+
+    await page.locator('a[href="/runs/plain-run"]').first().click();
+    await expect(page.getByText('No Graph Available')).toBeVisible();
+
+    const lateLoad = page.waitForResponse('**/api/runs/graph-run');
+    held.release();
+    await (await lateLoad).finished();
+    // Two frames: enough for the page to render whatever the answer changed.
+    await page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    );
+
+    await expect(page.getByText('No Graph Available')).toBeVisible();
+    await expect(page.getByText('graph-run-reloaded')).toHaveCount(0);
+  });
+});

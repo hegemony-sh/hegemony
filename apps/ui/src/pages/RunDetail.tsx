@@ -6,7 +6,7 @@
 /**
  * RunDetail Page - Shows detailed view of a flow run execution
  */
-import { useState, useEffect, useCallback, useMemo, lazy, Suspense } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { ArrowLeft, Pause, Radio, GitBranch, TerminalSquare, Download } from 'lucide-react';
 import { toast } from 'sonner';
@@ -136,7 +136,11 @@ export default function RunDetailPage() {
   // and for a run that must come from the definition that actually ran.
   const [flowGraph, setFlowGraph] = useState<FlowGraphDefinition | null>(null);
   const [flowDefaults, setFlowDefaults] = useState<FlowGraphDefaults>({});
-  const [flowGraphSourceKey, setFlowGraphSourceKey] = useState<string | null>(null);
+  // Loads of one run overlap (poll, SSE refetch, StrictMode), and a load started
+  // before the graph arrived must still see that it has. Refs, not state: state
+  // would give each load the value from the render that started it.
+  const flowGraphSourceKeyRef = useRef<string | null>(null);
+  const currentRunIdRef = useRef(runId);
 
   // ─── Step output streaming (must be before early returns) ────────────────────
   const stepRuns = runDetail?.step_runs ?? [];
@@ -226,6 +230,8 @@ export default function RunDetailPage() {
         listDevices(),
         listRunMonitors(runId).catch(() => ({ monitors: [] })),
       ]);
+      // The page moved on to another run while this one loaded.
+      if (currentRunIdRef.current !== runId) return;
       setRunDetail(data);
       setDevices(devicesData);
       setMonitors(monitorsData.monitors);
@@ -236,59 +242,61 @@ export default function RunDetailPage() {
       const runFlowId = data.run.flow_id;
       if (!runFlowId) {
         setFlowGraph(null);
-        setFlowGraphSourceKey(null);
-      } else {
-        const nextFlowGraphSourceKey = `${runFlowId}:${data.run.flow_definition_version ?? 'current'}`;
-        if (flowGraphSourceKey === nextFlowGraphSourceKey) {
-          return;
-        }
-        setFlowGraph(null);
         setFlowDefaults({});
-        try {
-          let graphDef: FlowGraphDefinition | null = null;
-          let defaults: FlowGraphDefaults = {};
-
-          // If run has a specific version, load that version's definition
-          if (data.run.flow_definition_version) {
-            const versionData = await getFlowVersion(runFlowId, data.run.flow_definition_version);
-            if (versionData?.definition_json?.graph) {
-              graphDef = versionData.definition_json.graph as FlowGraphDefinition;
-              defaults = readFlowDefaults(versionData.definition_json);
-            }
-          }
-
-          // Fallback to current flow definition if version not found
-          if (!graphDef) {
-            const flowData = await getFlow(runFlowId);
-            const defJson = flowData.definition_json;
-            if (defJson?.graph) {
-              graphDef = defJson.graph as FlowGraphDefinition;
-              defaults = readFlowDefaults(defJson);
-            }
-          }
-
-          if (graphDef) {
-            setFlowGraph(graphDef);
-            setFlowDefaults(defaults);
-            setFlowGraphSourceKey(nextFlowGraphSourceKey);
-          }
-        } catch {
-          // Flow might be deleted, ignore
-          setFlowGraph(null);
-          setFlowDefaults({});
-        }
+        flowGraphSourceKeyRef.current = null;
+        return;
       }
+      const nextFlowGraphSourceKey = `${runFlowId}:${data.run.flow_definition_version ?? 'current'}`;
+      if (flowGraphSourceKeyRef.current === nextFlowGraphSourceKey) return;
+
+      let graphDef: FlowGraphDefinition | null = null;
+      let defaults: FlowGraphDefaults = {};
+      try {
+        // If run has a specific version, load that version's definition
+        if (data.run.flow_definition_version) {
+          const versionData = await getFlowVersion(runFlowId, data.run.flow_definition_version);
+          if (versionData?.definition_json?.graph) {
+            graphDef = versionData.definition_json.graph as FlowGraphDefinition;
+            defaults = readFlowDefaults(versionData.definition_json);
+          }
+        }
+
+        // Fallback to current flow definition if version not found
+        if (!graphDef) {
+          const flowData = await getFlow(runFlowId);
+          const defJson = flowData.definition_json;
+          if (defJson?.graph) {
+            graphDef = defJson.graph as FlowGraphDefinition;
+            defaults = readFlowDefaults(defJson);
+          }
+        }
+      } catch {
+        // Flow might be deleted: the run then has no graph to show.
+      }
+
+      // Another run is open now, or an overlapping load already set this graph.
+      if (
+        currentRunIdRef.current !== runId ||
+        flowGraphSourceKeyRef.current === nextFlowGraphSourceKey
+      ) {
+        return;
+      }
+      setFlowGraph(graphDef);
+      setFlowDefaults(defaults);
+      flowGraphSourceKeyRef.current = graphDef ? nextFlowGraphSourceKey : null;
     } catch (err) {
+      if (currentRunIdRef.current !== runId) return;
       setError(err instanceof Error ? err.message : 'Failed to load run');
     } finally {
-      setLoading(false);
+      if (currentRunIdRef.current === runId) setLoading(false);
     }
-  }, [runId, flowGraphSourceKey]);
+  }, [runId]);
 
   useEffect(() => {
+    currentRunIdRef.current = runId;
+    flowGraphSourceKeyRef.current = null;
     setRunDetail(null);
     setFlowGraph(null);
-    setFlowGraphSourceKey(null);
     setLoading(true);
     setError(null);
   }, [runId]);
