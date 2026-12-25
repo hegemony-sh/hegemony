@@ -43,6 +43,7 @@ class DeviceMaterializationResult:
     #: pre-existing.
     unchanged_count: int = 0
     site_created_count: int = 0
+    #: Existing sites this pass changed; one the provider sent as stored is not counted.
     site_updated_count: int = 0
     # Target state -> how many existing devices moved to it this sync. States
     # nothing moved to are absent rather than zero.
@@ -306,12 +307,9 @@ def _site_descriptive(site: SiteRef) -> dict[str, Any]:
     return descriptive
 
 
-def _site_row_values(site: SiteRef, *, org_id: UUID) -> dict[str, Any]:
-    """Build one tenant-stamped row for the PostgreSQL site upsert."""
+def _site_content(site: SiteRef) -> dict[str, Any]:
+    """The provider-owned columns of a site row, as the sync writes them."""
     return {
-        "org_id": org_id,
-        "provider_id": site.provider_id,
-        "external_id": site.external_id,
         "display_name": _site_name(site),
         "name": _site_name(site),
         "description": site.descriptive.get("description")
@@ -322,6 +320,16 @@ def _site_row_values(site: SiteRef, *, org_id: UUID) -> dict[str, Any]:
         "descriptive": _site_descriptive(site),
         "deleted_at": None,
         "deleted_by": None,
+    }
+
+
+def _site_row_values(site: SiteRef, *, org_id: UUID) -> dict[str, Any]:
+    """Build one tenant-stamped row for the PostgreSQL site upsert."""
+    return {
+        "org_id": org_id,
+        "provider_id": site.provider_id,
+        "external_id": site.external_id,
+        **_site_content(site),
     }
 
 
@@ -471,25 +479,49 @@ async def _existing_devices(
     return found
 
 
-async def _existing_site_external_keys(
+SITE_UPSERT_REFRESHED_COLUMNS = (
+    "display_name",
+    "name",
+    "description",
+    "location",
+    "tags",
+    "descriptive",
+    "deleted_at",
+    "deleted_by",
+)
+"""The columns a provider re-sync writes on an existing site row."""
+
+
+async def _existing_site_values(
     sites: list[SiteRef], db: AsyncSession
-) -> set[tuple[str, str]]:
-    keys = [_site_key(site) for site in sites]
-    found: set[tuple[str, str]] = set()
-    for page in key_pages(keys):
+) -> dict[tuple[str, str], dict[str, Any]]:
+    """The provider-owned columns of each site that already has a row."""
+    columns = [getattr(Site, name) for name in SITE_UPSERT_REFRESHED_COLUMNS]
+    found: dict[tuple[str, str], dict[str, Any]] = {}
+    for page in key_pages([_site_key(site) for site in sites]):
         rows = (
             await db.execute(
-                select(Site.provider_id, Site.external_id).where(
+                select(Site.provider_id, Site.external_id, *columns).where(
                     tuple_(Site.provider_id, Site.external_id).in_(page)
                 )
             )
         ).all()
-        found.update(
-            (str(row.provider_id), str(row.external_id))
-            for row in rows
-            if row.external_id is not None
-        )
+        for row in rows:
+            if row.external_id is not None:
+                found[(str(row.provider_id), str(row.external_id))] = {
+                    name: getattr(row, name) for name in SITE_UPSERT_REFRESHED_COLUMNS
+                }
     return found
+
+
+def _site_changed(site: SiteRef, stored: dict[str, Any]) -> bool:
+    """Whether the upsert would change the stored columns of an existing site.
+
+    The incoming values go through JSON first, as the ``tags`` and
+    ``descriptive`` columns store them.
+    """
+    incoming = json.loads(json.dumps(_site_content(site)))
+    return any(incoming[name] != stored[name] for name in SITE_UPSERT_REFRESHED_COLUMNS)
 
 
 async def _site_ids_by_external_key(
@@ -516,9 +548,11 @@ async def _site_ids_by_external_key(
 
 async def _apply_site_parent_links(
     sites: list[SiteRef], site_ids_by_key: dict[tuple[str, str], UUID], db: AsyncSession
-) -> None:
+) -> set[tuple[str, str]]:
+    """Link each site to its parent; returns the keys of the sites whose parent changed."""
+    changed: set[tuple[str, str]] = set()
     if not sites or not site_ids_by_key:
-        return
+        return changed
     rows: list[Site] = []
     for page in key_pages([_site_key(site) for site in sites]):
         rows.extend(
@@ -531,7 +565,6 @@ async def _apply_site_parent_links(
             .all()
         )
     sites_by_key = {_site_key(site): site for site in sites}
-    changed = False
     for row in rows:
         if row.external_id is None:
             continue
@@ -545,9 +578,10 @@ async def _apply_site_parent_links(
                 parent_id = None
         if row.parent_id != parent_id:
             row.parent_id = parent_id
-            changed = True
+            changed.add((row.provider_id, row.external_id))
     if changed:
         await db.flush()
+    return changed
 
 
 def site_upsert_statement(rows: list[dict[str, Any]]) -> Any:
@@ -560,16 +594,7 @@ def site_upsert_statement(rows: list[dict[str, Any]]) -> Any:
     excluded = insert_stmt.excluded
     return insert_stmt.on_conflict_do_update(
         index_elements=[Site.provider_id, Site.external_id],
-        set_={
-            "display_name": excluded.display_name,
-            "name": excluded.name,
-            "description": excluded.description,
-            "location": excluded.location,
-            "tags": excluded.tags,
-            "descriptive": excluded.descriptive,
-            "deleted_at": None,
-            "deleted_by": None,
-        },
+        set_={name: excluded[name] for name in SITE_UPSERT_REFRESHED_COLUMNS},
     ).returning(Site.id, Site.provider_id, Site.external_id)
 
 
@@ -580,10 +605,15 @@ async def _materialize_site_refs(
     if not site_refs:
         return {}
 
-    existing_keys = await _existing_site_external_keys(site_refs, db)
+    # Read before the upsert, which returns a row whether or not it changed it.
+    existing = await _existing_site_values(site_refs, db)
     site_keys = {_site_key(site) for site in site_refs}
-    result.site_created_count = len(site_keys - existing_keys)
-    result.site_updated_count = len(existing_keys & site_keys)
+    changed_keys = {
+        key
+        for site in site_refs
+        if (key := _site_key(site)) in existing and _site_changed(site, existing[key])
+    }
+    result.site_created_count = len(site_keys - existing.keys())
 
     dialect_name = db.bind.dialect.name if db.bind is not None else ""
     if dialect_name == "postgresql":
@@ -646,7 +676,8 @@ async def _materialize_site_refs(
     }
     if parent_keys:
         site_ids_by_key.update(await _site_ids_by_external_key(parent_keys, db))
-    await _apply_site_parent_links(site_refs, site_ids_by_key, db)
+    relinked_keys = await _apply_site_parent_links(site_refs, site_ids_by_key, db)
+    result.site_updated_count = len(changed_keys | (relinked_keys & existing.keys()))
     for key in site_keys:
         site_id = site_ids_by_key.get(key)
         if site_id is not None:
