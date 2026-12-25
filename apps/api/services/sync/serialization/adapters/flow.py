@@ -15,14 +15,14 @@ from __future__ import annotations
 import copy
 import hashlib
 import logging
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Sequence, Set
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Protocol
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, ValidationError
-from sqlalchemy import select
+from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core.enums import PlatformSyncChangeKind, PlatformSyncResourceFamily, SyncMode
@@ -704,12 +704,23 @@ class FlowAdapter(PlatformSyncAdapter):
         device names, and git repository ids are translated to repository
         names.
         """
+        return await self._export_rows(db, select(FlowDefinition))
+
+    async def export_named_items(
+        self, db: AsyncSession, names: Set[str]
+    ) -> list[AdapterExportItem]:
+        """Export the flows called ``names``, with their attachments."""
+        return await self._export_rows(
+            db, select(FlowDefinition).where(FlowDefinition.name.in_(names))
+        )
+
+    async def _export_rows(
+        self, db: AsyncSession, query: Select[tuple[FlowDefinition]]
+    ) -> list[AdapterExportItem]:
         all_rows = (
             (
                 await db.execute(
-                    select(FlowDefinition)
-                    .where(FlowDefinition.deleted_at.is_(None))
-                    .order_by(
+                    query.where(FlowDefinition.deleted_at.is_(None)).order_by(
                         FlowDefinition.name.asc(),
                         FlowDefinition.version.desc(),
                         FlowDefinition.created_at.desc(),

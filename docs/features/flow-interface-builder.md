@@ -468,8 +468,11 @@ devices that match then.
 - **Preview** (`POST /flows/{id}/interface/preview-resolve`) resolves the query
   the same way and reports the same refusals as errors.
 
-The run form shows a query default under the device picker and leaves the
-field empty, so run creation applies the query; picking devices replaces it.
+While no devices are picked, the run form shows the query in the device field
+itself, for example **Default: devices matching tag.role = edge**. The default
+is not submitted, so run creation applies the query; picking devices replaces
+it. Clearing the picked devices leaves the field empty (**No devices
+selected**) and does not bring the default back.
 
 **In the form editor**, a device field's Properties tab sets all of this:
 

@@ -312,7 +312,7 @@ async def test_registry_credential(
 
     host = credential.host
     try:
-        resolver = await build_org_scoped_resolver(db, credential.org_id)
+        resolver = await build_org_scoped_resolver(db, credential.org_id, [credential.password_ref])
         password = resolver.resolve_string(credential.password_ref)
     except Exception as exc:
         # Class name only: the message could carry the secret path or the

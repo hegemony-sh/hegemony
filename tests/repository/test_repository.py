@@ -2118,11 +2118,11 @@ class TestResolveRepositoryConnection:
             def read(self, path):
                 return {"access": "SHAREDAK", "secret": "SHAREDSK"}
 
-        async def fake_backends(db):
+        async def fake_backends(db, refs):
             return {"vault": FakeBackend()}
 
         monkeypatch.setattr(
-            "apps.api.services.storage.connections._build_api_backends", fake_backends
+            "apps.api.services.storage.connections.get_backend_clients", fake_backends
         )
         settings = MagicMock(s3_region="us-east-1")
         monkeypatch.setattr("apps.api.services.storage.s3.get_settings", lambda: settings)
@@ -2830,11 +2830,11 @@ class TestSharedNamespaceAdmissionForRepositoryRefs:
             def read(self, path):
                 return {"access": "SHAREDAK", "secret": "SHAREDSK"}
 
-        async def fake_backends(db):
+        async def fake_backends(db, refs):
             return {"vault": FakeBackend()}
 
         monkeypatch.setattr(
-            "apps.api.services.storage.connections._build_api_backends", fake_backends
+            "apps.api.services.storage.connections.get_backend_clients", fake_backends
         )
         monkeypatch.setattr(
             "apps.api.services.storage.connections.get_settings",

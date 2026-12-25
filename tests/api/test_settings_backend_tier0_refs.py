@@ -379,3 +379,122 @@ async def test_get_backend_client_for_resolves_env_refs(db_session: AsyncSession
     finally:
         secret_clients.clear_backend_client_cache()
         reg._BACKEND_TYPES.pop("env_ref_main_test", None)
+
+
+class _StoreClient:
+    """A bootstrap backend whose one secret the test can rotate behind the cache's back."""
+
+    built: list["_StoreClient"] = []
+    token = "first"
+
+    def __init__(self, config):
+        type(self).built.append(self)
+
+    def read(self, _path):
+        return {"token": type(self).token}
+
+
+class _ConsumerClient:
+    """A backend that signs in with whatever its config resolves to."""
+
+    built: list["_ConsumerClient"] = []
+
+    def __init__(self, config):
+        self.config = config
+        type(self).built.append(self)
+
+
+@pytest.fixture
+async def stored_backends(db_session: AsyncSession):
+    """``boot`` (bootstrap), ``op`` (its token is a secret in ``boot``) and ``env``."""
+    reg.ensure_backends_loaded()
+    factories = {"store_test": _StoreClient, "consumer_test": _ConsumerClient}
+    for backend_type, factory in factories.items():
+        reg.SecretBackendRegistry().register_backend_type(
+            backend_type=backend_type,
+            display_name=backend_type,
+            description="d",
+            factory=factory,
+            config_schema={"type": "object"},
+        )
+        factory.built = []
+    _StoreClient.token = "first"
+    for scheme, backend_type, config in (
+        ("boot", "store_test", {}),
+        ("op", "consumer_test", {"token": "{{ secret('boot://op/token') }}"}),
+        ("env", "consumer_test", {"token": "{{ env('HEGEMONY_TEST_ENV_TOKEN') }}"}),
+    ):
+        backend = _tier0_backend(scheme)
+        backend.type = backend_type
+        backend.config = config
+        db_session.add(backend)
+    await db_session.commit()
+    secret_clients.clear_backend_client_cache()
+    yield
+    secret_clients.clear_backend_client_cache()
+    for backend_type in factories:
+        reg._BACKEND_TYPES.pop(backend_type, None)
+
+
+OP_REF = "{{ secret('op://git/token') }}"
+ENV_REF = "{{ secret('env://git/token') }}"
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("stored_backends")
+async def test_get_backend_clients_builds_what_a_reference_needs_once(
+    db_session: AsyncSession, monkeypatch
+) -> None:
+    monkeypatch.setenv("HEGEMONY_TEST_ENV_TOKEN", "x")
+
+    assert await secret_clients.get_backend_clients(db_session, [None, "{{ env('X') }}"]) == {}
+    assert (_StoreClient.built, _ConsumerClient.built) == ([], [])
+
+    first = await secret_clients.get_backend_clients(db_session, [OP_REF])
+    again = await secret_clients.get_backend_clients(db_session, [OP_REF])
+    assert first == again == {"op": _ConsumerClient.built[0]}
+    # Only the backend holding its token was built besides it, and each just once.
+    assert (len(_StoreClient.built), len(_ConsumerClient.built)) == (1, 1)
+
+    # A scheme no backend has: the resolver's error lists the ones there are.
+    unknown = await secret_clients.get_backend_clients(
+        db_session, ["{{ secret('nope://git/token') }}"]
+    )
+    assert set(unknown) == {"boot", "op", "env"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("stored_backends")
+async def test_get_backend_clients_replaces_a_client_whose_credential_was_rotated(
+    db_session: AsyncSession, monkeypatch
+) -> None:
+    """Rotated where this process gets no invalidation: the store itself, the environment."""
+    monkeypatch.setenv("HEGEMONY_TEST_ENV_TOKEN", "first")
+    refs = [OP_REF, ENV_REF]
+    before = await secret_clients.get_backend_clients(db_session, refs)
+    assert [before[s].config["token"] for s in ("op", "env")] == ["first", "first"]
+
+    _StoreClient.token = "second"
+    monkeypatch.setenv("HEGEMONY_TEST_ENV_TOKEN", "second")
+    after = await secret_clients.get_backend_clients(db_session, refs)
+    assert [after[s].config["token"] for s in ("op", "env")] == ["second", "second"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("stored_backends")
+async def test_a_client_built_across_an_invalidation_is_not_cached(
+    db_session: AsyncSession, monkeypatch
+) -> None:
+    """Its credential was read before the rotation that dropped the cache."""
+    monkeypatch.setenv("HEGEMONY_TEST_ENV_TOKEN", "x")
+    build = _ConsumerClient.__init__
+
+    def rotated_meanwhile(self, config) -> None:
+        build(self, config)
+        secret_clients.clear_backend_client_cache()
+
+    monkeypatch.setattr(_ConsumerClient, "__init__", rotated_meanwhile)
+    stale = await secret_clients.get_backend_clients(db_session, [ENV_REF])
+    monkeypatch.setattr(_ConsumerClient, "__init__", build)
+    fresh = await secret_clients.get_backend_clients(db_session, [ENV_REF])
+    assert fresh["env"] is not stale["env"]
