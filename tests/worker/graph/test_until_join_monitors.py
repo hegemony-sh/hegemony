@@ -96,8 +96,10 @@ class _Workflow:
         patched: bool | set[str] = True,
         start_results: dict[str, StepOutput | Exception] | None = None,
         stop_result: bool = True,
+        cancelled: bool = False,
     ) -> None:
         self._run_vars: dict = {}
+        self._cancelled = cancelled
         # True/False answers every patch alike; a set names the patches present.
         self._patched = patched
         # What execute_step answers, by step id (success when not named).
@@ -120,6 +122,9 @@ class _Workflow:
         if isinstance(self._patched, bool):
             return self._patched
         return patch_id in self._patched
+
+    def cancellation_reason(self) -> str | None:
+        return "" if self._cancelled else None
 
     def now(self):
         from datetime import UTC, datetime
@@ -457,7 +462,7 @@ async def test_a_monitor_whose_start_activity_failed_fails_its_step(monkeypatch)
 
 @pytest.mark.asyncio
 async def test_a_cancelled_monitor_start_takes_no_failure_edge(monkeypatch):
-    """A cancelled start means the run is being cancelled, not that the step failed."""
+    """Cancelling the run during the start ends it cancelled; the step did not fail."""
     cancelled = ActivityError(
         "Activity task cancelled",
         scheduled_event_id=1,
@@ -468,14 +473,15 @@ async def test_a_cancelled_monitor_start_takes_no_failure_edge(monkeypatch):
         retry_state=RetryState.CANCEL_REQUESTED,
     )
     cancelled.__cause__ = TemporalCancelledError("cancelled")
-    wf = _Workflow(start_results={"mon": cancelled})
+    wf = _Workflow(start_results={"mon": cancelled}, cancelled=True)
     engine = _engine(_fork_graph(), wf, monkeypatch)
     state = GraphExecutionState()
     state.enqueue("fork", None)
 
-    result = await asyncio.wait_for(engine.run(state), timeout=15)
+    with pytest.raises(TemporalCancelledError):
+        await asyncio.wait_for(engine.run(state), timeout=15)
 
-    assert result["success"] is False
+    assert "update_run_status" not in [name for name, _ in wf.activity_calls]
     assert "alert" not in wf.started
     assert not [event for event in wf.events("error") if event.startswith("Step 'mon'")]
 

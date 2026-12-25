@@ -290,4 +290,4 @@ together. `GET /runs/filter-options` takes the same two flags.
 | `WAITING_WINDOW` | Waiting for its [maintenance window](../features/maintenance-windows.md) to open; move the window or start now from the banner. |
 | `SUCCESS` | Finished, every step succeeded. |
 | `FAILED` | Finished with a failed step; the header shows the error. |
-| `CANCELLED` | Stopped by a user before finishing. |
+| `CANCELLED` | Stopped before finishing, by a user or by the parent run. The status is final. |

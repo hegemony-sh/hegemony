@@ -36,7 +36,7 @@ from apps.api.services.run_events import (
 )
 from apps.api.services.run_status_sync import sync_run_status_from_temporal
 from apps.api.services.runs import create_run_from_request
-from packages.core.enums import EventKind, RunStatus, RunTriggerSource
+from packages.core.enums import EventKind, RunStatus, RunTriggerSource, StepStatus
 from tests.tenancy_helpers import org_ctx
 
 ALICE = Principal(sub="alice-sub", username="alice", realm_roles=["operator"])
@@ -55,7 +55,7 @@ _DEFINITION = {
 @pytest.fixture
 def fake_temporal(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     """Stand in for Temporal everywhere a run is started or cancelled."""
-    state = SimpleNamespace(start_error=None, cancelled=[])
+    state = SimpleNamespace(start_error=None, cancelled=[], notified=[], notify_error=None)
 
     async def _cancel() -> None:
         state.cancelled.append(True)
@@ -72,12 +72,16 @@ def fake_temporal(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     async def _client() -> _Client:
         return _Client()
 
-    async def _notify(**_kwargs: Any) -> dict:
+    async def _notify(**kwargs: Any) -> dict:
+        state.notified.append(kwargs["event"])
+        if state.notify_error is not None:
+            raise state.notify_error
         return {}
 
     for module in ("apps.api.services.runs", "apps.api.routers.runs", "apps.api.routers.internal"):
         monkeypatch.setattr(f"{module}.get_temporal_client", _client)
-    monkeypatch.setattr("apps.api.routers.runs.trigger_notification_workflow", _notify)
+    for module in ("apps.api.routers.runs", "apps.api.routers.internal"):
+        monkeypatch.setattr(f"{module}.trigger_notification_workflow", _notify)
     return state
 
 
@@ -398,6 +402,38 @@ async def test_a_run_cancelled_by_a_person_gets_one_finished_line(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "update",
+    [
+        {"status": "FAILED", "error_message": "Activity cancelled", "finished_at": "2030-01-01"},
+        {"status": "SUCCESS", "terminal_node_id": "end"},
+        {"status": "RUNNING", "started_at": "2030-01-01"},
+    ],
+)
+async def test_a_cancelled_run_stays_cancelled_whatever_the_worker_reports(
+    db_session: AsyncSession, default_org, fake_temporal, monkeypatch, update
+):
+    async def _destinations(*_args: Any, **_kwargs: Any) -> tuple[list[dict], list[str]]:
+        return [{"id": "d1"}], ["Ops"]
+
+    monkeypatch.setattr(
+        "apps.api.routers.internal.get_notification_destinations_for_event", _destinations
+    )
+    flow = await _committed_flow(db_session, default_org.id)
+    run = await _make_run(db_session, default_org, RunStatus.RUNNING, flow_id=flow.id)
+    await cancel_run(run_id=run.id, principal=ALICE, org=org_ctx(default_org), db=db_session)
+    finished_at = run.finished_at
+
+    answer = await update_run_internal(run_id=run.id, update=update, db=db_session)
+
+    await db_session.refresh(run)
+    assert answer == {"status": "ok", "notification": None}
+    assert (run.status, run.error_message) == (RunStatus.CANCELLED, None)
+    assert (run.started_at, run.finished_at) == (None, finished_at)
+    assert fake_temporal.notified == ["run.cancelled"]
+
+
+@pytest.mark.asyncio
 async def test_a_second_path_ending_the_run_at_the_same_time_adds_no_second_line(
     db_session: AsyncSession, default_org
 ):
@@ -423,16 +459,36 @@ async def test_a_second_path_ending_the_run_at_the_same_time_adds_no_second_line
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("notify_error", [None, RuntimeError("no Temporal")])
 async def test_a_child_run_cancelled_by_its_parent_says_so(
-    db_session: AsyncSession, default_org, fake_temporal
+    db_session: AsyncSession, default_org, fake_temporal, notify_error
 ):
+    fake_temporal.notify_error = notify_error
     parent = await _make_run(db_session, default_org, RunStatus.RUNNING, name="brave-otter")
     child = await _make_run(db_session, default_org, RunStatus.RUNNING, parent_run_id=parent.id)
+    running_step = StepRun(
+        id=uuid4(),
+        run_id=child.id,
+        step_id="slow",
+        execution_key="slow_1",
+        name="Slow",
+        handler="general.noop",
+        sequence=0,
+        status=StepStatus.RUNNING,
+    )
+    db_session.add(running_step)
+    await db_session.commit()
 
-    await cancel_run_internal(run_id=child.id, db=db_session)
+    # Temporal may retry the parent's step: the second call changes nothing.
+    for _ in range(2):
+        answer = await cancel_run_internal(run_id=child.id, db=db_session)
+        assert answer["status"] == "CANCELLED"
 
     (finished,) = _finished(await _events(db_session, child.id))
     assert finished.message == "Run cancelled by parent run 'brave-otter'"
+    await db_session.refresh(running_step)
+    assert running_step.status == StepStatus.CANCELLED
+    assert fake_temporal.notified == ["run.cancelled"]
 
 
 @pytest.mark.asyncio
