@@ -309,7 +309,7 @@ class _FakeResolver:
 class TestLoginProbeEndpoint:
     @pytest.mark.asyncio
     async def test_private_hosts_are_refused_before_any_request(self, api_client, monkeypatch):
-        async def _resolver(_db, _org_id):
+        async def _resolver(_db, _org_id, _refs):
             return _FakeResolver("the-password")
 
         def _unexpected(*_args, **_kwargs):  # pragma: no cover - guard
@@ -336,7 +336,7 @@ class TestLoginProbeEndpoint:
     async def test_a_verified_login_stamps_last_connected_at(self, api_client, monkeypatch):
         seen: list[tuple[str, str, str]] = []
 
-        async def _resolver(_db, _org_id):
+        async def _resolver(_db, _org_id, _refs):
             return _FakeResolver("the-password")
 
         async def _probe(host, username, password, **kwargs):
@@ -370,7 +370,7 @@ class TestLoginProbeEndpoint:
     async def test_an_unresolvable_reference_reports_the_class_name_only(
         self, api_client, monkeypatch
     ):
-        async def _resolver(_db, _org_id):
+        async def _resolver(_db, _org_id, _refs):
             return _FakeResolver(KeyError("vault://orgs/default/registry/ghcr"))
 
         monkeypatch.setattr(rc_router, "validate_url_for_ssrf", lambda _url: None)

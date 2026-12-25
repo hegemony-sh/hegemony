@@ -82,10 +82,10 @@ class PlatformSinkServices:
             return None
         if not is_sink_secret_ref(ref):
             raise ValueError(f"{source}: a credential must be a reference ({REFERENCE_HINT})")
-        from ..git_ops import _build_api_backends
+        from ..secret_clients import get_backend_clients
 
         async with self._session_factory() as db:
-            backends = await _build_api_backends(db)
+            backends = await get_backend_clients(db, [ref])
         resolver = TemplateResolver(
             backends=backends,
             secrets_dir=get_settings().secrets_dir,

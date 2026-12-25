@@ -14,6 +14,7 @@ quietly yielding an empty export.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Set
 from dataclasses import dataclass
 from typing import Any
 
@@ -93,6 +94,16 @@ class PlatformSyncAdapter(ABC):
     @abstractmethod
     async def export_items(self, db: AsyncSession) -> list[AdapterExportItem]:
         """Export every live row of this family as a bundle-ready item."""
+
+    async def export_named_items(
+        self, db: AsyncSession, names: Set[str]
+    ) -> list[AdapterExportItem]:
+        """Export at least the live rows called ``names``, each as :meth:`export_items` would.
+
+        For comparing a few entries with live state. The default exports them
+        all; a family whose rows are costly to export overrides it.
+        """
+        return await self.export_items(db)
 
     @abstractmethod
     async def load_live_payloads(self, db: AsyncSession) -> dict[str, dict[str, Any]]:

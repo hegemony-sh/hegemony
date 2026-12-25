@@ -140,7 +140,11 @@ fingerprint and has no TTL at all; it is cleared explicitly, on a backend update
 `invalidate_dependent_backend_clients`. What keeps a cached API client from pinning a
 stale credential is not expiry but the `*_file` indirection described above: the config
 carries the credential's **path**, so the path never changes when the file behind it does,
-and the plugin re-reads it at the next authentication. So 60 seconds is the worker's
+and the plugin re-reads it at the next authentication. The API's own credential lookups
+(Git, file repositories, registry logins, inventory providers, audit sinks) share these
+clients and additionally compare the resolved config on every use, so a credential a
+config takes from `env()`, `file()` or another backend is picked up without an
+invalidation too. So 60 seconds is the worker's
 window specifically — do not read it as a guarantee covering both.
 
 The `hegemony-bootstrap` credential is the one exception: its secret ID does not

@@ -14,7 +14,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.models import InventoryProviderConfig
-from apps.api.services.git_ops import _build_api_backends, _resolve_owning_org_scope
+from apps.api.services.git_ops import _resolve_owning_org_scope
+from apps.api.services.secret_clients import get_backend_clients
 from hegemony_inventory_sdk import ProviderErrorCode
 from packages.core import get_settings
 from packages.core.templates.resolver import TemplateResolver
@@ -79,7 +80,7 @@ async def resolved_provider_token(
     try:
         if token_ref:
             try:
-                backends = await _build_api_backends(db)
+                backends = await get_backend_clients(db, [token_ref])
             except Exception as exc:
                 raise InventoryProviderError(
                     ProviderErrorEnvelope(

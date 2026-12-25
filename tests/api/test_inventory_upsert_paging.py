@@ -63,11 +63,11 @@ def _device(index: int, *, site: SiteRef | None = None, version: str = "1") -> D
     )
 
 
-def _site(index: int, *, parent: str | None = None) -> SiteRef:
+def _site(index: int, *, parent: str | None = None, name: str | None = None) -> SiteRef:
     return SiteRef(
         provider_id=PROVIDER,
         external_id=f"site-{index}",
-        name=f"site {index}",
+        name=name or f"site {index}",
         parent_external_id=parent,
     )
 
@@ -190,15 +190,28 @@ async def test_device_and_site_page_loops_merge_every_page(db_session: AsyncSess
     ).scalars()
     assert list(parents) == [root_id] * 249
 
+    # Every site but the root moves on; one of them only by losing its parent.
+    changed = [
+        root,
+        _site(1),
+        *(_site(i, parent=root.external_id, name=f"renamed {i}") for i in range(2, 250)),
+    ]
     second = await materialize_device_descriptors(
-        [_device(i, site=sites[i % len(sites)], version="2") for i in range(301)],
+        [_device(i, site=changed[i % len(changed)], version="2") for i in range(301)],
         db_session,
-        sites=sites,
+        sites=changed,
         selector_type="provider_auto_sync",
         selector_index=0,
     )
     assert (second.created_count, second.updated_count) == (0, 301)
-    assert (second.site_created_count, second.site_updated_count) == (0, 250)
+    assert (second.site_created_count, second.site_updated_count) == (0, 249)
+
+    # A site sent as it is stored is neither created nor updated.
+    third = await materialize_device_descriptors(
+        [], db_session, sites=changed, selector_type="provider_auto_sync", selector_index=0
+    )
+    assert (third.site_created_count, third.site_updated_count) == (0, 0)
+    assert third.site_ids == second.site_ids
 
     # The restore passes page their id lists too: mark everything stale, then
     # restore through the same ids the materialization returned.
@@ -211,6 +224,17 @@ async def test_device_and_site_page_loops_merge_every_page(db_session: AsyncSess
     site_statuses = (await db_session.execute(select(Site.sync_status))).scalars().all()
     assert set(device_statuses) == {"active"} and len(device_statuses) == 301
     assert set(site_statuses) == {"active"} and len(site_statuses) == 250
+
+
+@pytest.mark.asyncio
+async def test_a_parent_listed_later_counts_the_child_as_updated(db_session: AsyncSession) -> None:
+    """The child's own columns stay as stored; only its link to the parent changes."""
+    child, parent = _site(1, parent="site-2"), _site(2)
+    for sites, counts in (([child], (1, 0)), ([child, parent], (1, 1)), ([child, parent], (0, 0))):
+        result = await materialize_device_descriptors(
+            [], db_session, sites=sites, selector_type="provider_auto_sync", selector_index=0
+        )
+        assert (result.site_created_count, result.site_updated_count) == counts
 
 
 @pytest.mark.asyncio
@@ -313,6 +337,7 @@ async def test_postgresql_upserts_past_the_old_bind_ceiling() -> None:
             )
             await session.commit()
             assert (again.created_count, again.updated_count) == (0, _PG_DEVICES)
+            assert (again.site_created_count, again.site_updated_count) == (0, 0)
             assert (objects_again.created_count, objects_again.updated_count) == (0, _PG_OBJECTS)
             versions = (
                 await session.execute(
