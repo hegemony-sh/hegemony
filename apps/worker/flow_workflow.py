@@ -101,6 +101,14 @@ _PATCH_WIRED_EXPIRY_KEEPS_RUN_GOING = "wired-expiry-keeps-run-going"
 # A run that paused before the patch replays the old order.
 _PATCH_PAUSE_EVENT_BEFORE_PAUSED_STATUS = "pause-event-before-paused-status"
 
+# Workflow patch: a Pause step that times out while the run goes on (its
+# Failure output is wired, or other branches still have work) puts the run back
+# to RUNNING. Before the patch the timeout marked the run FAILED (a "Run
+# failed" event, the failure notification, and an error left on a run that then
+# succeeded); a run that timed out that way replays, and carries on, as it
+# recorded. When nothing is left to run the timeout fails the run either way.
+_PATCH_TIMED_OUT_PAUSE_KEEPS_RUN_GOING = "timed-out-pause-keeps-run-going"
+
 
 @dataclass
 class FlowInput:
@@ -729,7 +737,7 @@ class FlowExecutionWorkflow:
 
                 if expired_wired and workflow.patched(_PATCH_WIRED_EXPIRY_KEEPS_RUN_GOING):
                     # The engine follows the Expired output: the run goes on.
-                    await self._resume_run_after_approval(run_id, "timeout")
+                    await self._resume_run_after_wait(run_id, "timeout")
                     # The outcome is named, not read from the error text.
                     return {
                         "success": False,
@@ -852,7 +860,7 @@ class FlowExecutionWorkflow:
             )
 
             # Back to RUNNING, monitors resumed, approval state cleared.
-            await self._resume_run_after_approval(run_id, "approval")
+            await self._resume_run_after_wait(run_id, "approval")
             return {"success": True}
 
         else:  # reject
@@ -890,7 +898,7 @@ class FlowExecutionWorkflow:
             rejected_error = f"Approval rejected: {comment or 'No reason given'}"
             if rejected_wired and workflow.patched(_PATCH_WIRED_REJECTION_KEEPS_RUN_GOING):
                 # The engine follows the Rejected output: the run goes on.
-                await self._resume_run_after_approval(run_id, "rejection")
+                await self._resume_run_after_wait(run_id, "rejection")
                 # Named, not read from the error text: a comment that says
                 # "timed out" must not send the run down the Expired output.
                 return {"success": False, "error": rejected_error, "outcome": OUTCOME_REJECTED}
@@ -920,12 +928,13 @@ class FlowExecutionWorkflow:
                 failed["outcome"] = OUTCOME_REJECTED
             return failed
 
-    async def _resume_run_after_approval(self, run_id: str, reason: str) -> None:
-        """Put the run back to RUNNING after a blocking approval it goes on from.
+    async def _resume_run_after_wait(self, run_id: str, reason: str) -> None:
+        """Put the run back to RUNNING after a blocking wait it goes on from.
 
-        For a rejection or timeout whose output is wired: the step failed, but
-        the run follows that output, so it is not failed. Monitors the step
-        paused resume and the approval state clears, as on approval.
+        For an approval's decision, and for a rejection or timeout (of an
+        approval or a Pause) the run goes on from: the step failed, but the
+        run did not. Monitors the step paused resume and the approval state
+        clears.
         """
         result: UpdateRunStatusOutput = await workflow.execute_activity(
             update_run_status,
@@ -1026,7 +1035,10 @@ class FlowExecutionWorkflow:
         }
 
     async def _execute_pause_step(
-        self, step: dict[str, Any], flow_input: FlowInput
+        self,
+        step: dict[str, Any],
+        flow_input: FlowInput,
+        run_goes_on: bool = False,
     ) -> dict[str, Any]:
         """Execute a pause step (control.pause handler).
 
@@ -1035,6 +1047,10 @@ class FlowExecutionWorkflow:
         2. Updates run status to PAUSED
         3. Waits for the resume signal (or optional timeout)
         4. Completes the step SUCCESS on resume, FAILED on timeout
+
+        ``run_goes_on`` says the run has somewhere to go after a timeout (the
+        step's Failure output is wired, or other branches still have work): the
+        timeout then puts the run back to RUNNING instead of failing it.
 
         Returns:
             dict with success, error, and optional failed_at_step_id
@@ -1198,7 +1214,11 @@ class FlowExecutionWorkflow:
                 retry_policy=RetryPolicy(maximum_attempts=3),
             )
 
-            # Update run status to FAILED
+            if run_goes_on and workflow.patched(_PATCH_TIMED_OUT_PAUSE_KEEPS_RUN_GOING):
+                await self._resume_run_after_wait(run_id, "pause timeout")
+                return {"success": False, "error": "Pause timed out"}
+
+            # Nothing left to run: the run stops here, failed.
             result: UpdateRunStatusOutput = await workflow.execute_activity(
                 update_run_status,
                 args=[run_id, RunStatus.FAILED.value, "Pause timed out", step_id],

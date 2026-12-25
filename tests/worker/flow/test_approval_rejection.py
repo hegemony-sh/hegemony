@@ -228,7 +228,7 @@ def _engine(
 async def test_the_engine_tells_the_approval_whether_rejected_is_wired(wire_rejected):
     engine, seen = _engine(wire_rejected)
 
-    outcome = await engine._execute_approval(_step())
+    outcome = await engine._execute_approval(GraphExecutionState(), _step())
 
     assert outcome == OUTCOME_REJECTED
     assert seen == [{"rejected_wired": wire_rejected, "expired_wired": False}]
@@ -304,7 +304,7 @@ async def test_a_run_timed_out_before_the_patch_replays_as_it_failed(monkeypatch
 async def test_the_engine_tells_the_approval_whether_expired_is_wired(wire_expired):
     engine, seen = _engine(False, wire_expired, error="Approval timed out")
 
-    outcome = await engine._execute_approval(_step())
+    outcome = await engine._execute_approval(GraphExecutionState(), _step())
 
     assert outcome == OUTCOME_EXPIRED
     assert seen == [{"rejected_wired": False, "expired_wired": wire_expired}]
