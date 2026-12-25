@@ -87,6 +87,23 @@ split JSON line gets neither a severity nor the audit mark. Splunk and OTLP
 keep those attributes, so the parts can be joined by `partial_id` there;
 syslog carries only the text.
 
+Mirrored audit entries (`audit_entry_committed`) are kept under that limit: the
+API shortens an entry whose log line would exceed 14 KiB. The line then carries
+`details_truncated: true` and `details_original_bytes`, the size of the full
+`details_json`. In `details_json`, the largest values are replaced by their
+`sha256` digest and size, the `before` and `after` states first and the field
+names in `changes` last; if that is not enough, `details_json` is empty. A user
+agent over 256 characters is cut as well. The entry's id, event type, actor,
+resource and outcome are always complete.
+
+The database keeps the entry as it was recorded. To fetch it, take `audit.id`
+from the line and call `GET /audit-logs/{id}` with an account that may read the
+[audit log](../features/audit-log.md).
+
+Entries that never reached the database (`audit_entry_rolled_back`,
+`audit_entry_orphaned`, `audit_write_failed`) are not shortened, because the log
+line is their only record. A long one is still split.
+
 ## Log rotation
 
 Rotation applies to every stack, with or without the overlay. With it, the

@@ -13,6 +13,8 @@ raises; the ORM refuses to modify or delete a row; and the handlers that
 used to commit before emitting now emit first.
 """
 
+import copy
+import json
 import logging
 from typing import Any
 from uuid import uuid4
@@ -27,6 +29,7 @@ from apps.api.audit_coverage import get_route_policy
 from apps.api.audit_session import AUDIT_PENDING_KEY, AuditImmutableError
 from apps.api.models import AuditLog, RunEvent
 from packages.core.enums import AuditAction, AuditOutcome, AuditResourceType
+from packages.core.logging_setup import ContextInjectingJsonFormatter
 
 AUDIT_LOGGER = "hegemony.audit"
 
@@ -124,6 +127,142 @@ async def test_committed_entries_are_mirrored_when_enabled(db_session, caplog, m
     mirrored = _records(caplog, "audit_entry_committed")
     assert len(mirrored) == 1
     assert mirrored[0].audit["id"] == str(entry.id)  # type: ignore[attr-defined]
+
+
+#: Docker splits a log line longer than this.
+DOCKER_LINE_LIMIT = 16 * 1024
+
+
+def _nested(depth: int) -> dict[str, Any]:
+    value: dict[str, Any] = {}
+    for _ in range(depth):
+        value = {"n": value}
+    return value
+
+
+async def _commit_mirrored(db_session, caplog, monkeypatch, **overrides) -> tuple[AuditLog, bytes]:
+    """Commit one entry with the mirror on; return it and the line the API writes."""
+    from packages.core.settings import get_settings
+
+    monkeypatch.setattr(get_settings(), "audit_log_mirror", True)
+    # Above every case here, so the row is stored whole.
+    monkeypatch.setattr(get_settings(), "audit_details_max_bytes", 10_000_000)
+    with caplog.at_level(logging.INFO, logger=AUDIT_LOGGER):
+        entry = await _emit(db_session, **overrides)
+        await db_session.commit()
+    (record,) = _records(caplog, "audit_entry_committed")
+    return entry, ContextInjectingJsonFormatter().format(record).encode("utf-8")
+
+
+@pytest.mark.asyncio
+async def test_a_large_entry_is_mirrored_in_one_short_line_and_stored_whole(
+    db_session, caplog, monkeypatch
+):
+    before = {"name": "edge-1", "notes": "ž" * 10_000}
+    after = {"name": "edge-2", "notes": "🔧" * 10_000}
+    entry, line = await _commit_mirrored(
+        db_session,
+        caplog,
+        monkeypatch,
+        actor_sub="user-1",
+        resource_name="edge-2",
+        before_state=before,
+        after_state=after,
+    )
+
+    assert len(line) < DOCKER_LINE_LIMIT
+    audit = json.loads(line)["audit"]
+    await db_session.refresh(entry)
+    stored = entry.details_json
+    assert (stored["before"], stored["after"]) == (before, after)
+    assert audit["details_truncated"] is True
+    assert audit["details_original_bytes"] == len(json.dumps(stored, ensure_ascii=False).encode())
+    # What changed is still readable; only the large values are gone.
+    assert audit["details_json"]["changes"]["name"] == {"from": "edge-1", "to": "edge-2"}
+    assert set(audit["details_json"]["changes"]["notes"]) == {"truncated", "sha256", "bytes"}
+    # `truncated` inside the details would say the stored row was cut.
+    assert "truncated" not in audit["details_json"]
+    assert audit["id"] == str(entry.id)
+    for column in ("event_type", "actor_sub", "resource_type", "resource_id", "outcome"):
+        assert audit[column] == getattr(entry, column)
+    assert audit["resource_name"] == "edge-2"
+
+
+@pytest.mark.asyncio
+async def test_an_entry_under_the_budget_is_mirrored_unchanged(db_session, caplog, monkeypatch):
+    # 12 KB of UTF-8 that would take 36 KB with every character escaped.
+    entry, line = await _commit_mirrored(
+        db_session, caplog, monkeypatch, extra_details={"notes": "ž" * 6_000}
+    )
+    audit = json.loads(line)["audit"]
+    assert audit["details_json"] == entry.details_json
+    assert "details_truncated" not in audit
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "details",
+    [
+        pytest.param({f"key-{i}": i for i in range(5_000)}, id="many-keys"),
+        pytest.param({"reason": "x" * 50_000}, id="a-key-that-is-never-digested"),
+        pytest.param({"reason": _nested(900)}, id="deep-nesting"),
+    ],
+)
+async def test_details_that_cannot_be_shortened_are_left_out_of_the_mirror(
+    db_session, caplog, monkeypatch, details
+):
+    from apps.api import audit_session
+
+    # Set on the entry, not passed to emit_audit_log: redacting deeply nested
+    # details is not what is tested here. Control characters are the text that
+    # grows most when escaped, so these columns are at their largest.
+    wide = "\x01" * 255
+    entry = AuditLog(
+        id=uuid4(),
+        event_type="entity.updated",
+        actor_sub=wide,
+        actor_username=wide,
+        action="update",
+        outcome="success",
+        resource_type="device",
+        resource_id=wide,
+        resource_name=wide,
+        details_json=details,
+        user_agent="\x01" * 50_000,
+    )
+    expected = copy.copy(details)
+    with caplog.at_level(logging.INFO, logger=AUDIT_LOGGER):
+        audit_session._mirror(entry)
+
+    (record,) = _records(caplog, "audit_entry_committed")
+    line = ContextInjectingJsonFormatter().format(record).encode("utf-8")
+    assert len(line) < DOCKER_LINE_LIMIT
+    audit = json.loads(line)["audit"]
+    assert audit["details_json"] == {}
+    assert audit["details_truncated"] is True
+    assert audit["id"] == str(entry.id)
+    assert audit["actor_sub"] == audit["resource_id"] == audit["resource_name"] == wide
+    assert entry.details_json is details
+    assert details == expected
+
+
+@pytest.mark.asyncio
+async def test_a_failing_mirror_does_not_fail_the_commit(db_session, caplog, monkeypatch):
+    from apps.api import audit_session
+    from packages.core.settings import get_settings
+
+    def _broken(_entry):
+        raise RuntimeError("cannot build the payload")
+
+    monkeypatch.setattr(get_settings(), "audit_log_mirror", True)
+    monkeypatch.setattr(audit_session, "mirror_payload", _broken)
+    entry = await _emit(db_session)
+    await db_session.commit()
+
+    assert db_session.info[AUDIT_PENDING_KEY] == []
+    assert await _count(db_session, entry.resource_id) == 1
+    (failed,) = _records(caplog, "audit_entry_mirror_failed")
+    assert failed.audit_id == str(entry.id)  # type: ignore[attr-defined]
 
 
 @pytest.mark.asyncio
