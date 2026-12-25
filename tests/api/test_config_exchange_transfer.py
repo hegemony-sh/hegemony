@@ -12,6 +12,8 @@ and leaves the source as it was.
 
 from __future__ import annotations
 
+from uuid import uuid4
+
 import pytest
 import yaml
 from sqlalchemy import select
@@ -21,6 +23,7 @@ from apps.api.models import (
     FlowDefinition,
     NotificationDestination,
     Schedule,
+    Secret,
     Variable,
     WebhookEndpoint,
 )
@@ -30,6 +33,7 @@ from apps.api.services.config_exchange_transfer import (
     list_transfer_flows,
 )
 from apps.api.services.sync.operations.errors import InvalidPayloadError
+from apps.api.services.sync.serialization.adapters.secret import SecretAdapter
 from apps.api.services.sync.serialization.layouts.single_yaml import import_single_yaml
 from apps.api.tenancy import DEFAULT_ORG_SLUG, current_org_id
 
@@ -661,3 +665,16 @@ class TestRouter:
             )
         assert built.value.status_code == 400
         assert "INVALID_PAYLOAD" in str(built.value.detail)
+
+
+@pytest.mark.asyncio
+async def test_building_a_copy_reads_no_secret(db_session, source, second_org, monkeypatch):
+    """The bundle lists the references the flows hold; what they name is not looked at."""
+
+    async def exported(*_args):
+        raise AssertionError("a secret was exported")
+
+    monkeypatch.setattr(SecretAdapter, "_read_backend_key_names", staticmethod(exported))
+    db_session.add(Secret(id=uuid4(), name="token", folder="orgs/default/api"))
+    await db_session.commit()
+    assert (await _build(db_session, second_org)).items
