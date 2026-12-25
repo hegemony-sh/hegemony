@@ -4,8 +4,8 @@
     "commit": "701b3a6f69d62c20d3cb5daaa99df38836a9c7ef"
   },
   "hegemony-inventory-plugins": {
-    "ref": "v0.13.0",
-    "commit": "6536e3d9dc6cb2a5f6e7439d7e1662e6520942fc"
+    "ref": "v0.13.1",
+    "commit": "a8a464e58e36d3af1cb3c1e9e60905ab7a1dd922"
   },
   "hegemony-notification-plugins": {
     "ref": "v0.4.0",
