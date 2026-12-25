@@ -84,7 +84,9 @@ If the watch itself ends without a decision (its settings could not be
 rendered while the API was away, or a worker lacks the
 `flow.approval_watch` step), the worker logs a warning naming the approval
 and starts the watch again after a minute, then after twice as long each
-time, up to half an hour, until the approval ends.
+time, up to half an hour, until the approval ends. When the approval ends
+(decided, timed out, or its run ended), the worker cancels the watch, without
+a warning or another start.
 
 Only the watch running under the approval's own step run may report on it:
 the API refuses a report from any other step run with 403, so a watch step
