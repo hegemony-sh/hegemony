@@ -76,7 +76,9 @@ class _RateLimitBucket:
 
     def seconds_until_token(self) -> float:
         """Seconds until a refused caller finds a token, if nobody else takes it."""
-        return max(1.0 - self.tokens, 0.0) / self.refill_rate
+        # The bucket refills only in allow(); count what it earned since then.
+        elapsed = time.monotonic() - self.last_refill
+        return max((1.0 - self.tokens) / self.refill_rate - elapsed, 0.0)
 
 
 _buckets: dict[UUID, _RateLimitBucket] = {}

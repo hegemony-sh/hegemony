@@ -255,7 +255,8 @@ def test_the_preset_cleans_a_commit_the_way_the_writer_will() -> None:
     Driven directly, with a commit shaped as the angular transform leaves it:
     the release tooling is not installed here, and the wrapper around it is
     one line the wiring test above pins. A wide gap after a trailer's colon is
-    still a trailer; a one-word ``Note:`` line is prose.
+    still a trailer; a one-word ``Note:`` line is prose. A subject used as the
+    note stays, even when it looks like a trailer.
     """
     preset = (REPO_ROOT / "scripts" / "release" / "changelog-preset.mjs").as_uri()
     script = f"""
@@ -268,8 +269,12 @@ const note = [
   "Claude-Session: https://example.com/session",
   "Docs-Not-Needed: covered elsewhere",
 ].join("\\n");
+const subject = "X-Frame-Options: require SAMEORIGIN";
 const commit = cleanCommit({{
-  notes: [{{ title: "BREAKING CHANGES", text: note }}],
+  notes: [
+    {{ title: "BREAKING CHANGES", text: note }},
+    {{ title: "BREAKING CHANGES", text: subject }},
+  ],
   references: [
     {{ prefix: "#", issue: "123" }},
     {{ prefix: "#", issue: "aw" }},
@@ -290,7 +295,11 @@ process.stdout.write(JSON.stringify(commit));
             {
                 "title": "BREAKING CHANGES",
                 "text": "the note ends here.\nNote: one-word tokens are prose and stay.",
-            }
+            },
+            {
+                "title": "BREAKING CHANGES",
+                "text": "X-Frame-Options: require SAMEORIGIN",
+            },
         ],
         "references": [{"prefix": "#", "issue": "123"}, {"prefix": "gh-", "issue": "45"}],
     }

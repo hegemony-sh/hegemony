@@ -353,11 +353,15 @@ class ValkeyTicketStore(TicketStore):
         return int(await self._client.zcard(user_key))
 
     async def seconds_until_expiry(self, user_sub: str) -> float | None:
-        """Read the lowest score (expiry epoch) of the user's index."""
+        """Read the lowest score (expiry epoch) of the user's index.
+
+        Measured with Valkey's clock, which set the score: this host's may differ.
+        """
         first = await self._client.zrange(_user_index_key(user_sub), 0, 0, withscores=True)
         if not first:
             return None
-        return max(float(first[0][1]) - datetime.now(UTC).timestamp(), 0.0)
+        seconds, microseconds = await self._client.time()
+        return max(float(first[0][1]) - (seconds + microseconds / 1_000_000), 0.0)
 
     async def aclose(self) -> None:
         """Close the managed Valkey client and its connection pool."""
