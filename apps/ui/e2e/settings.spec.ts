@@ -838,6 +838,10 @@ test.describe('Settings and Secrets Smoke @smoke', () => {
     await expect(page.getByRole('heading', { name: 'API Tokens', exact: true })).toBeVisible({
       timeout: 15000,
     });
+    await expect(page.getByRole('link', { name: /^Back to Settings$/ })).toHaveAttribute(
+      'href',
+      '/settings',
+    );
 
     await page.getByRole('button', { name: 'New token' }).click();
     await page.waitForURL('**/settings/api-tokens/new');

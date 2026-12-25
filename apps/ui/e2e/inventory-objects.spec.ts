@@ -884,6 +884,10 @@ test('IP assignment relationships resolve their targets by exact id, not by subs
   });
 
   await page.goto(`/inventory/ip_address/${ip.id}`);
+  await expect(page.getByRole('link', { name: /^Back to / })).toHaveAttribute(
+    'href',
+    '/inventory/ip_address',
+  );
   await expect(
     page.getByRole('link', { name: 'Minas Tirith edge 7', exact: true }),
   ).toHaveAttribute('href', `/inventory/device/${target.id}`);
