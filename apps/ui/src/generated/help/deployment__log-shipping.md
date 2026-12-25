@@ -107,6 +107,37 @@ Entries that never reached the database (`audit_entry_rolled_back`,
 `audit_entry_orphaned`, `audit_write_failed`) are not shortened, because the log
 line is their only record. A long one is still split.
 
+## Which lines are JSON
+
+Only a line that starts with `{` and carries `level` gets a severity; any
+other line is shipped as plain text with none.
+
+| Service | Its lines |
+| --- | --- |
+| API, worker, scheduler | JSON (`packages/core/logging_setup.py`), the API's access log included |
+| UI (production image) | The nginx access log is JSON with logger `hegemony.ui.access`: `ts`, `level` (`INFO`, `WARNING` for a 4xx answer, `ERROR` for a 5xx), `logger`, `msg` written as the API writes its access line, `method`, `path`, `status_code`, `bytes`, `duration_s`, `client_ip`, `user_agent`, `x_forwarded_for` and `request_id`. The security-header warnings at start are JSON too (`hegemony.ui.security_headers`). |
+| UI, plain text | The nginx error log, which nginx cannot write as JSON, and the start-up lines of the nginx image's own `/docker-entrypoint.d` scripts |
+| egress-nflog | JSON: the entrypoint's own lines (`hegemony.egress_nflog`) and ulogd's daemon log, with ulogd's level (`hegemony.egress_nflog.ulogd`) |
+| Keycloak, Temporal, PostgreSQL | Plain text |
+
+The UI's access log names the path without its query string. The SSE streams
+take a single-use session ticket as `?ticket=`, and nginx cannot mask one
+parameter the way the API does; the API logs every `/api` request again with
+the query string and the ticket masked. The token in a webhook's trigger URL
+is masked in the path, along with the rest of the path after `/hooks/`, and
+file download links are not logged at all. The nginx error log is off for
+download links; elsewhere an upstream failure is logged with the full request
+line, query string included.
+
+egress-nflog's packet records do not go to its container log: ulogd writes
+them to the stream file on the shared volume, which the worker reads. The
+entrypoint's shell stays PID 1 and supervises ulogd: it passes `docker stop`'s
+signal and `SIGHUP` on to ulogd, and once ulogd has exited it waits up to five
+seconds for ulogd's last lines, a fatal error at start included, to be logged,
+then exits with ulogd's status.
+
+The development UI (the Vite dev server) writes plain text.
+
 ## Log rotation
 
 Rotation applies to every stack, with or without the overlay. With it, the
@@ -253,7 +284,8 @@ Each event arrives with:
 
 - `source` set to the compose service;
 - `sourcetype` `_json` for JSON lines, which Splunk parses into fields, and
-  `hegemony:text` for plain text (Keycloak, Temporal, PostgreSQL);
+  `hegemony:text` for plain text (Keycloak, Temporal, PostgreSQL, and the
+  UI's nginx error log and start-up lines; see [Which lines are JSON](#which-lines-are-json));
 - the fields `service.name`, `service.namespace`, `hegemony.audit` (on audit
   entries), `otel.log.severity.text` and `otel.log.severity.number`.
 

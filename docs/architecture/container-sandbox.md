@@ -107,7 +107,9 @@ nfnetlink_log groups are netns-scoped. It reads NFLOG group
 default `0` emits no NFLOG rules) and writes each sampled packet as one JSON
 line to `HEGEMONY_CONTAINER_EGRESS_NFLOG_FILE` on the `egress-nflog` volume,
 which the worker mounts read-only. Losing the sidecar degrades the
-[report](#reporting), never enforcement.
+[report](#reporting), never enforcement. Its container log is separate from
+that file: ulogd's daemon log and the entrypoint's own lines, written as JSON
+on stdout ([Log Shipping](../deployment/log-shipping.md#which-lines-are-json)).
 
 ## Daemon Selection
 
