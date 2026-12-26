@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from apps.api.services.sync._shared import path_safety
 from apps.api.services.sync._shared.canonical import (
     canonical_json,
     canonical_yaml_bytes,
@@ -37,6 +38,31 @@ def test_normalize_relative_path_collapses_dots() -> None:
 def test_safe_join_rejects_escape(tmp_path: Path) -> None:
     with pytest.raises(UnsafePathError):
         safe_join(tmp_path, "../escape.yaml")
+
+
+def test_safe_join_accepts_a_path_removed_meanwhile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The Git cache replaces an entry's tree while other requests resolve its path."""
+    entry = tmp_path / "entry"
+    entry.mkdir()
+    ensure_not_symlink = path_safety.ensure_not_symlink
+
+    def removed_then_checked(path: Path) -> None:
+        if path == entry:
+            entry.rmdir()
+        ensure_not_symlink(path)
+
+    monkeypatch.setattr(path_safety, "ensure_not_symlink", removed_then_checked)
+    assert safe_join(tmp_path, "entry") == tmp_path.resolve() / "entry"
+    assert not entry.exists()
+
+
+def test_safe_join_rejects_a_dangling_symlink(tmp_path: Path) -> None:
+    (tmp_path / "link").symlink_to(tmp_path / "missing")
+
+    with pytest.raises(UnsafePathError, match="Symlink"):
+        safe_join(tmp_path, "link/file.yaml")
 
 
 def test_safe_join_rejects_symlink(tmp_path: Path) -> None:
