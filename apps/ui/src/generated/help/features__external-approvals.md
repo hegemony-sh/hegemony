@@ -41,6 +41,9 @@ a schedule, with outbound requests only.
    decided it. Its checks run inside one step, so a wait of days adds
    nothing to the run's workflow history.
 
+A watch takes one of the 100 places a worker has for steps for as long as it
+waits. If many approvals wait at the same time, run more workers.
+
 A check runs like any step: under the flow's egress policy, with the run
 organization's secret references and its trusted CAs. Secret values are
 redacted from its logs, output and reports, except values shorter than 4

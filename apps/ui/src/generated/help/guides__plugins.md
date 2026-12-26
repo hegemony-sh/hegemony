@@ -77,6 +77,27 @@ pip wheel --no-deps -w wheels/ pyeapi==1.0.4
 Use the `pyeapi` version in the platform's `uv.lock`. The result,
 `pyeapi-1.0.4-py3-none-any.whl`, installs on any Python 3 and platform.
 
+### Upgrading images with plugins of your own
+
+If you add plugins to the images, check them at every platform upgrade:
+
+- **Leave out what the images already carry.** The table above grows: 1.1, for
+  example, added transports and inventory providers. Installing an older
+  version on top replaces the shipped one.
+- **Match the versions of the platform release.** The
+  `hegemony-release.json` attached to each
+  [release](https://github.com/hegemony-sh/hegemony/releases) lists the plugin
+  releases it was built with. A plugin of another release can bring an older
+  shared library (a software development kit, SDK), and then built-in steps
+  that need the newer one do not load.
+- **Build for the images' Python.** 1.1 moved from Python 3.12 to 3.14, so
+  packages with compiled parts have to be installed again.
+
+A plugin that does not load leaves only a line in the API's and the worker's
+log. After an upgrade, compare the list on **Settings → Installed Plugins**
+with the table above. See also
+[Upgrading Hegemony](../operations/upgrading.md).
+
 ## This page is read-only
 
 Plugins are not installed or removed here. They are installed as Python

@@ -554,13 +554,16 @@ Some of them reach outside the worker, and they are gated in different ways:
 | `hegemony-steps-git` | `git.commit` | Commit an earlier step's text evidence (such as running configurations) to a Git repository over HTTPS and push it, from a container | As `container.run` (it uses its runner); the flow's Egress Policy must allow the Git server on port 443. The login is a secret reference, never a value written in clear |
 | `hegemony-steps-http` | `http.request` | Send HTTP requests from the worker | The flow's Egress Policy. A flow without one can reach any address the worker can, except loopback, link-local (cloud metadata included), unspecified and multicast addresses |
 | `hegemony-steps-netbox` | `netbox.*` | Read and write NetBox objects | As `http.request` (it uses its client) |
+| `hegemony-steps-jira`, `hegemony-steps-servicenow`, `hegemony-steps-glpi` | `jira.issue.*`, `servicenow.change.*`, `glpi.change.*` | Read and write tickets, and decide approvals from a ticket's state | As `http.request` (they use its client) |
+| `hegemony-steps-gnmi` | `gnmi.*` | Read and change device configuration over gNMI, dialled by the worker | Only devices whose access config holds credentials; the organization's trusted CAs; the flow's Egress Policy |
+| `hegemony-steps-napalm` | `napalm.*` | Read and change device configuration over SSH | Only devices whose access config holds SSH credentials; the organization's [trusted host keys](../features/ssh-host-keys.md) |
 | `hegemony-steps-secret` | `secret.write` | Write, swap or delete secrets of the run's organization | Nothing until an organization admin turns on secret writes by steps, and then only under the path prefixes they name ([Secrets](../features/secrets.md)) |
 | `hegemony-steps-inventory` | `inventory.sync` | Start an inventory provider sync | Nothing until an administrator ticks "Flows may sync this provider" on a provider |
 
 Whoever can edit flows decides which of these steps run, so gate flow
 editing with RBAC (see [Trusted input boundaries](#trusted-input-boundaries)).
-Give flows that call `http.request` or `netbox.*` an Egress Policy that names
-only the hosts they need. A `git.commit` step copies what an earlier step read
+Give flows that call `http.request`, `netbox.*` or a ticket step an Egress
+Policy that names only the hosts they need. A `git.commit` step copies what an earlier step read
 from devices into its repository, so whoever can read that repository can read
 the evidence. Keep the devices the earlier steps reach in the flow's Egress
 Policy, narrow the `git.commit` step's own policy to the Git server, and
@@ -581,9 +584,14 @@ RUN uv pip uninstall --python /opt/venv/bin/python hegemony-steps-shell
 USER appuser
 ```
 
-Remove `hegemony-steps-netbox` together with `hegemony-steps-http`, which it
-needs, and `hegemony-steps-ansible`, `hegemony-steps-tf` and
-`hegemony-steps-git` together with `hegemony-steps-container`, which they need. A flow that uses a removed step can no longer run.
+Remove packages that need another one together with it:
+
+- `hegemony-steps-netbox`, `hegemony-steps-jira`, `hegemony-steps-servicenow`
+  and `hegemony-steps-glpi` need `hegemony-steps-http`;
+- `hegemony-steps-ansible`, `hegemony-steps-tf` and `hegemony-steps-git` need
+  `hegemony-steps-container`.
+
+A flow that uses a removed step can no longer run.
 
 ## Trusted input boundaries
 

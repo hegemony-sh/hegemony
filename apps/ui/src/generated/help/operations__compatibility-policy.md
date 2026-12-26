@@ -83,8 +83,18 @@ way, it is deprecated first:
   release notes and the security advisory say what changed and why, and how
   to adapt. The same holds when a default changes to a safer one: the notes say
   how to restore the old behaviour where that is still possible.
+- **Announced corrections.** Rarely, an earlier behaviour can lose or mix up
+  data and cannot stay as it was. The upgrade guide then calls the change a
+  deliberate break and says how to adapt. 1.1 has one: a second file with the
+  same name in one folder is refused
+  ([Upgrading Hegemony](upgrading.md#what-works-differently)).
 - **Undocumented behaviour.** Behaviour that contradicts the documentation or
   the OpenAPI document is a bug, and fixing it is not a breaking change.
+
+## Upgrading within a major version
+
+[Upgrading Hegemony](upgrading.md) has the steps for a Compose deployment and
+what to check for each release.
 
 ## Upgrading across a major version
 
