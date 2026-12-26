@@ -20,7 +20,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import UTC, datetime
 from typing import Any
@@ -62,12 +62,13 @@ REPOSITORY_TEST_TIMEOUT_SECONDS = 15.0
 #: started when needed.
 SECRET_CHECK_MAX_THREADS = 32
 
-#: The check now running per backend id, with the client it runs on. A check
-#: that has outlived its timeout is waited for again instead of being doubled.
+#: The work now running per key, with the client it runs on (None while that is
+#: being built). Work that has outlived its timeout is waited for again instead of
+#: being doubled.
 #: An entry leaves when its check ends: keeping the client of a deleted backend
 #: would keep what it holds, such as Bitwarden's unlocked command-line process.
 #: Checks end on their own threads, hence the lock.
-_secret_checks_running: dict[UUID, tuple[Any, Future[None]]] = {}
+_secret_checks_running: dict[tuple[Any, ...], tuple[Any, Future[Any]]] = {}
 _secret_checks_lock = threading.Lock()
 
 _secret_check_executor: ThreadPoolExecutor | None = None
@@ -97,20 +98,24 @@ def _start_secret_check(backend_id: UUID, client: Any) -> Future[None]:
     the very client that real reads use, too slow and too disruptive to repeat
     unasked.
     """
+    return _start_once((backend_id,), client, getattr(client, "check_health", None) or client.test)
+
+
+def _start_once(key: tuple[Any, ...], client: Any, work: Callable[[], Any]) -> Future[Any]:
+    """``work`` on a thread of the pool, or what already runs for ``key`` and ``client``."""
     with _secret_checks_lock:
-        running = _secret_checks_running.get(backend_id)
+        running = _secret_checks_running.get(key)
         if running is not None and running[0] is client and not running[1].done():
             return running[1]
-        check = getattr(client, "check_health", None) or client.test
-        future = _get_secret_check_executor().submit(check)
-        _secret_checks_running[backend_id] = (client, future)
+        future = _get_secret_check_executor().submit(work)
+        _secret_checks_running[key] = (client, future)
 
-    def forget(ended: Future[None]) -> None:
+    def forget(ended: Future[Any]) -> None:
         with _secret_checks_lock:
             # A newer check, on a client built since, may have taken the place.
-            current = _secret_checks_running.get(backend_id)
+            current = _secret_checks_running.get(key)
             if current is not None and current[1] is ended:
-                del _secret_checks_running[backend_id]
+                del _secret_checks_running[key]
 
     # Outside the lock: a check that has already ended calls back right here.
     future.add_done_callback(forget)
@@ -123,36 +128,39 @@ async def check_secret_backends(
     """Check that ``backends`` answer: why each one does not, or None, by id.
 
     Read-only, and light where the plugin offers it (see
-    :func:`_start_secret_check`).
+    :func:`_start_secret_check`). ``timeout`` bounds building a backend's client,
+    which can read another backend's secrets, and then its check.
     """
-    from .secret_clients import get_backend_client_for
+    from .secret_clients import backend_client_builder
 
     failures: dict[UUID, str | None] = {}
-    # Client construction reads the database, so it stays sequential — an
-    # AsyncSession is not safe to share across concurrent tasks.
-    clients: list[tuple[UUID, Any]] = []
+    # This half reads the database, so it stays sequential — an AsyncSession is
+    # not safe to share across concurrent tasks.
+    builds: list[tuple[UUID, tuple[Any, ...], Callable[[], Any]]] = []
     for backend in backends:
         try:
-            client = await get_backend_client_for(db, backend)
+            build = await backend_client_builder(db, backend)
         except Exception as exc:
             failures[backend.id] = str(exc) or type(exc).__name__
             continue
-        if client is None:
-            failures[backend.id] = "client could not be initialized"
-            continue
-        clients.append((backend.id, client))
+        # With the config: a build of settings changed since is not waited for.
+        key = (backend.id, "build", backend.type, repr(backend.config))
+        builds.append((backend.id, key, build))
 
-    # The checks are independent network calls. Sequentially, N unreachable
-    # backends cost N timeouts; gathered, the wait is one timeout regardless of N.
-    async def check(backend_id: UUID, client: Any) -> None:
+    # The rest are independent network calls. Sequentially, N unreachable backends
+    # cost N timeouts; gathered, the wait does not grow with N.
+    async def check(backend_id: UUID, key: tuple[Any, ...], build: Callable[[], Any]) -> None:
+        client = await asyncio.wait_for(
+            asyncio.wrap_future(_start_once(key, None, build)), timeout=timeout
+        )
+        if client is None:
+            raise RuntimeError("client could not be initialized")
         await asyncio.wait_for(
             asyncio.wrap_future(_start_secret_check(backend_id, client)), timeout=timeout
         )
 
-    outcomes = await asyncio.gather(
-        *(check(backend_id, client) for backend_id, client in clients), return_exceptions=True
-    )
-    for (backend_id, _), outcome in zip(clients, outcomes, strict=True):
+    outcomes = await asyncio.gather(*(check(*build) for build in builds), return_exceptions=True)
+    for (backend_id, *_), outcome in zip(builds, outcomes, strict=True):
         if isinstance(outcome, TimeoutError):
             failures[backend_id] = "timed out"
         elif isinstance(outcome, BaseException):

@@ -2084,7 +2084,7 @@ class TestResolveRepositoryConnection:
             assert released.wait(5), "the event loop was blocked"
             return "VALUE"
 
-        async def resolver(_db, _repo):
+        async def resolver(_db, _repo, **_):
             return MagicMock(resolve_string=read)
 
         monkeypatch.setattr(connections, "build_owning_org_resolver", resolver)
@@ -2105,6 +2105,30 @@ class TestResolveRepositoryConnection:
             finally:
                 released.set()
             assert exc.value.error_kind == "network"
+
+    @pytest.mark.asyncio
+    async def test_building_the_credential_backend_has_a_deadline(self, db_session, monkeypatch):
+        """The backend's own credentials can come from another one that does not answer."""
+        from apps.api.models import SecretBackend
+        from apps.api.services import secret_clients
+        from apps.api.services.storage import connections, s3
+
+        released = threading.Event()
+        monkeypatch.setattr(
+            secret_clients, "_clients_from_rows", lambda *_: released.wait(5) and {}
+        )
+        monkeypatch.setattr(s3, "CREDENTIAL_READ_TIMEOUT_SECONDS", 0.05)
+        ref = "{{ secret('vault://s3/key') }}"
+        with org_context_vars(DEFAULT_ORG_ID):
+            db_session.add(SecretBackend(tag="v", scheme="vault", name="v", type="vault"))
+            repo = await self._seed_repo(
+                db_session, config={"access_key_id_ref": ref, "secret_access_key_ref": ref}
+            )
+            try:
+                with pytest.raises(connections.StorageConnectionError, match="timed out"):
+                    await connections.resolve_repository_connection(db_session, repo)
+            finally:
+                released.set()
 
     @pytest.mark.asyncio
     async def test_resolution_error_is_tenant_safe(self, db_session, monkeypatch):
@@ -2154,7 +2178,7 @@ class TestResolveRepositoryConnection:
             def read(self, path):
                 return {"access": "SHAREDAK", "secret": "SHAREDSK"}
 
-        async def fake_backends(db, refs):
+        async def fake_backends(db, refs, **_):
             return {"vault": FakeBackend()}
 
         monkeypatch.setattr(
@@ -2868,7 +2892,7 @@ class TestSharedNamespaceAdmissionForRepositoryRefs:
             def read(self, path):
                 return {"access": "SHAREDAK", "secret": "SHAREDSK"}
 
-        async def fake_backends(db, refs):
+        async def fake_backends(db, refs, **_):
             return {"vault": FakeBackend()}
 
         monkeypatch.setattr(

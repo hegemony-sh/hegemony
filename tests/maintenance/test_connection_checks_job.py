@@ -7,12 +7,14 @@
 
 from __future__ import annotations
 
+import asyncio
+import threading
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.models import FileRepository, SecretBackend
@@ -51,13 +53,15 @@ def services(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """
     answers: dict[str, Any] = {"tested": []}
 
-    async def client_for(_db: AsyncSession, backend: SecretBackend) -> Any:
-        def test() -> None:
-            answers["tested"].append(backend.tag)
-            if answers[backend.tag] is not None:
-                raise RuntimeError(answers[backend.tag])
+    async def builder(_db: AsyncSession, backend: SecretBackend) -> Any:
+        tag = backend.tag
 
-        return SimpleNamespace(test=test)
+        def test() -> None:
+            answers["tested"].append(tag)
+            if answers[tag] is not None:
+                raise RuntimeError(answers[tag])
+
+        return lambda: SimpleNamespace(test=test)
 
     async def resolve(_db: AsyncSession, _repository: FileRepository) -> object:
         return object()
@@ -69,7 +73,7 @@ def services(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
             answer = await answer()
         return StorageConnectionTestOutcome(ok=answer is None, message=answer)
 
-    monkeypatch.setattr(secret_clients, "get_backend_client_for", client_for)
+    monkeypatch.setattr(secret_clients, "backend_client_builder", builder)
     monkeypatch.setattr(connection_checks, "resolve_repository_connection", resolve)
     monkeypatch.setattr(
         connection_checks,
@@ -150,6 +154,52 @@ async def test_an_outcome_of_settings_changed_meanwhile_is_dropped(
     await db_session.refresh(other)
     assert (repository.last_tested_at, repository.last_test_ok) == (None, None)
     assert other.last_test_ok is True
+
+
+@pytest.mark.asyncio
+async def test_a_backend_whose_client_cannot_be_built_in_time_is_failing(
+    db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Building a client can read another backend: it neither blocks the loop nor the pass."""
+    db_session.add_all([_backend("slow"), _backend("stuck")])
+    await db_session.commit()
+    released = {"slow": threading.Event(), "stuck": threading.Event()}
+
+    def build(backend: Any, **_: Any) -> Any:
+        assert released[backend.tag].wait(5), "the event loop was blocked"
+        return SimpleNamespace(test=lambda: None)
+
+    monkeypatch.setattr(secret_clients, "get_backend_client", build)
+    # Runs only while the build leaves the event loop free.
+    asyncio.get_running_loop().call_later(0.05, released["slow"].set)
+    try:
+        failures = await connection_checks.check_secret_backends(
+            db_session, list((await db_session.scalars(select(SecretBackend))).all()), timeout=0.5
+        )
+    finally:
+        released["stuck"].set()
+
+    assert sorted(failures.values(), key=str) == [None, "timed out"]
+
+
+@pytest.mark.asyncio
+async def test_new_settings_do_not_keep_a_test_of_the_old_ones(db_session: AsyncSession) -> None:
+    """A test recorded after the editor loaded the row, which then had no outcome."""
+    row = _repository("bucket")
+    db_session.add(row)
+    await db_session.commit()
+    await db_session.refresh(row)
+    await db_session.execute(
+        update(FileRepository)
+        .values(last_tested_at=NOW, last_test_ok=True)
+        .execution_options(synchronize_session=False)
+    )
+
+    row.bucket = "other"
+    await db_session.commit()
+
+    await db_session.refresh(row)
+    assert (row.last_tested_at, row.last_test_ok) == (None, None)
 
 
 @pytest.mark.asyncio

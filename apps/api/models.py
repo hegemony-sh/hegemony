@@ -29,6 +29,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, declared_attr, mapped_column, relationship
+from sqlalchemy.orm.attributes import flag_modified
 
 from packages.core.defaults import (
     DEFAULT_DEVICE_MGMT_PORT,
@@ -3673,6 +3674,8 @@ def _forget_outdated_connection_test(
     """
     attributes = inspect(target).attrs
     if any(attributes[name].history.has_changes() for name in CONNECTION_TEST_INPUTS[type(target)]):
-        target.last_tested_at = None
-        target.last_test_ok = None
-        target.last_test_error = None
+        for name in ("last_tested_at", "last_test_ok", "last_test_error"):
+            setattr(target, name, None)
+            # Written even when it was loaded as NULL: a test of the old settings
+            # may have been kept since, and an unchanged column is left out.
+            flag_modified(target, name)

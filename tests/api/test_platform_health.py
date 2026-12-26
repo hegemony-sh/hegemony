@@ -412,10 +412,10 @@ def secret_probe(monkeypatch, db_session: AsyncSession):
             )
         await db_session.commit()
 
-        async def client_for(_db, backend):
-            return by_tag[backend.tag]
+        async def builder(_db, backend):
+            return lambda: by_tag[backend.tag]
 
-        monkeypatch.setattr(secret_clients, "get_backend_client_for", client_for)
+        monkeypatch.setattr(secret_clients, "backend_client_builder", builder)
         return await _PROBE_SECRET_BACKENDS(db_session)
 
     return run
