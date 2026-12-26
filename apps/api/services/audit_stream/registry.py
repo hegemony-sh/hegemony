@@ -160,7 +160,10 @@ def ensure_loaded() -> None:
         if _loaded:
             return
         load_entry_point_plugins(
-            AUDIT_SINK_PLUGIN_ENTRY_POINT_GROUP, AuditSinkRegistry(), kind="audit sink"
+            AUDIT_SINK_PLUGIN_ENTRY_POINT_GROUP,
+            AuditSinkRegistry(),
+            kind="audit sink",
+            registered_types=_TYPES,
         )
         _loaded = True
 

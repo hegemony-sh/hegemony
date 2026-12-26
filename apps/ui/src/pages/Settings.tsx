@@ -246,7 +246,7 @@ const tiles: InternalSettingsTile[] = [
     title: 'Installed Plugins',
     group: 'platform',
     description:
-      'View installed plugin wheels and every registered type — inventory providers, notification transports, and secret backends — with their configuration fields.',
+      'See the installed plugins and what each one adds, such as steps, inventory providers and secret backends, and which failed to load or need a restart.',
     icon: <Puzzle className="h-6 w-6 shrink-0 text-muted-foreground" />,
     to: '/settings/plugins',
     requires: { method: 'GET', path: '/settings/plugins' },

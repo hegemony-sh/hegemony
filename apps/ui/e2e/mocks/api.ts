@@ -3033,6 +3033,7 @@ export async function setupApiMocks(page: Page, options: MockApiOptions = {}): P
                 name: 'netbox',
                 distribution: 'hegemony-inventory-netbox',
                 version: '0.3.0',
+                state: 'loaded',
                 loaded: true,
                 loaded_version: '0.3.0',
                 restart_required: false,
@@ -3041,6 +3042,7 @@ export async function setupApiMocks(page: Page, options: MockApiOptions = {}): P
             types: [
               {
                 type_name: 'netbox',
+                plugin: 'netbox',
                 display_name: 'NetBox',
                 description: 'NetBox DCIM/IPAM inventory provider.',
                 config_fields: ['url', 'token_ref'],
@@ -3057,6 +3059,7 @@ export async function setupApiMocks(page: Page, options: MockApiOptions = {}): P
                 name: 'core_transports',
                 distribution: 'hegemony-notification-core-transports',
                 version: '0.2.0',
+                state: 'loaded',
                 loaded: true,
                 loaded_version: '0.2.0',
                 restart_required: false,
@@ -3065,12 +3068,14 @@ export async function setupApiMocks(page: Page, options: MockApiOptions = {}): P
             types: [
               {
                 type_name: 'smtp',
+                plugin: 'core_transports',
                 display_name: 'Email (SMTP)',
                 description: 'Send notifications via SMTP.',
                 config_fields: ['host_ref', 'port_ref', 'username_ref', 'password_ref'],
               },
               {
                 type_name: 'discord',
+                plugin: 'core_transports',
                 display_name: 'Discord',
                 description: 'Preset that rewrites into a Shoutrrr URL.',
                 config_fields: ['webhook_url'],
@@ -3086,20 +3091,42 @@ export async function setupApiMocks(page: Page, options: MockApiOptions = {}): P
                 name: 'vault',
                 distribution: 'hegemony-secret-vault',
                 version: '0.2.0',
+                state: 'restart_required',
                 loaded: true,
                 loaded_version: '0.1.0',
                 restart_required: true,
+              },
+              {
+                name: 'onepassword',
+                distribution: 'hegemony-secret-1password',
+                version: '0.2.0',
+                state: 'loaded',
+                loaded: true,
+                loaded_version: '0.2.0',
+                restart_required: false,
+              },
+              {
+                name: 'conjur',
+                distribution: 'hegemony-secret-conjur',
+                version: '0.2.0',
+                state: 'failed',
+                loaded: false,
+                loaded_version: null,
+                restart_required: false,
+                load_error: "ModuleNotFoundError: No module named 'conjur_api'",
               },
             ],
             types: [
               {
                 type_name: 'vault',
+                plugin: 'vault',
                 display_name: 'HashiCorp Vault (KV v2)',
                 description: 'Generic HashiCorp Vault KV v2 secrets backend.',
                 config_fields: ['address', 'kv_mount', 'token', 'role_id'],
               },
               {
                 type_name: 'vault_kv2',
+                plugin: 'vault',
                 display_name: 'HashiCorp Vault (KV v2, legacy type)',
                 description: 'Legacy alias of the generic vault type.',
                 config_fields: ['address', 'kv_mount', 'token', 'role_id'],
@@ -3107,6 +3134,7 @@ export async function setupApiMocks(page: Page, options: MockApiOptions = {}): P
               },
               {
                 type_name: 'onepassword_service_account',
+                plugin: 'onepassword',
                 display_name: '1Password (Service Account)',
                 description:
                   '1Password secrets backend authenticating with a Service Account token.',

@@ -6620,6 +6620,7 @@ export interface paths {
      *
      *     This is the single consolidated view for plugin-provided types (the dedicated
      *     per-subsystem type endpoints stay for the forms that render config schemas).
+     *     Only a platform admin sees why a plugin failed to load.
      */
     get: operations['get_installed_plugins_settings_plugins_get'];
     put?: never;
@@ -13894,9 +13895,8 @@ export interface components {
      * InstalledPluginGroup
      * @description Installed plugins for one entry-point group, plus the types registered in-process.
      *
-     *     Types are listed per group, not per plugin: one entry point may register several
-     *     type strings (e.g. the vault wheel registers three), so the registries do not
-     *     record which distribution a given type came from.
+     *     One plugin may register several types (e.g. the vault wheel registers three); each
+     *     type names its plugin in ``plugin``.
      */
     InstalledPluginGroup: {
       /** Group */
@@ -13913,17 +13913,27 @@ export interface components {
      * @description Identity of one installed out-of-tree plugin wheel (entry point).
      *
      *     ``version`` is what is installed on disk right now; ``loaded``/``loaded_version``
-     *     reflect what this API process registered at startup. A wheel installed or upgraded
-     *     after startup sets ``restart_required`` (workers load plugins the same way, so
-     *     restart them too).
+     *     reflect what this API process registered at startup. A wheel installed, upgraded or
+     *     removed after startup sets ``restart_required`` (workers load plugins the same way, so
+     *     restart them too). A wheel that raised while loading is ``failed`` instead: a restart
+     *     alone would fail the same way.
      */
     InstalledPluginInfo: {
       /** Name */
       name: string;
       /** Distribution */
       distribution?: string | null;
-      /** Version */
+      /**
+       * Version
+       * @description Version on disk; null when removed since startup, or unknown
+       */
       version?: string | null;
+      /**
+       * Summary
+       * @description The package's own one-line description
+       */
+      summary?: string | null;
+      state: components['schemas']['InstalledPluginState'];
       /**
        * Loaded
        * @default false
@@ -13936,19 +13946,36 @@ export interface components {
        * @default false
        */
       restart_required: boolean;
+      /**
+       * Load Error
+       * @description Why the plugin failed to load. Null for callers who are not platform admins: the text can name internal paths and hosts.
+       */
+      load_error?: string | null;
     };
+    /**
+     * InstalledPluginState
+     * @description How an installed plugin on disk compares with what the API process runs.
+     * @enum {string}
+     */
+    InstalledPluginState: 'loaded' | 'restart_required' | 'failed';
     /**
      * InstalledPluginTypeInfo
      * @description Standardized metadata for one type registered by a plugin group.
      *
      *     The core fields (type_name, display_name, description, config_fields) apply to every
      *     subsystem; the remaining fields are subsystem-specific and keep their defaults where
-     *     not applicable (hidden: secret-backend legacy aliases; base_transport: notification
-     *     presets; capabilities/supported_resources: inventory providers).
+     *     not applicable (hidden: secret-backend legacy aliases and internal step handlers;
+     *     base_transport: notification presets; capabilities/supported_resources: inventory
+     *     providers; has_docs: step handlers).
      */
     InstalledPluginTypeInfo: {
       /** Type Name */
       type_name: string;
+      /**
+       * Plugin
+       * @description Name of the plugin that registered the type; null when none did
+       */
+      plugin?: string | null;
       /** Display Name */
       display_name: string;
       /** Description */
@@ -13966,6 +13993,11 @@ export interface components {
       capabilities?: string[];
       /** Supported Resources */
       supported_resources?: string[];
+      /**
+       * Has Docs
+       * @default false
+       */
+      has_docs: boolean;
     };
     /**
      * InstalledPluginsResponse

@@ -142,6 +142,7 @@ def ensure_loaded() -> None:
             NOTIFICATION_PLUGIN_ENTRY_POINT_GROUP,
             NotificationPluginRegistry(),
             kind="notification provider",
+            registered_types=_TYPES,
         )
         _loaded = True
 

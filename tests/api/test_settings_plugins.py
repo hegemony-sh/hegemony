@@ -12,12 +12,45 @@ calls) and ``tests/api/test_inventory_permissions.py`` (RBAC registry assertions
 import pytest
 
 from apps.api.auth.permissions import OPERATOR_ROLES, lookup_permission
+from apps.api.auth.principal import Principal
 from apps.api.routers import settings as settings_router
+from packages.core import plugin_loader
+from packages.core.enums import InstalledPluginState
+from packages.core.plugin_loader import LoadedPluginInfo, PluginLoadFailure
+
+ADMIN = Principal(sub="admin-sub", username="admin", realm_roles=["admin"])
+OPERATOR = Principal(sub="operator-sub", username="operator", realm_roles=["operator"])
+
+SECRET_BACKENDS = "hegemony.secret_backends"
+BROKEN = LoadedPluginInfo(name="broken", distribution="hegemony-secret-broken", version="1.0.0")
+
+
+async def _secret_plugin(name: str, principal: Principal = ADMIN):
+    response = await settings_router.get_installed_plugins(principal)
+    secrets = next(g for g in response.groups if g.group == SECRET_BACKENDS)
+    return next(p for p in secrets.plugins if p.name == name)
+
+
+@pytest.fixture
+def broken_plugin_on_disk(monkeypatch) -> None:
+    """A secret-backend wheel whose 1.0.0 raised while this process loaded it."""
+    real_list = plugin_loader.list_entry_point_plugins
+    monkeypatch.setattr(
+        plugin_loader,
+        "list_entry_point_plugins",
+        lambda group: [*real_list(group), *([BROKEN] if group == SECRET_BACKENDS else [])],
+    )
+    failure = PluginLoadFailure(version="1.0.0", error="ModuleNotFoundError: No module named 'x'")
+    monkeypatch.setitem(
+        plugin_loader._FAILED_ENTRY_POINTS,
+        SECRET_BACKENDS,
+        {(BROKEN.name, BROKEN.distribution): failure},
+    )
 
 
 @pytest.mark.asyncio
 async def test_get_installed_plugins_returns_all_groups() -> None:
-    response = await settings_router.get_installed_plugins()
+    response = await settings_router.get_installed_plugins(ADMIN)
 
     by_group = {group.group: group for group in response.groups}
     assert set(by_group) == {
@@ -27,6 +60,8 @@ async def test_get_installed_plugins_returns_all_groups() -> None:
         "hegemony.step_handlers",
         "hegemony.probes",
         "hegemony.device_transports",
+        "hegemony.approval_providers",
+        "hegemony.audit_sinks",
     }
     for group in response.groups:
         assert group.label
@@ -68,14 +103,64 @@ async def test_get_installed_plugins_returns_all_groups() -> None:
             assert plugin.loaded is True, f"{group.group}:{plugin.name} not recorded as loaded"
             assert plugin.loaded_version == plugin.version
             assert plugin.restart_required is False
+            assert plugin.state is InstalledPluginState.LOADED
+
+        # Every type names one of its group's plugins, whichever registry it is in.
+        names = {plugin.name for plugin in group.plugins}
+        for type_info in group.types:
+            assert type_info.plugin in names, f"{group.group}:{type_info.type_name}"
+    assert secret_types["vault_kv2"].plugin == "vault"
+    assert handler_types["netcli.execute"].plugin == "netcli"
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("broken_plugin_on_disk")
+async def test_failed_plugin_is_not_reported_as_restart_required() -> None:
+    plugin = await _secret_plugin("broken")
+    assert plugin.state is InstalledPluginState.FAILED
+    assert plugin.restart_required is False
+    assert plugin.load_error == "ModuleNotFoundError: No module named 'x'"
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("broken_plugin_on_disk")
+async def test_load_error_is_hidden_from_callers_who_are_not_platform_admins() -> None:
+    plugin = await _secret_plugin("broken", OPERATOR)
+    assert plugin.state is InstalledPluginState.FAILED
+    assert plugin.load_error is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("broken_plugin_on_disk")
+async def test_plugin_upgraded_after_it_failed_needs_a_restart(monkeypatch) -> None:
+    monkeypatch.setitem(
+        plugin_loader._FAILED_ENTRY_POINTS,
+        SECRET_BACKENDS,
+        {(BROKEN.name, BROKEN.distribution): PluginLoadFailure(version="0.9.0", error="boom")},
+    )
+    plugin = await _secret_plugin("broken")
+    assert plugin.state is InstalledPluginState.RESTART_REQUIRED
+    assert plugin.load_error is None
+
+
+@pytest.mark.asyncio
+async def test_plugin_removed_since_startup_stays_listed(monkeypatch) -> None:
+    """Its types still work until the restart, so they must not lose their plugin."""
+    real_list = plugin_loader.list_entry_point_plugins
+    monkeypatch.setattr(
+        plugin_loader,
+        "list_entry_point_plugins",
+        lambda group: [p for p in real_list(group) if p.name != "vault"],
+    )
+    plugin = await _secret_plugin("vault")
+    assert plugin.state is InstalledPluginState.RESTART_REQUIRED
+    assert plugin.version is None
+    assert plugin.loaded_version
 
 
 @pytest.mark.asyncio
 async def test_installed_plugins_flags_unloaded_plugin_as_restart_required(monkeypatch) -> None:
     """A wheel installed after startup is on disk but not in the process registries."""
-    from packages.core import plugin_loader
-    from packages.core.plugin_loader import LoadedPluginInfo
-
     real_list = plugin_loader.list_entry_point_plugins
 
     def _with_phantom(group: str) -> list[LoadedPluginInfo]:
@@ -91,18 +176,19 @@ async def test_installed_plugins_flags_unloaded_plugin_as_restart_required(monke
 
     monkeypatch.setattr(plugin_loader, "list_entry_point_plugins", _with_phantom)
 
-    response = await settings_router.get_installed_plugins()
+    response = await settings_router.get_installed_plugins(ADMIN)
     secrets = next(g for g in response.groups if g.group == "hegemony.secret_backends")
     phantom = next(p for p in secrets.plugins if p.name == "freshly_installed")
     assert phantom.loaded is False
     assert phantom.restart_required is True
+    assert phantom.state is InstalledPluginState.RESTART_REQUIRED
 
 
 @pytest.mark.asyncio
 async def test_installed_plugins_types_carry_standardized_metadata() -> None:
     """Every group's types expose the shared shape (display name, config fields) plus
     the subsystem-specific extras (hidden, base_transport) where applicable."""
-    response = await settings_router.get_installed_plugins()
+    response = await settings_router.get_installed_plugins(ADMIN)
     by_group = {group.group: group for group in response.groups}
 
     secret_types = {t.type_name: t for t in by_group["hegemony.secret_backends"].types}
@@ -128,7 +214,7 @@ async def test_installed_plugins_types_carry_standardized_metadata() -> None:
 
 @pytest.mark.asyncio
 async def test_installed_plugins_response_is_json_serializable() -> None:
-    response = await settings_router.get_installed_plugins()
+    response = await settings_router.get_installed_plugins(ADMIN)
     response.model_dump_json()  # must not raise
 
 
