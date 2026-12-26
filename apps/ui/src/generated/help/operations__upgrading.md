@@ -96,8 +96,9 @@ own API and worker images:
   NetBox and Git inventory providers, the Conjur, Infisical and Doppler secret
   backends, and the Shoutrrr and webhook presets. Remove these from your
   build. An older version replaces the shipped one and its shared libraries,
-  and then some built-in steps no longer load. The only sign is a line in the
-  log, and a flow that uses such a step fails.
+  and then some built-in steps no longer load. A flow that uses such a step
+  fails. **Settings → Installed Plugins** then shows the plugin as **Failed to
+  load**; for the workers, look in their log.
 - Install every other plugin at the release that 1.1 was built with. The
   `hegemony-release.json` attached to the release on GitHub lists them.
 - The images moved from Python 3.12 to 3.14. Packages with compiled parts have
