@@ -14,6 +14,9 @@ must invalidate through :func:`clear_backend_client_cache` /
 inventory and audit-sink credentials) also compares the resolved config on each use, so a
 credential rotated outside this process (a mounted file, a secret written through another
 API replica or straight to the store) replaces the client there without an invalidation.
+A sign-in can also die early without any credential changing (a Vault token revoked, a
+store restored from backup), so there a read a cached client fails is tried once more
+with a new one (:class:`_ReusedClient`).
 
 Lives in services (not a router) because routers, the platform-sync adapters, and
 internal jobs all need it; importing a router from a service would be circular.
@@ -241,6 +244,59 @@ async def get_backend_client_for(db: AsyncSession, backend: SecretBackendModel):
     return get_backend_client(backend, dependency_clients=dependency_clients)
 
 
+class _ReusedClient:
+    """A client from the cache, whose sign-in the backend may have ended meanwhile.
+
+    A client only learns that from a failed read, and a plugin keeps using its token
+    until the lease it was given ends. So the first failed read drops the client from
+    the cache, and a new one, which signs in again, gets the same read.
+    """
+
+    def __init__(self, client: Any, row: _BackendRow, dependencies: dict[str, Any]) -> None:
+        self.client = client
+        self._row = row
+        self._dependencies = dependencies
+        self._replaced = False
+
+    def read(self, path: str) -> Any:
+        """Read ``path``, signing in again once if the cached client cannot."""
+        try:
+            return self.client.read(path)
+        except Exception as exc:
+            if self._replaced:
+                raise
+            self._replaced = True
+            fresh = self._sign_in_again()
+            if fresh is None:
+                raise
+            logger.info(
+                "Secret backend '%s' failed a read with its cached client (%s); "
+                "reading again with a new one",
+                self._row.tag,
+                type(exc).__name__,
+            )
+            self.client = fresh
+        return self.client.read(path)
+
+    def _sign_in_again(self) -> Any:
+        key = str(self._row.id)
+        with _cache_lock:
+            cached = _cached_backend_clients.get(key)
+            if cached is not None and cached.client is self.client:
+                del _cached_backend_clients[key]
+        return get_backend_client(self._row, dependency_clients=self._dependencies)
+
+
+def _client_for_lookup(row: _BackendRow, dependencies: dict[str, Any]) -> Any:
+    """The client of ``row`` for resolving a reference; one from the cache can sign in again."""
+    with _cache_lock:
+        before = _cached_backend_clients.get(str(row.id))
+    client = get_backend_client(row, dependency_clients=dependencies, recheck_credentials=True)
+    if client is not None and before is not None and before.client is client:
+        return _ReusedClient(client, row, dependencies)
+    return client
+
+
 _SECRET_CALL = re.compile(r"\bsecret\s*\(")
 
 
@@ -271,9 +327,7 @@ def _clients_from_rows(rows: list[_BackendRow], wanted: list[_BackendRow]) -> di
     def client_for(row: _BackendRow, dependencies: dict[str, Any]) -> Any:
         if row.scheme not in clients:
             clients[row.scheme] = (
-                get_backend_client(row, dependency_clients=dependencies, recheck_credentials=True)
-                if is_known_backend_type(row.type)
-                else None
+                _client_for_lookup(row, dependencies) if is_known_backend_type(row.type) else None
             )
         return clients[row.scheme]
 
@@ -296,7 +350,8 @@ async def get_backend_clients(db: AsyncSession, refs: Iterable[object]) -> dict[
 
     For resolving a credential reference on the API side: pass the result to a
     ``TemplateResolver``. Cached clients are reused, but every call resolves the
-    configs again and replaces a client whose credentials have changed. Only the query
+    configs again and replaces a client whose credentials have changed, and a read that
+    fails with a cached client is tried once more with a new one. Only the query
     runs on the event loop: resolving a config can read another backend's secrets over
     a blocking client.
 

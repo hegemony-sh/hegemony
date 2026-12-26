@@ -452,7 +452,8 @@ async def test_get_backend_clients_builds_what_a_reference_needs_once(
 
     first = await secret_clients.get_backend_clients(db_session, [OP_REF])
     again = await secret_clients.get_backend_clients(db_session, [OP_REF])
-    assert first == again == {"op": _ConsumerClient.built[0]}
+    assert first == {"op": _ConsumerClient.built[0]}
+    assert again["op"].client is first["op"]
     # Only the backend holding its token was built besides it, and each just once.
     assert (len(_StoreClient.built), len(_ConsumerClient.built)) == (1, 1)
 
@@ -478,6 +479,36 @@ async def test_get_backend_clients_replaces_a_client_whose_credential_was_rotate
     monkeypatch.setenv("HEGEMONY_TEST_ENV_TOKEN", "second")
     after = await secret_clients.get_backend_clients(db_session, refs)
     assert [after[s].config["token"] for s in ("op", "env")] == ["second", "second"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("stored_backends")
+async def test_a_cached_client_whose_sign_in_ended_is_replaced(
+    db_session: AsyncSession, monkeypatch
+) -> None:
+    """A Vault token can be revoked before its lease ends, with no credential changed."""
+    ended: set[int] = set()
+
+    def read(self, path):
+        if id(self) in ended or path == "missing":
+            raise PermissionError("permission denied")
+        return {"token": self.config["token"]}
+
+    monkeypatch.setattr(_ConsumerClient, "read", read, raising=False)
+    first = await secret_clients.get_backend_clients(db_session, [OP_REF])
+    assert first["op"].read("git") == {"token": "first"}
+
+    ended.add(id(first["op"]))
+    again = await secret_clients.get_backend_clients(db_session, [OP_REF])
+    assert again["op"].read("git") == {"token": "first"}
+    assert len(_ConsumerClient.built) == 2
+
+    # The new client is the cached one now. A read it fails as well stays an error.
+    later = await secret_clients.get_backend_clients(db_session, [OP_REF])
+    assert later["op"].client is _ConsumerClient.built[1]
+    with pytest.raises(PermissionError):
+        later["op"].read("missing")
+    assert len(_ConsumerClient.built) == 3
 
 
 @pytest.mark.asyncio
