@@ -194,7 +194,8 @@ stored inventory object. These facts are read-only; use **Open in provider** to
 change the source or **Source inventory object** to inspect its full inventory
 record. Under them, **Referenced by** lists the inventory objects that point at
 the device (its interfaces, cables or IP addresses, for example), grouped by type
-and relationship with a count. Synchronization updates the linked facts without overwriting local tags
+and relationship with a count. Users who may not browse inventory objects do not
+see that card. Synchronization updates the linked facts without overwriting local tags
 or maintenance overrides. Devices from providers without an object projection
 continue to expose their existing connection and standard inventory fields.
 

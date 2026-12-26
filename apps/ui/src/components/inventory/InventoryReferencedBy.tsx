@@ -20,6 +20,7 @@ import {
   useInventoryObjectTypes,
 } from '@/api/hooks/inventoryObjects';
 import type { InventoryReferenceGroup, InventoryReferencingObject } from '@/api/contract';
+import { usePermissions } from '@/auth/usePermissions';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -155,9 +156,12 @@ function Group({
   );
 }
 
+const REFERENCED_BY_ROUTE = '/inventory/objects/{object_type}/{object_id}/referenced-by';
+
 /**
  * A card listing what points at one stored inventory object. Renders nothing without an
- * object: a local device or site has no source object, so nothing can point at it.
+ * object: a local device or site has no source object, so nothing can point at it. Nor for
+ * a user who may open the device or site but not browse inventory objects.
  */
 export function InventoryReferencedBy({
   objectType,
@@ -166,12 +170,18 @@ export function InventoryReferencedBy({
   objectType: string | null | undefined;
   objectId: string | null | undefined;
 }) {
-  const { data, isLoading, isError } = useInventoryObjectReferencedBy(
-    objectType ?? undefined,
-    objectId ?? undefined,
-  );
+  const permissions = usePermissions();
+  // Fail closed: `can` says yes to every route while the capabilities are unknown,
+  // and then this would send the request the API refuses.
+  const allowed =
+    !permissions.isLoading && !permissions.isError && permissions.can('GET', REFERENCED_BY_ROUTE);
+  if (!allowed || !objectType || !objectId) return null;
+  return <ReferencedByCard objectType={objectType} objectId={objectId} />;
+}
+
+function ReferencedByCard({ objectType, objectId }: { objectType: string; objectId: string }) {
+  const { data, isLoading, isError } = useInventoryObjectReferencedBy(objectType, objectId);
   const { data: manifests } = useInventoryObjectTypes();
-  if (!objectType || !objectId) return null;
   const labels = new Map(
     (manifests ?? []).map((manifest) => [manifest.id, manifest.plural || manifest.display_name]),
   );
