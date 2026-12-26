@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -45,16 +46,16 @@ def test_safe_join_accepts_a_path_removed_meanwhile(
     """The Git cache replaces an entry's tree while other requests resolve its path."""
     entry = tmp_path / "entry"
     entry.mkdir()
-    exists = Path.exists
+    lstat = Path.lstat
 
-    def exists_then_removed(path: Path, **kwargs: bool) -> bool:
-        found = exists(path, **kwargs)
-        if found and path == entry:
+    def removed_then_lstat(path: Path) -> os.stat_result:
+        if path == entry:
             entry.rmdir()
-        return found
+        return lstat(path)
 
-    monkeypatch.setattr(Path, "exists", exists_then_removed)
-    assert safe_join(tmp_path, "entry") == entry.resolve()
+    monkeypatch.setattr(Path, "lstat", removed_then_lstat)
+    assert safe_join(tmp_path, "entry") == tmp_path.resolve() / "entry"
+    assert not entry.exists()
 
 
 def test_safe_join_rejects_a_dangling_symlink(tmp_path: Path) -> None:
