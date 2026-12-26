@@ -18,6 +18,7 @@ import subprocess
 import tarfile
 import threading
 from types import SimpleNamespace
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -42,6 +43,7 @@ from apps.api.schemas import RunCreate
 from apps.api.services import git_ops, run_sources, s3_client
 from apps.api.services.runs import create_run_from_request
 from packages.core.settings import get_settings
+from packages.core.step_handlers import registry
 from tests.tenancy_helpers import DEFAULT_ORG_CTX, org_ctx
 
 
@@ -133,11 +135,11 @@ async def _repository(db, org_id, url) -> GitRepository:
     return repo
 
 
-async def _flow(db, org_id, *node_sources: list[dict]) -> FlowDefinition:
+async def _flow(db, org_id, *node_sources: Any, handler: str = "x.y") -> FlowDefinition:
     nodes = [{"id": "start", "type": "start"}]
     for i, sources in enumerate(node_sources):
         nodes.append(
-            {"id": f"s{i}", "type": "step", "handler": "x.y", "config": {"sources": sources}}
+            {"id": f"s{i}", "type": "step", "handler": handler, "config": {"sources": sources}}
         )
     nodes.append({"id": "end", "type": "terminal", "status": "SUCCESS"})
     definition = {"graph": {"nodes": nodes, "edges": []}}
@@ -479,6 +481,56 @@ async def test_unresolvable_credentials_refuse_the_run_without_their_details(
     assert exc.value.status_code == 502
     assert "credentials could not be resolved" in exc.value.detail
     assert "vault" not in exc.value.detail
+
+
+@pytest.fixture
+def own_step_type(monkeypatch) -> str:
+    """A plugin's step type with a ``sources`` setting that is not about run sources."""
+    registry.ensure_handlers_loaded()
+    monkeypatch.setitem(
+        registry._HANDLER_TYPES,
+        "acme.collect",
+        SimpleNamespace(
+            config_schema={"properties": {"sources": {"type": "array", "title": "Sources"}}}
+        ),
+    )
+    return "acme.collect"
+
+
+@pytest.mark.parametrize(
+    "sources",
+    [
+        ["10.0.0.1", "10.0.0.2"],
+        "{{ vars.sources }}",
+        {"primary": "10.0.0.1"},
+        [{"kind": "git", "url": "https://git.example/netops.git"}],
+        [{"kind": "file", "repository": "elsewhere", "path": "../x"}],
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_plugins_own_sources_setting_is_left_to_its_step(
+    db_session, default_org, fake_temporal, own_step_type, sources
+):
+    """1.0 ran such a flow, whatever the setting held; no object store is needed either."""
+    flow = await _flow(db_session, default_org.id, sources, handler=own_step_type)
+
+    await _start(db_session, default_org.id, flow)
+
+    assert len(fake_temporal) == 1
+    assert await db_session.scalar(select(func.count()).select_from(RunSource)) == 0
+
+
+@pytest.mark.parametrize("sources", ["{{ vars.sources }}", ["netops"]])
+def test_a_shipped_step_still_refuses_sources_it_cannot_read(sources):
+    """The installed container plugin marks the setting, so a wrong value stops the run early."""
+    definition = {
+        "graph": {
+            "nodes": [{"id": "s", "handler": "container.run", "params": {"sources": sources}}]
+        }
+    }
+    with pytest.raises(run_sources.RunSourceError) as exc:
+        run_sources.iter_git_source_specs(definition)
+    assert exc.value.status_code == 400
 
 
 def test_a_path_longer_than_its_column_is_refused():

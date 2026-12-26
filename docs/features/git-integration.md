@@ -236,6 +236,12 @@ names that the list no longer has (deleted, or not shared with your
 organization) stays in its row, marked "not found", so it is not dropped
 silently. A run that uses it is refused when it starts.
 
+A step type of your own plugin takes sources when its `config_schema` gives the
+`sources` setting `"x_widget": "git-sources"`; the step SDK's `stage_sources`
+then gets the pinned files. Without that marker the setting is the step's own:
+the platform neither reads nor checks it, so a step type that used the name
+before 1.1 works as it did.
+
 The run page lists a run's pinned sources under **Sources** in its header:
 repository, folder, the ref the step named and the short commit ID it was
 pinned to, with the file count. The same list is
