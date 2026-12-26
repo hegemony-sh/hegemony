@@ -29,8 +29,10 @@ it was started with (the production default is `auth,s3,otel`).
    ```
 
 3. **Back up** the database, the object store and `.env.prod`, as in
-   [Take a backup](backup-and-restore.md#take-a-backup). The backup is the
-   only way back: an older release does not run on an upgraded database.
+   [Take a backup](backup-and-restore.md#take-a-backup). Leave out its last
+   step, which starts the three services again: they stay stopped until step 7.
+   The backup is the only way back: an older release does not run on an
+   upgraded database.
 4. **Check out the release**, with its tag in place of `vX.Y.Z`:
 
    ```bash
@@ -41,18 +43,28 @@ it was started with (the production default is `auth,s3,otel`).
    without the `v`. Compare the file with `.env.prod.example`, which shows
    what is new. If you build images of your own on top of Hegemony's, build
    them on the new ones now.
-6. **Start the stack.** This runs the database migrations first and starts
+6. **Only if the stack still runs 1.0.0 or 1.0.1**, take Temporal's databases
+   through the releases in between. Those two shipped Temporal 1.24, and the
+   new one does not start on its databases. Back up `temporal` and
+   `temporal_visibility` in step 3 too. This takes a few minutes and pulls
+   about 2 GB of images ([Upgrading Temporal](temporal-upgrade.md)):
+
+   ```bash
+   task compose:temporal:upgrade:prod
+   ```
+
+7. **Start the stack.** This runs the database migrations first and starts
    the services only when they succeed:
 
    ```bash
    task compose:prod:up
    ```
 
-7. **Check it.** The menu under your name shows the new version, Platform
+8. **Check it.** The menu under your name shows the new version, Platform
    Health on the home page reports no problem, and **Settings → Installed
    Plugins** lists your plugins as **Loaded**. Then run one flow that only
    reads.
-8. **Reload** the pages of Hegemony that were open in a browser.
+9. **Reload** the pages of Hegemony that were open in a browser.
 
 To go back, stop the stack, check out the earlier tag, set its version again
 and [restore the backup](backup-and-restore.md).
