@@ -1033,3 +1033,13 @@ token (a ``tf.*`` step's container writing its managed state).
 | `SYSTEM` | `system` |
 | `DEV_BYPASS` | `dev_bypass` |
 | `PUBLIC` | `public` |
+
+## InstalledPluginState
+
+How an installed plugin on disk compares with what the API process runs.
+
+| Name | Value |
+| --- | --- |
+| `LOADED` | `loaded` |
+| `RESTART_REQUIRED` | `restart_required` |
+| `FAILED` | `failed` |

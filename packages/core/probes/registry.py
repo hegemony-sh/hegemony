@@ -68,7 +68,12 @@ def ensure_probes_loaded() -> None:
     with _lock:
         if _loaded:
             return
-        load_entry_point_plugins(PROBE_ENTRY_POINT_GROUP, ProbeRegistry(), kind="probe")
+        load_entry_point_plugins(
+            PROBE_ENTRY_POINT_GROUP,
+            ProbeRegistry(),
+            kind="probe",
+            registered_types=_PROBES,
+        )
         _loaded = True
 
 
