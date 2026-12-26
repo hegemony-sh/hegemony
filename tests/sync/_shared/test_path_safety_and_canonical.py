@@ -39,6 +39,31 @@ def test_safe_join_rejects_escape(tmp_path: Path) -> None:
         safe_join(tmp_path, "../escape.yaml")
 
 
+def test_safe_join_accepts_a_path_removed_meanwhile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The Git cache replaces an entry's tree while other requests resolve its path."""
+    entry = tmp_path / "entry"
+    entry.mkdir()
+    exists = Path.exists
+
+    def exists_then_removed(path: Path, **kwargs: bool) -> bool:
+        found = exists(path, **kwargs)
+        if found and path == entry:
+            entry.rmdir()
+        return found
+
+    monkeypatch.setattr(Path, "exists", exists_then_removed)
+    assert safe_join(tmp_path, "entry") == entry.resolve()
+
+
+def test_safe_join_rejects_a_dangling_symlink(tmp_path: Path) -> None:
+    (tmp_path / "link").symlink_to(tmp_path / "missing")
+
+    with pytest.raises(UnsafePathError, match="Symlink"):
+        safe_join(tmp_path, "link/file.yaml")
+
+
 def test_safe_join_rejects_symlink(tmp_path: Path) -> None:
     real = tmp_path / "real.yaml"
     real.write_text("k: v\n", encoding="utf-8")
