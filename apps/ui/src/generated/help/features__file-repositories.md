@@ -343,6 +343,13 @@ encoded as `ok: false` with an `error_kind` of `auth`, `network`,
 `last_connected_at`, as does the startup reachability probe for the platform
 endpoint.
 
+The `connection_checks` [maintenance job](maintenance.md) runs the same test
+for every repository, about every 15 minutes. Either way the outcome is kept in
+`last_tested_at`, `last_test_ok` and `last_test_error`, which is the health the
+repository list and page show. Changing the endpoint, bucket, prefix or
+credentials clears it until the next test. A shared repository shows other
+organizations its health but not the error.
+
 ## File usage guard
 
 Flow steps hold stored-file ids in their configs (`file_ids`). `DELETE

@@ -847,7 +847,7 @@ exempt:
   - route: POST /config-exchange/transfer/bundle
     reason: read-only; builds a bundle whose import through /config-exchange/operations is audited
   - route: POST /file-repositories/{file_repository_id}/test-connection
-    reason: connectivity probe; only last_connected_at bookkeeping changes
+    reason: connectivity probe; only last_tested_* and last_connected_at bookkeeping changes
   - route: POST /registry-credentials/{credential_id}/test
     reason: login probe; only last_connected_at bookkeeping changes
   - route: POST /internal/runs/{run_id}/ssh-host-keys/trust
@@ -919,7 +919,7 @@ exempt:
   - route: POST /settings/audit-sinks/{sink_id}/test
     reason: connectivity probe; sends no audit events and nothing changes
   - route: POST /settings/secrets-backends/{backend_id}/test
-    reason: connectivity probe; nothing changes
+    reason: connectivity probe; only last_tested_* bookkeeping changes
   - route: POST /variable-contexts
     reason: read-only query carried in a POST body
   - route: POST /variable-contexts/validate

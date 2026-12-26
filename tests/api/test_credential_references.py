@@ -18,6 +18,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import select
 
+from apps.api.auth import Principal
 from apps.api.models import GitRepository, NotificationDestination, SecretBackend
 from apps.api.routers import git_repositories
 from apps.api.routers.notifications import _audit_snapshot
@@ -303,6 +304,9 @@ class TestNotificationDestinationCredentials:
         assert exc_info.value.code == "BUNDLE_INVALID"
 
 
+_ADMIN = Principal(sub="admin", username="admin", realm_roles=["admin"])
+
+
 async def _legacy_backend(db_session, token: str) -> SecretBackend:
     backend = SecretBackend(
         tag=f"vault_{uuid4().hex[:6]}",
@@ -321,7 +325,7 @@ class TestSecretBackendCredentials:
     async def test_a_stored_env_fallback_value_is_redacted(self, db_session):
         backend = await _legacy_backend(db_session, "{{ env('VAULT_TOKEN', 'hunter2') }}")
 
-        response = await get_secrets_backend(backend_id=backend.id, db=db_session)
+        response = await get_secrets_backend(backend_id=backend.id, principal=_ADMIN, db=db_session)
         exported = await SecretBackendAdapter().export_items(db_session)
 
         assert response.config["token"] == CREDENTIAL_REDACTION_MARKER
@@ -334,7 +338,7 @@ class TestSecretBackendCredentials:
     async def test_a_reference_is_returned_as_stored(self, db_session):
         backend = await _legacy_backend(db_session, "{{ env('VAULT_TOKEN') }}")
 
-        response = await get_secrets_backend(backend_id=backend.id, db=db_session)
+        response = await get_secrets_backend(backend_id=backend.id, principal=_ADMIN, db=db_session)
 
         assert response.config["token"] == "{{ env('VAULT_TOKEN') }}"
 

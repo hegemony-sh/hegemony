@@ -24,6 +24,7 @@ import {
 } from '@/api/client';
 import type { FileRepository } from '@/api/contract';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { ConnectionHealthSummary, connectionHealthColumn } from '@/components/ConnectionHealth';
 import { DataTable, type Column } from '@/components/DataTable';
 import { EmptyState } from '@/components/EmptyState';
 import { PermissionButton } from '@/components/PermissionButton';
@@ -143,6 +144,7 @@ export default function SettingsFileRepositories() {
       sortValue: (repo) => repo.name,
       filterValue: (repo) => repo.name,
     },
+    connectionHealthColumn<FileRepository>(),
     {
       header: 'Kind',
       accessor: (repo) => <span className="text-muted-foreground uppercase">{repo.kind}</span>,
@@ -293,6 +295,10 @@ export default function SettingsFileRepositories() {
           another S3-compatible endpoint.
         </p>
       </div>
+
+      {repositories.length > 0 && (
+        <ConnectionHealthSummary label="Repositories" tests={repositories} />
+      )}
 
       <Card>
         <CardContent className="pt-6">

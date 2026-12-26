@@ -81,6 +81,7 @@ from .org_resolution import (
     effective_org_roles,
     is_platform_admin,
     is_platform_auditor_token,
+    platform_roles,
     resolve_org_context,
 )
 from .org_scope import classify_route
@@ -683,13 +684,9 @@ class RBACMiddleware:
         if classify_route(request.url.path) == "org":
             return None
 
-        # Bound PAT scopes are organization-local. In particular, their
-        # ``admin`` scope must not satisfy an admin policy on a platform route.
-        # Org routes returned above and evaluate those scopes against the
+        # Org routes returned above and evaluate their roles against the
         # active organization in ``_finish_with_org``.
-        available_roles = set(result.all_roles)
-        if "admin" in available_roles and not is_platform_admin(result):
-            available_roles.remove("admin")
+        available_roles = platform_roles(result)
 
         if not (available_roles & set(rule.required_roles)):
             logger.warning(

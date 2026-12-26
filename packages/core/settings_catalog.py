@@ -195,6 +195,7 @@ _GROUP_FIELDS: dict[str, tuple[str, ...]] = {
         "maintenance_sandbox_prune_build_cache",
         "maintenance_platform_sync_export_interval_seconds",
         "maintenance_platform_sync_batch_size",
+        "maintenance_connection_check_interval_seconds",
         "maintenance_inventory_provider_sync_interval_seconds",
         "maintenance_inventory_provider_sync_batch_size",
     ),

@@ -315,7 +315,7 @@ class TestS3OutcomeMapping:
 
         client = MagicMock()
         client.head_bucket.side_effect = self._client_error(code="AccessDenied")
-        monkeypatch.setattr("apps.api.services.s3_client.get_s3_client", lambda conn: client)
+        monkeypatch.setattr("apps.api.services.s3_client.get_s3_client", lambda conn, **_: client)
 
         repo = cast(Any, SimpleNamespace(bucket="hegemony", prefix="files"))
         outcome = await test_s3_connection(repo, conn=cast(Any, object()))
@@ -330,7 +330,7 @@ class TestS3OutcomeMapping:
         from apps.api.services.storage.s3 import test_s3_connection
 
         client = MagicMock()
-        monkeypatch.setattr("apps.api.services.s3_client.get_s3_client", lambda conn: client)
+        monkeypatch.setattr("apps.api.services.s3_client.get_s3_client", lambda conn, **_: client)
 
         repo = cast(Any, SimpleNamespace(bucket="hegemony", prefix="files"))
         outcome = await test_s3_connection(repo, conn=cast(Any, object()))
