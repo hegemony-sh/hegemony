@@ -79,6 +79,7 @@ from ..schemas import (
     StoredFileUpdate,
     normalize_object_prefix,
 )
+from ..services.connection_checks import check_file_repository, record_connection_test
 from ..services.s3_client import (
     STORE_UNREACHABLE_ERRORS,
     delete_object,
@@ -1764,6 +1765,7 @@ def _file_repository_response(file_repository: FileRepositoryModel) -> FileRepos
     response.secret_access_key_ref_set = bool(config.get("secret_access_key_ref"))
     response.shared = is_shared_org_row(file_repository)
     if response.shared:
+        response.last_test_error = None
         info = get_storage_kind(file_repository.kind)
         if info is None:
             # Fail closed: without the kind's sensitive-field declaration
@@ -2223,6 +2225,7 @@ async def test_file_repository_connection(
     """Probe the repository's bucket with its effective connection identity.
 
     Always returns HTTP 200; failures are encoded in ``ok``/``error_kind``.
+    The outcome is kept as the repository's health.
     Shared-org repositories 404 like other mutations — tenants must not be
     able to probe the owning org's credentials.
     """
@@ -2230,48 +2233,12 @@ async def test_file_repository_connection(
     if not file_repository:
         raise HTTPException(status_code=404, detail="File repository not found")
 
-    info = get_storage_kind(file_repository.kind)
-    if info is None:
-        return FileRepositoryTestConnectionResult(
-            ok=False,
-            bucket=file_repository.bucket,
-            message=f"Kind '{file_repository.kind}' is not registered",
-            error_kind="unknown",
-        )
-    try:
-        conn = await resolve_repository_connection(db, file_repository)
-    except StorageConnectionError as exc:
-        return FileRepositoryTestConnectionResult(
-            ok=False,
-            bucket=file_repository.bucket,
-            message=str(exc),
-            error_kind=_normalize_test_error_kind(exc.error_kind),
-        )
-
-    try:
-        outcome = await info.test_connection(file_repository, conn)
-    except Exception as exc:
-        # The kind contract says test_connection encodes failures in the
-        # outcome instead of raising; a raising kind (plugin bug) must not
-        # break the documented always-200 envelope. Class name only — the
-        # exception text may embed endpoint or credential material.
-        logger.warning(
-            "test_file_repository_connection_kind_raised",
-            extra={
-                "file_repository_id": str(file_repository.id),
-                "kind": file_repository.kind,
-                "error": type(exc).__name__,
-            },
-        )
-        return FileRepositoryTestConnectionResult(
-            ok=False,
-            bucket=file_repository.bucket,
-            message=f"Connection test failed ({type(exc).__name__})",
-            error_kind="unknown",
-        )
-    if outcome.ok:
-        file_repository.last_connected_at = datetime.now(UTC)
-        await db.commit()
+    outcome = await check_file_repository(db, file_repository)
+    await record_connection_test(
+        db,
+        file_repository,
+        None if outcome.ok else outcome.message or "Connection test failed",
+    )
 
     logger.info(
         "test_file_repository_connection",

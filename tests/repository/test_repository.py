@@ -2205,7 +2205,7 @@ class TestFileRepositoryTestConnectionEndpoint:
             )
 
         monkeypatch.setattr(
-            "apps.api.routers.repositories.resolve_repository_connection", failing_resolve
+            "apps.api.services.connection_checks.resolve_repository_connection", failing_resolve
         )
 
         result = await test_file_repository_connection(
@@ -2232,10 +2232,10 @@ class TestFileRepositoryTestConnectionEndpoint:
 
         stub_info = MagicMock(test_connection=fake_test)
         monkeypatch.setattr(
-            "apps.api.routers.repositories.resolve_repository_connection", fake_resolve
+            "apps.api.services.connection_checks.resolve_repository_connection", fake_resolve
         )
         monkeypatch.setattr(
-            "apps.api.routers.repositories.get_storage_kind", lambda kind: stub_info
+            "apps.api.services.connection_checks.get_storage_kind", lambda kind: stub_info
         )
 
         result = await test_file_repository_connection(
@@ -2274,10 +2274,10 @@ class TestFileRepositoryTestConnectionEndpoint:
 
         stub_info = MagicMock(test_connection=fake_test)
         monkeypatch.setattr(
-            "apps.api.routers.repositories.resolve_repository_connection", fake_resolve
+            "apps.api.services.connection_checks.resolve_repository_connection", fake_resolve
         )
         monkeypatch.setattr(
-            "apps.api.routers.repositories.get_storage_kind", lambda kind: stub_info
+            "apps.api.services.connection_checks.get_storage_kind", lambda kind: stub_info
         )
 
         result = await test_file_repository_connection(
@@ -2304,10 +2304,10 @@ class TestFileRepositoryTestConnectionEndpoint:
 
         stub_info = MagicMock(test_connection=raising_test)
         monkeypatch.setattr(
-            "apps.api.routers.repositories.resolve_repository_connection", fake_resolve
+            "apps.api.services.connection_checks.resolve_repository_connection", fake_resolve
         )
         monkeypatch.setattr(
-            "apps.api.routers.repositories.get_storage_kind", lambda kind: stub_info
+            "apps.api.services.connection_checks.get_storage_kind", lambda kind: stub_info
         )
 
         result = await test_file_repository_connection(
@@ -2320,6 +2320,8 @@ class TestFileRepositoryTestConnectionEndpoint:
         assert "boto3" not in (result.message or "")
         await db_session.refresh(repo)
         assert repo.last_connected_at is None
+        assert repo.last_test_ok is False
+        assert repo.last_test_error == "Connection test failed (RuntimeError)"
 
 
 class TestFileUsageGuard:

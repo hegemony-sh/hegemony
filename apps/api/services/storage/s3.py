@@ -40,6 +40,14 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _TEST_CONNECTION_TIMEOUT_SECONDS = 10.0
+# The timeout above ends the wait, not the thread. With botocore's defaults (60
+# seconds a try, five tries) a test of an endpoint that does not answer would
+# hold a thread of the shared pool for minutes, and tests repeat unasked.
+_TEST_CLIENT_CONFIG: dict[str, Any] = {
+    "retries": {"total_max_attempts": 2, "mode": "standard"},
+    "connect_timeout": 4,
+    "read_timeout": 10,
+}
 
 # Matches schemas.GIT_SECRET_REF_MAX_LENGTH — the shared budget for secret
 # template refs across subsystems.
@@ -265,7 +273,7 @@ async def test_s3_connection(
     from ..s3_client import get_s3_client
 
     def _probe() -> None:
-        client = get_s3_client(conn)
+        client = get_s3_client(conn, config_overrides=_TEST_CLIENT_CONFIG)
         client.head_bucket(Bucket=repo.bucket)
         client.list_objects_v2(Bucket=repo.bucket, Prefix=repo.prefix, MaxKeys=1)
 
