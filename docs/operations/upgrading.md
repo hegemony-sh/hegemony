@@ -37,7 +37,7 @@ it was started with (the production default is `auth,s3,otel`).
    git fetch --tags && git checkout vX.Y.Z
    ```
 
-5. **Set the version** in `deploy/compose/.env.prod`: `HEGEMONY_IMAGE_TAG`,
+5. **Set the version** in `.env.prod`: `HEGEMONY_IMAGE_TAG`,
    without the `v`. Compare the file with `.env.prod.example`, which shows
    what is new. If you build images of your own on top of Hegemony's, build
    them on the new ones now.
@@ -126,10 +126,18 @@ leads to a loopback, link-local or other refused IPv4 address.
 in Docker's own configuration, it no longer applies to Hegemony. Use the
 `logs` overlay instead ([Log Shipping](../deployment/log-shipping.md)).
 
+**The bundled Keycloak and OpenBao are newer**, for security fixes. Keycloak
+changes its database at the first start, so to go back you need the backup of
+that database too.
+
 **Metrics are off until you set their address**,
 `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`.
 
 ### Deprecated in 1.1
+
+<!-- claims-ignore: HEGEMONY_BFF_TICKET_REDIS_URL A deprecated name that the API still accepts. -->
+<!-- claims-ignore: HEGEMONY_BFF_TICKET_REDIS_SOCKET_CONNECT_TIMEOUT_SECONDS A deprecated name that the API still accepts. -->
+<!-- claims-ignore: HEGEMONY_BFF_TICKET_REDIS_SOCKET_TIMEOUT_SECONDS A deprecated name that the API still accepts. -->
 
 These work as before. Move to the new names when you next change them:
 
