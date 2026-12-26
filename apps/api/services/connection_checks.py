@@ -129,9 +129,11 @@ async def check_secret_backends(
 
     Read-only, and light where the plugin offers it (see
     :func:`_start_secret_check`). ``timeout`` bounds building a backend's client,
-    which can read another backend's secrets, and then its check.
+    which can read another backend's secrets, and then its check; both again when
+    a client from the cache fails it (see
+    :func:`~apps.api.services.secret_clients.check_backend_client`).
     """
-    from .secret_clients import backend_client_builder
+    from .secret_clients import backend_client_builder, check_backend_client
 
     failures: dict[UUID, str | None] = {}
     # This half reads the database, so it stays sequential — an AsyncSession is
@@ -150,14 +152,18 @@ async def check_secret_backends(
     # The rest are independent network calls. Sequentially, N unreachable backends
     # cost N timeouts; gathered, the wait does not grow with N.
     async def check(backend_id: UUID, key: tuple[Any, ...], build: Callable[[], Any]) -> None:
-        client = await asyncio.wait_for(
-            asyncio.wrap_future(_start_once(key, None, build)), timeout=timeout
-        )
-        if client is None:
+        async def get_client() -> Any:
+            return await asyncio.wait_for(
+                asyncio.wrap_future(_start_once(key, None, build)), timeout=timeout
+            )
+
+        async def run_check(client: Any) -> None:
+            await asyncio.wait_for(
+                asyncio.wrap_future(_start_secret_check(backend_id, client)), timeout=timeout
+            )
+
+        if not await check_backend_client(backend_id, get_client, run_check):
             raise RuntimeError("client could not be initialized")
-        await asyncio.wait_for(
-            asyncio.wrap_future(_start_secret_check(backend_id, client)), timeout=timeout
-        )
 
     outcomes = await asyncio.gather(*(check(*build) for build in builds), return_exceptions=True)
     for (backend_id, *_), outcome in zip(builds, outcomes, strict=True):

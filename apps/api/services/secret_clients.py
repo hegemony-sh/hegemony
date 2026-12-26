@@ -16,7 +16,8 @@ credential rotated outside this process (a mounted file, a secret written throug
 API replica or straight to the store) replaces the client there without an invalidation.
 A sign-in can also die early without any credential changing (a Vault token revoked, a
 store restored from backup), so there a read a cached client fails is tried once more
-with a new one (:class:`_ReusedClient`).
+with a new one (:class:`_ReusedClient`). A connection test does the same
+(:func:`check_backend_client`).
 
 Lives in services (not a router) because routers, the platform-sync adapters, and
 internal jobs all need it; importing a router from a service would be circular.
@@ -28,7 +29,7 @@ import json
 import logging
 import re
 import threading
-from collections.abc import Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -103,6 +104,22 @@ def clear_backend_client_cache(backend_id: UUID | str | None = None) -> None:
             _cached_backend_clients.clear()
         else:
             _cached_backend_clients.pop(str(backend_id), None)
+
+
+def _cached_client(backend_id: UUID) -> Any:
+    """The client cached for ``backend_id``, or None."""
+    with _cache_lock:
+        cached = _cached_backend_clients.get(str(backend_id))
+    return None if cached is None else cached.client
+
+
+def _drop_cached_client(backend_id: UUID, client: Any) -> None:
+    """Take ``client`` out of the cache, unless another one has replaced it there."""
+    key = str(backend_id)
+    with _cache_lock:
+        cached = _cached_backend_clients.get(key)
+        if cached is not None and cached.client is client:
+            del _cached_backend_clients[key]
 
 
 def get_backend_client(
@@ -251,7 +268,9 @@ async def backend_client_builder(
         dependencies = [_detached(dependency) for dependency in result.scalars()]
 
     def build() -> Any:
-        clients = {dependency.scheme: get_backend_client(dependency) for dependency in dependencies}
+        clients = {
+            dependency.scheme: _client_for_lookup(dependency, {}) for dependency in dependencies
+        }
         return get_backend_client(
             row,
             dependency_clients={k: v for k, v in clients.items() if v is not None},
@@ -267,6 +286,46 @@ async def get_backend_client_for(db: AsyncSession, backend: SecretBackendModel):
         Backend client instance or None if not configured properly
     """
     return await asyncio.to_thread(await backend_client_builder(db, backend))
+
+
+async def check_backend_client(
+    backend_id: UUID,
+    build: Callable[[], Awaitable[Any]],
+    check: Callable[[Any], Awaitable[None]],
+) -> bool:
+    """Run ``check`` on the client ``build`` returns; False if there is none.
+
+    A client that fails its check leaves the cache. When it came from there, its
+    sign-in may only have ended early, so a new one, which signs in again, gets the
+    same check: what a read does too (:class:`_ReusedClient`). A check that times out
+    is not repeated, and its client stays: the check may still be running on it.
+
+    Raises:
+        Exception: Whatever the last check raised.
+    """
+    reused = _cached_client(backend_id)
+    while True:
+        client = await build()
+        if client is None:
+            return False
+        try:
+            await check(client)
+        except TimeoutError:
+            raise
+        except Exception as exc:
+            _drop_cached_client(backend_id, client)
+            if client is not reused:
+                raise
+            reused = None
+            # Semgrep FP: logs the backend's id and the error's class name, never a value.
+            logger.info(  # nosemgrep: python-logger-credential-disclosure
+                "Secret backend %s failed its check with its cached client (%s); "
+                "checking again with a new one",
+                backend_id,
+                type(exc).__name__,
+            )
+        else:
+            return True
 
 
 class _ReusedClient:
@@ -305,20 +364,15 @@ class _ReusedClient:
         return self.client.read(path)
 
     def _sign_in_again(self) -> Any:
-        key = str(self._row.id)
-        with _cache_lock:
-            cached = _cached_backend_clients.get(key)
-            if cached is not None and cached.client is self.client:
-                del _cached_backend_clients[key]
+        _drop_cached_client(self._row.id, self.client)
         return get_backend_client(self._row, dependency_clients=self._dependencies)
 
 
 def _client_for_lookup(row: _BackendRow, dependencies: dict[str, Any]) -> Any:
     """The client of ``row`` for resolving a reference; one from the cache can sign in again."""
-    with _cache_lock:
-        before = _cached_backend_clients.get(str(row.id))
+    before = _cached_client(row.id)
     client = get_backend_client(row, dependency_clients=dependencies, recheck_credentials=True)
-    if client is not None and before is not None and before.client is client:
+    if client is not None and before is client:
         return _ReusedClient(client, row, dependencies)
     return client
 
