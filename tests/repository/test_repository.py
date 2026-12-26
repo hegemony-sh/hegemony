@@ -5,7 +5,9 @@
 
 """Tests for FileRepository and StoredFile functionality."""
 
+import asyncio
 import logging
+import threading
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
@@ -2069,6 +2071,40 @@ class TestResolveRepositoryConnection:
 
         assert "RESOLVEDAK" not in str(exc.value)
         assert "RESOLVEDSK" not in str(exc.value)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("answers", [True, False])
+    async def test_credentials_are_read_off_the_event_loop(self, db_session, monkeypatch, answers):
+        """A slow secret backend holds up neither other requests nor, for ever, this one."""
+        from apps.api.services.storage import connections, s3
+
+        released = threading.Event()
+
+        def read(_ref: str) -> str:
+            assert released.wait(5), "the event loop was blocked"
+            return "VALUE"
+
+        async def resolver(_db, _repo):
+            return MagicMock(resolve_string=read)
+
+        monkeypatch.setattr(connections, "build_owning_org_resolver", resolver)
+        with org_context_vars(DEFAULT_ORG_ID):
+            repo = await self._seed_repo(
+                db_session, config={"access_key_id_ref": "a", "secret_access_key_ref": "b"}
+            )
+            if answers:
+                # Runs only while the read leaves the event loop free.
+                asyncio.get_running_loop().call_later(0.05, released.set)
+                conn = await connections.resolve_repository_connection(db_session, repo)
+                assert (conn.access_key_id, conn.secret_access_key) == ("VALUE", "VALUE")
+                return
+            monkeypatch.setattr(s3, "CREDENTIAL_READ_TIMEOUT_SECONDS", 0.05)
+            try:
+                with pytest.raises(connections.StorageConnectionError, match="timed out") as exc:
+                    await connections.resolve_repository_connection(db_session, repo)
+            finally:
+                released.set()
+            assert exc.value.error_kind == "network"
 
     @pytest.mark.asyncio
     async def test_resolution_error_is_tenant_safe(self, db_session, monkeypatch):

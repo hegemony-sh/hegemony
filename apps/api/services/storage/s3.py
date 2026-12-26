@@ -39,6 +39,9 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+#: Longest reading a repository's two credentials may take together.
+CREDENTIAL_READ_TIMEOUT_SECONDS = 30.0
+
 _TEST_CONNECTION_TIMEOUT_SECONDS = 10.0
 # The timeout above ends the wait, not the thread. With botocore's defaults (60
 # seconds a try, five tries) a test of an endpoint that does not answer would
@@ -183,14 +186,24 @@ async def resolve_s3_connection(db: AsyncSession, repo: FileRepository) -> S3Con
     if not uses_custom_credentials(config):
         return platform_connection()
 
-    from .connections import build_owning_org_resolver
+    from .connections import StorageConnectionError, build_owning_org_resolver
 
     resolver = await build_owning_org_resolver(db, repo)
+
+    def read_credentials() -> tuple[str, str]:
+        return (
+            resolver.resolve_string(str(config["access_key_id_ref"])),
+            resolver.resolve_string(str(config["secret_access_key_ref"])),
+        )
+
     access_key: str | None = None
     secret_key: str | None = None
     try:
-        access_key = resolver.resolve_string(str(config["access_key_id_ref"]))
-        secret_key = resolver.resolve_string(str(config["secret_access_key_ref"]))
+        # Secret backends answer over blocking clients: read on a thread, so a
+        # slow one does not hold up every other request.
+        access_key, secret_key = await asyncio.wait_for(
+            asyncio.to_thread(read_credentials), timeout=CREDENTIAL_READ_TIMEOUT_SECONDS
+        )
         return S3Connection(
             endpoint_url=repo.endpoint_url,
             region=str(config.get("region") or get_settings().s3_region),
@@ -199,6 +212,11 @@ async def resolve_s3_connection(db: AsyncSession, repo: FileRepository) -> S3Con
             external_url=str(config["external_url"]) if config.get("external_url") else None,
             is_platform=False,
         )
+    except TimeoutError as exc:
+        raise StorageConnectionError(
+            f"File repository '{repo.name}' connection failed (reading its credentials timed out)",
+            error_kind="network",
+        ) from exc
     finally:
         access_key = None
         secret_key = None
