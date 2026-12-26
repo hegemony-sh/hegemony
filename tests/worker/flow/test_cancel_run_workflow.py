@@ -167,21 +167,34 @@ def _branch() -> FlowInput:
     )
 
 
-def _parallel_loop() -> FlowInput:
-    loop = {
-        "id": "loop",
-        "type": "loop",
-        "loop_mode": "count",
-        "count": 3,
-        "max_parallel_iterations": 2,
-        "parallel_failure_policy": "continue",
-    }
+def _loop(**settings: Any) -> FlowInput:
+    loop = {"id": "loop", "type": "loop", "loop_mode": "count", "count": 3, **settings}
     return _flow(
         [loop, _SLOW, {"id": "loop_end", "type": "loop_end", "loop_ref": "loop"}],
         [
             ("start", "start", "loop"),
             ("loop", "iterate", "slow"),
             ("slow", "success", "loop_end"),
+            ("loop", "done", "end"),
+        ],
+    )
+
+
+def _left_loop(after: dict[str, Any], outcome: str) -> FlowInput:
+    """``fast`` leaves the loop in its first iteration, straight to ``after``."""
+    return _flow(
+        [
+            {"id": "loop", "type": "loop", "loop_mode": "count", "count": 3},
+            {"id": "fast", "type": "step", "handler": "test.fast"},
+            {"id": "loop_end", "type": "loop_end", "loop_ref": "loop"},
+            after,
+        ],
+        [
+            ("start", "start", "loop"),
+            ("loop", "iterate", "fast"),
+            ("fast", "failure", "loop_end"),
+            ("fast", "success", after["id"]),
+            (after["id"], outcome, "end"),
             ("loop", "done", "end"),
         ],
     )
@@ -276,7 +289,11 @@ _WAIT = {
             _single({**_SLOW, "handler": "container.run"}), _holds_step, id="container-step"
         ),
         pytest.param(_branch(), _holds_step, id="parallel-branch"),
-        pytest.param(_parallel_loop(), _holds_step, id="parallel-loop"),
+        pytest.param(
+            _loop(max_parallel_iterations=2, parallel_failure_policy="continue"),
+            _holds_step,
+            id="parallel-loop",
+        ),
         pytest.param(_monitored(_SLOW), _holds_step, id="beside-a-monitor"),
         pytest.param(_single(_GATE, "approved"), _holds("-"), id="approval"),
         pytest.param(_single(_CHOICE, "case:a"), _holds("-"), id="decision"),
@@ -310,6 +327,74 @@ async def test_cancelled_run_reports_no_status_of_its_own(
     }
     # Before its first step the run has no monitor to stop.
     assert platform.count("stop_run_monitors") == min(1, platform.count("create_step_run"))
+    await _replay(handle)
+
+
+def _holds_display_update(summary: str) -> Callable[[str, list[Any]], bool]:
+    def hold(name: str, args: list[Any]) -> bool:
+        return name == "update_step_status" and summary in str((args[3] or {}).get("summary"))
+
+    return hold
+
+
+@pytest.mark.parametrize(
+    ("flow_input", "hold", "steps_before"),
+    [
+        pytest.param(_loop(), _holds_display_update("Loop iteration 1"), 0, id="loop"),
+        pytest.param(
+            _loop(max_parallel_iterations=2, parallel_failure_policy="continue"),
+            _holds_display_update("iteration(s) running"),
+            0,
+            id="parallel-loop",
+        ),
+        pytest.param(
+            _loop(iteration_delay_sec=3600),
+            _holds_display_update("Waiting 3600s"),
+            1,
+            id="delay-between-iterations",
+        ),
+        pytest.param(
+            _left_loop(_SLOW, "success"),
+            _holds_display_update("Loop exited via break"),
+            1,
+            id="step-after-a-loop",
+        ),
+        pytest.param(
+            _left_loop(_GATE, "approved"),
+            _holds_display_update("Loop exited via break"),
+            1,
+            id="approval-after-a-loop",
+        ),
+    ],
+)
+async def test_cancel_that_lands_on_a_tolerated_update_starts_no_step(
+    env: WorkflowEnvironment,  # noqa: F811
+    flow_input: FlowInput,
+    hold: Callable[[str, list[Any]], bool],
+    steps_before: int,
+) -> None:
+    """A display update may fail without failing the run, but must not swallow the cancel."""
+    platform = _Platform(hold)
+    result, handle = await _run(env, platform, flow_input)
+
+    assert result is None
+    assert platform.count("execute_step") == steps_before
+    assert platform.run_statuses() == ["RUNNING"]
+    await _replay(handle)
+
+
+async def test_history_of_a_lost_cancel_recorded_before_the_patch_replays(
+    env: WorkflowEnvironment,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The old code ran the loop to its end; that history replays as it ran."""
+    platform = _Platform(_holds_display_update("Loop iteration 1"))
+    with monkeypatch.context() as old_code:
+        old_code.setattr(engine, "raise_if_run_cancelled", lambda: None)
+        result, handle = await _run(env, platform, _loop())
+
+    assert result is not None
+    assert platform.count("execute_step") == 3
     await _replay(handle)
 
 
@@ -363,6 +448,7 @@ async def test_activity_cancelled_while_the_run_is_not_fails_its_step(
     await _replay(handle)
 
 
-def test_patch_id_is_stable() -> None:
+def test_patch_ids_are_stable() -> None:
     """Renaming a patch would make every run that recorded it nondeterministic."""
     assert engine._PATCH_CANCELLED_RUN_STAYS_CANCELLED == "cancelled-run-stays-cancelled"
+    assert engine._PATCH_CANCELLED_RUN_STARTS_NOTHING == "cancelled-run-starts-nothing"

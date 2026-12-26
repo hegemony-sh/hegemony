@@ -30,6 +30,9 @@ class _FakeWorkflow:
             error=lambda *a, **k: None,
         )
 
+    def cancellation_reason(self) -> str | None:
+        return None
+
     async def execute_activity(self, activity_fn, *args, **kwargs):
         name = getattr(activity_fn, "__name__", str(activity_fn))
         self.activity_calls.append((name, args, kwargs))

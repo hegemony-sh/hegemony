@@ -64,6 +64,7 @@ with workflow.unsafe.imports_passed_through():
     from .graph_engine.engine import (
         _PATCH_TIMED_OUT_APPROVAL_TAKES_KEPT_DECISION,
         GraphExecutionEngine,
+        raise_if_run_cancelled,
         swallows_run_cancel,
     )
     from .graph_engine.state import GraphExecutionState
@@ -675,6 +676,7 @@ class FlowExecutionWorkflow:
             self._monitors_paused = True
             workflow.logger.info("Monitors paused during approval wait")
 
+        raise_if_run_cancelled()
         # Wait for approval decision signal (with optional timeout)
         wait_timeout = timedelta(seconds=timeout_seconds) if timeout_seconds else timedelta(days=7)
 
@@ -1173,6 +1175,7 @@ class FlowExecutionWorkflow:
             self._monitors_paused = True
             workflow.logger.info("Monitors paused during pause step")
 
+        raise_if_run_cancelled()
         # Wait for resume signal (with optional timeout; None = wait indefinitely)
         wait_timeout = timedelta(seconds=timeout_seconds) if timeout_seconds else None
 

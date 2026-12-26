@@ -633,8 +633,12 @@ class TestGraphExecutionEngineStepInput:
         calls: list[tuple[object, list[object]]] = []
         patch_calls: list[str] = []
 
+        cancellation_reasons: list[str | None] = [None]
+
         async def _fake_execute_activity(activity, *args, **kwargs):
             if activity is execute_step:
+                if run_cancelled:
+                    cancellation_reasons.append("")
                 raise error
             calls.append((activity, list(kwargs.get("args", args))))
             return None
@@ -646,7 +650,7 @@ class TestGraphExecutionEngineStepInput:
         base = "apps.worker.graph_engine.engine.workflow"
         monkeypatch.setattr(f"{base}.execute_activity", _fake_execute_activity)
         monkeypatch.setattr(f"{base}.patched", _fake_patched)
-        monkeypatch.setattr(f"{base}.cancellation_reason", lambda: "" if run_cancelled else None)
+        monkeypatch.setattr(f"{base}.cancellation_reason", lambda: cancellation_reasons[-1])
         monkeypatch.setattr(f"{base}.logger", SimpleNamespace(error=lambda *a, **k: None))
 
         step_input = StepInput(
