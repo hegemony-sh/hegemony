@@ -6,12 +6,10 @@
 /** Open the flow editor on one step's settings, and read what a save sends for them. */
 import { expect } from '../fixtures/base';
 import type { Locator, Page } from '@playwright/test';
+import type { FlowCreate } from '../../src/api/contract';
 import { setupApiMocks } from '../mocks/api';
 import { mockData } from '../mocks/factories';
 import { getGraphEditorRegion, openStepHandlerTab } from './graph-editor';
-
-type SavedGraphNode = { id: string; params?: Record<string, unknown> } & Record<string, unknown>;
-type SavedFlowRequest = { graph?: { nodes?: SavedGraphNode[] } } & Record<string, unknown>;
 
 export interface OpenStepSettings {
   /** The step panel's Handler card, which holds the settings. */
@@ -27,7 +25,7 @@ export async function openStepSettings(
   params: Record<string, unknown>,
 ): Promise<OpenStepSettings> {
   const stepName = 'Step Under Test';
-  let saved: SavedFlowRequest | null = null;
+  let saved: FlowCreate | null = null;
   const flow = {
     ...mockData.flows.preChangeChecks,
     definition_json: {
@@ -72,7 +70,7 @@ export async function openStepSettings(
     async (route) => {
       const method = route.request().method();
       if (method === 'PUT') {
-        saved = route.request().postDataJSON() as SavedFlowRequest;
+        saved = route.request().postDataJSON() as FlowCreate;
         await route.fulfill({ status: 200, json: flow });
         return;
       }

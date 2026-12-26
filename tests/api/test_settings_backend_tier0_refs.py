@@ -490,7 +490,7 @@ async def test_a_cached_client_whose_sign_in_ended_is_replaced(
     ended: set[int] = set()
 
     def read(self, path):
-        if id(self) in ended or path == "missing":
+        if id(self) in ended or path == "denied":
             raise PermissionError("permission denied")
         return {"token": self.config["token"]}
 
@@ -507,7 +507,7 @@ async def test_a_cached_client_whose_sign_in_ended_is_replaced(
     later = await secret_clients.get_backend_clients(db_session, [OP_REF])
     assert later["op"].client is _ConsumerClient.built[1]
     with pytest.raises(PermissionError):
-        later["op"].read("missing")
+        later["op"].read("denied")
     assert len(_ConsumerClient.built) == 3
 
 
