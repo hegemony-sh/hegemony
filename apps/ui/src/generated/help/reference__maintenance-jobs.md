@@ -21,6 +21,7 @@ Intervals below are the defaults; each is configurable through its `HEGEMONY_MAI
 | `run_event_pruning` | 0 s | Deletes old run events for terminal runs after the retention window. |
 | `platform_sync_export` | 300 s | Exports the platform's configuration to Git for platform sync profiles whose schedule is due. |
 | `inventory_provider_sync` | 60 s | Refreshes external inventory providers whose per-provider sync interval has elapsed, after releasing sync claims whose lease expired. |
+| `connection_checks` | 60 s | Tests the connection of each enabled secret backend and each file repository whose last test is older than HEGEMONY_MAINTENANCE_CONNECTION_CHECK_INTERVAL_SECONDS, and keeps the outcome as its health. |
 | `file_repository_backfill` | 3600 s | Ensures every active organization has its internal file repository provisioned and the bundled object store has its buckets. |
 | `sandbox_image_pruning` | 21600 s | Reclaims dangling images and build cache on the container sandbox daemon. |
 | `file_upload_expiry` | 3600 s | Discards resumable file uploads left unfinished for HEGEMONY_FILE_UPLOAD_EXPIRY_HOURS, with the parts they sent to the object store. |

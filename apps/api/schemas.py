@@ -2008,6 +2008,16 @@ class SecretBackendUpdate(BaseModel):
     description: str | None = Field(None)
 
 
+_LAST_TESTED_AT = (
+    "When the connection was last tested, in the background or by hand; null when it was "
+    "not tested since its settings last changed"
+)
+_LAST_TEST_OK = "Whether the last connection test passed; null when there is none"
+_SECRET_TEST_ERROR = (
+    "Why the last connection test failed; null for a caller who may not test the backend"
+)
+
+
 class SecretBackendRead(BaseModel):
     """Response schema for a secrets backend."""
 
@@ -2024,6 +2034,9 @@ class SecretBackendRead(BaseModel):
     read_only: bool = False
     config: dict[str, Any] = Field(default_factory=dict)
     description: str | None = None
+    last_tested_at: DateTimeUTC | None = Field(None, description=_LAST_TESTED_AT)
+    last_test_ok: bool | None = Field(None, description=_LAST_TEST_OK)
+    last_test_error: str | None = Field(None, description=_SECRET_TEST_ERROR)
     created_at: DateTimeUTC
     updated_at: DateTimeUTC | None = None
     created_by: str | None = None
@@ -2057,6 +2070,9 @@ class SecretBackendInfo(BaseModel):
     is_default: bool = Field(False, description="Whether this is the default backend")
     enabled: bool = Field(True, description="Whether the backend is enabled")
     read_only: bool = Field(False, description="Whether secret writes to this backend are rejected")
+    last_tested_at: DateTimeUTC | None = Field(None, description=_LAST_TESTED_AT)
+    last_test_ok: bool | None = Field(None, description=_LAST_TEST_OK)
+    last_test_error: str | None = Field(None, description=_SECRET_TEST_ERROR)
 
 
 # ============================================================
@@ -6943,6 +6959,11 @@ class FileRepository(BaseModel):
         False, description="True when the config carries a secret access key ref"
     )
     last_connected_at: datetime | None = None
+    last_tested_at: DateTimeUTC | None = Field(None, description=_LAST_TESTED_AT)
+    last_test_ok: bool | None = Field(None, description=_LAST_TEST_OK)
+    last_test_error: str | None = Field(
+        None, description="Why the last connection test failed; null on shared rows"
+    )
     created_at: datetime
     updated_at: datetime | None = None
     shared: bool = Field(

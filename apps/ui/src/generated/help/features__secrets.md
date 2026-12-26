@@ -610,6 +610,13 @@ superseded ones; this runbook is for backends you manage yourself.
 
 ### Backend outage response
 
+**Settings → Secret Backends** shows the health of each backend. The
+`connection_checks` [maintenance job](maintenance.md) tests every enabled one
+about every 15 minutes, and **Test Connection** on a backend's page tests it at
+once. The reason of a failure is shown to those who may run the test
+(`secret_backend:test`, administrators by default); others see only that it
+fails.
+
 If backend is unreachable or auth fails:
 
 1. Check worker logs for resolution failures (scheme/source context is logged).

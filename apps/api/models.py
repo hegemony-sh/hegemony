@@ -22,11 +22,14 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    event,
     func,
+    inspect,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, declared_attr, mapped_column, relationship
+from sqlalchemy.orm.attributes import flag_modified
 
 from packages.core.defaults import (
     DEFAULT_DEVICE_MGMT_PORT,
@@ -112,6 +115,30 @@ class AuditMixin:
     def updated_by(cls) -> Mapped[str | None]:
         """Declare the column holding the last updating user's subject ID."""
         return mapped_column(String(255), nullable=True)
+
+
+class ConnectionTestMixin:
+    """Mixin keeping the outcome of the last connection test.
+
+    Written by ``services.connection_checks`` only: by the background check and
+    by the manual test. All NULL means not tested since the connection settings
+    last changed.
+    """
+
+    @declared_attr
+    def last_tested_at(cls) -> Mapped[datetime | None]:
+        """Declare the column holding when the connection was last tested."""
+        return mapped_column(DateTimeTZ, nullable=True)
+
+    @declared_attr
+    def last_test_ok(cls) -> Mapped[bool | None]:
+        """Declare the column holding whether the last test passed."""
+        return mapped_column(Boolean, nullable=True)
+
+    @declared_attr
+    def last_test_error(cls) -> Mapped[str | None]:
+        """Declare the column holding why the last test failed."""
+        return mapped_column(Text, nullable=True)
 
 
 class SoftDeleteMixin:
@@ -516,7 +543,7 @@ class InventoryObject(TimestampMixin, AuditMixin, SoftDeleteMixin, OrgScopedMixi
     )
 
 
-class SecretBackend(Base):
+class SecretBackend(ConnectionTestMixin, Base):
     """Secret backend configuration stored in database.
 
     Backends define where secrets are stored (e.g., OpenBao).
@@ -2380,7 +2407,7 @@ class ConfigExchangeImportPlan(Base):
 # ============================================================
 
 
-class FileRepository(OrgScopedMixin, Base):
+class FileRepository(ConnectionTestMixin, OrgScopedMixin, Base):
     """FileRepository model for S3-compatible object storage.
 
     Stores connection info for S3 buckets. An empty ``config`` keeps the
@@ -3622,3 +3649,33 @@ class RunAccessToken(Base):
     hold_until_apply: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
     )
+
+
+# ============================================================
+# Connection tests
+# ============================================================
+
+#: The columns a connection test's outcome depends on.
+CONNECTION_TEST_INPUTS: dict[type[SecretBackend] | type[FileRepository], tuple[str, ...]] = {
+    SecretBackend: ("type", "scheme", "config", "enabled"),
+    FileRepository: ("kind", "endpoint_url", "bucket", "prefix", "config"),
+}
+
+
+@event.listens_for(SecretBackend, "before_update")
+@event.listens_for(FileRepository, "before_update")
+def _forget_outdated_connection_test(
+    _mapper: Any, _connection: Any, target: SecretBackend | FileRepository
+) -> None:
+    """Drop the last test outcome when what it tested changes.
+
+    An event, so that every writer is covered: the settings API, bundle imports
+    and the reconciliation of managed rows from the environment.
+    """
+    attributes = inspect(target).attrs
+    if any(attributes[name].history.has_changes() for name in CONNECTION_TEST_INPUTS[type(target)]):
+        for name in ("last_tested_at", "last_test_ok", "last_test_error"):
+            setattr(target, name, None)
+            # Written even when it was loaded as NULL: a test of the old settings
+            # may have been kept since, and an unchanged column is left out.
+            flag_modified(target, name)

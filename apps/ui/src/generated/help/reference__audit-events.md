@@ -227,7 +227,7 @@ Routes that change nothing durable, or whose effects another record already capt
 | `POST` | `/binary-artifacts/bulk-download` | read-only download (POST carries the id list) |
 | `POST` | `/config-exchange/operations/{correlation_id}/cancel` | always answers 409; nothing changes |
 | `POST` | `/config-exchange/transfer/bundle` | read-only; builds a bundle whose import through /config-exchange/operations is audited |
-| `POST` | `/file-repositories/{file_repository_id}/test-connection` | connectivity probe; only last_connected_at bookkeeping changes |
+| `POST` | `/file-repositories/{file_repository_id}/test-connection` | connectivity probe; only last_tested_* and last_connected_at bookkeeping changes |
 | `POST` | `/registry-credentials/{credential_id}/test` | login probe; only last_connected_at bookkeeping changes |
 | `POST` | `/internal/runs/{run_id}/ssh-host-keys/trust` | read-only query carried in a POST body (the keys a step checks a host against) |
 | `POST` | `/files/{file_id}/download-url` | read-only presigned URL issuance |
@@ -263,7 +263,7 @@ Routes that change nothing durable, or whose effects another record already capt
 | `POST` | `/schedules/validate-cron` | read-only validation |
 | `POST` | `/secrets/{secret_id}/duplicate` | not implemented; answers 501 |
 | `POST` | `/settings/audit-sinks/{sink_id}/test` | connectivity probe; sends no audit events and nothing changes |
-| `POST` | `/settings/secrets-backends/{backend_id}/test` | connectivity probe; nothing changes |
+| `POST` | `/settings/secrets-backends/{backend_id}/test` | connectivity probe; only last_tested_* bookkeeping changes |
 | `POST` | `/variable-contexts` | read-only query carried in a POST body |
 | `POST` | `/variable-contexts/validate` | read-only validation |
 | `POST` | `/webhooks/{webhook_id}/test` | read-only validation |

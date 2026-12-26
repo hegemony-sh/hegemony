@@ -19,6 +19,7 @@ import {
 } from '../api/client';
 import { usePermissions } from '@/auth';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { ConnectionHealthFacts } from '@/components/ConnectionHealth';
 import { PermissionButton } from '@/components/PermissionButton';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ResourceAuditHistory } from '@/components/audit/ResourceAuditHistory';
@@ -142,7 +143,11 @@ export default function SecretBackendDetail() {
   });
 
   // Connectivity self-test: the endpoint always answers 200 with success/message.
-  const testMutation = useMutation({ mutationFn: testSecretBackend });
+  // It also becomes the backend's health, which the page shows below.
+  const testMutation = useMutation({
+    mutationFn: testSecretBackend,
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['secret-backend', backendId] }),
+  });
 
   const handleDelete = async () => {
     if (!backendId) return;
@@ -258,6 +263,7 @@ export default function SecretBackendDetail() {
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
+            <ConnectionHealthFacts test={backend} />
             <div>
               <p className="text-xs text-muted-foreground">Tag</p>
               <p className="font-mono text-sm">{backend.tag}</p>

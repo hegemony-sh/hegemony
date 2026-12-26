@@ -4393,6 +4393,7 @@ export interface paths {
      * @description Probe the repository's bucket with its effective connection identity.
      *
      *     Always returns HTTP 200; failures are encoded in ``ok``/``error_kind``.
+     *     The outcome is kept as the repository's health.
      *     Shared-org repositories 404 like other mutations — tenants must not be
      *     able to probe the owning org's credentials.
      */
@@ -6670,7 +6671,7 @@ export interface paths {
      *     Builds the client from the stored config and calls the plugin's ``test()``.
      *     The outcome always comes back with HTTP 200 (``success`` + ``message``) so the
      *     UI renders pass/fail uniformly; only an unknown backend (404) or a disabled one
-     *     (409) is an HTTP error.
+     *     (409) is an HTTP error. It is kept as the backend's health.
      */
     post: operations['test_secrets_backend_settings_secrets_backends__backend_id__test_post'];
     delete?: never;
@@ -11593,6 +11594,21 @@ export interface components {
       secret_access_key_ref_set: boolean;
       /** Last Connected At */
       last_connected_at?: string | null;
+      /**
+       * Last Tested At
+       * @description When the connection was last tested, in the background or by hand; null when it was not tested since its settings last changed
+       */
+      last_tested_at?: string | null;
+      /**
+       * Last Test Ok
+       * @description Whether the last connection test passed; null when there is none
+       */
+      last_test_ok?: boolean | null;
+      /**
+       * Last Test Error
+       * @description Why the last connection test failed; null on shared rows
+       */
+      last_test_error?: string | null;
       /**
        * Created At
        * Format: date-time
@@ -19399,6 +19415,21 @@ export interface components {
        * @default false
        */
       read_only: boolean;
+      /**
+       * Last Tested At
+       * @description When the connection was last tested, in the background or by hand; null when it was not tested since its settings last changed
+       */
+      last_tested_at?: string | null;
+      /**
+       * Last Test Ok
+       * @description Whether the last connection test passed; null when there is none
+       */
+      last_test_ok?: boolean | null;
+      /**
+       * Last Test Error
+       * @description Why the last connection test failed; null for a caller who may not test the backend
+       */
+      last_test_error?: string | null;
     };
     /**
      * SecretBackendInternal
@@ -19470,6 +19501,21 @@ export interface components {
       };
       /** Description */
       description?: string | null;
+      /**
+       * Last Tested At
+       * @description When the connection was last tested, in the background or by hand; null when it was not tested since its settings last changed
+       */
+      last_tested_at?: string | null;
+      /**
+       * Last Test Ok
+       * @description Whether the last connection test passed; null when there is none
+       */
+      last_test_ok?: boolean | null;
+      /**
+       * Last Test Error
+       * @description Why the last connection test failed; null for a caller who may not test the backend
+       */
+      last_test_error?: string | null;
       /**
        * Created At
        * Format: date-time
