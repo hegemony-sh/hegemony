@@ -41,7 +41,8 @@ from packages.core.settings_catalog import redact_credentials
 from packages.core.templates import find_secret_ref_schemes
 
 from ..audit import emit_audit_log, entity_to_dict, get_actor_info
-from ..auth import CurrentPrincipal
+from ..auth import CurrentPrincipal, Principal, lookup_permission
+from ..auth.org_resolution import platform_roles
 from ..db import get_db
 from ..models import SecretBackend
 from ..schemas import (
@@ -70,6 +71,7 @@ from ..schemas import (
     WorkerEnvironmentReport,
 )
 from ..services import env_registry, platform_configuration as platform_config
+from ..services.connection_checks import record_connection_test
 from ..services.maintenance import list_job_states as list_maintenance_job_states
 from ..services.platform_configuration import build_platform_configuration
 from ..services.secret_backend_validation import (
@@ -420,12 +422,29 @@ async def list_maintenance_jobs(
 # =============================================================================
 
 
+def _may_test_backends(principal: Principal) -> bool:
+    """Whether the caller may test secret backends, and so read why a test failed.
+
+    Backends are shared by every organization and the list is open to viewers;
+    the failure text is the external store's own and can name its internals.
+    Resolved through the registry, so an allocation of ``secret_backend:test``
+    moves this with it.
+    """
+    rule = lookup_permission("POST", f"/settings/secrets-backends/{UUID(int=0)}/test")
+    if rule is None:
+        return False
+    if rule.policy == "authenticated":
+        return True
+    return rule.policy == "roles" and bool(platform_roles(principal) & set(rule.required_roles))
+
+
 @router.get(
     "/secrets-backends",
     response_model=list[SecretBackendInfo],
     responses=AUTH_ERROR_RESPONSES,
 )
 async def list_secrets_backends(
+    principal: CurrentPrincipal,
     db: AsyncSession = Depends(get_db),
 ) -> list[SecretBackendInfo]:
     """List all configured secrets backends.
@@ -438,8 +457,11 @@ async def list_secrets_backends(
             SecretBackend.name,
         )
     )
-    backends = result.scalars().all()
-    return [SecretBackendInfo.model_validate(b) for b in backends]
+    infos = [SecretBackendInfo.model_validate(b) for b in result.scalars().all()]
+    if not _may_test_backends(principal):
+        for info in infos:
+            info.last_test_error = None
+    return infos
 
 
 @router.get(
@@ -695,7 +717,7 @@ async def test_secrets_backend(
     Builds the client from the stored config and calls the plugin's ``test()``.
     The outcome always comes back with HTTP 200 (``success`` + ``message``) so the
     UI renders pass/fail uniformly; only an unknown backend (404) or a disabled one
-    (409) is an HTTP error.
+    (409) is an HTTP error. It is kept as the backend's health.
     """
     result = await db.execute(select(SecretBackend).where(SecretBackend.id == backend_id))
     backend = result.scalar_one_or_none()
@@ -708,14 +730,13 @@ async def test_secrets_backend(
     _ensure_backend_enabled(backend)
     backend_client = await get_backend_client_for(db, backend)
     if backend_client is None:
-        return SecretBackendTestResponse(
-            success=False,
-            message=(
-                f"Failed to initialize secrets backend '{backend.tag}'. "
-                "Check backend configuration."
-            ),
+        message = (
+            f"Failed to initialize secrets backend '{backend.tag}'. Check backend configuration."
         )
+        await record_connection_test(db, backend, message)
+        return SecretBackendTestResponse(success=False, message=message)
 
+    message = None
     try:
         await asyncio.wait_for(
             asyncio.to_thread(backend_client.test),
@@ -723,13 +744,12 @@ async def test_secrets_backend(
         )
     except TimeoutError:
         logger.error("Backend connectivity test timed out for '%s'", backend.tag)
-        return SecretBackendTestResponse(success=False, message="Connectivity test timed out")
+        message = "Connectivity test timed out"
     except Exception as e:
         logger.warning("Backend connectivity test failed for '%s': %s", backend.tag, e)
-        return SecretBackendTestResponse(
-            success=False, message=_backend_error_detail("Connectivity test failed", e)
-        )
-    return SecretBackendTestResponse(success=True, message=None)
+        message = _backend_error_detail("Connectivity test failed", e)
+    await record_connection_test(db, backend, message)
+    return SecretBackendTestResponse(success=message is None, message=message)
 
 
 @router.get(
@@ -739,6 +759,7 @@ async def test_secrets_backend(
 )
 async def get_secrets_backend(
     backend_id: UUID,
+    principal: CurrentPrincipal,
     db: AsyncSession = Depends(get_db),
 ) -> SecretBackendRead:
     """Get a secrets backend by ID (admin only - includes config)."""
@@ -747,7 +768,7 @@ async def get_secrets_backend(
     if not backend:
         raise HTTPException(status_code=404, detail="Backend not found")
 
-    return _backend_to_read(backend)
+    return _backend_to_read(backend, principal)
 
 
 @router.post(
@@ -846,7 +867,7 @@ async def create_secrets_backend(
     clear_backend_client_cache(backend.id)
 
     logger.info("Backend created: tag=%s, type=%s", backend.tag, backend.type)
-    return _backend_to_read(backend)
+    return _backend_to_read(backend, principal)
 
 
 @router.patch(
@@ -959,7 +980,7 @@ async def update_secrets_backend(
     clear_backend_client_cache()
 
     logger.info("Backend updated: tag=%s", backend.tag)
-    return _backend_to_read(backend)
+    return _backend_to_read(backend, principal)
 
 
 @router.delete(
@@ -1331,7 +1352,7 @@ async def ensure_internal_vault_backend(db: AsyncSession) -> SecretBackend:
 # =============================================================================
 
 
-def _backend_to_read(backend: SecretBackend) -> SecretBackendRead:
+def _backend_to_read(backend: SecretBackend, principal: Principal) -> SecretBackendRead:
     """Build the read model, redacting stored credential values in ``config``.
 
     Credential fields only accept placeholders now, but a config saved earlier
@@ -1349,6 +1370,8 @@ def _backend_to_read(backend: SecretBackend) -> SecretBackendRead:
             ", ".join(redacted),
         )
     response.config = config
+    if not _may_test_backends(principal):
+        response.last_test_error = None
     return response
 
 

@@ -806,6 +806,17 @@ class Settings(BaseSettings):
             "Env: HEGEMONY_MAINTENANCE_PLATFORM_SYNC_BATCH_SIZE"
         ),
     )
+    maintenance_connection_check_interval_seconds: int = Field(
+        default=900,
+        ge=0,
+        description=(
+            "How often each enabled secret backend and each file repository has its "
+            "connection tested, in seconds. The result is the health shown in Settings. "
+            "Each test calls the external service, so raise this for a service that limits "
+            "or charges for calls. 0 disables the job. "
+            "Env: HEGEMONY_MAINTENANCE_CONNECTION_CHECK_INTERVAL_SECONDS"
+        ),
+    )
     maintenance_inventory_provider_sync_interval_seconds: int = Field(
         default=60,
         ge=0,

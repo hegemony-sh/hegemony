@@ -15,6 +15,7 @@ import { ConfirmDialog, DataTable, Column, EmptyState } from '../components';
 import { PageHeader } from '../layout/PageHeader';
 import { NameCell, BadgeCell, CodeCell, CrudActions } from '../lib/table-cells';
 import { usePermissions } from '@/auth';
+import { ConnectionHealthSummary, connectionHealthColumn } from '@/components/ConnectionHealth';
 import { PermissionButton } from '@/components/PermissionButton';
 import { Card, CardContent } from '@/components/ui/card';
 import { PermissionDenied } from '@/components/ui/permission-denied';
@@ -85,16 +86,12 @@ export default function SettingsBackends() {
               Default
             </span>
           )}
-          {backend.enabled === false && (
-            <span className="rounded bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground">
-              Disabled
-            </span>
-          )}
         </div>
       ),
       sortValue: (backend) => backend.tag,
       filterValue: (backend) => backend.tag,
     },
+    connectionHealthColumn<SecretBackendInfo>(),
     {
       header: 'Name',
       accessor: (backend) => backend.name,
@@ -165,6 +162,8 @@ export default function SettingsBackends() {
           {error}
         </div>
       )}
+
+      {backends.length > 0 && <ConnectionHealthSummary label="Backends" tests={backends} />}
 
       <Card>
         <CardContent className="pt-6">

@@ -28,7 +28,7 @@ import json
 import logging
 import re
 import threading
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -210,38 +210,63 @@ def get_backend_client(
         return None
 
 
-async def get_backend_client_for(db: AsyncSession, backend: SecretBackendModel):
-    """Build the backend client, first building any tier-0 backends its config references.
+def _detached(backend: SecretBackendModel) -> _BackendRow:
+    """``backend``'s columns, readable on another thread."""
+    return _BackendRow(
+        id=backend.id,
+        tag=backend.tag,
+        scheme=backend.scheme,
+        type=backend.type,
+        enabled=backend.enabled,
+        config=dict(backend.config or {}),
+    )
+
+
+async def backend_client_builder(
+    db: AsyncSession, backend: SecretBackendModel
+) -> Callable[[], Any]:
+    """What builds ``backend``'s client, first building any tier-0 backends its config references.
 
     A backend config may embed ``{{ secret('scheme://path/key') }}`` refs targeting
-    bootstrap (env/file-only) backends — e.g. a 1Password token stored in the internal
-    the bundled backend. Those tier-0 clients are built first and handed to the
+    bootstrap (env/file-only) backends — e.g. a 1Password token stored in the
+    bundled backend. Those tier-0 clients are built first and handed to the
     resolver.
 
-    Args:
-        backend: SecretBackend model from database
+    This is the half that uses the session. The returned function does not, and it
+    blocks (reading such a ref is a network call), so run it on a thread. It returns
+    the client, or None if the backend is not configured properly.
+    """
+    from packages.core.templates import find_secret_ref_schemes
+
+    row = _detached(backend)
+    dependencies: list[_BackendRow] = []
+    ref_schemes = find_secret_ref_schemes(row.config)
+    if ref_schemes:
+        result = await db.execute(
+            select(SecretBackendModel).where(
+                SecretBackendModel.scheme.in_(ref_schemes),
+                SecretBackendModel.enabled.is_(True),
+            )
+        )
+        dependencies = [_detached(dependency) for dependency in result.scalars()]
+
+    def build() -> Any:
+        clients = {dependency.scheme: get_backend_client(dependency) for dependency in dependencies}
+        return get_backend_client(
+            row,
+            dependency_clients={k: v for k, v in clients.items() if v is not None},
+        )
+
+    return build
+
+
+async def get_backend_client_for(db: AsyncSession, backend: SecretBackendModel):
+    """The client of ``backend`` (see :func:`backend_client_builder`), built off the event loop.
 
     Returns:
         Backend client instance or None if not configured properly
     """
-    from packages.core.templates import find_secret_ref_schemes
-
-    ref_schemes = find_secret_ref_schemes(backend.config or {})
-    if not ref_schemes:
-        return get_backend_client(backend)
-
-    result = await db.execute(
-        select(SecretBackendModel).where(
-            SecretBackendModel.scheme.in_(ref_schemes),
-            SecretBackendModel.enabled.is_(True),
-        )
-    )
-    dependency_clients: dict[str, Any] = {}
-    for dependency in result.scalars():
-        client = get_backend_client(dependency)
-        if client is not None:
-            dependency_clients[dependency.scheme] = client
-    return get_backend_client(backend, dependency_clients=dependency_clients)
+    return await asyncio.to_thread(await backend_client_builder(db, backend))
 
 
 class _ReusedClient:
@@ -346,7 +371,9 @@ def _clients_from_rows(rows: list[_BackendRow], wanted: list[_BackendRow]) -> di
     return found
 
 
-async def get_backend_clients(db: AsyncSession, refs: Iterable[object]) -> dict[str, Any]:
+async def get_backend_clients(
+    db: AsyncSession, refs: Iterable[object], *, timeout: float | None = None
+) -> dict[str, Any]:
     """Clients of the enabled backends that the secret references ``refs`` read from.
 
     For resolving a credential reference on the API side: pass the result to a
@@ -354,7 +381,11 @@ async def get_backend_clients(db: AsyncSession, refs: Iterable[object]) -> dict[
     configs again and replaces a client whose credentials have changed, and a read that
     fails with a cached client is tried once more with a new one. Only the query
     runs on the event loop: resolving a config can read another backend's secrets over
-    a blocking client.
+    a blocking client. ``timeout`` bounds that part, in seconds; it is not the whole
+    call's, because cancelling a query could break the session.
+
+    Raises:
+        TimeoutError: If the clients were not built within ``timeout``.
 
     Returns:
         Dict mapping scheme (e.g. "vault") to backend client; a backend that could not
@@ -366,21 +397,13 @@ async def get_backend_clients(db: AsyncSession, refs: Iterable[object]) -> dict[
     result = await db.execute(
         select(SecretBackendModel).where(SecretBackendModel.enabled.is_(True))
     )
-    rows = [
-        _BackendRow(
-            id=row.id,
-            tag=row.tag,
-            scheme=row.scheme,
-            type=row.type,
-            enabled=row.enabled,
-            config=dict(row.config or {}),
-        )
-        for row in result.scalars().all()
-    ]
+    rows = [_detached(row) for row in result.scalars().all()]
     wanted = _rows_for_refs(rows, secret_refs)
     if not wanted:
         return {}
-    return await asyncio.to_thread(_clients_from_rows, rows, wanted)
+    return await asyncio.wait_for(
+        asyncio.to_thread(_clients_from_rows, rows, wanted), timeout=timeout
+    )
 
 
 async def lock_backend_path(db: AsyncSession, backend_id: UUID, folder: str) -> None:

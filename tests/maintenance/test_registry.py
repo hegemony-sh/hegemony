@@ -371,6 +371,7 @@ def test_build_default_registry_includes_platform_sync_jobs() -> None:
         maintenance_inventory_sync_history_retention_interval_seconds=311,
         maintenance_internal_idempotency_key_pruning_interval_seconds=312,
         maintenance_file_upload_expiry_interval_seconds=313,
+        maintenance_connection_check_interval_seconds=314,
     )
 
     registry = maintenance_registry.build_default_registry(settings=cast(Settings, settings))

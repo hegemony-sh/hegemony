@@ -303,6 +303,12 @@ repository is used. **Test Connection** on the repository page probes the
 bucket and reports whether the failure was credentials, networking, or a
 missing bucket.
 
+The same test runs in the background, every 15 minutes unless an
+administrator changed that. The **Health** column shows the last outcome:
+**Healthy**, **Failing** with the reason, or **Not checked** when the
+repository is new or its connection settings just changed. The test only
+reads, so it does not prove that an upload would succeed.
+
 For the full picture - storage kinds, connection modes, how shared-org
 credentials resolve, and how repositories travel through Configuration
 Exchange - see [File Repository Storage and

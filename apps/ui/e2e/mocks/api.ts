@@ -4591,8 +4591,11 @@ export async function setupApiMocks(page: Page, options: MockApiOptions = {}): P
       message: `Bucket '${repo.bucket}' is reachable and listable`,
       error_kind: null,
     };
+    repo.last_tested_at = new Date().toISOString();
+    repo.last_test_ok = result.ok;
+    repo.last_test_error = result.ok ? null : result.message;
     if (result.ok) {
-      repo.last_connected_at = new Date().toISOString();
+      repo.last_connected_at = repo.last_tested_at;
     }
     await route.fulfill({ status: 200, json: { ...result, bucket: repo.bucket } });
   });

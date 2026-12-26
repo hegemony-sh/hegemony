@@ -5,7 +5,9 @@
 
 """Tests for FileRepository and StoredFile functionality."""
 
+import asyncio
 import logging
+import threading
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
@@ -2071,6 +2073,64 @@ class TestResolveRepositoryConnection:
         assert "RESOLVEDSK" not in str(exc.value)
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("answers", [True, False])
+    async def test_credentials_are_read_off_the_event_loop(self, db_session, monkeypatch, answers):
+        """A slow secret backend holds up neither other requests nor, for ever, this one."""
+        from apps.api.services.storage import connections, s3
+
+        released = threading.Event()
+
+        def read(_ref: str) -> str:
+            assert released.wait(5), "the event loop was blocked"
+            return "VALUE"
+
+        async def resolver(_db, _repo, **_):
+            return MagicMock(resolve_string=read)
+
+        monkeypatch.setattr(connections, "build_owning_org_resolver", resolver)
+        with org_context_vars(DEFAULT_ORG_ID):
+            repo = await self._seed_repo(
+                db_session, config={"access_key_id_ref": "a", "secret_access_key_ref": "b"}
+            )
+            if answers:
+                # Runs only while the read leaves the event loop free.
+                asyncio.get_running_loop().call_later(0.05, released.set)
+                conn = await connections.resolve_repository_connection(db_session, repo)
+                assert (conn.access_key_id, conn.secret_access_key) == ("VALUE", "VALUE")
+                return
+            monkeypatch.setattr(s3, "CREDENTIAL_READ_TIMEOUT_SECONDS", 0.05)
+            try:
+                with pytest.raises(connections.StorageConnectionError, match="timed out") as exc:
+                    await connections.resolve_repository_connection(db_session, repo)
+            finally:
+                released.set()
+            assert exc.value.error_kind == "network"
+
+    @pytest.mark.asyncio
+    async def test_building_the_credential_backend_has_a_deadline(self, db_session, monkeypatch):
+        """The backend's own credentials can come from another one that does not answer."""
+        from apps.api.models import SecretBackend
+        from apps.api.services import secret_clients
+        from apps.api.services.storage import connections, s3
+
+        released = threading.Event()
+        monkeypatch.setattr(
+            secret_clients, "_clients_from_rows", lambda *_: released.wait(5) and {}
+        )
+        monkeypatch.setattr(s3, "CREDENTIAL_READ_TIMEOUT_SECONDS", 0.05)
+        ref = "{{ secret('vault://s3/key') }}"
+        with org_context_vars(DEFAULT_ORG_ID):
+            db_session.add(SecretBackend(tag="v", scheme="vault", name="v", type="vault"))
+            repo = await self._seed_repo(
+                db_session, config={"access_key_id_ref": ref, "secret_access_key_ref": ref}
+            )
+            try:
+                with pytest.raises(connections.StorageConnectionError, match="timed out"):
+                    await connections.resolve_repository_connection(db_session, repo)
+            finally:
+                released.set()
+
+    @pytest.mark.asyncio
     async def test_resolution_error_is_tenant_safe(self, db_session, monkeypatch):
         """A failing ref yields the repo name + exception class, never the ref."""
         from apps.api.services.storage.connections import (
@@ -2118,7 +2178,7 @@ class TestResolveRepositoryConnection:
             def read(self, path):
                 return {"access": "SHAREDAK", "secret": "SHAREDSK"}
 
-        async def fake_backends(db, refs):
+        async def fake_backends(db, refs, **_):
             return {"vault": FakeBackend()}
 
         monkeypatch.setattr(
@@ -2205,7 +2265,7 @@ class TestFileRepositoryTestConnectionEndpoint:
             )
 
         monkeypatch.setattr(
-            "apps.api.routers.repositories.resolve_repository_connection", failing_resolve
+            "apps.api.services.connection_checks.resolve_repository_connection", failing_resolve
         )
 
         result = await test_file_repository_connection(
@@ -2232,10 +2292,10 @@ class TestFileRepositoryTestConnectionEndpoint:
 
         stub_info = MagicMock(test_connection=fake_test)
         monkeypatch.setattr(
-            "apps.api.routers.repositories.resolve_repository_connection", fake_resolve
+            "apps.api.services.connection_checks.resolve_repository_connection", fake_resolve
         )
         monkeypatch.setattr(
-            "apps.api.routers.repositories.get_storage_kind", lambda kind: stub_info
+            "apps.api.services.connection_checks.get_storage_kind", lambda kind: stub_info
         )
 
         result = await test_file_repository_connection(
@@ -2274,10 +2334,10 @@ class TestFileRepositoryTestConnectionEndpoint:
 
         stub_info = MagicMock(test_connection=fake_test)
         monkeypatch.setattr(
-            "apps.api.routers.repositories.resolve_repository_connection", fake_resolve
+            "apps.api.services.connection_checks.resolve_repository_connection", fake_resolve
         )
         monkeypatch.setattr(
-            "apps.api.routers.repositories.get_storage_kind", lambda kind: stub_info
+            "apps.api.services.connection_checks.get_storage_kind", lambda kind: stub_info
         )
 
         result = await test_file_repository_connection(
@@ -2304,10 +2364,10 @@ class TestFileRepositoryTestConnectionEndpoint:
 
         stub_info = MagicMock(test_connection=raising_test)
         monkeypatch.setattr(
-            "apps.api.routers.repositories.resolve_repository_connection", fake_resolve
+            "apps.api.services.connection_checks.resolve_repository_connection", fake_resolve
         )
         monkeypatch.setattr(
-            "apps.api.routers.repositories.get_storage_kind", lambda kind: stub_info
+            "apps.api.services.connection_checks.get_storage_kind", lambda kind: stub_info
         )
 
         result = await test_file_repository_connection(
@@ -2320,6 +2380,8 @@ class TestFileRepositoryTestConnectionEndpoint:
         assert "boto3" not in (result.message or "")
         await db_session.refresh(repo)
         assert repo.last_connected_at is None
+        assert repo.last_test_ok is False
+        assert repo.last_test_error == "Connection test failed (RuntimeError)"
 
 
 class TestFileUsageGuard:
@@ -2830,7 +2892,7 @@ class TestSharedNamespaceAdmissionForRepositoryRefs:
             def read(self, path):
                 return {"access": "SHAREDAK", "secret": "SHAREDSK"}
 
-        async def fake_backends(db, refs):
+        async def fake_backends(db, refs, **_):
             return {"vault": FakeBackend()}
 
         monkeypatch.setattr(
