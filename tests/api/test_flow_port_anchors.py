@@ -121,16 +121,17 @@ class TestPortAnchorSerialization:
         once = normalize_for_comparison(_definition(port_anchors={"failure": "S"}))
         assert normalize_for_comparison(once) == once
 
-    def test_embedded_legacy_defaults_still_hydrate_port_anchors(self):
-        """Bundles exported before ports could move carry node defaults without
-        the field; hydration must still supply None or old bundles diff against
+    @pytest.mark.parametrize("field", ["port_anchors", "transport"])
+    def test_embedded_legacy_defaults_still_hydrate_later_node_fields(self, field: str):
+        """Bundles exported before a node had the field carry node defaults without
+        it; hydration must still supply None or old bundles diff against
         live state forever."""
         legacy_bundle = _definition()
         legacy_bundle["flow_defaults"] = {
-            "node": {k: v for k, v in FLOW_DEFAULTS["node"].items() if k != "port_anchors"},
+            "node": {k: v for k, v in FLOW_DEFAULTS["node"].items() if k != field},
         }
         hydrated = deserialize_flow_definition(legacy_bundle)
-        assert _deploy(hydrated)["port_anchors"] is None
+        assert _deploy(hydrated)[field] is None
 
 
 def _principal() -> Principal:
