@@ -134,6 +134,11 @@ export type InventoryObjectTypeCountsResponse =
   components['schemas']['InventoryObjectTypeCountsResponse'];
 export type InventoryObjectRead = components['schemas']['InventoryObjectRead'];
 export type InventoryObjectListResponse = components['schemas']['InventoryObjectListResponse'];
+export type InventoryReferencedBy = components['schemas']['InventoryReferencedBy'];
+export type InventoryReferenceGroup = components['schemas']['InventoryReferenceGroup'];
+export type InventoryReferencingObject = components['schemas']['InventoryReferencingObject'];
+export type InventoryReferencingListResponse =
+  components['schemas']['InventoryReferencingListResponse'];
 export type InventoryObjectListParams = NonNullable<
   operations['list_inventory_objects_inventory_objects__object_type__get']['parameters']['query']
 > & {
@@ -255,6 +260,11 @@ export type FlowCreate = FlowDefinitionCreate;
 
 // --- Audit log ---
 export type AuditLogFilterOptions = components['schemas']['AuditLogFilterOptions'];
+export type AuditSinkRead = components['schemas']['AuditSinkRead'];
+export type AuditSinkCreate = components['schemas']['AuditSinkCreate'];
+export type AuditSinkUpdate = components['schemas']['AuditSinkUpdate'];
+export type AuditSinkTypeRead = components['schemas']['AuditSinkTypeRead'];
+export type AuditSinkTestResponse = components['schemas']['AuditSinkTestResponse'];
 
 // --- Dashboard (Home page) ---
 export type DashboardStats = components['schemas']['DashboardStats'];
@@ -282,6 +292,7 @@ export type NestedRunSummary = components['schemas']['NestedRunSummary'];
 export type RunDescendantRef = components['schemas']['RunDescendantRef'];
 export type RunDescendantSummary = components['schemas']['RunDescendantSummary'];
 export type RunTree = components['schemas']['RunTree'];
+export type RunSourceInfo = components['schemas']['RunSourceInfo'];
 export type RunWindowUpdateRequest = components['schemas']['RunWindowUpdateRequest'];
 export type RunWindowResponse = components['schemas']['RunWindowResponse'];
 export type RunMaintenanceWindow = components['schemas']['RunMaintenanceWindow'];
@@ -499,6 +510,7 @@ export type FileRepositoryFolderRenameRequest =
 export type FileUsageResponse = components['schemas']['FileUsageResponse'];
 export type StoredFile = components['schemas']['StoredFile'];
 export type StoredFileSummary = components['schemas']['StoredFileSummary'];
+export type FileUploadStatus = components['schemas']['FileUploadStatus'];
 export type StoredFileUpdate = components['schemas']['StoredFileUpdate'];
 export type FileImportRequest = components['schemas']['FileImportRequest'];
 export type FileDownloadUrlResponse = components['schemas']['FileDownloadUrlResponse'];

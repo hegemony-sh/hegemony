@@ -14,7 +14,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Database, Pencil, RotateCcw, Trash2 } from 'lucide-react';
+import { Database, Pencil, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
 
 import {
   deleteInventoryProvider,
@@ -25,6 +25,7 @@ import {
   permanentDeleteInventoryProvider,
   purgeInventoryProviderInventory,
   restoreInventoryProvider,
+  triggerInventoryProviderSync,
 } from '@/api/client';
 import type {
   InventoryObjectTypeManifest,
@@ -32,6 +33,7 @@ import type {
   InventoryProviderInventorySummary,
   InventoryProviderTypeInfo,
 } from '@/api/contract';
+import { useInventoryObjectTypeCounts } from '@/api/hooks/inventoryObjects';
 import { useAuth } from '@/auth';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { DataTable, type Column } from '@/components/DataTable';
@@ -44,8 +46,14 @@ import { PermissionButton } from '@/components/PermissionButton';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { PermissionDenied } from '@/components/ui/permission-denied';
 import { PageHeader } from '@/layout/PageHeader';
-import { formatDateWithOffset } from '@/lib/formatters';
-import { describeNextSync, describeSyncStatus } from '@/lib/inventorySync';
+import { formatDateWithOffset, formatTimeAgo } from '@/lib/formatters';
+import {
+  describeNextSync,
+  describeProviderHealth,
+  describeSyncInterval,
+  groupObjectTypes,
+  isConnectionTestStale,
+} from '@/lib/inventorySync';
 
 type ProviderRow = InventoryProviderConfigRead & {
   providerDisplayName: string;
@@ -86,6 +94,7 @@ export default function SettingsInventoryProviders() {
   const [deleting, setDeleting] = useState<string | null>(null);
   const [purging, setPurging] = useState<string | null>(null);
   const [restoreInProgress, setRestoreInProgress] = useState<string | null>(null);
+  const [syncing, setSyncing] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -116,6 +125,10 @@ export default function SettingsInventoryProviders() {
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  const countsQuery = useInventoryObjectTypeCounts();
+  const counts = useMemo(() => countsQuery.data ?? {}, [countsQuery.data]);
+  const objectTypeGroups = useMemo(() => groupObjectTypes(objectTypes), [objectTypes]);
 
   const providerTypeMap = useMemo(
     () => new Map(types.map((type) => [type.provider_type, type.display_name])),
@@ -179,6 +192,21 @@ export default function SettingsInventoryProviders() {
     [loadData],
   );
 
+  const handleSync = useCallback(
+    async (providerId: string) => {
+      setSyncing(providerId);
+      try {
+        await triggerInventoryProviderSync(providerId);
+        await loadData();
+      } catch (syncError) {
+        setError(syncError instanceof Error ? syncError.message : 'Failed to sync provider');
+      } finally {
+        setSyncing(null);
+      }
+    },
+    [loadData],
+  );
+
   const handlePurgeInventory = useCallback(async () => {
     if (!purgeConfirmId) return;
     setPurging(purgeConfirmId);
@@ -200,72 +228,72 @@ export default function SettingsInventoryProviders() {
     () => [
       {
         id: 'name',
-        header: 'Name',
-        accessor: (provider) => (
-          <div>
-            <div className="font-medium">{provider.name}</div>
-            <div className="text-xs text-muted-foreground">{provider.id}</div>
-          </div>
-        ),
+        header: 'Provider',
+        accessor: (provider) => {
+          const url =
+            typeof provider.config_redacted?.url === 'string' ? provider.config_redacted.url : null;
+          return (
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="font-medium">{provider.name}</span>
+                <Badge variant="outline">{provider.providerDisplayName}</Badge>
+              </div>
+              <div className="truncate font-mono text-xs text-muted-foreground">
+                {url ?? provider.id}
+              </div>
+            </div>
+          );
+        },
         sortValue: (provider) => provider.name,
-        filterValue: (provider) => `${provider.name} ${provider.id}`,
+        filterValue: (provider) =>
+          `${provider.name} ${provider.id} ${provider.provider_type} ${provider.providerDisplayName}`,
       },
       {
-        id: 'type',
-        header: 'Provider Type',
-        accessor: (provider) => provider.providerDisplayName,
-        sortValue: (provider) => provider.providerDisplayName,
-        filterValue: (provider) => `${provider.provider_type} ${provider.providerDisplayName}`,
-      },
-      {
-        id: 'status',
-        header: 'Status',
-        accessor: (provider) => (
-          <StatusBadge status={provider.enabled ? 'active' : 'inactive'} showDot>
-            {provider.enabled ? 'Enabled' : 'Disabled'}
-          </StatusBadge>
-        ),
-        sortValue: (provider) => (provider.enabled ? 'enabled' : 'disabled'),
-        filterValue: (provider) => (provider.enabled ? 'Enabled' : 'Disabled'),
+        id: 'health',
+        header: 'Health',
+        accessor: (provider) => {
+          const health = describeProviderHealth(provider);
+          const testStale = isConnectionTestStale(provider.last_tested_at);
+          return (
+            <div className="max-w-xs space-y-1">
+              <StatusBadge status={health.badge} showDot>
+                {health.label}
+              </StatusBadge>
+              {provider.last_sync_error ? (
+                <div className="truncate text-xs text-destructive" title={provider.last_sync_error}>
+                  {provider.last_sync_error}
+                </div>
+              ) : testStale ? (
+                <div className="text-xs text-warning">
+                  Connection tested {formatTimeAgo(provider.last_tested_at)}
+                </div>
+              ) : null}
+            </div>
+          );
+        },
+        sortValue: (provider) => describeProviderHealth(provider).label,
+        filterValue: (provider) => describeProviderHealth(provider).label,
         filterType: 'select',
-      },
-      {
-        id: 'schedule',
-        header: 'Auto Sync',
-        accessor: (provider) =>
-          (provider.sync_interval_seconds ?? 0) > 0
-            ? `${Math.round((provider.sync_interval_seconds ?? 0) / 60)} min`
-            : 'Disabled',
-        sortValue: (provider) => provider.sync_interval_seconds ?? 0,
-        filterValue: (provider) => String(provider.sync_interval_seconds ?? 0),
       },
       {
         id: 'last_sync',
-        header: 'Last Sync',
-        accessor: (provider) => formatDateWithOffset(provider.last_sync_at),
+        header: 'Last sync',
+        accessor: (provider) => (
+          <div title={formatDateWithOffset(provider.last_sync_at)}>
+            <div>{provider.last_sync_at ? formatTimeAgo(provider.last_sync_at) : 'Never'}</div>
+            {(provider.sync_interval_seconds ?? 0) > 0 && (
+              <div className="text-xs text-muted-foreground">
+                {describeSyncInterval(provider.sync_interval_seconds)}
+              </div>
+            )}
+          </div>
+        ),
         sortValue: (provider) => provider.last_sync_at ?? '',
-        filterValue: (provider) => provider.last_sync_at ?? '',
-      },
-      {
-        id: 'last_status',
-        header: 'Last Status',
-        accessor: (provider) => {
-          const status = describeSyncStatus(provider.last_sync_status);
-          return (
-            <span title={provider.last_sync_error ?? undefined}>
-              <StatusBadge status={status.badge} showDot>
-                {status.label}
-              </StatusBadge>
-            </span>
-          );
-        },
-        sortValue: (provider) => provider.last_sync_status ?? '',
-        filterValue: (provider) => describeSyncStatus(provider.last_sync_status).label,
-        filterType: 'select',
+        filterable: false,
       },
       {
         id: 'next_sync',
-        header: 'Next Sync',
+        header: 'Next sync',
         accessor: (provider) => {
           const next = describeNextSync(provider);
           return <span title={next.title}>{next.text}</span>;
@@ -274,11 +302,35 @@ export default function SettingsInventoryProviders() {
         filterable: false,
       },
       {
+        id: 'records',
+        header: 'Imported',
+        accessor: (provider) => (
+          <div className="text-right">
+            <div className="font-medium tabular-nums">
+              {provider.importedInventoryCount.toLocaleString()}
+            </div>
+            <div className="text-xs text-muted-foreground">
+              {(provider.inventorySummary?.device_count ?? 0).toLocaleString()} devices ·{' '}
+              {(provider.inventorySummary?.site_count ?? 0).toLocaleString()} sites
+            </div>
+          </div>
+        ),
+        sortValue: (provider) => provider.importedInventoryCount,
+        filterable: false,
+        className: 'text-right',
+      },
+      {
         id: 'actions',
-        header: 'Actions',
+        header: '',
         accessor: (provider) => (
           <RowActions
             actions={[
+              {
+                label: 'Sync now',
+                icon: <RefreshCw className="h-4 w-4" />,
+                disabled: !provider.enabled || syncing === provider.id,
+                onClick: () => void handleSync(provider.id),
+              },
               {
                 label: 'Edit',
                 icon: <Pencil className="h-4 w-4" />,
@@ -296,10 +348,10 @@ export default function SettingsInventoryProviders() {
         ),
         sortable: false,
         filterable: false,
-        className: 'w-[80px]',
+        className: 'w-[60px]',
       },
     ],
-    [deleting, navigate],
+    [deleting, handleSync, navigate, syncing],
   );
 
   const deletedColumns = useMemo<Column<ProviderRow>[]>(
@@ -475,6 +527,15 @@ export default function SettingsInventoryProviders() {
     }
   };
 
+  const healthyCount = activeProviders.filter(
+    (provider) => describeProviderHealth(provider).label === 'Healthy',
+  ).length;
+  const attentionCount = activeProviders.filter(
+    (provider) => describeProviderHealth(provider).attention,
+  ).length;
+  const importedTotal = providerRows.reduce((sum, row) => sum + row.importedInventoryCount, 0);
+  const typesWithRecords = Object.values(counts).filter((count) => count > 0).length;
+
   if (!hasRole('admin')) {
     return <PermissionDenied message="You do not have permission to view Settings." />;
   }
@@ -512,57 +573,68 @@ export default function SettingsInventoryProviders() {
         </div>
       )}
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Object Types</CardTitle>
-          <CardDescription>
-            Inventory object types registered in the running process. Plugin packages and full
-            provider-type metadata live on the{' '}
-            <Link
-              to="/settings/plugins"
-              className="text-primary underline-offset-4 hover:underline"
-            >
-              Installed Plugins
-            </Link>{' '}
-            page.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          {objectTypes.length > 0 ? (
-            <div className="flex flex-wrap gap-2">
-              {objectTypes.map((objectType) => (
-                <Link
-                  key={objectType.id}
-                  to={`/inventory/${objectType.id}`}
-                  className="rounded-md border border-border px-3 py-2 text-sm transition-colors hover:border-primary/50 hover:bg-accent"
-                >
-                  <span className="font-medium">{objectType.display_name}</span>
-                  <span className="ml-2 text-xs text-muted-foreground">{objectType.id}</span>
-                </Link>
-              ))}
-            </div>
-          ) : (
-            <EmptyState
-              title="No object types registered"
-              description="Install inventory plugin wheels to add provider and object types."
-            />
-          )}
-        </CardContent>
-      </Card>
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <Card>
+          <CardContent className="space-y-1 pt-6">
+            <p className="text-xs text-muted-foreground">Providers</p>
+            <p className="text-2xl font-semibold">
+              {activeProviders.length}{' '}
+              <span className="text-sm font-normal text-muted-foreground">
+                active · {deletedProviders.length} deleted
+              </span>
+            </p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="space-y-1 pt-6">
+            <p className="text-xs text-muted-foreground">Healthy</p>
+            <p className="text-2xl font-semibold text-success">{healthyCount}</p>
+          </CardContent>
+        </Card>
+        <Card className={attentionCount > 0 ? 'border-destructive/50' : ''}>
+          <CardContent className="space-y-1 pt-6">
+            <p className="text-xs text-muted-foreground">Need attention</p>
+            <p className={`text-2xl font-semibold ${attentionCount > 0 ? 'text-destructive' : ''}`}>
+              {attentionCount}{' '}
+              <span className="text-sm font-normal text-muted-foreground">
+                failing, partial or invalid config
+              </span>
+            </p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="space-y-1 pt-6">
+            <p className="text-xs text-muted-foreground">Imported records</p>
+            <p className="text-2xl font-semibold">
+              {importedTotal.toLocaleString()}{' '}
+              <span className="text-sm font-normal text-muted-foreground">
+                across {typesWithRecords} object types
+              </span>
+            </p>
+          </CardContent>
+        </Card>
+      </div>
 
       <Card>
         <CardHeader className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
           <div>
             <CardTitle>Configured Providers</CardTitle>
             <CardDescription>
-              Select a provider to review sync history, connection status, and redacted
-              configuration.
+              Open a provider for its sync timeline, imported objects and configuration.
             </CardDescription>
           </div>
           <TableTabs
             tabs={[
-              { label: 'Active', value: 'active', count: activeProviders.length },
-              { label: 'Deleted', value: 'deleted', count: deletedProviders.length },
+              {
+                label: 'Active',
+                value: 'active',
+                count: activeProviders.length,
+              },
+              {
+                label: 'Deleted',
+                value: 'deleted',
+                count: deletedProviders.length,
+              },
             ]}
             activeTab={activeTab}
             onTabChange={(value) => setActiveTab(value as 'active' | 'deleted')}
@@ -596,6 +668,51 @@ export default function SettingsInventoryProviders() {
             />
           ) : (
             <DataTable columns={deletedColumns} data={deletedProviderRows} keyAccessor="id" />
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="flex flex-col gap-2 md:flex-row md:items-start md:justify-between">
+          <div>
+            <CardTitle>What installed providers can sync</CardTitle>
+            <CardDescription>
+              {objectTypes.length} object types, by group. The full list with plugin details is on
+              the Installed Plugins page.
+            </CardDescription>
+          </div>
+          <Link
+            to="/settings/plugins"
+            className="text-sm whitespace-nowrap text-primary underline-offset-4 hover:underline"
+          >
+            Installed Plugins →
+          </Link>
+        </CardHeader>
+        <CardContent>
+          {objectTypeGroups.length > 0 ? (
+            <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-5">
+              {objectTypeGroups.map((group) => {
+                const filled = group.types.filter((type) => (counts[type.id] ?? 0) > 0).length;
+                return (
+                  <div
+                    key={group.group}
+                    className="flex items-center justify-between rounded-md border border-border px-3 py-2 text-sm"
+                    title={group.types.map((type) => type.display_name).join(', ')}
+                  >
+                    <span className="font-medium">{group.label}</span>
+                    <span className="text-xs text-muted-foreground">
+                      {filled > 0 ? `${filled} of ` : ''}
+                      {group.types.length} {group.types.length === 1 ? 'type' : 'types'}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <EmptyState
+              title="No object types registered"
+              description="Install inventory plugin wheels to add provider and object types."
+            />
           )}
         </CardContent>
       </Card>

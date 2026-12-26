@@ -198,8 +198,8 @@ file and hands it to the target:
 `HEGEMONY_API_EXTERNAL_URL` is the address targets reach the API at; without
 it, steps cannot hand out links. Two built-in steps use them:
 `netcli.file_download` (**Download File to Device**) for network devices, and
-`shell.file_download` (**Download File to Host**) for Linux and Unix servers,
-which also verifies the file's checksum on the host. A step plugin gets a
+`shell.file_download` (**Download File to Host**) for Linux, Unix and Windows
+servers, which also verifies the file's checksum on the host. A step plugin gets a
 link through `services.open_file_download` in the step SDK, naming the file by
 id (`file_id`) or by repository and path (`repository=`, `path=`). Besides the
 link, the step learns the file's repository, path, folder, size, checksums,
@@ -258,6 +258,79 @@ ordinary file (`<data directory>/<bucket>/<object key>`), so a read-only web
 server can serve that directory without making the bucket public. Keep the
 web server read-only and disable directory listing.
 
+## Files in step containers (run sources)
+
+A step that runs a container can take repository files as a **run source**,
+the same `sources` list that takes [Git folders](git-integration.md#pinned-run-sources):
+
+```yaml
+sources:
+  - kind: file
+    repository: firmware        # the file repository's name
+    path: ios-xe/17.9           # a folder (with its subfolders) or one file; root if left out
+    delivery: copy              # copy (default) or link
+```
+
+When a run starts, the API pins every file the source holds: each by its id
+and SHA-256, recorded on the run. A file uploaded, replaced or deleted later
+does not change what the run reads.
+
+- **`copy`** (default): the API reads the files from the repository's own
+  store, checks each against its recorded SHA-256, and stores them as one tar
+  archive in the platform's object store under `run-sources/<run id>/`. The
+  worker downloads the archive and the step's container sees the files
+  read-only, as it sees a Git folder. A file that is a source's whole `path`
+  lands under its own name. The total is limited by
+  `HEGEMONY_RUN_SOURCE_MAX_BYTES` (256 MiB by default), as for Git.
+- **`link`**: no archive. While the step runs, the worker issues one
+  [download link](#download-links-for-targets) per pinned file, on the
+  address step containers reach the API at (`HEGEMONY_SANDBOX_API_BASE_URL`,
+  default `HEGEMONY_API_BASE_URL`), and the container fetches what it needs
+  itself. Use it for large files, such as software images, that should not
+  pass through the worker. The worker opens that one API endpoint in the
+  step's [egress policy](../architecture/container-sandbox.md#policy-model),
+  as it does for managed Terraform state; a deny rule for it still wins.
+  Each link opens one file for an hour at most, is audited and redacted like
+  any download link, and is revoked when the step ends. If a file's SHA-256
+  no longer matches the pinned one (it was deleted or replaced), the step
+  fails rather than read another file; a link whose file is replaced after
+  it was issued answers 404. `links.json` carries each file's `sha256`, so
+  the container can check what it fetched as well. Size does not count against
+  `HEGEMONY_RUN_SOURCE_MAX_BYTES`.
+
+Limits and errors, all checked before the run is created:
+
+- The repository is looked up by name in the run's organization, then in the
+  shared organization. An unknown repository, a path that is neither a file
+  nor a folder of it, `..` in the path, a template in any field, or an
+  unknown `delivery` fails the request with 400; so do two files with the
+  same name in one folder.
+- A source of more than `HEGEMONY_RUN_SOURCE_MAX_FILES` files (10,000 by
+  default), or one taken by link with more than `HEGEMONY_RUN_SOURCE_MAX_LINKS`
+  files (100 by default), fails with 413. Copy a large folder instead of
+  linking it, or name a smaller one.
+- A file the repository's store cannot serve, or whose bytes do not match
+  its recorded SHA-256, fails with 502. Copying needs the platform's object
+  store (503 without it); linking does not.
+
+In the flow editor, a step's **Sources** field takes a file source as a row
+of type **File Repository**: the repository, a folder or one file (blank for
+the whole repository), the mount, and **Copy** or **Download links**. Editing
+a row keeps its type; switching a row to the other type picks the first
+repository of that type and keeps its folder and mount.
+
+Downgrading the database below this feature (migration `011_run_source_files`)
+deletes every run's file sources, since the older schema describes Git sources
+only. Runs keep their Git sources. The archives copied for file sources stay in
+the object store under `<HEGEMONY_S3_PREFIX>/run-sources/<run id>/`, because
+deleting a run finds its archives through those rows: remove them from the
+bucket by hand if the downgrade is kept.
+
+The run page lists a file source under **Sources** with its folder, its file
+count and whether steps take it by link. `GET /runs/{run_id}/sources` returns
+the same, without the file list. The worker's
+`GET /internal/runs/{run_id}/sources` includes each source's pinned files.
+
 ## Connection testing
 
 `POST /file-repositories/{id}/test-connection` probes the bucket
@@ -267,6 +340,13 @@ encoded as `ok: false` with an `error_kind` of `auth`, `network`,
 `bucket_not_found`, `endpoint_invalid`, or `unknown`. Successful tests stamp
 `last_connected_at`, as does the startup reachability probe for the platform
 endpoint.
+
+The `connection_checks` [maintenance job](maintenance.md) runs the same test
+for every repository, about every 15 minutes. Either way the outcome is kept in
+`last_tested_at`, `last_test_ok` and `last_test_error`, which is the health the
+repository list and page show. Changing the endpoint, bucket, prefix or
+credentials clears it until the next test. A shared repository shows other
+organizations its health but not the error.
 
 ## File usage guard
 

@@ -121,21 +121,26 @@ def test_an_allowance_ends_when_its_pin_moves(tmp_path):
     step = tmp_path / "hegemony-step-plugins"
     _images(step)
     _gate(step, 0)
+    if "hegemony-step-plugins" not in _script_namespace()["ALLOW_MISSING_GATE"]:
+        return  # The allowance is already gone: nothing to expire.
     moved = {name: dict(pin) for name, pin in pins.items()}
     moved["hegemony-step-plugins"]["ref"] = "v999.0.0"
     result = _run(tmp_path, moved)
-    if result.returncode == 0:
-        # The allowance is already gone: nothing to expire.
-        return
     assert "ALLOW_MISSING_GATE in scripts/check-plugin-licenses.py is for" in result.stderr
     assert "but the pin is v999.0.0" in result.stderr
 
 
-def test_every_allowance_names_a_pinned_repository():
+def _script_namespace() -> dict:
     namespace: dict = {"__file__": str(SCRIPT), "__name__": "check_plugin_licenses"}
     exec(compile(SCRIPT.read_text(encoding="utf-8"), str(SCRIPT), "exec"), namespace)
+    return namespace
+
+
+def test_every_allowance_names_a_pinned_repository():
+    namespace = _script_namespace()
     pins = json.loads(PINS.read_text(encoding="utf-8"))
     assert set(namespace["ALLOW_MISSING_GATE"]) <= set(pins)
+    assert set(namespace["TEMPLATE_HEADERS_AT_REF"]) <= set(pins)
 
 
 # REUSE-IgnoreStart
@@ -187,6 +192,274 @@ def test_conduct_license_does_not_replace_the_code_license(tmp_path):
     result = _run(tmp_path, {"plugin-a": PIN})
     assert result.returncode == 1
     assert "no approved first-party code licence text" in result.stderr
+
+
+def _third_party_test(repo: Path, path: str = "tests/integration/compose.yml") -> None:
+    target = repo / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        "# SPDX-FileCopyrightText: 2025 Upstream Ltd\n# SPDX-License-Identifier: Apache-2.0\n"
+    )
+
+
+def test_a_third_party_test_file_may_keep_its_licence(tmp_path):
+    repo = _plugin(tmp_path, "plugin-a", "AGPL-3.0-or-later", "Apache-2.0")
+    _third_party_test(repo)
+    (repo / "LICENSING.md").write_text("tests/integration/compose.yml keeps Apache-2.0.\n")
+    result = _run(tmp_path, {"plugin-a": PIN})
+    assert result.returncode == 0, result.stderr
+    assert "plugin-a: AGPL-3.0-or-later, Apache-2.0; builds no images" in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("reuse_toml", "pattern"),
+    [
+        ("REUSE.toml", "tests/fixtures/**"),
+        ("tests/REUSE.toml", "fixtures/*.json"),
+    ],
+)
+def test_a_test_licence_annotated_in_reuse_toml_passes(tmp_path, reuse_toml, pattern):
+    repo = _plugin(tmp_path, "plugin-a", "AGPL-3.0-or-later", "Apache-2.0")
+    (repo / "tests" / "fixtures").mkdir(parents=True)
+    (repo / "tests" / "fixtures" / "data.json").write_text("{}\n")
+    (repo / reuse_toml).write_text(
+        f'version = 1\n[[annotations]]\npath = ["{pattern}"]\n'
+        'SPDX-License-Identifier = "Apache-2.0"\n'
+    )
+    result = _run(tmp_path, {"plugin-a": PIN})
+    assert result.returncode == 0, result.stderr
+
+
+def test_an_annotation_that_covers_no_file_does_not_count_as_use(tmp_path):
+    repo = _plugin(tmp_path, "plugin-a", "AGPL-3.0-or-later", "Apache-2.0")
+    (repo / "tests" / "fixtures").mkdir(parents=True)
+    (repo / "tests" / "fixtures" / "data.json").write_text("{}\n")
+    (repo / "REUSE.toml").write_text(
+        'version = 1\n[[annotations]]\npath = ["tests/fixtures/*.yml"]\n'
+        'SPDX-License-Identifier = "Apache-2.0"\n'
+    )
+    result = _run(tmp_path, {"plugin-a": PIN})
+    assert result.returncode == 1
+    assert "LICENSES/Apache-2.0.txt is used by no third-party file under tests/" in (result.stderr)
+
+
+def test_an_unused_test_licence_fails(tmp_path):
+    _plugin(tmp_path, "plugin-a", "AGPL-3.0-or-later", "Apache-2.0")
+    result = _run(tmp_path, {"plugin-a": PIN})
+    assert result.returncode == 1
+    assert "LICENSES/Apache-2.0.txt is used by no third-party file under tests/" in (result.stderr)
+
+
+@pytest.mark.parametrize(
+    ("path", "content", "message"),
+    [
+        (
+            "plugins/a/plugin.py",
+            "# SPDX-License-Identifier: Apache-2.0\n",
+            "plugins/a/plugin.py: Apache-2.0 is allowed only for third-party files under tests/",
+        ),
+        (
+            "plugins/a/plugin.py",
+            "# SPDX-License-Identifier: AGPL-3.0-or-later OR Apache-2.0\n",
+            "plugins/a/plugin.py: Apache-2.0 is allowed only for third-party files under tests/",
+        ),
+        (
+            "plugins/a/tests/helper.py",
+            "# SPDX-License-Identifier: Apache-2.0\n",
+            "plugins/a/tests/helper.py: Apache-2.0 is allowed only",
+        ),
+        (
+            "plugins/a/README.md",
+            "<!-- SPDX-License-Identifier: Apache-2.0 -->\n",
+            "plugins/a/README.md: Apache-2.0 is allowed only for third-party files under tests/",
+        ),
+        (
+            "pyproject.toml",
+            '[project]\nlicense = "Apache-2.0"\n',
+            "pyproject.toml: Apache-2.0 is not a plugin package licence",
+        ),
+        (
+            "REUSE.toml",
+            'version = 1\n[[annotations]]\npath = "**"\nSPDX-License-Identifier = "Apache-2.0"\n',
+            "REUSE.toml: an annotation for Apache-2.0 must cover only paths under tests/",
+        ),
+        (
+            "tests/REUSE.toml",
+            'version = 1\n[[annotations]]\npath = "../plugins/**"\nSPDX-License-Identifier = "Apache-2.0"\n',
+            "tests/REUSE.toml: an annotation for Apache-2.0 must cover only paths under tests/",
+        ),
+        (
+            "REUSE.toml",
+            'version = 1\n[[annotations]]\npath = ["tests/**", "plugins/**"]\n'
+            'SPDX-License-Identifier = "Apache-2.0"\n',
+            "REUSE.toml: an annotation for Apache-2.0 must cover only paths under tests/",
+        ),
+    ],
+)
+def test_the_test_licence_cannot_reach_shipped_code(tmp_path, path, content, message):
+    repo = _plugin(tmp_path, "plugin-a", "AGPL-3.0-or-later", "Apache-2.0")
+    _third_party_test(repo)
+    target = repo / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content)
+    result = _run(tmp_path, {"plugin-a": PIN})
+    assert result.returncode == 1
+    assert f"plugin-a: {message}" in result.stderr
+
+
+def test_a_test_licence_does_not_replace_the_code_license(tmp_path):
+    repo = _plugin(tmp_path, "plugin-a", "Apache-2.0")
+    _third_party_test(repo)
+    result = _run(tmp_path, {"plugin-a": PIN})
+    assert result.returncode == 1
+    assert "no approved first-party code licence text" in result.stderr
+
+
+STEPS = "hegemony-step-plugins"
+GNMI = "plugins/steps_gnmi"
+GNMI_SRC = f"{GNMI}/src/hegemony_steps_gnmi"
+# Spelled in pieces so this file's own REUSE-Ignore region stays whole.
+IGNORE_START, IGNORE_END = "REUSE-Ignore" + "Start", "REUSE-Ignore" + "End"
+# The pinned ref, so an allowance keyed to it (TEMPLATE_HEADERS_AT_REF) holds.
+STEPS_PIN = {**PIN, "ref": json.loads(PINS.read_text(encoding="utf-8"))[STEPS]["ref"]}
+
+
+def _vendored_gnmi(siblings: Path, name: str = STEPS) -> Path:
+    """A step-plugins tree laid out as 0.72.0 ships the gNMI protocol files."""
+    repo = _plugin(siblings, name, "AGPL-3.0-or-later", "Apache-2.0")
+    (repo / GNMI_SRC / "proto").mkdir(parents=True)
+    (repo / GNMI / "pyproject.toml").write_text(
+        '[project]\nlicense = "AGPL-3.0-or-later AND Apache-2.0"\n'
+    )
+    for proto in ("gnmi.proto", "gnmi_ext.proto"):
+        (repo / GNMI_SRC / "proto" / proto).write_text("// Copyright Google Inc.\n")
+    (repo / "REUSE.toml").write_text(
+        "version = 1\n"
+        + "".join(
+            f'[[annotations]]\npath = "{GNMI_SRC}/proto/{proto}"\n'
+            'SPDX-License-Identifier = "Apache-2.0"\n'
+            for proto in ("gnmi.proto", "gnmi_ext.proto")
+        )
+    )
+    (repo / GNMI_SRC / "_descriptors.py").write_text("# SPDX-License-Identifier: Apache-2.0\n")
+    (repo / "scripts").mkdir()
+    (repo / "scripts" / "gen_gnmi_descriptors.py").write_text(
+        "# SPDX-License-Identifier: AGPL-3.0-or-later\n"
+        f"# {IGNORE_START}\n"
+        "HEADER = '''\\\n# SPDX-License-Identifier: Apache-2.0\n'''\n"
+        f"# {IGNORE_END}\n"
+    )
+    return repo
+
+
+def test_a_listed_vendored_file_may_keep_its_licence_in_a_shipped_package(tmp_path):
+    _vendored_gnmi(tmp_path)
+    result = _run(tmp_path, {STEPS: STEPS_PIN})
+    assert result.returncode == 0, result.stderr
+    assert f"{STEPS}: AGPL-3.0-or-later, Apache-2.0; builds no images" in result.stdout
+
+
+def test_the_vendored_list_is_per_repository(tmp_path):
+    _vendored_gnmi(tmp_path, "plugin-a")
+    result = _run(tmp_path, {"plugin-a": PIN})
+    assert result.returncode == 1
+    assert f"plugin-a: {GNMI}/pyproject.toml: Apache-2.0 is not a plugin package licence" in (
+        result.stderr
+    )
+    assert f"plugin-a: {GNMI_SRC}/_descriptors.py: Apache-2.0 is allowed only" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("path", "content", "message"),
+    [
+        (
+            f"{GNMI_SRC}/client.py",
+            "# SPDX-License-Identifier: Apache-2.0\n",
+            f"{GNMI_SRC}/client.py: Apache-2.0 is allowed only",
+        ),
+        (
+            "plugins/steps_other/pyproject.toml",
+            '[project]\nlicense = "AGPL-3.0-or-later AND Apache-2.0"\n',
+            "plugins/steps_other/pyproject.toml: Apache-2.0 is not a plugin package licence",
+        ),
+        (
+            "pyproject.toml",
+            '[project]\nlicense = "Apache-2.0"\n',
+            "pyproject.toml: Apache-2.0 is not a plugin package licence",
+        ),
+        (
+            f"{GNMI}/pyproject.toml",
+            '[project]\nlicense = "Apache-2.0"\n',
+            f"{GNMI}/pyproject.toml: a package that ships vendored Apache-2.0 files must declare",
+        ),
+        (
+            f"{GNMI}/pyproject.toml",
+            '[project]\nlicense = "AGPL-3.0-or-later OR Apache-2.0"\n',
+            f"{GNMI}/pyproject.toml: a package that ships vendored Apache-2.0 files must declare",
+        ),
+        (
+            f"{GNMI}/REUSE.toml",
+            'version = 1\n[[annotations]]\npath = "src/**"\nSPDX-License-Identifier = "Apache-2.0"\n',
+            f"{GNMI}/REUSE.toml: an annotation for Apache-2.0 must cover only paths under tests/",
+        ),
+        (
+            "scripts/gen_other.py",
+            f"# {IGNORE_START}\n# {IGNORE_END}\n# SPDX-License-Identifier: Apache-2.0\n",
+            "scripts/gen_other.py: Apache-2.0 is allowed only",
+        ),
+    ],
+)
+def test_the_vendored_list_reaches_only_the_files_it_names(tmp_path, path, content, message):
+    repo = _vendored_gnmi(tmp_path)
+    target = repo / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content)
+    result = _run(tmp_path, {STEPS: STEPS_PIN})
+    assert result.returncode == 1
+    assert f"{STEPS}: {message}" in result.stderr
+
+
+def test_a_vendored_licence_without_its_text_fails(tmp_path):
+    """Removing the licence text must not switch the vendored checks off."""
+    repo = _vendored_gnmi(tmp_path)
+    (repo / "LICENSES" / "Apache-2.0.txt").unlink()
+    (repo / GNMI_SRC / "_descriptors.py").unlink()
+    result = _run(tmp_path, {STEPS: STEPS_PIN})
+    assert result.returncode == 1
+    assert "VENDORED_FILES lists Apache-2.0 files, but LICENSES/Apache-2.0.txt is missing" in (
+        result.stderr
+    )
+    assert f"{GNMI_SRC}/_descriptors.py: is listed in VENDORED_FILES" in result.stderr
+
+
+def test_a_listed_vendored_file_that_is_gone_fails(tmp_path):
+    repo = _vendored_gnmi(tmp_path)
+    (repo / GNMI_SRC / "_descriptors.py").unlink()
+    result = _run(tmp_path, {STEPS: STEPS_PIN})
+    assert result.returncode == 1
+    assert f"{GNMI_SRC}/_descriptors.py: is listed in VENDORED_FILES" in result.stderr
+
+
+def test_a_template_header_is_allowed_only_at_its_pinned_ref(tmp_path):
+    """TEMPLATE_HEADERS_AT_REF skips a template's tag only while the pin names that ref."""
+    namespace = _script_namespace()
+    if STEPS not in namespace["TEMPLATE_HEADERS_AT_REF"]:
+        return  # The allowance is already gone: nothing to expire.
+    ref, paths = namespace["TEMPLATE_HEADERS_AT_REF"][STEPS]
+    repo = _vendored_gnmi(tmp_path)
+    for path in paths:
+        (repo / path).write_text(
+            "# SPDX-License-Identifier: AGPL-3.0-or-later\n"
+            "HEADER = '''\\\n# SPDX-License-Identifier: Apache-2.0\n'''\n"
+        )
+    at_ref = _run(tmp_path, {STEPS: {**PIN, "ref": ref}})
+    assert at_ref.returncode == 0, at_ref.stderr
+
+    moved = _run(tmp_path, {STEPS: {**PIN, "ref": "v999.0.0"}})
+    assert moved.returncode == 1
+    assert "TEMPLATE_HEADERS_AT_REF in scripts/check-plugin-licenses.py is for" in moved.stderr
+    for path in paths:
+        assert f"{STEPS}: {path}: Apache-2.0 is allowed only" in moved.stderr
 
 
 # REUSE-IgnoreEnd

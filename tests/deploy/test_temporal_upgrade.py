@@ -393,7 +393,7 @@ def test_from_cannot_skip_a_release_the_databases_need(
 
 
 def test_from_may_name_a_release_whose_schema_update_stopped(tmp_path: Path) -> None:
-    # The appliance resumes with --from and the release it recorded.
+    # A resumed upgrade passes --from with the release it recorded.
     code, output, (started, _) = _run(tmp_path, "1.15", "1.8", "--from", "1.27", pending="1.27")
     assert code == 0, output
     assert started == ["1.27", "1.28", "1.29", "1.30", "1.31"]

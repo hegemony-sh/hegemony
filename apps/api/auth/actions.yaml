@@ -547,11 +547,33 @@ audit_log:view:
     Read-only access to the audit log, its statistics and each object's history.
     Organization members see their active organization's entries only; a
     platform admin sees every organization's entries and the platform's own.
+audit_log:export:
+  policy: auditor
+  description: >-
+    Bulk export of the audit log in journal order (NDJSON or CSV), resuming
+    from a cursor; meant for a SIEM or an archive that pulls on a schedule.
+    Reads the same entries as audit_log:view. Each call also numbers entries
+    committed since the last one.
 audit_log:cleanup:
   policy: admin
   description: >-
     Delete audit-log entries older than the retention window across every
     organization; platform-scoped so an organization admin cannot satisfy it.
+audit_sink:view:
+  policy: admin
+  description: >-
+    Browse the audit stream sinks, their configuration (secret references,
+    never values) and how delivery to each is going, and the sink types the
+    installed plugins provide.
+audit_sink:manage:
+  policy: admin
+  description: >-
+    Create, edit and delete audit stream sinks; a sink receives every
+    organization's audit log, so changing where it points changes who reads it.
+  step_up: true
+audit_sink:test:
+  policy: admin
+  description: Run a sink type's connection test against a saved sink; sends no audit events.
 permission:manage:
   policy: admin
   description: >-

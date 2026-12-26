@@ -77,6 +77,7 @@ from ...schemas import (
     AUTH_ERROR_RESPONSES,
     MAX_DECISION_OPTIONS,
     PROTECTED_EXPRESSION_HELPER_RE,
+    STEP_TRANSPORT_PATTERN,
     ErrorDetail,
     FlowCommitRequest,
     FlowCommitResponse,
@@ -125,7 +126,11 @@ from ...services.egress_admission import (
 )
 from ...services.flow_interface import compile_interface_graph, get_registry
 from ...services.flow_outputs import get_flow_output_definitions
-from ...services.flow_serializer import definition_diff_details, serialize_flow_definition
+from ...services.flow_serializer import (
+    definition_diff_details,
+    fold_step_config_into_params,
+    serialize_flow_definition,
+)
 from ...services.flow_versioning import (
     build_persisted_draft_state,
     commit_flow_draft_snapshot,
@@ -171,6 +176,7 @@ _RUN_FLOW_HANDLER = "flow.run"
 _RUN_CONTAINER_HOST_ACCESS_FIELDS = RUN_CONTAINER_HOST_ACCESS_FIELDS
 # Shared with schemas._validate_condition_expression — one denylist, no drift.
 _PROTECTED_NESTED_FLOW_REF_RE = PROTECTED_EXPRESSION_HELPER_RE
+_STEP_TRANSPORT_RE = re.compile(STEP_TRANSPORT_PATTERN)
 
 
 _is_enabled_host_access_value = is_enabled_host_access_value
@@ -922,6 +928,8 @@ def _graph_definition_json(graph: FlowGraphDefinition | None) -> dict[str, Any] 
     An empty canvas-note list is left out, so a graph without notes is stored
     exactly as it was before notes existed and its draft hash does not move.
     Approval, decision, pause and wait-window nodes without a handler get theirs.
+    Settings under the deprecated ``config`` key are stored in ``params``
+    (:func:`fold_step_config_into_params`).
     """
     if graph is None:
         return None
@@ -929,6 +937,7 @@ def _graph_definition_json(graph: FlowGraphDefinition | None) -> dict[str, Any] 
     for node in dumped.get("nodes") or []:
         if not node.get("handler") and node.get("type") in _IMPLIED_HANDLERS:
             node["handler"] = _IMPLIED_HANDLERS[node["type"]]
+        fold_step_config_into_params(node)
     if not dumped.get("annotations"):
         dumped.pop("annotations", None)
     return dumped
@@ -2167,6 +2176,7 @@ async def _check_yaml_edit(
             (validation.errors, True),
             (validation.warnings, False),
             (reference_warnings, False),
+            (parsed.config_warnings, False),
         )
         for issue in (parsed.locate.issue_for_message(message) for message in messages)
     ]
@@ -2782,7 +2792,8 @@ def _external_approval_errors(node_id: str, node: dict[str, Any]) -> list[str]:
     external = merged.get("external")
     if external is None:
         return []
-    return [f"Node '{node_id}': {e}" for e in validate_external_approval(external, kind=kind)]
+    problems = validate_external_approval(external, kind=kind, options=node.get("options"))
+    return [f"Node '{node_id}': {e}" for e in problems]
 
 
 def _decision_outcome_names(node: dict[str, Any]) -> list[str]:
@@ -2864,6 +2875,27 @@ def _branch_expression_error(expr: str) -> str | None:
     except TemplateSyntaxError as exc:
         return f"invalid expression syntax: {exc.message}"
     return None
+
+
+def _step_transport_errors(node_id: str, node: dict[str, Any], node_type: str) -> list[str]:
+    """Errors in a node's device-transport override.
+
+    Only a step node opens device connections, so only it may carry one, and
+    the value must look like a transport id. Drafts and imports store the
+    definition without parsing it as :class:`FlowGraphNode`, so this runs in
+    full validation and in the commit gate.
+    """
+    transport = node.get("transport")
+    if transport is None:
+        return []
+    if node_type != FlowGraphNodeType.STEP.value:
+        return [f"Node '{node_id}' (type={node_type}): transport is only supported on step nodes"]
+    if not isinstance(transport, str) or not _STEP_TRANSPORT_RE.fullmatch(transport):
+        return [
+            f"Node '{node_id}': transport {transport!r} is not a transport id (letters, "
+            "digits, '.', '_' or '-', at most 64 characters)"
+        ]
+    return []
 
 
 def _role_member_selector_errors(node_id: str, node: dict[str, Any], node_type: str) -> list[str]:
@@ -3351,8 +3383,9 @@ def _loop_structure_errors(
             if member_node.get("type") == FlowGraphNodeType.STEP.value and handler.startswith(
                 "monitor."
             ):
-                config = member_node.get("config") or {}
-                if config.get("schedule_mode") == "until_join":
+                # The settings the worker runs with: config under params.
+                settings = _merged_step_config(handler, member_node)
+                if settings.get("schedule_mode") == "until_join":
                     errors.append(
                         f"Loop node '{head_id}': until_join monitor '{member}' is not allowed "
                         "inside a loop body"
@@ -3625,6 +3658,12 @@ def _control_flow_commit_errors(definition: dict[str, Any] | None) -> list[str]:
         for n in nodes
         for error in _role_member_selector_errors(n.get("id") or "", n, str(n.get("type") or ""))
     ]
+    # And a step's device-transport override.
+    member_errors.extend(
+        error
+        for n in nodes
+        for error in _step_transport_errors(n.get("id") or "", n, str(n.get("type") or ""))
+    )
     # So is who decides an approval: a node naming an unknown approval provider
     # could never be decided.
     member_errors.extend(
@@ -3888,6 +3927,7 @@ async def _validate_flow_definition(
         node_id = node.get("id", "unknown")
         node_type = node.get("type")
         errors.extend(_role_member_selector_errors(node_id, node, str(node_type or "")))
+        errors.extend(_step_transport_errors(node_id, node, str(node_type or "")))
 
         if node_type == FlowGraphNodeType.FORK.value:
             fork_count += 1

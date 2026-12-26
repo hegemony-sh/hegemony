@@ -7,6 +7,7 @@
 
 from .access_review import router as access_review_router
 from .api_tokens import router as api_tokens_router
+from .audit_sinks import router as audit_sinks_router
 from .auth import router as auth_router
 from .bff import router as bff_router
 from .bff_runs import router as bff_runs_router
@@ -20,6 +21,7 @@ from .file_links import (
     download_router as file_links_download_router,
     internal_router as file_links_internal_router,
 )
+from .file_uploads import router as file_uploads_router
 from .flow_interface import router as flow_interface_router
 from .flow_subscriptions import router as flow_subscriptions_router
 from .flow_versions import router as flow_versions_router
@@ -81,6 +83,7 @@ __all__ = [
     "monitors_router",
     "monitors_internal_router",
     "file_repositories_router",
+    "file_uploads_router",
     "git_repositories_router",
     "files_router",
     "runtime_router",
@@ -95,6 +98,7 @@ __all__ = [
     "trusted_cas_internal_router",
     "trusted_cas_router",
     "webhooks_router",
+    "audit_sinks_router",
     "settings_router",
     "permissions_router",
     "platform_sync_router",

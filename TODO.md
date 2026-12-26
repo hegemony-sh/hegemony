@@ -111,20 +111,21 @@ here, not in the docs.
 
 ## File Repositories
 
-- [ ] **Repository files in step containers** - A step can hand a device or a server a download link to a repository file (`services.open_file_download`), and the target fetches the file itself (`netcli.file_download`, `shell.file_download`). `container.run`, `ansible.playbook` and the `tf.*` steps cannot use one yet. Preferred design: a files field on those steps; the host issues a link per file, built on the address containers reach the platform at, and passes it to the container as an environment variable, so the script, playbook or module fetches the file itself and the worker never handles it. No step pushes a file to a target over SCP/SFTP: targets pull, and push is only worth adding for targets that cannot reach the platform at all
 - [ ] **File-store migration path** - Configuration Exchange carries the repository connection and, with **Include file catalog**, the file and folder metadata, which an import uses to claim objects already in the bucket. The objects themselves still move at the storage level (same bucket, or a copy); a one-to-one move to a different store needs a tool that copies the objects too. Git platform sync profiles do not export the catalog yet
 - [ ] **Tag rule for repository file fields** - A run form's file field can require an attribute value (`metadata_eq`) but not a tag; add a rule such as `tag_eq` now that files carry tags
 
 ## Device Access
 
 - [ ] **WinRM: Kerberos login** - The WinRM shell transport (`apps/worker/winrm_transport.py`) logs in with NTLM only. Add `auth: kerberos` with realm settings for the worker (`HEGEMONY_*`), and a CI target that has a KDC
+- [ ] **WinRM without an administrator account** - The WinRM transport is tested with a local administrator (`LocalAccountTokenFilterPolicy=1`). A Remote Management Users account is refused ("Access is denied"), and one granted Execute in WinRM's RootSDDL still cannot launch a shell host on Windows Server 2025. Find the least set of rights, or a JEA (Just Enough Administration) endpoint, and test it in `winrm-roundtrip`
 - [ ] **WinRM through a jump host** - A device with `access_config.winrm` and `access_config.jump_host` is refused today. Tunnel the WinRM connection through the bastion as the SSH transport does
-- [ ] **WinRM for inventory-provider devices** - The inventory SDK's `AccessConfigModel` has no `winrm` scope, so only local devices can use WinRM. Add the scope in `hegemony-inventory-sdk` and to `_ACCESS_CONFIG_FIELDS` in `apps/api/services/inventory/validation.py`
-- [ ] **Windows command lines in shell steps** - `shell.execute`'s `sh`/`bash`/`pwsh` choices and its environment variables write POSIX lines; add a `powershell` choice (`-EncodedCommand`) and `cmd.exe`-safe variables, and a Windows `shell.file_download` (hegemony-step-plugins)
+- [ ] **WinRM references from a provider's field_map** - A provider sets `access_config.winrm` in `default_access_config` (the Git provider also per device file), so a provider that mixes Windows and other devices cannot pick out the Windows ones. Add `access_config.winrm.username_ref` and `password_ref` to each provider's `field_map` keys (hegemony-inventory-plugins)
+- [ ] **Ansible against Windows hosts** - The Ansible steps reach hosts over SSH only. Run Ansible over WinRM (`ansible_connection: winrm` or `psrp`) for a device with an `access_config.winrm` section, with the same login and TLS settings as the shell transport
 - [ ] **SSH host-key trust** - The shell transport and the netmiko, asyncssh and scrapli transports check both hops against the organization's trusted keys (`ssh_host_keys`, `accept_new` by default, `strict` and an audited `off`; [SSH Host Keys](docs/features/ssh-host-keys.md)). Remaining: CA-signed host certificates; keys supplied by an inventory provider
 - [ ] **SSH CA certificates for bastions and Linux hosts** - An ephemeral key signed by the Vault/OpenBao SSH CA per step; the shell transport takes (key, certificate) pairs in-tree, the bastion hop needs a `JumpHostSpec.certificate` field in the step SDK and three wheel call sites
 - [ ] **Per-call SSH re-authentication in the device transports** - The netmiko, asyncssh and scrapli wheels open a fresh session inside every transport method, so a one-time password dies on the second call; one-time passwords for network devices need a session-lifecycle redesign first
-- [ ] **Additional device platforms** - Support device platforms beyond Cisco IOS XE
+- [ ] **Additional device platforms** - Support device platforms beyond Cisco IOS XE. The `napalm.*` steps cover Arista EOS and Cisco NX-OS for structured reads and configuration changes; `netcli.*` steps still have IOS XE prompt handling only
+- [ ] **NAPALM on Junos and IOS-XR** - The NAPALM Junos driver connects through PyEZ, which skips SSH host-key checks unless `hostkey_verify` is passed, and NAPALM does not pass it; IOS-XR's driver has its own SSH stack. Both need the driver handed a hardened connection, as the SSH drivers are, before the napalm transport can offer them
 
 ## DinD Sandbox
 

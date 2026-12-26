@@ -510,6 +510,11 @@ Every screenshot in docs is **generated**, never hand-captured:
   on, so a run elsewhere would carry that branch's commits into the PR. The
   docs-map freshness gate is the per-PR control; it detects the change at
   the source level.
+- Before opening that PR, the job runs `scripts/screenshot_drift.py`
+  (`task docs:screenshots:drop-noise` locally). It restores every
+  screenshot that differs from the committed one by fewer than 500 pixels,
+  so anti-aliasing noise alone opens no PR. A new file, a changed image size
+  or a PNG form the script cannot decode is always kept.
 
 ## Pillar 7 — Inline documentation
 
@@ -604,7 +609,7 @@ floor every handler already has.
   server-side, and caches per process. `GET
   /flows/step-handler-types/{handler_id}/docs` serves it same-origin to any
   authenticated user, the catalog's `has_docs` flag tells the editor which
-  handlers have a page, and the step editor's Handler tab links to it - the
+  handlers have a page, and the step editor's Handler card links to it - the
   page opens in the Help drawer's Installed Handlers topic (deep-linked
   through the help bus), where the bundled step-handler reference page also
   cross-links every documented installed handler. No outbound network at any point, so air-gap

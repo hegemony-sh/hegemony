@@ -13,7 +13,8 @@ The active org is chosen per request, in this order:
 3. Sole membership — a caller who belongs to exactly one org gets it
    implicitly (keeps single-tenant deployments header-free).
 4. Platform admins (Keycloak realm role ``admin``) fall back to the
-   default org.
+   default org, and so does a platform auditor token (an unbound PAT whose
+   one scope is ``auditor``) that sent no header.
 5. Otherwise resolution fails (400 header-required / 403 no memberships).
 
 Cross-org rules: an unknown org ref yields 404; an inactive org or a
@@ -72,6 +73,34 @@ def is_platform_admin(principal: Principal) -> bool:
     if principal.sub.startswith("pat:"):
         return False
     return principal.has_role("admin")
+
+
+def platform_roles(principal: Principal) -> frozenset[str]:
+    """The caller's roles on a platform route.
+
+    Bound PAT scopes are organization-local. In particular, their ``admin``
+    scope must not satisfy an admin policy on a platform route.
+    """
+    roles = frozenset(principal.all_roles)
+    return roles if is_platform_admin(principal) else roles - {"admin"}
+
+
+#: The org-scoped actions a platform auditor token may call. Every other
+#: org-scoped route refuses it, so it reads the audit log of every organization
+#: and nothing else. Platform routes keep their usual role check.
+PLATFORM_AUDITOR_ACTIONS: frozenset[str] = frozenset({"audit_log:view", "audit_log:export"})
+
+#: The scopes that make an unbound PAT a platform auditor: exactly these.
+PLATFORM_AUDITOR_SCOPES: frozenset[str] = frozenset({"auditor"})
+
+
+def is_platform_auditor_token(org_id: UUID | None, scopes: list[str]) -> bool:
+    """Return whether a PAT with this binding and these scopes is a platform auditor.
+
+    Only an unbound token whose one scope is ``auditor`` is. Adding any other
+    scope, or binding the token to an organization, makes it an ordinary token.
+    """
+    return org_id is None and frozenset(scopes) == PLATFORM_AUDITOR_SCOPES
 
 
 def effective_org_roles(principal: Principal, org: OrgContext) -> frozenset[str]:
@@ -180,6 +209,30 @@ async def resolve_org_context(
                 role=role,
                 is_platform_admin=True,
             )
+
+    # 4b. A platform auditor token has no membership and needs no header: it
+    # takes the default org as a placeholder. The audit-log routes, the only
+    # org-scoped routes it may call, read every organization regardless, so the
+    # placeholder's active state does not matter: deactivating the default org
+    # must not stop platform-wide audit collection.
+    if principal.platform_auditor and org_ref is None:
+        org = await get_org_by_ref(get_settings().default_org_slug, session_factory)
+        if org is None:
+            # Say why rather than fall through to "No organization memberships",
+            # which would puzzle whoever holds the token.
+            return OrgResolutionError(
+                403,
+                "A platform auditor token needs the default organization "
+                f"'{get_settings().default_org_slug}', which does not exist",
+            )
+        return OrgContext(
+            org_id=org.id,
+            org_slug=org.slug,
+            org_name=org.name,
+            role=None,
+            is_platform_admin=False,
+            is_platform_auditor=True,
+        )
 
     # 5. Unresolvable.
     if len(org_ids) == 0:

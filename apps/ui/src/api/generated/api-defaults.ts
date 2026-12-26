@@ -25,6 +25,14 @@ export const apiDefaults = {
     kind: 'approval',
     source: 'internal',
   },
+  AuditSinkCreate: {
+    enabled: true,
+    event_format: 'hegemony.v1',
+    start_from: 'now',
+  },
+  AuditSinkRead: {
+    pending: 0,
+  },
   BinaryArtifactListItem: {
     content_deleted: false,
     run_deleted: false,
@@ -191,6 +199,9 @@ export const apiDefaults = {
     kind: 's3',
     prefix: 'files',
   },
+  FileUploadStatus: {
+    folder_path: '',
+  },
   FileUsageResponse: {
     foreign_flow_count: 0,
   },
@@ -323,6 +334,7 @@ export const apiDefaults = {
     restart_required: false,
   },
   InstalledPluginTypeInfo: {
+    has_docs: false,
     hidden: false,
   },
   InterfaceNode: {
@@ -581,6 +593,9 @@ export const apiDefaults = {
   RunMaintenanceWindow: {
     start_now: false,
     timezone: 'UTC',
+  },
+  RunSourceInfo: {
+    archived: true,
   },
   RunTree: {
     truncated: false,

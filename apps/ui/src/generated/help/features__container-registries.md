@@ -298,7 +298,9 @@ takes only bearer tokens signed by the API, in the handshake every Docker
 client knows: a request without one gets a 401 that names the API's token
 endpoint (`GET /registry/token`) and the scope the request needs, the client
 fetches a token there with its run token as the HTTP Basic password, and
-repeats the request with it. The API signs into the token the part of the
+repeats the request with it. Some clients (containerd, BuildKit) first try
+the optional OAuth2 form, a `POST` to the same address; the API answers 404
+without reading the login, and they go on with `GET`. The API signs into the token the part of the
 requested scopes the step is entitled to: pulls from the paths above, pushes
 only into its organization's cache, never a delete, never the registry's
 catalog. zot verifies the signature with the public key the API writes for
@@ -364,7 +366,11 @@ task compose:prod:exec -- api \
 
 `repository::pull` reads the catalog; `repository::push` the search
 extension, which is a POST (zot takes the action from the method);
-`repository:orgs/<slug>/<path>:pull,delete` reaches one repository. The token
+`repository:orgs/<slug>/<path>:pull,delete` reaches one repository. The
+search answers only for the repositories the token grants pull on, by exact
+name (zot takes no wildcard there): add a `repository:<name>:pull` scope for
+each repository a query should see. The Container Images pages do the same,
+listing the names from the catalog first. The token
 lasts five minutes (`--ttl` for another span) and is an admin's: whoever
 holds it reads or deletes whatever its scopes name. Images move in and out as
 archives through the pages ([below](#image-import-and-export)), and build steps

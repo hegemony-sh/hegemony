@@ -60,6 +60,7 @@ from packages.core.enums import (
     FlowAnnotationColor,
     FlowAnnotationKind,
     FlowGraphNodeType,
+    InstalledPluginState,
     InterfaceEdgeSemanticType,
     InterfaceNodeKind,
     InterfaceProblemSeverity,
@@ -138,7 +139,7 @@ def reject_non_boolean_legacy_ssh(value: Any, path: str) -> Any:
 
 #: Keys ``access_config.winrm`` may hold (the worker's WinRM transport reads them).
 WINRM_ACCESS_KEYS = frozenset(
-    {"username_ref", "password_ref", "port", "https", "verify_tls", "ca_cert_ref", "auth"}
+    {"username_ref", "password_ref", "port", "https", "verify_tls", "auth"}
 )
 
 #: WinRM login methods the worker supports. Kerberos comes next.
@@ -173,9 +174,6 @@ def reject_invalid_winrm(value: Any, path: str) -> Any:
     # A key that is present must hold a real value: the worker applies its
     # defaults only to keys that are absent, so an explicit null would be
     # saved here and then fail every run. Leave the key out instead.
-    ca_ref = block.get("ca_cert_ref")
-    if ca_ref is not None and not isinstance(ca_ref, str):
-        raise ValueError(f"{where}.ca_cert_ref must be a string")
     for key in ("https", "verify_tls"):
         if key in block and not isinstance(block[key], bool):
             raise ValueError(f"{where}.{key} must be true or false")
@@ -187,6 +185,30 @@ def reject_invalid_winrm(value: Any, path: str) -> Any:
     auth = block.get("auth")
     if "auth" in block and auth not in WINRM_AUTH_METHODS:
         raise ValueError(f"{where}.auth must be one of: {', '.join(WINRM_AUTH_METHODS)}")
+    return value
+
+
+def reject_invalid_gnmi(value: Any, path: str) -> Any:
+    """Refuse an ``access_config.gnmi`` section the gnmi steps could not use.
+
+    The section holds only the device's own gNMI ``port``, which the steps dial
+    instead of the step's Port. A text or out-of-range port would fail every
+    run that reaches the device, so saving refuses it and names the field.
+    """
+    if not isinstance(value, dict) or "gnmi" not in value:
+        return value
+    block = value["gnmi"]
+    where = f"{path}.gnmi"
+    if not isinstance(block, dict):
+        raise ValueError(f"{where} must be an object")
+    unknown = sorted(str(key) for key in block if key != "port")
+    if unknown:
+        raise ValueError(f"{where} has unknown keys: {', '.join(unknown)} (allowed: port)")
+    port = block.get("port")
+    if "port" in block and (
+        not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535
+    ):
+        raise ValueError(f"{where}.port must be a port number (1-65535)")
     return value
 
 
@@ -1986,6 +2008,16 @@ class SecretBackendUpdate(BaseModel):
     description: str | None = Field(None)
 
 
+_LAST_TESTED_AT = (
+    "When the connection was last tested, in the background or by hand; null when it was "
+    "not tested since its settings last changed"
+)
+_LAST_TEST_OK = "Whether the last connection test passed; null when there is none"
+_SECRET_TEST_ERROR = (
+    "Why the last connection test failed; null for a caller who may not test the backend"
+)
+
+
 class SecretBackendRead(BaseModel):
     """Response schema for a secrets backend."""
 
@@ -2002,6 +2034,9 @@ class SecretBackendRead(BaseModel):
     read_only: bool = False
     config: dict[str, Any] = Field(default_factory=dict)
     description: str | None = None
+    last_tested_at: DateTimeUTC | None = Field(None, description=_LAST_TESTED_AT)
+    last_test_ok: bool | None = Field(None, description=_LAST_TEST_OK)
+    last_test_error: str | None = Field(None, description=_SECRET_TEST_ERROR)
     created_at: DateTimeUTC
     updated_at: DateTimeUTC | None = None
     created_by: str | None = None
@@ -2035,6 +2070,9 @@ class SecretBackendInfo(BaseModel):
     is_default: bool = Field(False, description="Whether this is the default backend")
     enabled: bool = Field(True, description="Whether the backend is enabled")
     read_only: bool = Field(False, description="Whether secret writes to this backend are rejected")
+    last_tested_at: DateTimeUTC | None = Field(None, description=_LAST_TESTED_AT)
+    last_test_ok: bool | None = Field(None, description=_LAST_TEST_OK)
+    last_test_error: str | None = Field(None, description=_SECRET_TEST_ERROR)
 
 
 # ============================================================
@@ -2188,6 +2226,14 @@ class Site(BaseModel):
     deleted_by: str | None = None
     sync_status: Literal["active", "stale"] = "active"
     last_seen_at: datetime | None = None
+    source_object_id: UUID | None = Field(
+        None,
+        description="The stored inventory object this site was projected from, if any.",
+    )
+    source_object_type: str | None = Field(
+        None,
+        description="That object's type. Set on the single-site read only.",
+    )
     shared: bool = Field(
         False,
         description="True when this site belongs to the designated shared "
@@ -2273,6 +2319,7 @@ class DeviceCreate(BaseModel):
         """Device credentials are org content: ``env()``/``file()`` are refused."""
         reject_non_boolean_legacy_ssh(value, "access_config")
         reject_invalid_winrm(value, "access_config")
+        reject_invalid_gnmi(value, "access_config")
         return reject_env_file_refs(value, "access_config")
 
 
@@ -2335,6 +2382,7 @@ class DeviceUpdate(BaseModel):
         """Device credentials are org content: ``env()``/``file()`` are refused."""
         reject_non_boolean_legacy_ssh(value, "access_config")
         reject_invalid_winrm(value, "access_config")
+        reject_invalid_gnmi(value, "access_config")
         return reject_env_file_refs(value, "access_config")
 
 
@@ -2777,6 +2825,10 @@ MAX_DECISION_OPTIONS = 20
 """Most options one decision node may offer."""
 
 
+#: A step node's device-transport override: a hegemony.device_transports id.
+STEP_TRANSPORT_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+
+
 class FlowGraphNode(BaseModel):
     """A node in a flow graph.
 
@@ -2828,11 +2880,23 @@ class FlowGraphNode(BaseModel):
     # Policy (contains timeout_sec, retries, on_failure, etc.)
     policy: StepPolicy | None = Field(None, description="Step execution policy")
 
-    # Handler-specific configuration
-    config: dict[str, Any] = Field(default_factory=dict, description="Handler-specific config")
+    # Handler settings. ``params`` is the one place for them; ``config`` is the
+    # older key, folded into ``params`` on every save and import
+    # (services/flow_serializer.fold_step_config_into_params).
+    config: dict[str, Any] = Field(
+        default_factory=dict,
+        deprecated="Use params. config is folded into params when the flow is saved or imported.",
+        description=(
+            "Deprecated: use params. The older key for the step's handler settings. A save "
+            "or import moves its keys into params (a key in both keeps the params value) "
+            "and leaves config empty; container-backed steps refuse it."
+        ),
+    )
     params: dict[str, Any] = Field(
         default_factory=dict,
-        description="Step params with templating: {{inputs.var}}, {{device.field}}",
+        description=(
+            "The step's handler settings, with templating: {{inputs.var}}, {{device.field}}"
+        ),
     )
 
     # File attachment mounting (for container handler steps)
@@ -2842,6 +2906,19 @@ class FlowGraphNode(BaseModel):
             "Selects which flow attachments to mount in the container workspace. "
             "null/absent = mount all, [] = mount none, "
             "entry ending with '/' = folder prefix match, otherwise exact file match."
+        ),
+    )
+
+    # Device-transport override (step nodes only)
+    transport: str | None = Field(
+        None,
+        max_length=64,
+        pattern=STEP_TRANSPORT_PATTERN,
+        description=(
+            "Device-transport plugin (a hegemony.device_transports id such as netmiko, "
+            "asyncssh or scrapli) this step's device connections use. Overrides each "
+            "target device's access_config.ssh.transport; null keeps the device's choice, "
+            "then the platform default (netmiko). Only valid on step nodes."
         ),
     )
 
@@ -4231,6 +4308,53 @@ class AttachmentContent(BaseModel):
     content: str
 
 
+class RunSourceFile(BaseModel):
+    """A file-repository file a run pinned as part of a source.
+
+    ``path`` is relative to the source's folder (the file's name for a
+    one-file source). A step's download link for it names ``id``; the worker
+    checks the link's SHA-256 against ``sha256``.
+    """
+
+    id: UUID
+    path: str
+    size_bytes: int
+    sha256: str
+
+
+class RunSourceInfo(BaseModel):
+    """A source a run pinned when it started: a Git folder or a file-repository folder or file.
+
+    Served to the worker (``GET /internal/runs/{run_id}/sources``) and to the
+    run page (``GET /runs/{run_id}/sources``).
+
+    ``kind`` is ``git`` or ``file``. ``repository``, ``ref`` and ``path`` are
+    as the step names the source (``ref`` "" for the repository's own branch,
+    and always "" for a file repository; ``path`` "" for the root).
+    ``resolved_ref`` and ``commit_sha`` are what the run pinned for a Git
+    source ("" for a file repository). The archive
+    (``GET /internal/runs/{run_id}/sources/{id}/archive``) is a tar of the
+    folder's regular files, ``size_bytes`` long, with SHA-256 ``sha256``;
+    ``archived`` is false for a file-repository source that steps take by
+    download link only, which has no archive (``size_bytes`` is then the
+    files' total and ``sha256`` ""). ``files`` lists a file-repository
+    source's pinned files for the worker; the run page gets it empty.
+    """
+
+    id: UUID
+    kind: str
+    repository: str
+    ref: str
+    path: str
+    resolved_ref: str
+    commit_sha: str
+    size_bytes: int
+    sha256: str
+    file_count: int
+    archived: bool = True
+    files: list[RunSourceFile] = Field(default_factory=list)
+
+
 class RunCreate(BaseModel):
     """Request schema for creating/starting a run."""
 
@@ -5507,6 +5631,40 @@ class InventoryObjectListResponse(BaseModel):
     total_pages: int = Field(ge=0)
 
 
+class InventoryReferenceGroup(BaseModel):
+    """Objects of one type that point at a target through one relationship."""
+
+    object_type: str = Field(description="Type of the objects that carry the edge")
+    rel: str = Field(description="The relationship name on those objects")
+    count: int = Field(ge=0, description="How many active objects carry it")
+
+
+class InventoryReferencedBy(BaseModel):
+    """What points at one inventory object, grouped by source type and relationship."""
+
+    groups: list[InventoryReferenceGroup]
+    total: int = Field(ge=0, description="Distinct active objects pointing at the target")
+
+
+class InventoryReferencingObject(InventoryObjectRead):
+    """An object pointing at the target, with the device or site projected from it."""
+
+    device_id: UUID | None = Field(
+        None, description="The device projected from this object, if any"
+    )
+    site_id: UUID | None = Field(None, description="The site projected from this object, if any")
+
+
+class InventoryReferencingListResponse(BaseModel):
+    """One page of the objects of one type that point at a target."""
+
+    items: list[InventoryReferencingObject]
+    total: int = Field(ge=0)
+    page: int = Field(ge=1)
+    per_page: int = Field(ge=1, le=500)
+    total_pages: int = Field(ge=0)
+
+
 class InventoryPluginInfo(BaseModel):
     """An installed inventory plugin distribution."""
 
@@ -5527,17 +5685,29 @@ class InstalledPluginInfo(BaseModel):
     """Identity of one installed out-of-tree plugin wheel (entry point).
 
     ``version`` is what is installed on disk right now; ``loaded``/``loaded_version``
-    reflect what this API process registered at startup. A wheel installed or upgraded
-    after startup sets ``restart_required`` (workers load plugins the same way, so
-    restart them too).
+    reflect what this API process registered at startup. A wheel installed, upgraded or
+    removed after startup sets ``restart_required`` (workers load plugins the same way, so
+    restart them too). A wheel that raised while loading is ``failed`` instead: a restart
+    alone would fail the same way.
     """
 
     name: str
     distribution: str | None = None
-    version: str | None = None
+    version: str | None = Field(
+        None, description="Version on disk; null when removed since startup, or unknown"
+    )
+    summary: str | None = Field(None, description="The package's own one-line description")
+    state: InstalledPluginState
     loaded: bool = False
     loaded_version: str | None = None
     restart_required: bool = False
+    load_error: str | None = Field(
+        None,
+        description=(
+            "Why the plugin failed to load. Null for callers who are not platform admins: "
+            "the text can name internal paths and hosts."
+        ),
+    )
 
 
 class InstalledPluginTypeInfo(BaseModel):
@@ -5545,11 +5715,15 @@ class InstalledPluginTypeInfo(BaseModel):
 
     The core fields (type_name, display_name, description, config_fields) apply to every
     subsystem; the remaining fields are subsystem-specific and keep their defaults where
-    not applicable (hidden: secret-backend legacy aliases; base_transport: notification
-    presets; capabilities/supported_resources: inventory providers).
+    not applicable (hidden: secret-backend legacy aliases and internal step handlers;
+    base_transport: notification presets; capabilities/supported_resources: inventory
+    providers; has_docs: step handlers).
     """
 
     type_name: str
+    plugin: str | None = Field(
+        None, description="Name of the plugin that registered the type; null when none did"
+    )
     display_name: str
     description: str | None = None
     config_fields: list[str] = Field(default_factory=list)
@@ -5557,14 +5731,14 @@ class InstalledPluginTypeInfo(BaseModel):
     base_transport: str | None = None
     capabilities: list[str] = Field(default_factory=list)
     supported_resources: list[str] = Field(default_factory=list)
+    has_docs: bool = False
 
 
 class InstalledPluginGroup(BaseModel):
     """Installed plugins for one entry-point group, plus the types registered in-process.
 
-    Types are listed per group, not per plugin: one entry point may register several
-    type strings (e.g. the vault wheel registers three), so the registries do not
-    record which distribution a given type came from.
+    One plugin may register several types (e.g. the vault wheel registers three); each
+    type names its plugin in ``plugin``.
     """
 
     group: str
@@ -6785,6 +6959,11 @@ class FileRepository(BaseModel):
         False, description="True when the config carries a secret access key ref"
     )
     last_connected_at: datetime | None = None
+    last_tested_at: DateTimeUTC | None = Field(None, description=_LAST_TESTED_AT)
+    last_test_ok: bool | None = Field(None, description=_LAST_TEST_OK)
+    last_test_error: str | None = Field(
+        None, description="Why the last connection test failed; null on shared rows"
+    )
     created_at: datetime
     updated_at: datetime | None = None
     shared: bool = Field(
@@ -7135,6 +7314,26 @@ class StoredFile(_StoredFileFields):
     deleted_at: datetime | None = None
 
 
+class FileUploadStatus(BaseModel):
+    """A resumable upload into a file repository: how much of it arrived.
+
+    ``received`` is the tus ``Upload-Offset``: the next chunk starts there.
+    ``stored_file`` is set once the last chunk arrived and the file is stored.
+    """
+
+    id: UUID
+    file_repository_id: UUID
+    filename: str
+    folder_path: str = Field("", description=_FILE_FOLDER_DESCRIPTION)
+    length: int = Field(..., description="The file's size in bytes (Upload-Length)")
+    received: int = Field(..., description="Bytes stored so far (Upload-Offset)")
+    expires_at: datetime = Field(
+        ..., description="When the upload is discarded if no chunk arrives before"
+    )
+    completed_at: datetime | None = None
+    stored_file: StoredFile | None = None
+
+
 class StoredFileSummary(_StoredFileFields):
     """Summary schema for stored file (for lists)."""
 
@@ -7149,15 +7348,25 @@ class StoredFileSummary(_StoredFileFields):
 
 
 class StoredFileUpdate(BaseModel):
-    """Field-by-field edit of a stored file's tags and attributes.
+    """Field-by-field edit of a stored file's name, tags and attributes.
 
     Only the keys named change. ``remove_tags`` and ``remove_attributes`` go
     first, then ``tags`` and ``attributes`` set their keys; every other key
     keeps its value. A key may not be both set and removed in one edit.
+    ``filename`` renames the file in its folder.
     """
 
     model_config = ConfigDict(extra="forbid")
 
+    filename: str | None = Field(
+        None,
+        min_length=1,
+        max_length=255,
+        description=(
+            "New name of the file in its folder; one path segment (no '/', '\\' or NUL). "
+            "The stored object keeps its key: the name lives in the catalog."
+        ),
+    )
     tags: FileTags | None = Field(None, description="Tags to add or change")
     remove_tags: list[str] = Field(
         default_factory=list, max_length=MAX_FILE_TAGS, description="Tag keys to remove"
@@ -7169,9 +7378,15 @@ class StoredFileUpdate(BaseModel):
 
     @model_validator(mode="after")
     def _one_change_per_key(self) -> "StoredFileUpdate":
-        if not (self.tags or self.remove_tags or self.attributes or self.remove_attributes):
+        if not (
+            self.filename
+            or self.tags
+            or self.remove_tags
+            or self.attributes
+            or self.remove_attributes
+        ):
             raise ValueError(
-                "Send at least one of tags, remove_tags, attributes or remove_attributes"
+                "Send at least one of filename, tags, remove_tags, attributes or remove_attributes"
             )
         for label, set_values, removed in (
             ("Tag", self.tags, self.remove_tags),
@@ -7443,6 +7658,15 @@ class AuditLogEntry(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
+    seq: int | None = Field(
+        default=None,
+        description=(
+            "Position in the audit journal: 1, 2, 3, ... with no gaps. Given only "
+            "after the entry's transaction commits, by an export call or the audit "
+            "stream: each numbers up to 10,000 committed entries that have no number "
+            "yet, in (ts, id) order. Empty until one of them reaches the entry"
+        ),
+    )
     ts: datetime
     org_id: UUID | None = None
     event_type: str
@@ -7498,6 +7722,107 @@ class AuditLogFilterOptions(BaseModel):
         description="Organization ids present in the audit log; includes 'platform' "
         "when platform-level entries exist",
     )
+
+
+class AuditSinkTypeRead(BaseModel):
+    """A sink type an installed ``hegemony.audit_sinks`` plugin registered."""
+
+    sink_type: str
+    display_name: str
+    description: str
+    config_schema: dict[str, Any] = Field(
+        default_factory=dict,
+        description=(
+            "JSON Schema of the type's config. Properties marked x_secret_ref hold a "
+            "secret reference, never a value"
+        ),
+    )
+    formats: list[str] = Field(
+        description="Event formats this type carries that this Hegemony version writes"
+    )
+    base_sink_type: str | None = Field(
+        default=None, description="For a preset: the transport its config is rewritten onto"
+    )
+    can_check: bool = Field(description="Whether the type has a connection test")
+
+
+class AuditSinkCreate(BaseModel):
+    """A new audit stream sink."""
+
+    name: str = Field(min_length=1, max_length=100)
+    sink_type: str = Field(min_length=1, max_length=100)
+    event_format: str = Field(default="hegemony.v1", max_length=32)
+    config: dict[str, Any] = Field(default_factory=dict)
+    enabled: bool = True
+    start_from: Literal["now", "beginning"] = Field(
+        default="now",
+        description=(
+            "now: deliver entries written from now on. beginning: deliver every entry "
+            "the audit log still holds first"
+        ),
+    )
+
+    @field_validator("name")
+    @classmethod
+    def _strip_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("name must not be blank")
+        return value
+
+
+class AuditSinkUpdate(BaseModel):
+    """Changes to an audit stream sink; omitted fields stay as they are.
+
+    Any change puts a failing or retrying sink back to healthy and makes it due
+    at once, so a corrected configuration is tried straight away.
+    """
+
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    event_format: str | None = Field(default=None, max_length=32)
+    config: dict[str, Any] | None = None
+    enabled: bool | None = None
+
+    @field_validator("name")
+    @classmethod
+    def _strip_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        if not value:
+            raise ValueError("name must not be blank")
+        return value
+
+
+class AuditSinkRead(BaseModel):
+    """An audit stream sink with its delivery state."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    name: str
+    sink_type: str
+    event_format: str
+    config: dict[str, Any]
+    enabled: bool
+    delivered_seq: int = Field(description="Every entry numbered up to this reached the sink")
+    pending: int = Field(default=0, description="Numbered entries the sink has not received yet")
+    status: str = Field(description="healthy, retrying or failing")
+    consecutive_failures: int
+    next_attempt_at: datetime | None = None
+    last_error: str | None = None
+    last_error_at: datetime | None = None
+    last_delivered_at: datetime | None = None
+    created_by: str | None = None
+    created_at: datetime
+    updated_at: datetime | None = None
+
+
+class AuditSinkTestResponse(BaseModel):
+    """The outcome of a sink's connection test; always HTTP 200."""
+
+    success: bool
+    message: str | None = None
 
 
 class AuditLogStats(BaseModel):

@@ -26,7 +26,6 @@ prefix on purpose; see the comment above ``platform_router``.
 import asyncio
 import logging
 import time
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated
@@ -93,6 +92,7 @@ from ..schemas import (
     PlatformTaskQueue,
     PlatformWorkers,
 )
+from ..services.connection_checks import check_secret_backends
 from ..services.maintenance import list_job_states
 from ..services.run_limits import IN_FLIGHT_RUN_STATUSES
 from ..services.startup_bootstrap import BOOTSTRAP_ACTOR
@@ -1016,37 +1016,6 @@ platform_router = APIRouter(prefix="/platform", tags=["dashboard"])
 SECRET_PROBE_TIMEOUT_SECONDS = 5.0
 TASK_QUEUE_PROBE_TIMEOUT_SECONDS = 5.0
 
-#: Threads the secret-backend self-tests may occupy, in their own pool.
-#:
-#: ``asyncio.wait_for`` cancels the await, not the thread: a synchronous
-#: ``client.test()`` that has hung on a dead backend keeps running after the
-#: timeout fires, and its worker is gone until the call returns. On the default
-#: executor — which ``asyncio.to_thread`` uses, and which the rest of the
-#: process shares — a backend that hangs on every 30s refresh would leak a
-#: worker each time until unrelated ``to_thread`` calls started queueing behind
-#: it. A small dedicated pool bounds the damage to these probes: once it is
-#: full the probe times out and reports the backend unhealthy, which is the
-#: truth, instead of degrading the rest of the deployment.
-SECRET_PROBE_MAX_THREADS = 4
-
-_secret_probe_executor: ThreadPoolExecutor | None = None
-
-
-def _get_secret_probe_executor() -> ThreadPoolExecutor:
-    """The probe's own thread pool, created once and never shut down.
-
-    Shutting it down would mean waiting on exactly the hung calls it exists to
-    contain, so it lives for the life of the process. Threads are daemons, so
-    they do not hold up interpreter exit.
-    """
-    global _secret_probe_executor
-    if _secret_probe_executor is None:
-        _secret_probe_executor = ThreadPoolExecutor(
-            max_workers=SECRET_PROBE_MAX_THREADS, thread_name_prefix="secret-probe"
-        )
-    return _secret_probe_executor
-
-
 #: Organizations listed in the per-tenant usage table.
 ORG_USAGE_LIMIT = 10
 
@@ -1124,55 +1093,22 @@ async def _probe_temporal(request: Request) -> PlatformSubsystem:
 async def _probe_secret_backends(db: AsyncSession) -> PlatformSubsystem:
     """Check that the enabled secret backends answer their own self-test.
 
-    Read-only: the plugin ``test()`` authenticates and reads configuration,
-    it never writes. Blocking network I/O, so it runs in a thread with a
-    tighter timeout than the admin-triggered test endpoint uses — a dashboard
-    poll must not hang on an unreachable backend.
+    With a tighter timeout than the admin-triggered test endpoint uses: this
+    runs while the refresh lock is held, and a dashboard poll must not hang on
+    an unreachable backend. The outcome is not kept on the backends, whose
+    health in Settings comes from the ``connection_checks`` maintenance job.
     """
-    from ..services.secret_clients import get_backend_client_for
-
     result = await db.execute(select(SecretBackend).where(SecretBackend.enabled.is_(True)))
     backends = list(result.scalars().all())
     if not backends:
         return PlatformSubsystem(status="unhealthy", detail="No secret backend is enabled")
 
-    # Client construction reads the database, so it stays sequential — an
-    # AsyncSession is not safe to share across concurrent tasks.
-    failures: list[str] = []
-    clients = []
-    for backend in backends:
-        try:
-            client = await get_backend_client_for(db, backend)
-        except Exception as exc:
-            failures.append(f"{backend.tag}: {exc}")
-            continue
-        if client is None:
-            failures.append(f"{backend.tag}: client could not be initialized")
-            continue
-        clients.append((backend, client))
-
-    # The self-tests are independent network calls, and this whole probe runs
-    # while the refresh lock is held. Sequentially, N unreachable backends cost
-    # N timeouts and every concurrent platform-health request waits behind all
-    # of them; gathered, the wait is one timeout regardless of N.
-    loop = asyncio.get_running_loop()
-    executor = _get_secret_probe_executor()
-
-    async def probe(client) -> None:
-        await asyncio.wait_for(
-            loop.run_in_executor(executor, client.test),
-            timeout=SECRET_PROBE_TIMEOUT_SECONDS,
-        )
-
-    outcomes = await asyncio.gather(
-        *(probe(client) for _, client in clients), return_exceptions=True
-    )
-    for (backend, _), outcome in zip(clients, outcomes, strict=True):
-        if isinstance(outcome, TimeoutError):
-            failures.append(f"{backend.tag}: timed out")
-        elif isinstance(outcome, BaseException):
-            failures.append(f"{backend.tag}: {outcome}")
-
+    outcomes = await check_secret_backends(db, backends, timeout=SECRET_PROBE_TIMEOUT_SECONDS)
+    failures = [
+        f"{backend.tag}: {outcomes[backend.id]}"
+        for backend in backends
+        if outcomes[backend.id] is not None
+    ]
     if failures:
         # Semgrep FP: logs backend tags and probe error text — never secret values.
         logger.warning(  # nosemgrep

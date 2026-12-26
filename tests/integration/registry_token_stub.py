@@ -36,7 +36,11 @@ os.environ.setdefault("OTEL_SDK_DISABLED", "true")
 
 from fastapi import FastAPI, Query, Request, Response  # noqa: E402
 
-from hegemony_registry.routers.registry import TokenHolder, evaluate_token_request  # noqa: E402
+from hegemony_registry.routers.registry import (  # noqa: E402
+    TokenHolder,
+    evaluate_token_request,
+    oauth2_token_not_offered,
+)
 from hegemony_registry.services.registry_tokens import signer_for, write_public_key  # noqa: E402
 
 
@@ -92,6 +96,8 @@ def build_app() -> FastAPI:
             holder_of=holder_of,
             shared_slug=shared_slug,
         )
+
+    app.post("/registry/token")(oauth2_token_not_offered)
 
     return app
 

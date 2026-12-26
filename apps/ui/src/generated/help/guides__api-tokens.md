@@ -26,6 +26,12 @@ Tokens**.
    `auditor`, `viewer`) and includes the roles below it, as the membership
    role of that name does: an `editor` token can change flows, an
    `operator` token can only start and control runs.
+   A platform admin can also choose **Platform (all organizations)**. With
+   `auditor` as its only scope, such a token is a *platform auditor token*:
+   it reads and exports the audit log of every organization and can do
+   nothing else in an organization. Use it for a SIEM (Security Information
+   and Event Management system) that pulls the log; see
+   [Exporting the log](../features/audit-log.md#exporting-the-log).
 3. Optionally set an expiry in days. When the server enforces a maximum
    token lifetime (`HEGEMONY_PAT_MAX_LIFETIME_DAYS`), leaving the expiry
    unset applies that maximum, and a longer expiry is rejected; only when
@@ -46,6 +52,12 @@ Authorization: Bearer hgm_pat_...
 Open the token in the list and revoke it. Revocation takes effect on the
 next request; create a new token instead of trying to recover a lost
 plaintext.
+
+A token keeps working after its owner leaves or loses a role, so revoke
+their tokens when someone is offboarded: `DELETE /api-tokens/by-user/{username}`
+revokes every active token that user owns. This matters most for a platform
+auditor token or a platform admin's `admin` token, which reach every
+organization.
 
 ## Related
 

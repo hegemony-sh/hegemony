@@ -209,8 +209,9 @@ def test_a_maintenance_release_is_published_without_the_latest_mark() -> None:
     assert (12, 0, 6) <= tuple(int(part) for part in github.split(".")) < (13, 0, 0), github
     run = _step(workflow["jobs"]["release"]["steps"], "Run semantic-release")["run"]
     assert run == ".github/release-tools/node_modules/.bin/semantic-release"
-    # @semantic-release/github 12 requires Node ^22.14.0 or >= 24.10.0.
-    assert workflow["env"]["NODE_VERSION"] == "24"
+    # @semantic-release/github 12 requires Node ^22.14.0 or >= 24.10.0; the
+    # workflow names a major, and only 24 or later satisfies that for every patch.
+    assert int(workflow["env"]["NODE_VERSION"]) >= 24, workflow["env"]["NODE_VERSION"]
     text = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
     assert "--latest" not in text
     assert "releases/latest" not in text

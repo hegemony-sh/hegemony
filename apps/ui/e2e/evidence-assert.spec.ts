@@ -8,13 +8,26 @@ import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures/base';
 import { setupApiMocks } from './mocks/api';
 import { mockData } from './mocks/factories';
+import { openStepSection, expandHandlerAdvanced } from './helpers/graph-editor';
 
 let saved: SavedNode[] | null = null;
 
-type SavedNode = { id: string; params?: Record<string, unknown> };
+type SavedNode = {
+  id: string;
+  params?: Record<string, unknown>;
+  config?: Record<string, unknown>;
+};
 
-/** Open the editor on a flow where an Assert Evidence step reads a Collect Evidence step. */
-async function openFlowEditor(page: Page, assertParams: Record<string, unknown>) {
+/**
+ * Open the editor on a flow where an Assert Evidence step reads a Collect Evidence step.
+ * `assertConfig` puts settings under the step's deprecated `config` key, as an
+ * imported or hand-written flow may.
+ */
+async function openFlowEditor(
+  page: Page,
+  assertParams: Record<string, unknown>,
+  assertConfig?: Record<string, unknown>,
+) {
   await setupApiMocks(page);
   await page.route(
     /\/api\/flows\/(?!step-handler-types(\?|$)|step-tag-keys(\?|$))[^/?]+(\?.*)?$/,
@@ -47,6 +60,7 @@ async function openFlowEditor(page: Page, assertParams: Record<string, unknown>)
                   name: 'Assert Version',
                   handler: 'evidence.assert',
                   params: assertParams,
+                  ...(assertConfig && { config: assertConfig }),
                   position_x: 100,
                   position_y: 400,
                 },
@@ -134,7 +148,7 @@ test.describe('Step editor params', () => {
   test('keeps the picked evidence output', async ({ page }) => {
     await openFlowEditor(page, { artifact_step_id: 'check-router' });
     await openStep(page, 'Assert Version');
-    await page.getByRole('tab', { name: 'Handler' }).click();
+    await openStepSection(page, 'Handler');
 
     const picker = page.getByRole('combobox', { name: 'Evidence Output' });
     await expect(picker).toBeEnabled();
@@ -148,6 +162,106 @@ test.describe('Step editor params', () => {
     await picker.click();
     await page.getByRole('option', { name: 'core / show version' }).click();
     await expect(picker).toHaveText('core / show version');
+  });
+
+  test('a picked evidence output fills its required field', async ({ page }) => {
+    await openFlowEditor(page, { artifact_step_id: 'check-router' });
+    await openStep(page, 'Assert Version');
+    await openStepSection(page, 'Handler');
+
+    // The control writes target_role and command, not a key of its own.
+    const frame = page.getByTestId('step-field-_evidence_output');
+    await expect(frame).toHaveAttribute('data-missing', 'true');
+    const picker = page.getByRole('combobox', { name: 'Evidence Output' });
+    await picker.click();
+    await page.getByRole('option', { name: 'core / show version' }).click();
+    await expect(frame).not.toHaveAttribute('data-missing', 'true');
+    await expect(page.getByRole('button', { name: 'Go to Evidence Output' })).toHaveCount(0);
+  });
+
+  test('opens a step whose settings sit under config with their values', async ({ page }) => {
+    await openFlowEditor(
+      page,
+      {},
+      { artifact_step_id: 'check-router', target_role: 'core', command: 'show version' },
+    );
+    await openStep(page, 'Assert Version');
+    await openStepSection(page, 'Handler');
+
+    // The worker runs the step with config merged under params; the editor
+    // shows the same values instead of empty required fields.
+    await expect(page.getByRole('combobox', { name: 'Evidence Output' })).toHaveText(
+      'core / show version',
+    );
+    await expect(page.getByTestId('step-field-_evidence_output')).not.toHaveAttribute(
+      'data-missing',
+      'true',
+    );
+
+    // An edit saves every setting under params, the one canonical key.
+    const picker = page.getByRole('combobox', { name: 'Evidence Output' });
+    await picker.click();
+    await page.getByRole('option', { name: 'core / show ip route' }).click();
+    const nodes = await saveDraft(page);
+    const assertNode = nodes.find((node) => node.id === 'assert-version');
+    expect(assertNode?.params).toMatchObject({
+      artifact_step_id: 'check-router',
+      target_role: 'core',
+      command: 'show ip route',
+    });
+    expect(assertNode?.config ?? {}).toEqual({});
+  });
+
+  test('container options stay under config, as the API leaves them', async ({ page }) => {
+    await openFlowEditor(
+      page,
+      {},
+      { artifact_step_id: 'check-router', target_role: 'core', egress_mode: 'deny-all' },
+    );
+    await openStep(page, 'Assert Version');
+    await openStepSection(page, 'Handler');
+
+    const picker = page.getByRole('combobox', { name: 'Evidence Output' });
+    await picker.click();
+    await page.getByRole('option', { name: 'core / show version' }).click();
+    const nodes = await saveDraft(page);
+    const assertNode = nodes.find((node) => node.id === 'assert-version');
+    expect(assertNode?.params).not.toHaveProperty('egress_mode');
+    expect(assertNode?.params).toMatchObject({ artifact_step_id: 'check-router' });
+    expect(assertNode?.config).toEqual({ egress_mode: 'deny-all' });
+  });
+
+  test('a config key named __proto__ is kept as a setting', async ({ page }) => {
+    // JSON.parse makes "__proto__" an own key, as the API response does; an
+    // object literal would set the prototype instead.
+    const config = JSON.parse(
+      '{"artifact_step_id": "check-router", "target_role": "core", ' +
+        '"command": "show version", "__proto__": {"keep": "me"}}',
+    ) as Record<string, unknown>;
+    await openFlowEditor(page, {}, config);
+    await openStep(page, 'Assert Version');
+    await openStepSection(page, 'Handler');
+    const picker = page.getByRole('combobox', { name: 'Evidence Output' });
+    await picker.click();
+    await page.getByRole('option', { name: 'core / show ip route' }).click();
+
+    const nodes = await saveDraft(page);
+    const params = nodes.find((node) => node.id === 'assert-version')?.params ?? {};
+    expect(Object.getOwnPropertyDescriptor(params, '__proto__')?.value).toEqual({ keep: 'me' });
+  });
+
+  test('a params value wins over the same key under config', async ({ page }) => {
+    await openFlowEditor(
+      page,
+      { artifact_step_id: 'check-router', target_role: 'core', command: 'show ip route' },
+      { command: 'show version' },
+    );
+    await openStep(page, 'Assert Version');
+    await openStepSection(page, 'Handler');
+
+    await expect(page.getByRole('combobox', { name: 'Evidence Output' })).toHaveText(
+      'core / show ip route',
+    );
   });
 
   test('drops every link to a deleted evidence step', async ({ page }) => {
@@ -168,7 +282,7 @@ test.describe('Step editor params', () => {
     // Opening the step mounts two fields that each clear their own stale
     // keys in the same render. Neither clear may undo the other.
     await openStep(page, 'Assert Version');
-    await page.getByRole('tab', { name: 'Handler' }).click();
+    await openStepSection(page, 'Handler');
     await expect(page.getByRole('combobox', { name: 'Evidence Output' })).toBeDisabled();
 
     const nodes = await saveDraft(page);
@@ -190,7 +304,7 @@ test.describe('Step editor params', () => {
     });
 
     await openStep(page, 'Assert Version');
-    await page.getByRole('tab', { name: 'Handler' }).click();
+    await openStepSection(page, 'Handler');
     await expect(page.getByRole('combobox', { name: 'Evidence Output' })).toBeDisabled();
 
     const nodes = await saveDraft(page);
@@ -206,11 +320,7 @@ test.describe('Step editor params', () => {
   test('keeps both writes when one change writes two params', async ({ page }) => {
     await openFlowEditor(page, { artifact_step_id: 'check-router' });
     await openStep(page, 'Run Lab');
-    await page.getByRole('tab', { name: 'Handler' }).click();
-    await page
-      .getByRole('button', { name: /Advanced/ })
-      .last()
-      .click();
+    await expandHandlerAdvanced(page);
 
     // Setting a network mode also writes network_disabled: false. Both writes
     // run in one blur handler, before any re-render, so the second must build

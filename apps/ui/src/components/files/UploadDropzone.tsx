@@ -8,15 +8,36 @@
  *
  * Wraps child content and shows a visual overlay when files are dragged over.
  * Handles both individual file drops and folder drops (preserving relative paths).
+ *
+ * Two modes: `onFilesDropped` reads text files (flow attachments, up to 1 MB);
+ * `onFiles` hands over the dropped files as they are, any size or kind, with
+ * their relative paths (the File Repositories page uploads them). Drags that
+ * carry no files, such as a row moved inside the app, are left alone.
  */
+import { toast } from 'sonner';
 import { useState, useCallback, useRef, type ReactNode, type DragEvent } from 'react';
 import { Upload } from 'lucide-react';
 import { TREE_MOVE_MIME } from './attachmentTree';
 
 interface UploadDropzoneProps {
-  onFilesDropped: (result: UploadResult) => void;
+  /** Text mode: the dropped text files, read. */
+  onFilesDropped?: (result: UploadResult) => void;
+  /** File mode: the dropped files as they are, folders walked. */
+  onFiles?: (files: DroppedFile[]) => void;
   disabled?: boolean;
+  /**
+   * What the overlay says; "Drop files to upload" by default. A function gets
+   * the number of items dragged (a folder counts as one; 0 when unknown).
+   */
+  label?: ReactNode | ((count: number) => ReactNode);
+  className?: string;
   children: ReactNode;
+}
+
+/** A dropped file and its path inside what was dropped ("dir/sub/a.bin"). */
+export interface DroppedFile {
+  file: File;
+  path: string;
 }
 
 export interface FileEntry {
@@ -68,15 +89,60 @@ function resolveFilePath(file: File): string {
   return file.name;
 }
 
-export function UploadDropzone({ onFilesDropped, disabled, children }: UploadDropzoneProps) {
+/**
+ * The files of a drop, folders walked, each with its relative path. Call it
+ * from the drop handler itself: the browser only lets the handler read them.
+ */
+export async function collectDroppedFiles(dataTransfer: DataTransfer): Promise<DroppedFile[]> {
+  const items = dataTransfer.items;
+  const fileList: File[] = [];
+  // Entries are taken before the first await: they are gone once it yields.
+  const entries: FileSystemEntry[] = [];
+  if (items) {
+    for (let i = 0; i < items.length; i++) {
+      const entry = items[i].webkitGetAsEntry?.();
+      if (entry) entries.push(entry);
+    }
+  }
+  const plain = Array.from(dataTransfer.files);
+  if (entries.length > 0) {
+    fileList.push(...(await readEntries(entries, '')));
+  } else {
+    fileList.push(...plain);
+  }
+  return fileList.map((file) => ({
+    file,
+    path: resolveFilePath(file).replace(/\\/g, '/').replace(/^\.\//, ''),
+  }));
+}
+
+/** What to say when the browser could not read a drop, e.g. a folder it may not open. */
+export function droppedFilesError(error: unknown): string {
+  const reason = error instanceof Error && error.message ? `: ${error.message}` : '';
+  return `The dropped files could not be read${reason}. Nothing was uploaded.`;
+}
+
+export function UploadDropzone({
+  onFilesDropped,
+  onFiles,
+  disabled,
+  label = 'Drop files to upload',
+  className,
+  children,
+}: UploadDropzoneProps) {
   const [isDragOver, setIsDragOver] = useState(false);
+  const [dragCount, setDragCount] = useState(0);
   const dragCounterRef = useRef(0);
 
-  const isInternalTreeMove = useCallback((e: DragEvent): boolean => {
-    const types = e.dataTransfer?.types;
-    if (!types) return false;
-    return Array.from(types).includes(TREE_MOVE_MIME);
-  }, []);
+  const isInternalTreeMove = useCallback(
+    (e: DragEvent): boolean => {
+      const types = Array.from(e.dataTransfer?.types ?? []);
+      if (types.includes(TREE_MOVE_MIME)) return true;
+      // File mode takes files only: a drag of text or a link is not an upload.
+      return !!onFiles && !types.includes('Files');
+    },
+    [onFiles],
+  );
 
   const handleDragEnter = useCallback(
     (e: DragEvent) => {
@@ -87,6 +153,7 @@ export function UploadDropzone({ onFilesDropped, disabled, children }: UploadDro
       dragCounterRef.current++;
       if (dragCounterRef.current === 1) {
         setIsDragOver(true);
+        setDragCount(e.dataTransfer.items?.length ?? 0);
       }
     },
     [disabled, isInternalTreeMove],
@@ -127,48 +194,30 @@ export function UploadDropzone({ onFilesDropped, disabled, children }: UploadDro
 
       if (disabled) return;
 
-      const items = e.dataTransfer.items;
-      const fileList: File[] = [];
-
-      if (items) {
-        // Try to get directory entries for folder support
-        const entries: FileSystemEntry[] = [];
-        for (let i = 0; i < items.length; i++) {
-          const entry = items[i].webkitGetAsEntry?.();
-          if (entry) {
-            entries.push(entry);
-          }
-        }
-
-        if (entries.length > 0) {
-          // Recursively read directory entries
-          const files = await readEntries(entries, '');
-          fileList.push(...files);
-        } else {
-          // Fallback: standard file list
-          for (let i = 0; i < e.dataTransfer.files.length; i++) {
-            fileList.push(e.dataTransfer.files[i]);
-          }
-        }
-      } else {
-        for (let i = 0; i < e.dataTransfer.files.length; i++) {
-          fileList.push(e.dataTransfer.files[i]);
-        }
+      let dropped: DroppedFile[];
+      try {
+        dropped = await collectDroppedFiles(e.dataTransfer);
+      } catch (error) {
+        toast.error(droppedFilesError(error));
+        return;
       }
-
-      if (fileList.length === 0) return;
+      if (dropped.length === 0) return;
+      if (onFiles) {
+        onFiles(dropped);
+        return;
+      }
+      if (!onFilesDropped) return;
 
       const entries: FileEntry[] = [];
       let skippedBinary = 0;
       let skippedTooLarge = 0;
-      for (const file of fileList) {
+      for (const { file, path } of dropped) {
         const result = await readFileAsText(file);
         if ('skip' in result) {
           if (result.skip === 'binary') skippedBinary++;
           else skippedTooLarge++;
         } else {
-          const filename = resolveFilePath(file).replace(/\\/g, '/').replace(/^\.\//, '');
-          entries.push({ filename, content: result.content });
+          entries.push({ filename: path, content: result.content });
         }
       }
 
@@ -176,13 +225,13 @@ export function UploadDropzone({ onFilesDropped, disabled, children }: UploadDro
         onFilesDropped({ entries, skippedBinary, skippedTooLarge });
       }
     },
-    [disabled, onFilesDropped, isInternalTreeMove],
+    [disabled, onFiles, onFilesDropped, isInternalTreeMove],
   );
 
   return (
     <section
       aria-label="File upload drop zone"
-      className="relative h-full"
+      className={className ?? 'relative h-full'}
       onDragEnter={handleDragEnter}
       onDragLeave={handleDragLeave}
       onDragOver={handleDragOver}
@@ -190,10 +239,12 @@ export function UploadDropzone({ onFilesDropped, disabled, children }: UploadDro
     >
       {children}
       {isDragOver && !disabled && (
-        <div className="absolute inset-0 z-50 flex items-center justify-center bg-primary/10 border-2 border-dashed border-primary rounded-lg pointer-events-none">
+        <div className="absolute inset-0 z-50 flex items-center justify-center rounded-lg border-2 border-dashed border-primary bg-background/85 backdrop-blur-sm pointer-events-none">
           <div className="flex flex-col items-center gap-2 text-primary">
             <Upload className="h-8 w-8" />
-            <span className="text-sm font-medium">Drop files to upload</span>
+            <span className="text-sm font-medium">
+              {typeof label === 'function' ? label(dragCount) : label}
+            </span>
           </div>
         </div>
       )}

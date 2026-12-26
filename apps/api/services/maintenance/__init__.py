@@ -125,9 +125,11 @@ JOB_DESCRIPTIONS = {
     "run_event_pruning": "Deletes old run events for terminal runs after the retention window.",
     "platform_sync_export": "Exports the platform's configuration to Git for platform sync profiles whose schedule is due.",
     "inventory_provider_sync": "Refreshes external inventory providers whose per-provider sync interval has elapsed, after releasing sync claims whose lease expired.",
+    "connection_checks": "Tests the connection of each enabled secret backend and each file repository whose last test is older than HEGEMONY_MAINTENANCE_CONNECTION_CHECK_INTERVAL_SECONDS, and keeps the outcome as its health.",
     "file_repository_backfill": "Ensures every active organization has its internal file repository provisioned and the bundled object store has its buckets.",
     "sandbox_image_pruning": "Reclaims dangling images and build cache on the container sandbox daemon.",
     "audit_log_retention": "Deletes audit log entries older than HEGEMONY_AUDIT_RETENTION_DAYS in bounded batches; no-op while unset.",
+    "file_upload_expiry": "Discards resumable file uploads left unfinished for HEGEMONY_FILE_UPLOAD_EXPIRY_HOURS, with the parts they sent to the object store.",
     "internal_idempotency_key_pruning": "Deletes the kept answers of services' internal writes (Idempotency-Key) older than HEGEMONY_INTERNAL_IDEMPOTENCY_RETENTION_HOURS.",
     "inventory_sync_history_retention": "Deletes inventory sync history rows older than HEGEMONY_INVENTORY_SYNC_HISTORY_RETENTION_DAYS in bounded batches, keeping each provider's newest runs and any running row.",
 }
@@ -144,7 +146,12 @@ def build_default_registry(settings: Settings | None = None) -> dict[str, JobSpe
     """Build default job registry using current settings."""
     from .jobs.approval_timeouts import run as approval_timeouts
     from .jobs.audit_log_retention import run as audit_log_retention
+    from .jobs.connection_checks import (
+        POLL_SECONDS as CONNECTION_CHECK_POLL_SECONDS,
+        run as connection_checks,
+    )
     from .jobs.file_repository_backfill import run as file_repository_backfill
+    from .jobs.file_upload_expiry import run as file_upload_expiry
     from .jobs.internal_idempotency_key_pruning import run as internal_idempotency_key_pruning
     from .jobs.inventory_provider_sync import run as inventory_provider_sync
     from .jobs.inventory_sync_history_retention import run as inventory_sync_history_retention
@@ -199,6 +206,19 @@ def build_default_registry(settings: Settings | None = None) -> dict[str, JobSpe
             lease_seconds=lease_seconds,
             description=JOB_DESCRIPTIONS["inventory_provider_sync"],
         ),
+        "connection_checks": JobSpec(
+            name="connection_checks",
+            # The setting is how often one connection is tested. The job looks
+            # for due ones more often, so a new or edited one is not left
+            # untested for a whole interval.
+            interval_seconds=min(
+                settings.maintenance_connection_check_interval_seconds,
+                CONNECTION_CHECK_POLL_SECONDS,
+            ),
+            handler=connection_checks,
+            lease_seconds=lease_seconds,
+            description=JOB_DESCRIPTIONS["connection_checks"],
+        ),
         "file_repository_backfill": JobSpec(
             name="file_repository_backfill",
             interval_seconds=settings.maintenance_file_repository_backfill_interval_seconds,
@@ -212,6 +232,13 @@ def build_default_registry(settings: Settings | None = None) -> dict[str, JobSpe
             handler=sandbox_image_pruning,
             lease_seconds=lease_seconds,
             description=JOB_DESCRIPTIONS["sandbox_image_pruning"],
+        ),
+        "file_upload_expiry": JobSpec(
+            name="file_upload_expiry",
+            interval_seconds=settings.maintenance_file_upload_expiry_interval_seconds,
+            handler=file_upload_expiry,
+            lease_seconds=lease_seconds,
+            description=JOB_DESCRIPTIONS["file_upload_expiry"],
         ),
         "internal_idempotency_key_pruning": JobSpec(
             name="internal_idempotency_key_pruning",

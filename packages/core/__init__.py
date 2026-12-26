@@ -37,7 +37,7 @@ from .enums import (
 )
 from .logging_ctx import LogContext, bind_log_context, current_log_context
 from .logging_setup import setup_logging
-from .otel import add_context_to_span, get_tracer, setup_tracing
+from .otel import add_context_to_span, get_tracer, setup_metrics, setup_tracing
 from .settings import Settings, get_settings, reset_settings
 from .targeting import StepTargetResolution, StepTargetsResolvedByNode
 from .version import HEGEMONY_VERSION, BuildInfo, __version__, get_build_info
@@ -84,6 +84,7 @@ __all__ = [
     "current_log_context",
     "setup_logging",
     # Tracing
+    "setup_metrics",
     "setup_tracing",
     "get_tracer",
     "add_context_to_span",

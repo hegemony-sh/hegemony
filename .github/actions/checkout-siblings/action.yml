@@ -18,7 +18,7 @@ inputs:
   repos:
     description: Space-separated sibling repository names to check out.
     required: false
-    default: hegemony-inventory-plugins hegemony-notification-plugins hegemony-secret-plugins hegemony-step-plugins
+    default: hegemony-audit-sink-plugins hegemony-inventory-plugins hegemony-notification-plugins hegemony-secret-plugins hegemony-step-plugins
   overrides:
     description: JSON object mapping repository name to a ref overriding its pin.
     required: false

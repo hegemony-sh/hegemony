@@ -47,6 +47,12 @@ class Principal:
     # an organization-local role while an unbound admin PAT is platform-wide.
     platform_admin: bool | None = None
 
+    # A platform auditor reads the audit log of every organization and does
+    # nothing else across organizations. Only an unbound PAT whose one scope
+    # is ``auditor`` is one; PAT validation sets it. See
+    # ``org_resolution.PLATFORM_AUDITOR_ACTIONS``.
+    platform_auditor: bool = False
+
     # When the person last signed in at the identity provider, in seconds
     # since the epoch (from the `auth_time` claim). None for callers that do
     # not sign in (tokens, service accounts) and for tokens without the claim.

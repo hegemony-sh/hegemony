@@ -305,6 +305,7 @@ def _load_entry_point_plugins() -> None:
         kind="inventory",
         registry_factory=lambda: PluginRegistry(commit_immediately=False),
         on_plugin_loaded=lambda plugin_registry: plugin_registry._commit(),
+        registered_types=_PROVIDER_TYPES,
     )
 
 

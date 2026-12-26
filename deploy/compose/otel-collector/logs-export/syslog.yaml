@@ -1,0 +1,62 @@
+# SPDX-FileCopyrightText: 2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Log export: syslog, RFC 5424 over TLS (RFC 5425), with octet counting
+# (RFC 6587). For rsyslog, syslog-ng, Graylog, QRadar, a SIEM's syslog
+# collector, or Wazuh through a TLS relay (see the guide).
+#
+#   HEGEMONY_LOG_EXPORT_HOST  the receiver's host name (required)
+#   HEGEMONY_LOG_EXPORT_PORT  its TLS port, usually 6514 (required)
+#
+# The receiver's certificate is checked against the collector image's CA
+# bundle. For a private CA, copy this file, add `ca_file` under `tls` and
+# mount the CA into the collector (docs/deployment/log-shipping.md).
+
+processors:
+  # The syslog exporter builds each message from record attributes.
+  transform/syslog:
+    error_mode: ignore
+    log_statements:
+      - context: log
+        statements:
+          - set(log.attributes["appname"], resource.attributes["service.name"])
+          - set(log.attributes["hostname"], resource.attributes["service.namespace"])
+          - set(log.attributes["message"], log.body)
+          # Facility local0 (16) for service logs, log audit (13) for the
+          # audit trail mirror, and the record's severity.
+          - set(log.attributes["priority"], 134)
+          - set(log.attributes["priority"], 135) where log.severity_number == SEVERITY_NUMBER_DEBUG
+          - set(log.attributes["priority"], 132) where log.severity_number == SEVERITY_NUMBER_WARN
+          - set(log.attributes["priority"], 131) where log.severity_number == SEVERITY_NUMBER_ERROR
+          - set(log.attributes["priority"], 130) where log.severity_number == SEVERITY_NUMBER_FATAL
+          - set(log.attributes["priority"], 110) where log.attributes["hegemony.audit"] == true
+
+exporters:
+  syslog:
+    endpoint: ${env:HEGEMONY_LOG_EXPORT_HOST}
+    port: ${env:HEGEMONY_LOG_EXPORT_PORT}
+    network: tcp
+    protocol: rfc5424
+    enable_octet_counting: true
+    tls:
+      insecure: false
+    sending_queue:
+      enabled: true
+    retry_on_failure:
+      enabled: true
+
+service:
+  pipelines:
+    logs:
+      processors:
+        [
+          memory_limiter,
+          filter/stack,
+          transform/stack,
+          groupbyattrs/service,
+          transform/syslog,
+          batch/logs,
+        ]
+      exporters: [syslog]

@@ -36,6 +36,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from packages.core.templates.resolver import TemplateResolver
 from packages.core.tenancy import is_default_org
 
+from .secret_clients import get_backend_clients
+
 logger = logging.getLogger(__name__)
 
 # Concurrency limit
@@ -280,80 +282,6 @@ async def _run_git_raw(
         return stdout or b""
 
 
-async def _build_api_backends(db: AsyncSession) -> dict[str, Any]:
-    """Build backend clients for API-side secret resolution.
-
-    Queries enabled secret backends from the DB and builds each via the secret-backend
-    registry (factory by ``type``), remapping API-specific AppRole credentials
-    (api_role_id / api_secret_id) before construction.
-
-    Returns:
-        Dict mapping scheme (e.g. "vault") to backend client instances.
-    """
-    from ..models import SecretBackend as SecretBackendModel
-
-    result = await db.execute(
-        select(SecretBackendModel).where(SecretBackendModel.enabled.is_(True))
-    )
-    backends_db = result.scalars().all()
-    if not backends_db:
-        return {}
-
-    from packages.core import get_settings
-    from packages.core.secret_backends.registry import (
-        apply_component_overrides,
-        build_backend,
-        is_known_backend_type,
-    )
-    from packages.core.templates import find_secret_ref_schemes
-
-    settings = get_settings()
-    backends: dict[str, Any] = {}
-
-    def _build_one(backend: SecretBackendModel, resolver: TemplateResolver) -> None:
-        config = backend.config or {}
-        try:
-            resolved_config: dict[str, Any] = resolver.resolve_value(config)
-        except Exception as e:
-            logger.warning("Failed to resolve config for backend '%s': %s", backend.tag, e)
-            return
-
-        cfg = apply_component_overrides(backend.type, resolved_config, component="api")
-
-        try:
-            backends[backend.scheme] = build_backend(backend.type, cfg)
-            # Semgrep FP: logs backend scheme/type, secret name, or error text — never secret values.
-            logger.debug(  # nosemgrep
-                "Initialized API-side secret backend: %s (type=%s)", backend.scheme, backend.type
-            )
-        except Exception as e:
-            logger.error("Failed to initialize backend '%s' for git auth: %s", backend.tag, e)
-
-    # Two passes: tier-0 configs (env/file placeholders only) build first, then configs
-    # embedding {{ secret('scheme://...') }} refs resolve against those tier-0 clients.
-    # Backend configs are platform-admin managed, so env()/file() stay allowed.
-    builtin_resolver = TemplateResolver(
-        backends={}, secrets_dir=settings.secrets_dir, allow_env_and_file=True
-    )
-    deferred: list[SecretBackendModel] = []
-    for backend in backends_db:
-        if not is_known_backend_type(backend.type):
-            continue
-        if find_secret_ref_schemes(backend.config or {}):
-            deferred.append(backend)
-            continue
-        _build_one(backend, builtin_resolver)
-
-    if deferred:
-        tier0_resolver = TemplateResolver(
-            backends=backends, secrets_dir=settings.secrets_dir, allow_env_and_file=True
-        )
-        for backend in deferred:
-            _build_one(backend, tier0_resolver)
-
-    return backends
-
-
 def _normalize_ssh_key(key: str | bytes) -> bytes:
     """Normalize an SSH private key value into valid PEM bytes.
 
@@ -472,7 +400,13 @@ async def resolve_auth_env(
     owning_org_id = getattr(repo_model, "org_id", None)
     if db is not None:
         try:
-            backends = await _build_api_backends(db)
+            backends = await get_backend_clients(
+                db,
+                (
+                    getattr(repo_model, "auth_secret_ref", None),
+                    getattr(repo_model, "ssh_key_secret_ref", None),
+                ),
+            )
         except Exception as e:
             logger.warning(
                 "Failed to load git auth backends",
@@ -631,6 +565,99 @@ async def fetch_and_reset(
     await _run_git(["reset", "--hard", "FETCH_HEAD"], cwd=workdir, env=auth_env, timeout=5)
     out = await _run_git(["rev-parse", "HEAD"], cwd=workdir, env=auth_env, timeout=5)
     return out.strip()
+
+
+# A ref a run source may name: a branch, a tag or a commit SHA. No leading
+# dash (git would read it as an option), no spaces, and none of the characters
+# git refuses in a ref name or that select something other than one ref.
+_FETCH_REF_RE = re.compile(r"^(?!-)(?!.*\.\.)(?!.*@\{)[^\s~^:?*\[\\\x00-\x1f\x7f]{1,255}$")
+
+
+def is_fetchable_ref(ref: str) -> bool:
+    """Whether ``ref`` may be passed to :func:`fetch_ref` (a branch, tag or SHA)."""
+    return bool(_FETCH_REF_RE.match(ref)) and not ref.endswith((".", "/", ".lock"))
+
+
+async def fetch_ref(
+    url: str,
+    ref: str,
+    dest: Path,
+    *,
+    auth_env: dict[str, str] | None = None,
+    allow_insecure: bool = False,
+    timeout: int = 120,
+) -> str:
+    """Fetch the one commit ``ref`` names into a new repository at ``dest``.
+
+    ``ref`` is a branch, a tag or a full commit SHA. Only that commit is
+    fetched (depth 1, no tags). A SHA that no branch points at any more is
+    fetched over Git protocol version 2, which GitHub, GitLab and Git servers
+    from 2.18 on serve. Returns the commit's SHA.
+    """
+    if not is_fetchable_ref(ref):
+        raise GitOperationError(f"Invalid ref: {ref!r}")
+    await validate_git_url(url, allow_insecure=allow_insecure)
+    dest.mkdir(parents=True, exist_ok=True)
+    await _run_git(["init", "--quiet", str(dest)], cwd=None, env=None, timeout=10)
+    await _run_git(
+        ["-c", "protocol.version=2", "fetch", "--quiet", "--depth", "1", "--no-tags", url, ref],
+        cwd=dest,
+        env=auth_env,
+        timeout=timeout,
+    )
+    out = await _run_git(["rev-parse", "FETCH_HEAD^{commit}"], cwd=dest, env=None, timeout=10)
+    return out.strip()
+
+
+async def tree_size(workdir: Path, commit_sha: str, path: str, *, timeout: int = 60) -> int:
+    """Bytes in the regular files under ``path`` ("" for the root) of ``commit_sha``.
+
+    Read from the tree objects, without writing any file. Symlinks and
+    submodules are not counted; a ``path`` that is not a folder counts as 0
+    (:func:`archive_tree` then reports it).
+    """
+    tree = f"{commit_sha}:{path}" if path else commit_sha
+    try:
+        out = await _run_git(
+            ["ls-tree", "-r", "-l", "-z", tree], cwd=workdir, env=None, timeout=timeout
+        )
+    except GitOperationError:
+        return 0
+    total = 0
+    for entry in out.split("\0"):
+        meta, _, _name = entry.partition("\t")
+        fields = meta.split()
+        if len(fields) == 4 and fields[0] in ("100644", "100755") and fields[3].isdigit():
+            total += int(fields[3])
+    return total
+
+
+async def archive_tree(
+    workdir: Path,
+    commit_sha: str,
+    path: str,
+    output: Path,
+    *,
+    timeout: int = 120,
+) -> None:
+    """Write the tree of ``commit_sha`` at ``path`` ("" for the root) as a tar to ``output``.
+
+    Paths in the archive are relative to ``path``. Raises
+    :class:`GitPathNotFoundError` when ``path`` is not a folder of that commit.
+    """
+    tree = f"{commit_sha}:{path}" if path else commit_sha
+    try:
+        kind = await _run_git(["cat-file", "-t", tree], cwd=workdir, env=None, timeout=10)
+    except GitOperationError:
+        kind = ""
+    if path and kind.strip() != "tree":
+        raise GitPathNotFoundError(f"Folder not found at {commit_sha[:12]}: {path}")
+    await _run_git(
+        ["archive", "--format=tar", "-o", str(output), tree],
+        cwd=workdir,
+        env=None,
+        timeout=timeout,
+    )
 
 
 async def ls_remote_head(

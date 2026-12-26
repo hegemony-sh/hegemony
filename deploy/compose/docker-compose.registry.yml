@@ -48,9 +48,16 @@
 # The zot and daemon configurations are inline `configs` with variable
 # substitution, which needs Docker Compose 2.23.1 or later.
 
+# Each service takes its logging from ./logging/ through `extends`: a rotated
+# local json-file by default, or the log-shipping overlay's fluentd when dc.sh
+# or the compose Taskfile set HEGEMONY_LOG_DRIVER (see logging/json-file.yml).
+
 services:
   registry:
-    image: ghcr.io/project-zot/zot:${HEGEMONY_REGISTRY_IMAGE_TAG:-v2.1.21}
+    extends:
+      file: ./logging/${HEGEMONY_LOG_DRIVER:-json-file}.yml
+      service: hegemony-logging
+    image: ghcr.io/project-zot/zot:${HEGEMONY_REGISTRY_IMAGE_TAG:-v2.1.23}
     restart: unless-stopped
     # The image's own command is `serve /etc/zot/config.json`; the file is
     # supplied below.

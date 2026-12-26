@@ -46,7 +46,7 @@ names the role that would unlock them. See the
 | Step | Runs a handler - a CLI command, an API call, a container, a check. Each step has **Success** and **Failure** outputs so you decide both paths. |
 | Approval | Pauses the run until someone approves or rejects (outputs: Approved, Rejected, Expired), or until an external system such as Jira decides (**Decided by**). See [approvals](approvals.md). |
 | Decision | Pauses the run until someone picks one of the step's options (one output per option, plus Expired), or until an external system picks one. See [decision steps](approvals.md#decision-steps). |
-| Pause | Waits for a person to resume the run, optionally with a timeout. |
+| Pause | Waits for a person to resume the run, optionally with a timeout (outputs: Success when resumed, Failure when it times out). A timeout fails the step; the run goes on from **Failure**, and fails with "Pause timed out" when nothing is wired to it and no other branch takes the run to its end. |
 | Wait for window | Holds the run until the maintenance window picked in the run form opens (outputs: Success, and Failure when the window was missed). See [maintenance windows](../features/maintenance-windows.md). |
 | Branch | Routes by rules (if/elif/else) or by matching one expression's value (switch). Cases are checked in order; unmatched tokens take **Else**. |
 | Loop | Repeats its body: while, until, a fixed count, or for-each over a list. Drop the body inside the frame and end it at the loop's end port. |
@@ -69,10 +69,33 @@ and - when the step already has a handler - which of the step's settings a
 switch would remove; settings both handlers take are kept. Arrow keys move
 the highlight, **Enter** picks it, **Esc** closes without changing the step.
 
+The step editor is one scrolling column of cards: **Handler** (the handler
+and its settings), **Files & mounts** and **Network access** (for steps that
+run in a container), **Execution** (timeout, trigger limit, device transport
+and worker) and **Step** (name, tags and node ID). Only the Handler card is
+open at first, and the Step card for a step with no name yet; a closed card
+shows a one-line summary. The chips at the top jump to a card and open it,
+and stay in view while the cards scroll. A bar under them names the first
+empty required field, with a **Go to** link that takes you to it.
+
+Inside a card, a handler's settings sit under plain group titles, and the
+ones rarely needed fold under **More options**. A field's help waits behind
+its **Help** link. An empty box says what applies instead, such as **From the
+flow: 600s** or **Once (default)**. The marks mean one thing everywhere:
+
+| Mark | Meaning |
+| --- | --- |
+| **Set** | The field has a value of its own. **Reset** (on hover) clears it. |
+| **Edited** | The value differs from the last save; the field says what it was, and **Undo** puts it back. |
+| **Required** | The step cannot run without a value; the field is outlined in red. |
+
+A handler plugin groups its settings with the `x_group` keyword on a
+setting, and says what an empty box means with `x_empty_text` (for example
+`No limit`); a setting without them shows ungrouped, with its placeholder.
+
 A handler whose plugin ships its own documentation page shows it in the
 browser's **Documentation** tab, and the step editor offers a **Handler
-documentation** link under the Handler field and an **Open handler
-documentation** link in the Handler tab - both open the page, served from
+documentation** link under the Handler field - it opens the page, served from
 the wheel installed on this instance, in the Help drawer's **Installed
 Handlers** topic, which also lists every installed handler. A
 setting whose effect needs spelling out, such as **Allow legacy SSH
@@ -227,7 +250,7 @@ only some of the steps carry are listed underneath, untouched.
 Tags are readable while a step runs, as `{{ tags.env }}` - and the two
 conventional keys the same way, as `{{ tags.phase }}` and `{{ tags.kind }}`;
 there is no shorter form. A tag reaches the work two ways. A step whose
-config or params references one resolves it into that step's input, exactly
+settings reference one resolves it into that step's input, exactly
 like any other template variable, so changing the tag changes what that step
 is handed. And the handler always receives the whole map as `ctx.tags`, so a
 handler can read a tag the author never referenced in a template. Tags are
@@ -251,8 +274,8 @@ any other failed step, it then takes its failure edge, so the flow can clean
 up or report; with no failure edge the run fails. A step whose worker stops
 responding fails the same way, without waiting for its timeout: within two
 minutes for a container-backed step and ten minutes for any other. The
-timeout is the step's **Timeout Override** (under **Advanced Options** on
-the General tab), else the flow's **Default Step Timeout**, else the
+timeout is the step's **Step timeout** (in its **Execution** card), else the
+flow's **Default Step Timeout**, else the
 handler's own default: 300 seconds for most handlers, longer for long-running
 ones such as `tf.apply` or `flow.run`. When the flow has no default,
 the step editor shows the handler's default if the handler declares one. A
@@ -267,8 +290,8 @@ unless the handler asks for more), whatever the override or the flow default
 says, so the step ends on its own limit and still saves its output. The limit
 is the one the step sets, also under an earlier name of the field, or the
 field's default when the step sets none.
-The step editor then says, under **Timeout Override**, how long the step
-gets, and flow validation warns about an override shorter than that. A limit
+The step editor then says, in the **Step timeout** help, its empty box and the closed
+**Execution** card, how long the step gets, and flow validation warns about an override shorter than that. A limit
 set to one of the run's inputs (`{{ inputs.wait }}`, also with `| int`) is
 read from that input's value when the run starts, and raises the timeout the
 same way. Any other template (a variable, a loop item, an earlier step's
@@ -295,6 +318,25 @@ ends without a result: it timed out, stopped heartbeating or lost its worker.
 A step whose handler reports a failure is not run again; it takes its failure
 edge. The other `policy` settings older flows may carry (`on_failure`,
 `evidence_required`, `required_artifacts`) are not used.
+
+### Device transport per step
+
+Each device names the transport plugin its CLI steps use (its **SSH
+Transport**, see [Devices](devices.md)). A step can override that for its
+own connections: open the step's **Execution** card, then **Device
+transport**, and pick an installed transport such as `asyncssh` or
+`scrapli`. **Use each device's transport** (the default) keeps each
+device's choice. The order is: the step's transport, then the device's,
+then the platform default (netmiko). In the flow's definition the field is
+the step node's `transport`; only step nodes take it.
+
+The override changes only which library dials the device. Credentials,
+the jump host, host-key checks and the legacy-SSH opt-in still come from
+the device. It applies to the network-CLI steps, which connect through a
+transport plugin. Shell (`shell.execute`) and NETCONF steps open their own
+SSH sessions and ignore it, as they ignore the device's setting. Steps that
+need one particular transport, such as the NAPALM steps, keep it and ignore
+the override too.
 
 ### Commands that ask questions
 
@@ -462,6 +504,14 @@ target_selectors:
   string matches a device id first, then a name; a name that two devices of
   the role share fails too, so select those by id. A `general.sleep` step
   narrows its devices the same way. Nothing outside what the run was allowed can be reached.
+- When a value reads `steps` or `vars` and the API cannot serve them, the
+  step is tried again while attempts remain (its `retries` setting; a
+  `general.sleep` step tries three times). After the last one it fails
+  without connecting to any device. A value is never matched against empty
+  step outputs or variables in their place.
+- Several `role_member` selectors for one role (YAML or the API only)
+  target the devices all of them name. The flow editor edits the first
+  value and lists the others beside it.
 - `{{ device }}`, `{{ devices }}` and the handler see only the chosen
   devices; `{{ targets.<role> }}` still lists the whole role. The step's
   events say which devices each run of the step targeted.
@@ -630,6 +680,27 @@ the settings that a message would quote is shown as `[redacted]`, as secrets
 are (text shorter than 4 characters excepted). The step still runs, and the
 handler may still fail on that value.
 
+### Where a step keeps its settings
+
+A step's handler settings live under `params` in the flow definition: the
+editor reads and writes them there, and so should a flow written by hand or
+in a bundle. Older flows may keep some settings under `config` instead. That
+key is deprecated. A step still runs with both, `config` merged under
+`params` (a key set in both takes its `params` value), and the editor shows
+the merged values. Saving the flow, importing it through
+[configuration exchange](configuration-exchange.md), pulling it from Git or
+applying it in the YAML tab moves the settings into `params` and leaves
+`config` empty; the import preview, the import result and the YAML tab list
+each step that used `config`. Container steps (`container.run` and other
+container-backed step types) take settings from `params` only: a save
+refuses their `config`, and an import drops it.
+
+**Migrating:** nothing runs differently, and stored flows are not rewritten
+by a migration. A flow that still holds `config` is exported and pushed to Git
+with those settings under `params` already, and is stored that way the next
+time it is saved, imported or pulled. To clear the warnings, move the settings
+to `params` in bundles and Git files written by hand or by an older version.
+
 ## The run form (parameters and targets)
 
 The **Form** tab is where you design what a person fills in when starting
@@ -709,6 +780,19 @@ setting has two modes: **Pick file** opens the repository browser and stores
 the file's repository and path, and **Template** takes a reference such as
 `{{ inputs.firmware }}`, the value of a **Repository file** field on the run
 form. See [Use repository files in flows](file-repositories.md#use-repository-files-in-flows).
+
+Container, Ansible, Terraform and Git commit steps can also read a folder from a
+registered Git repository. Add a row to the step's **Sources** (under
+**More options** in its Handler card): pick the repository, and optionally a ref, a folder and
+where the step finds it (`/sources/<repository>` by default). Each run pins the
+ref to one commit, so every step reads the same files. See
+[Pinned run sources](../features/git-integration.md#pinned-run-sources).
+
+A row can instead be a **File Repository** source: pick the repository, a
+folder or one file, and whether the step gets a read-only **Copy** or
+**Download links** (for large files such as software images). Each run pins
+every file by its checksum. See
+[Files in step containers](../features/file-repositories.md#files-in-step-containers-run-sources).
 
 ## Git sync
 

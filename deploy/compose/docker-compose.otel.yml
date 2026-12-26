@@ -8,8 +8,18 @@
 # Works with both dev and prod base files.
 # Env file is inherited from the base compose invocation.
 
+# Each service takes its logging from ./logging/ through `extends`: a rotated
+# local json-file by default, or the log-shipping overlay's fluentd when dc.sh
+# or the compose Taskfile set HEGEMONY_LOG_DRIVER (see logging/json-file.yml).
+
 services:
   otel-collector:
+    # Always a local json-file, whatever HEGEMONY_LOG_DRIVER says: its debug
+    # exporter writes every trace it receives to its log.
+
+    extends:
+      file: ./logging/json-file.yml
+      service: hegemony-logging
     image: otel/opentelemetry-collector-contrib:0.166.0
     restart: unless-stopped
     command: ["--config=/etc/otel-collector-config.yaml"]
@@ -19,6 +29,8 @@ services:
       - "${OTEL_GRPC_PORT:-4317}:4317"
       - "${OTEL_HTTP_PORT:-4318}:4318"
       - "${OTEL_HEALTH_PORT:-13133}:13133"
+      # Prometheus scrape endpoint, on the host's loopback only.
+      - "127.0.0.1:${OTEL_PROMETHEUS_PORT:-8889}:8889"
     # NOTE: The otel-collector-contrib image is distroless (no wget/curl/sh).
     # Health is verified via the built-in health_check extension (port 13133).
     # We use service_started instead of service_healthy for dependencies.

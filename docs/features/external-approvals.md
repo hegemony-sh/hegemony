@@ -39,6 +39,9 @@ a schedule, with outbound requests only.
    decided it. Its checks run inside one step, so a wait of days adds
    nothing to the run's workflow history.
 
+A watch takes one of the 100 places a worker has for steps for as long as it
+waits. If many approvals wait at the same time, run more workers.
+
 A check runs like any step: under the flow's egress policy, with the run
 organization's secret references and its trusted CAs. Secret values are
 redacted from its logs, output and reports, except values shorter than 4
@@ -82,7 +85,9 @@ If the watch itself ends without a decision (its settings could not be
 rendered while the API was away, or a worker lacks the
 `flow.approval_watch` step), the worker logs a warning naming the approval
 and starts the watch again after a minute, then after twice as long each
-time, up to half an hour, until the approval ends.
+time, up to half an hour, until the approval ends. When the approval ends
+(decided, timed out, or its run ended), the worker cancels the watch, without
+a warning or another start.
 
 Only the watch running under the approval's own step run may report on it:
 the API refuses a report from any other step run with 403, so a watch step
@@ -125,18 +130,27 @@ repository.
 
 A decision node (pick one of several options) can be decided externally only
 by a provider that supports options; its settings then map the external
-system's answers to the node's option ids.
+system's answers to the node's option ids. The provider checks that map when
+the flow is committed: a map that names an option the node does not have, or
+picks no option at all, is a validation error.
 
 ## Writing a provider
 
 A provider is a plugin wheel registered under the
 `hegemony.approval_providers` entry-point group. It implements
 `hegemony_step_sdk.BaseApprovalProvider`: a `provider_id`, a `config_model`
-(the settings form), and `check(config, ctx)`, which reads the external
+(the settings form), `validate_config(config)`, which runs when a flow is
+committed, and `check(config, ctx)`, which reads the external
 system and returns an `ApprovalVerdict` (pending, approved, rejected, or an
 option), or raises `ApprovalCheckError` (transient or permanent). A provider
-only reads. Everything a decision does stays the platform's. See the SDK
+only reads. Everything a decision does stays the platform's. Both methods
+get the node's kind and options under the reserved `_approval` key of
+`config`; keys that start with `_` belong to the platform. See the SDK
 module `hegemony_step_sdk.approvals` for the contract.
 
 The Jira provider and the `jira.*` steps (create, comment, transition, get
-and wait on issues) ship in `hegemony-steps-jira`.
+and wait on issues) ship in `hegemony-steps-jira`. The ServiceNow provider and
+the `servicenow.change.*` steps (create, comment, update, get and wait on
+change requests) ship in `hegemony-steps-servicenow`. The GLPI provider and
+the `glpi.change.*` steps (create, comment, update, get and wait on changes)
+ship in `hegemony-steps-glpi`.

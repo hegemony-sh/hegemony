@@ -64,6 +64,7 @@ from packages.core.enums import (
     WebhookAuthMode,
 )
 from packages.core.flow_definition import graph_size_error
+from packages.core.settings import current_setting_name
 
 from .device_attributes import DeviceAttributes
 from .schemas import (
@@ -72,6 +73,7 @@ from .schemas import (
     PermissionPolicyName,
     SecretRef,
     normalize_registry_host,
+    reject_invalid_gnmi,
     reject_invalid_winrm,
     reject_non_boolean_legacy_ssh,
     reject_reserved_org_slug,
@@ -160,10 +162,11 @@ class DeviceBundle(StrictBaseModel):
     def legacy_ssh_flags_are_booleans(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
         """An imported legacy SSH opt-in is ``true`` or ``false``, never text.
 
-        An imported ``winrm`` section passes the same checks as one saved
-        through the device API.
+        Imported ``winrm`` and ``gnmi`` sections pass the same checks as ones
+        saved through the device API.
         """
         reject_non_boolean_legacy_ssh(value, "access_config")
+        reject_invalid_gnmi(value, "access_config")
         return reject_invalid_winrm(value, "access_config")
 
 
@@ -870,6 +873,12 @@ class PlatformSettingBundle(StrictBaseModel):
         ...,
         description="The value; null for a setting whose type allows unset",
     )
+
+    @field_validator("key")
+    @classmethod
+    def _current_name(cls, value: str) -> str:
+        """Take a setting an older export names by its former name."""
+        return current_setting_name(value)
 
 
 class OrgMemberBundle(StrictBaseModel):

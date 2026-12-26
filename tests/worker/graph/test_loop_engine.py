@@ -43,6 +43,9 @@ class _FakeWorkflow:
 
         return datetime(2026, 7, 27, 12, 0, 0, tzinfo=UTC)
 
+    def cancellation_reason(self) -> str | None:
+        return None
+
     async def sleep(self, duration):
         self.sleeps.append(duration)
 

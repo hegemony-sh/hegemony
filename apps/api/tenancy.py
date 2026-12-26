@@ -109,6 +109,9 @@ class OrgContext:
             has no membership (platform admins and platform PATs).
         is_platform_admin: True when the caller holds the Keycloak realm role
             ``admin`` (platform super-admin, may act across all orgs).
+        is_platform_auditor: True when the caller is a platform auditor token
+            (an unbound PAT whose one scope is ``auditor``). It reads the audit
+            log of every organization and may call nothing else org-scoped.
     """
 
     org_id: UUID
@@ -116,6 +119,7 @@ class OrgContext:
     org_name: str
     role: str | None
     is_platform_admin: bool
+    is_platform_auditor: bool = False
 
 
 class OrgScopedMixin:
@@ -207,6 +211,7 @@ ORG_SCOPED_DERIVED: frozenset[str] = frozenset(
         "step_runs",  # via runs
         "run_events",  # via runs
         "run_artifacts",  # via runs
+        "run_sources",  # via runs
         "monitors",  # via runs
         "monitor_samples",  # via runs
         "webhook_deliveries",  # via webhook_endpoints
@@ -214,6 +219,7 @@ ORG_SCOPED_DERIVED: frozenset[str] = frozenset(
         "platform_sync_runs",  # via platform_sync_profiles
         "tf_state_versions",  # via tf_states
         "tf_state_events",  # via tf_states
+        "file_uploads",  # via file_repositories
         "run_access_tokens",  # via runs
     }
 )
@@ -222,6 +228,9 @@ ORG_SCOPED_DERIVED: frozenset[str] = frozenset(
 PLATFORM_GLOBAL: frozenset[str] = frozenset(
     {
         "inventory_schema_cache",  # API structure shared across providers; never inventory data.
+        "audit_log_sequence",  # one counter for the whole journal; no tenant data
+        "audit_sinks",  # platform-wide stream destinations; each receives every organization
+        "audit_stream_lease",  # which API instance sends the audit stream; no tenant data
         "users",
         "organizations",
         "org_memberships",

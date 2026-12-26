@@ -619,6 +619,7 @@ class TestGraphExecutionEngineStepInput:
         error: BaseException,
         *,
         patched: bool = True,
+        run_cancelled: bool = False,
     ) -> tuple[tuple[str, Token | None], list[tuple[object, list[object]]], list[str]]:
         """Run a foreground step whose execute_step activity raises ``error``."""
         flow_input = FlowInput(
@@ -632,8 +633,12 @@ class TestGraphExecutionEngineStepInput:
         calls: list[tuple[object, list[object]]] = []
         patch_calls: list[str] = []
 
+        cancellation_reasons: list[str | None] = [None]
+
         async def _fake_execute_activity(activity, *args, **kwargs):
             if activity is execute_step:
+                if run_cancelled:
+                    cancellation_reasons.append("")
                 raise error
             calls.append((activity, list(kwargs.get("args", args))))
             return None
@@ -645,6 +650,7 @@ class TestGraphExecutionEngineStepInput:
         base = "apps.worker.graph_engine.engine.workflow"
         monkeypatch.setattr(f"{base}.execute_activity", _fake_execute_activity)
         monkeypatch.setattr(f"{base}.patched", _fake_patched)
+        monkeypatch.setattr(f"{base}.cancellation_reason", lambda: cancellation_reasons[-1])
         monkeypatch.setattr(f"{base}.logger", SimpleNamespace(error=lambda *a, **k: None))
 
         step_input = StepInput(
@@ -737,7 +743,7 @@ class TestGraphExecutionEngineStepInput:
         error = self._activity_error(TemporalCancelledError("cancelled"))
 
         with pytest.raises(ActivityError):
-            await self._run_foreground_step_raising(monkeypatch, error)
+            await self._run_foreground_step_raising(monkeypatch, error, run_cancelled=True)
 
     def test_build_step_input_defaults_run_container_artifacts_to_upstream_steps(self) -> None:
         flow_input = FlowInput(
@@ -857,6 +863,37 @@ class TestGraphExecutionEngineStepInput:
         )
 
         assert step_input.flow_version == 4
+
+    def test_build_step_input_carries_the_step_transport(self) -> None:
+        """A step's transport override reaches connect() only if the step gets it."""
+        flow_input = FlowInput(
+            run_id="run-123",
+            flow_name="Tests",
+            target_devices_by_role={},
+            params={},
+            graph={"nodes": [], "edges": []},
+        )
+        engine = GraphExecutionEngine(
+            wf=SimpleNamespace(_run_vars={}),  # type: ignore[arg-type]
+            runtime=object(),  # type: ignore[arg-type]
+            flow_input=flow_input,
+        )
+
+        step_input = engine._build_step_input(
+            {
+                "id": "show",
+                "step_run_id": "step-run-1",
+                "handler": "cli.show",
+                "config": {},
+                "params": {},
+                "target_selectors": [],
+                "transport": "asyncssh",
+            },
+            "show",
+            "Show",
+        )
+
+        assert step_input.transport == "asyncssh"
 
     def test_build_step_input_carries_the_literal_inputs(self) -> None:
         """A webhook's values stay unrendered only if the step learns which they are."""
@@ -1351,7 +1388,10 @@ class TestPauseNodeDispatch:
             params={},
             graph={},
         )
-        return GraphExecutionEngine(wf=wf, runtime=object(), flow_input=flow_input)  # type: ignore[arg-type]
+        runtime = SimpleNamespace(
+            get_next_nodes=lambda node_id, outcome: [], parallel_loop_frame=lambda token: None
+        )
+        return GraphExecutionEngine(wf=wf, runtime=runtime, flow_input=flow_input)  # type: ignore[arg-type]
 
     def _patch_create_step_run(self, monkeypatch) -> None:
         async def _fake_execute_activity(activity, *args, **kwargs):
@@ -1368,7 +1408,7 @@ class TestPauseNodeDispatch:
     ) -> None:
         received: dict[str, dict] = {}
 
-        async def fake_execute_pause_step(step, flow_input):
+        async def fake_execute_pause_step(step, flow_input, **kwargs):
             received["step"] = step
             return {"success": True}
 
@@ -1394,7 +1434,7 @@ class TestPauseNodeDispatch:
     async def test_pause_node_failure_maps_to_failure_outcome_and_token(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        async def fake_execute_pause_step(step, flow_input):
+        async def fake_execute_pause_step(step, flow_input, **kwargs):
             return {"success": False, "failed_at_step_id": "pause-1", "error": "Pause timed out"}
 
         wf = SimpleNamespace(_execute_pause_step=fake_execute_pause_step)
@@ -1418,7 +1458,7 @@ class TestPauseNodeDispatch:
         """A step-typed node with handler control.pause gets pause semantics."""
         called: dict[str, bool] = {}
 
-        async def fake_execute_pause_step(step, flow_input):
+        async def fake_execute_pause_step(step, flow_input, **kwargs):
             called["pause"] = True
             return {"success": True}
 
@@ -1444,7 +1484,10 @@ class TestStepTags:
             params={},
             graph={},
         )
-        return GraphExecutionEngine(wf=wf, runtime=object(), flow_input=flow_input)  # type: ignore[arg-type]
+        runtime = SimpleNamespace(
+            get_next_nodes=lambda node_id, outcome: [], parallel_loop_frame=lambda token: None
+        )
+        return GraphExecutionEngine(wf=wf, runtime=runtime, flow_input=flow_input)  # type: ignore[arg-type]
 
     def _capture_create_step_run(
         self, monkeypatch: pytest.MonkeyPatch, captured: list[CreateStepRunInput]
@@ -1465,7 +1508,7 @@ class TestStepTags:
         received: dict[str, dict] = {}
         captured: list[CreateStepRunInput] = []
 
-        async def fake_execute_pause_step(step, flow_input):
+        async def fake_execute_pause_step(step, flow_input, **kwargs):
             received["step"] = step
             return {"success": True}
 
@@ -1690,6 +1733,7 @@ class TestApprovalParkHistoryChurn:
         monkeypatch.setattr(f"{base}.info", fake_info)
         monkeypatch.setattr(f"{base}.logger", fake_logger)
         monkeypatch.setattr(f"{base}.now", clock)
+        monkeypatch.setattr(f"{base}.cancellation_reason", lambda: None)
         return recorder
 
     def _engine(self, wf: _FakeWorkflowHost, max_parallelism: int = 5) -> GraphExecutionEngine:

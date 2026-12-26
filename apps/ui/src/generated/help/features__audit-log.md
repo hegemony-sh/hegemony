@@ -287,7 +287,246 @@ through an independent session at once.
 
 Application code cannot modify or delete an entry: the ORM refuses at flush
 time. Set `HEGEMONY_AUDIT_LOG_MIRROR` to also write every committed entry to
-the structured log for shipping to an external system.
+the structured log for shipping to an external system. The `logs` compose
+overlay sends that log to a SIEM over syslog, Splunk HEC or OTLP, and marks
+these entries so the SIEM can file them apart. A large entry is shortened in
+that log line only, and marked `details_truncated` if its details were cut; the
+audit log keeps it whole. See [Log Shipping](../deployment/log-shipping.md).
+
+## Exporting the log
+
+`GET /audit-logs/export` hands the log out in bulk, for a SIEM (Security
+Information and Event Management system) or an archive that pulls on a
+schedule. It returns entries in journal order, after a cursor the client
+keeps, as NDJSON (one JSON object per line, the default) or as CSV
+(`format=csv`). A call returns at most `limit` entries (500 by default,
+1,000 at most); the client calls again until it has caught up.
+
+Each entry carries a journal position, `seq`: 1, 2, 3, ... with no gaps.
+The time of an entry (`ts`) is not a safe cursor: it is set when the entry
+is written, and a slow transaction can commit an entry older than one
+already read. `seq` is given only once an entry has committed, so a client
+that resumes after the last `seq` it read never misses one.
+
+Numbers are given on demand: each export call first numbers the entries
+committed since the last call, up to 10,000 of them, oldest `ts` first. So
+`seq` follows the entries' time, not the order their transactions
+committed: an entry whose transaction commits late can get a lower number
+than one that committed before it, if both wait for the same call. An entry
+stays unnumbered until some export call reaches it, and a call that leaves
+entries waiting answers `X-Hegemony-Export-Complete: false`; keep calling
+until it says `true`.
+
+The response headers carry the cursor:
+
+| Header | Meaning |
+| --- | --- |
+| `X-Hegemony-Next-After-Seq` | The `after_seq` to ask with next time. Keep it. |
+| `X-Hegemony-Export-Complete` | `true` when the call reached the newest entry, `false` when more are waiting, either past a full page or still to be numbered. |
+| `X-Hegemony-Oldest-Seq` | The lowest `seq` still kept. Above `after_seq + 1`, retention removed entries this client never read. |
+
+The filters `start_date`, `end_date`, `actions`, `outcomes`,
+`resource_types`, `event_types` and `org_ids` narrow the export as they
+narrow the list. With a filter, the cursor still moves past the entries
+that did not match, so the next call does not read them again.
+
+Which entries a [personal access token](../guides/api-tokens.md) exports
+depends on how it was made. A token bound to an organization with the
+`auditor` scope exports that organization's entries. For every
+organization's entries and the platform's own, a platform admin makes a
+**platform auditor token**: **Platform (all organizations)** with `auditor`
+as its only scope. It reads and exports the whole audit log: every other
+organization-scoped route refuses it with 403, and it cannot change
+anything. Platform routes keep their own policy, so one open to any
+signed-in caller, such as `GET /system/version`, also answers it. Adding a
+second scope such as `viewer` makes it an ordinary platform token, which
+reads no organization; adding `admin` makes it a platform admin's token.
+Send it without `X-Org-Id`. A platform admin's token with the `admin` scope
+also exports everything, but it can change anything too, so prefer the
+platform auditor token for a SIEM.
+
+A loop that pulls everything into a file:
+
+```bash
+cursor=0
+while :; do
+  # --fail stops on an HTTP error, so an error page never lands in the file.
+  curl -sS --fail -D headers.txt -o page.ndjson -H "Authorization: Bearer $HEGEMONY_TOKEN" \
+    "https://hegemony.example.com/api/audit-logs/export?after_seq=$cursor&limit=1000" \
+    || { echo "export failed; resume with after_seq=$cursor" >&2; exit 1; }
+  next=$(awk -F': ' 'tolower($1)=="x-hegemony-next-after-seq" {print $2}' headers.txt | tr -d '\r')
+  complete=$(awk -F': ' 'tolower($1)=="x-hegemony-export-complete" {print $2}' headers.txt | tr -d '\r')
+  # Keep the page only with a numeric cursor and a true/false completion flag.
+  case $next in ''|*[!0-9]*) echo "bad cursor; resume with after_seq=$cursor" >&2; exit 1 ;; esac
+  case $complete in true|false) ;; *) echo "bad header; resume with after_seq=$cursor" >&2; exit 1 ;; esac
+  cat page.ndjson >> audit.ndjson
+  cursor=$next
+  [ "$complete" = true ] && break
+done
+echo "resume next time with after_seq=$cursor"
+```
+
+Each NDJSON line is a `hegemony.v1` object, the form an entry takes outside
+the platform:
+
+```json
+{"schema":"hegemony.v1","id":"3f6c...","seq":1042,"time":"2026-12-18T09:14:03.120511Z",
+ "org_id":"00000000-0000-0000-0000-000000000001","event_type":"entity.updated",
+ "action":"update","outcome":"success",
+ "actor":{"sub":"kc-alice","username":"alice","auth_method":"jwt"},
+ "client":{"ip":"192.0.2.7","user_agent":"Mozilla/5.0 ..."},
+ "resource":{"type":"device","id":"9b1e...","name":"edge-1"},
+ "details":{"before":{...},"after":{...},"changes":{...}}}
+```
+
+(Shown on several lines here; the export writes each object on one line.)
+`id` stays the same in every export, so a receiver drops duplicates by it.
+Fields are only ever added to `hegemony.v1`; removing or renaming one would
+be a new schema name. The CSV export has one row per entry with the same
+fields flattened, and `details` as one JSON cell. A cell that a spreadsheet
+would run as a formula starts with `'`.
+
+Exporting is the `audit_log:export` action, which the **auditor** role holds
+by default. It reads exactly the entries the caller may read in the list: an
+organization member gets the active organization's entries, a platform
+admin or a platform auditor token all of them. For an organization member
+the numbers skip the entries of other organizations, so only a platform-wide
+export shows every `seq`.
+Export calls are not themselves audit entries, since a SIEM polling every
+minute would fill the log with its own reads. Each call is written to the
+structured log instead.
+
+## Streaming the log
+
+Instead of pulling the export, the platform can push every entry to one or
+more **audit sinks**: a SIEM, a log collector or a syslog server. A platform
+admin adds them under **Settings → Audit Streaming**. Sinks are platform-wide:
+each receives every organization's entries, so only a platform admin sees or
+changes them, and adding, changing or deleting one needs a fresh sign-in.
+
+Each sink has a type, an event format and the type's own settings. Types come
+from audit sink plugins (the `hegemony.audit_sinks` entry-point group, see
+[plugins](../guides/plugins.md)); the page lists what the installed plugins
+provide, including presets such as a Splunk or Elastic endpoint built on a
+general transport. The formats this version writes are:
+
+| Format | What the receiver gets |
+| --- | --- |
+| `hegemony.v1` | the export's own JSON object, one per event |
+| `cloudevents.v1` | that object as `data` in a CloudEvents 1.0 envelope (`source` `urn:hegemony:<instance>`, `type` `sh.hegemony.audit.<event_type>`) |
+| `cef` | one ArcSight CEF line, for syslog receivers |
+
+A credential field takes a secret reference, never the value:
+`{{ secret('openbao://siem/token') }}` (any path, since sinks belong to no
+organization), `{{ env('SIEM_TOKEN') }}` or `{{ file('siem-token') }}`. The
+audit entry for a change masks those fields too. TLS trusts the public CAs
+(certificate authorities) that ship with the API. For a receiver with a
+private CA, set `SSL_CERT_FILE` (one bundle file) or `SSL_CERT_DIR` (a
+directory prepared with `openssl rehash`) on the API. The directory is ignored
+while `SSL_CERT_FILE` is set. Either one **replaces** the public CAs, so
+include them as well if another sink needs them. An organization's Trusted CAs
+do not apply, because a sink belongs to no organization. A sink may not point at
+loopback, link-local (cloud metadata) or multicast addresses unless
+`HEGEMONY_AUDIT_STREAM_ALLOW_LOCAL_DESTINATIONS` is on; private ranges are
+fine. The platform looks the host name up, checks every address it answers,
+and the sink connects to those checked addresses, so a DNS answer that changes
+a moment later cannot point it elsewhere. **Test** runs the type's connection
+check against the saved settings and sends no entries.
+
+**Delivery.** One API instance at a time sends (it holds a lease in the
+database, renewed every third of `HEGEMONY_AUDIT_STREAM_LEASE_SECONDS` while
+it sends; another instance takes over within that time when it stops). Every
+`HEGEMONY_AUDIT_STREAM_POLL_SECONDS` it numbers new entries and sends each due
+sink the entries after its checkpoint, in `seq` order, in batches the type
+limits. Each sink sends on its own, so a slow receiver holds up only its own
+sink; a sink with a backlog gets its next batch as soon as the last one is
+confirmed. The checkpoint moves only by what the receiver confirmed, so
+delivery is **at least once**: after a crash a batch may arrive again, and the
+receiver drops repeats by `id`. A new sink starts from **new entries only** or
+from **every entry still held**.
+
+**Failures.** A receiver that is down, slow or busy puts the sink in
+**Retrying**: it waits 2 seconds, then twice as long after each further
+failure, up to `HEGEMONY_AUDIT_STREAM_MAX_BACKOFF_SECONDS`, and at least as
+long as the receiver asked. A refusal that resending will not fix (credentials
+refused, endpoint not found, certificate not trusted) puts it in **Failing**:
+nothing more is sent until an admin saves a change to it, and an
+`audit_stream.sink_failing` entry records the error. The page shows each
+sink's state, its last error and how many entries it has not received yet.
+
+**Retention.** While a sink is enabled, retention keeps the entries it has not
+received, even past `HEGEMONY_AUDIT_RETENTION_DAYS`, for at most
+`HEGEMONY_AUDIT_STREAM_MAX_HOLD_DAYS` more (30 by default). After that they
+are deleted as usual, and the sink's next delivery records an
+`audit_stream.gap` entry (action `prune`, outcome `failure`) naming the
+missing `seq` range, so the receiver can tell a gap from silence. A disabled
+sink holds nothing. A sink whose plugin is no longer installed can still be
+turned off or deleted, but not changed otherwise.
+`HEGEMONY_AUDIT_STREAM_ENABLED=false` stops the sending loop on an instance,
+for example on a read-only replica.
+
+### Monitoring the stream
+
+With `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` set (the compose examples point it
+at the bundled collector), the API sends these metrics over OTLP
+(OpenTelemetry Protocol) once a minute. The bundled collector serves them for
+Prometheus at `otel-collector:8889/metrics`, under these names:
+
+| Metric | What it counts |
+| --- | --- |
+| `hegemony_audit_stream_lag` | entries an enabled sink has not received yet, per `sink_name` |
+| `hegemony_audit_stream_sinks` | sinks per `sink_state`: `healthy`, `retrying`, `failing` or `disabled` |
+| `hegemony_audit_stream_leader` | 1 on the API instance holding the delivery lease, 0 on the others |
+| `hegemony_audit_stream_delivered_total` | entries receivers confirmed, per sink |
+| `hegemony_audit_stream_failures_total` | failed sends, per sink; `failure_permanent="true"` when the failure stopped the sink |
+| `hegemony_audit_stream_missed_total` | entries retention deleted before the sink received them |
+
+Only the instance holding the lease reports the lag and sink counts, at most
+15 seconds old, so each sink has one series however many API instances run.
+An instance whose passes fail (database unreachable, say) stops reporting
+itself as the lease holder at once, and one whose pass hangs stops when the
+lease it last renewed runs out, so `HegemonyAuditStreamNoLeader` fires
+instead of old figures standing in for a stalled stream. The bundled
+collector drops a series two minutes after its last update
+(`metric_expiration`), so an instance that stopped without a clean shutdown
+still counts as the lease holder for up to that long.
+The sink alerts read only the series of the instances reporting themselves
+as lease holder. A former holder that is still running reports 0 with its next
+export (once a minute by default), and from the first evaluation after
+Prometheus scrapes that export its last figures raise no alert. One that died keeps
+reporting 1 until the collector drops it, so for up to two minutes its last
+figures (read from the same database, at most that old) count as well. `promtool test rules
+deploy/prometheus/audit-stream.rules.test.yml` checks the rules.
+
+The rules tell instances apart by the `job` and `instance` labels the
+collector sets from each process. Prometheus renames those to `exported_job`
+and `exported_instance` unless the scrape job for the collector sets
+`honor_labels: true`, and without them every instance looks like the lease
+holder:
+
+```yaml
+scrape_configs:
+  - job_name: otel-collector
+    honor_labels: true
+    static_configs:
+      - targets: ["otel-collector:8889"]
+```
+
+Lag counts every committed entry an enabled sink has not received, numbered
+or not.
+
+[`deploy/prometheus/audit-stream.rules.yml`](../../deploy/prometheus/audit-stream.rules.yml)
+holds ready alert rules; load it through Prometheus `rule_files` and tune the
+thresholds:
+
+| Alert | Fires when |
+| --- | --- |
+| `HegemonyAuditStreamNoLeader` | no instance has held the lease for 5 minutes, so nothing is sent |
+| `HegemonyAuditSinkFailing` | a sink stopped after a permanent error |
+| `HegemonyAuditSinkRetrying` | a sink has been retrying for 15 minutes |
+| `HegemonyAuditSinkDisabled` | a sink has been turned off for an hour, so its receiver misses entries |
+| `HegemonyAuditSinkLagging` | a sink is over 10,000 entries behind and not catching up |
+| `HegemonyAuditSinkMissedEntries` | retention deleted entries a sink never received |
 
 ## Access decisions
 
@@ -342,7 +581,9 @@ interval setting. Everyone else who may read the log sees a **Stats** panel
 counting the active organization's entries, without the cleanup.
 
 On PostgreSQL the table is append-only at the database level: a trigger
-refuses every update and delete except from the retention pass. That guards
+refuses every update and delete except from the retention pass, and the one
+update that gives an entry its `seq`: the column may be set once, on an entry
+that has none, with nothing else changed. That guards
 against accidental changes from application code, not against someone
 holding the database credential itself.
 
@@ -361,7 +602,8 @@ organization:
   organization. A member of several organizations switches the active one to
   read each.
 - A **platform admin** reads every organization's entries and the platform's
-  own, and filters by organization.
+  own, and filters by organization. So does a **platform auditor token**
+  (see [Exporting the log](#exporting-the-log)), read-only.
 - Retention cleanup (the **Run Cleanup** button and
   `POST /audit-logs/cleanup`) deletes across every organization, so it
   stays with the platform admin; an organization admin does not see the
@@ -377,14 +619,16 @@ app: permission overrides, the choice of which actions ask for a
 secret backends, extensions, platform settings changed under
 [Platform Configuration](platform-configuration.md) (recorded as
 `platform_setting`, with the value before and after), audit retention
-cleanup, and global container images. Only a platform admin sees those. A
+cleanup, and global container images. Only a platform admin, or a platform
+auditor token, sees those. A
 configuration import records each resource it changes under the organization
 it imported into, and the import itself, which also covers the platform's
 sections, at platform level.
 
-There is no separate export of the log. The
+Bulk export is a separate action, `audit_log:export`, so an administrator can
+allocate it apart from reading the log (see [Exporting the log](#exporting-the-log)). The
 [permissions reference](../reference/rbac.md) lists the full role matrix, and
-an administrator can reallocate `audit_log:view` under
+an administrator can reallocate `audit_log:view` and `audit_log:export` under
 **Settings → Permissions** like any other action.
 
 ## Related

@@ -22,11 +22,14 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    event,
     func,
+    inspect,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, declared_attr, mapped_column, relationship
+from sqlalchemy.orm.attributes import flag_modified
 
 from packages.core.defaults import (
     DEFAULT_DEVICE_MGMT_PORT,
@@ -48,6 +51,7 @@ from packages.core.enums import (
     ApprovalStatus,
     ArtifactKind,
     AuditOutcome,
+    AuditSinkStatus,
     EventKind,
     MaintenanceJobStatus,
     MaintenanceState,
@@ -113,6 +117,30 @@ class AuditMixin:
         return mapped_column(String(255), nullable=True)
 
 
+class ConnectionTestMixin:
+    """Mixin keeping the outcome of the last connection test.
+
+    Written by ``services.connection_checks`` only: by the background check and
+    by the manual test. All NULL means not tested since the connection settings
+    last changed.
+    """
+
+    @declared_attr
+    def last_tested_at(cls) -> Mapped[datetime | None]:
+        """Declare the column holding when the connection was last tested."""
+        return mapped_column(DateTimeTZ, nullable=True)
+
+    @declared_attr
+    def last_test_ok(cls) -> Mapped[bool | None]:
+        """Declare the column holding whether the last test passed."""
+        return mapped_column(Boolean, nullable=True)
+
+    @declared_attr
+    def last_test_error(cls) -> Mapped[str | None]:
+        """Declare the column holding why the last test failed."""
+        return mapped_column(Text, nullable=True)
+
+
 class SoftDeleteMixin:
     """Mixin providing soft delete capability.
 
@@ -176,6 +204,14 @@ class Site(TimestampMixin, AuditMixin, SoftDeleteMixin, OrgScopedMixin, Base):
         String(16), nullable=False, default="active", server_default=text("'active'")
     )
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTimeTZ, nullable=True)
+    # The stored object this site was projected from, as for a device. It is what a
+    # site's "referenced by" list reads from: the objects whose edges point at it.
+    source_object_id: Mapped[UUIDType | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("inventory_objects.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
 
     # Relationships
     parent: Mapped["Site | None"] = relationship(
@@ -497,10 +533,17 @@ class InventoryObject(TimestampMixin, AuditMixin, SoftDeleteMixin, OrgScopedMixi
         Index("ix_inventory_objects_type_provider", "object_type", "provider_id"),
         Index("ix_inventory_objects_provider_external", "provider_id", "external_id"),
         Index("ix_inventory_objects_attributes_gin", "attributes", postgresql_using="gin"),
+        # Serves the "referenced by" read: which objects carry an edge to this one.
+        Index(
+            "ix_inventory_objects_relationships_gin",
+            "relationships",
+            postgresql_using="gin",
+            postgresql_ops={"relationships": "jsonb_path_ops"},
+        ),
     )
 
 
-class SecretBackend(Base):
+class SecretBackend(ConnectionTestMixin, Base):
     """Secret backend configuration stored in database.
 
     Backends define where secrets are stored (e.g., OpenBao).
@@ -1552,6 +1595,69 @@ class RunArtifact(Base):
     device: Mapped["Device | None"] = relationship("Device")
 
 
+class RunSource(Base):
+    """One run source: files a run's steps take from a repository, pinned for the run.
+
+    The API resolves every source a flow's steps name when the run starts. A
+    Git source (``kind`` "git"): the ref to one commit, that commit's folder to
+    a tar archive in the platform object store. A file-repository source
+    (``kind`` "file"): a folder or one file, each file pinned by id and SHA-256
+    in ``files``, and a tar archive of them when a step copies them into its
+    container (``object_key`` "" when steps only take them by download link).
+    Every step and every retry of the run then reads the same files, even
+    after the branch moves or a file is uploaded again. One row per distinct
+    kind, repository, ref and folder; steps that name the same one share it.
+    """
+
+    __tablename__ = "run_sources"
+    __table_args__ = (
+        # Leads with run_id, so it also serves the foreign key and the
+        # per-run listing the worker reads.
+        UniqueConstraint(
+            "run_id", "kind", "repository_name", "ref", "path", name="uq_run_sources_spec"
+        ),
+        Index("ix_run_sources_git_repository_id", "git_repository_id"),
+        Index("ix_run_sources_file_repository_id", "file_repository_id"),
+    )
+
+    id: Mapped[UUIDType] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    run_id: Mapped[UUIDType] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("runs.id", ondelete="CASCADE"), nullable=False
+    )
+    # "git" or "file" (a file repository).
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    git_repository_id: Mapped[UUIDType | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("git_repositories.id", ondelete="SET NULL"), nullable=True
+    )
+    file_repository_id: Mapped[UUIDType | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("file_repositories.id", ondelete="SET NULL"), nullable=True
+    )
+    # As the step names it: the repository's name, the ref ("" for the
+    # repository's own branch; always "" for a file repository) and the
+    # folder ("" for the root) or, for a file repository, one file.
+    repository_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    ref: Mapped[str] = mapped_column(String(255), nullable=False)
+    path: Mapped[str] = mapped_column(String(1024), nullable=False)
+    # What the run pinned: the ref fetched and the commit it named ("" for
+    # a file repository).
+    resolved_ref: Mapped[str] = mapped_column(String(255), nullable=False)
+    commit_sha: Mapped[str] = mapped_column(String(64), nullable=False)
+    # A file repository's files as the run pinned them, one
+    # {"id", "path", "size_bytes", "sha256"} each, path relative to the
+    # source's folder; [] for a Git source.
+    files: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, nullable=False)
+    # The archive in the object store ("" for a file-repository source that
+    # no step copies; size_bytes is then the files' total and sha256 "").
+    object_bucket: Mapped[str] = mapped_column(String(255), nullable=False)
+    object_key: Mapped[str] = mapped_column(String(500), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    file_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTimeTZ, default=lambda: datetime.now(UTC), nullable=False
+    )
+
+
 # ============================================================
 # Connectivity Monitor Models
 # ============================================================
@@ -2015,8 +2121,17 @@ class AuditLog(Base):
     org_visible: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=text("true")
     )
+    # Position in the journal: 1, 2, 3, ... with no gaps, in the order entries
+    # committed. NULL until the sequencer numbers the entry, after its
+    # transaction commits (apps/api/services/audit_sequence.py). The database
+    # lets this one column be set once; the row stays append-only otherwise.
+    seq: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
     __table_args__ = (
+        # The export cursor, and the guarantee that no two entries share a number
+        Index("ix_audit_logs_seq", "seq", unique=True),
+        # What the sequencer numbers next, oldest first
+        Index("ix_audit_logs_unsequenced", "ts", "id", postgresql_where=text("seq IS NULL")),
         # Hot path: org-scoped audit views ordered by recency
         Index("ix_audit_logs_org_ts", "org_id", "ts"),
         # Default listing and the retention cutoff scan
@@ -2037,6 +2152,108 @@ class AuditLog(Base):
             name="ck_audit_logs_outcome",
         ),
     )
+
+
+class AuditLogSequence(Base):
+    """The highest ``seq`` the sequencer has given, kept apart from the entries.
+
+    One row (``id`` 1). Retention may delete the entries with the highest
+    numbers; deriving the next number from what remains would give out a
+    number a reader has already passed. The sequencer locks this row, reads
+    it, numbers entries after it and stores the new highest in the same
+    transaction (``apps/api/services/audit_sequence.py``).
+    """
+
+    __tablename__ = "audit_log_sequence"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    last_seq: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default=text("0")
+    )
+
+    __table_args__ = (CheckConstraint("id = 1", name="ck_audit_log_sequence_single_row"),)
+
+
+class AuditSink(Base):
+    """A platform-wide destination the audit log is streamed to.
+
+    The dispatcher (``apps/api/services/audit_stream``) sends every numbered
+    entry after ``delivered_seq`` to the sink, in ``seq`` order, at least once.
+    ``sink_type`` names a type a ``hegemony.audit_sinks`` plugin registered,
+    a transport or a preset over one. ``config`` holds the type's settings;
+    credentials in it are secret references only, never values.
+
+    ``delivered_seq`` is the checkpoint: every entry numbered up to it reached
+    the sink. Retention keeps entries an enabled sink has not received yet, up
+    to ``HEGEMONY_AUDIT_STREAM_MAX_HOLD_DAYS``. The status columns record how the
+    last attempt went (``AuditSinkStatus``) and when the next one is due.
+    ``revision`` counts administrator changes; the dispatcher's updates are
+    conditional on it.
+    """
+
+    __tablename__ = "audit_sinks"
+
+    id: Mapped[UUIDType] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    sink_type: Mapped[str] = mapped_column(String(100), nullable=False)
+    # One of hegemony_audit_sink_sdk.EventFormat; the platform serialises events in it
+    event_format: Mapped[str] = mapped_column(String(32), nullable=False)
+    config: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    enabled: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+    delivered_seq: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default=text("0")
+    )
+    status: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default=AuditSinkStatus.HEALTHY.value,
+        server_default=AuditSinkStatus.HEALTHY.value,
+    )
+    consecutive_failures: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    # Raised by every administrator change. The dispatcher records an outcome only
+    # for the revision it sent with, so a send started before a fix cannot undo it.
+    revision: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=text("0")
+    )
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTimeTZ, nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_error_at: Mapped[datetime | None] = mapped_column(DateTimeTZ, nullable=True)
+    last_delivered_at: Mapped[datetime | None] = mapped_column(DateTimeTZ, nullable=True)
+    created_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTimeTZ, default=lambda: datetime.now(UTC), nullable=False
+    )
+    updated_at: Mapped[datetime | None] = mapped_column(DateTimeTZ, nullable=True)
+
+    __table_args__ = (
+        Index("ix_audit_sinks_name", "name", unique=True),
+        CheckConstraint(
+            "status IN (" + ", ".join(f"'{member.value}'" for member in AuditSinkStatus) + ")",
+            name="ck_audit_sinks_status",
+        ),
+        CheckConstraint("delivered_seq >= 0", name="ck_audit_sinks_delivered_seq"),
+    )
+
+
+class AuditStreamLease(Base):
+    """Which API instance runs the audit stream dispatcher (one row, ``id`` 1).
+
+    Every instance runs the loop; only the holder of an unexpired lease sends.
+    The holder renews it each pass. When it stops, another instance takes the
+    lease over once ``expires_at`` has passed.
+    """
+
+    __tablename__ = "audit_stream_lease"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    holder: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTimeTZ, nullable=True)
+
+    __table_args__ = (CheckConstraint("id = 1", name="ck_audit_stream_lease_single_row"),)
 
 
 # ============================================================
@@ -2190,7 +2407,7 @@ class ConfigExchangeImportPlan(Base):
 # ============================================================
 
 
-class FileRepository(OrgScopedMixin, Base):
+class FileRepository(ConnectionTestMixin, OrgScopedMixin, Base):
     """FileRepository model for S3-compatible object storage.
 
     Stores connection info for S3 buckets. An empty ``config`` keeps the
@@ -2511,6 +2728,54 @@ class StoredFile(OrgScopedMixin, Base):
         Index("ix_stored_files_repository_folder", "file_repository_id", "folder_path"),
         Index("ix_stored_files_tags_gin", "tags", postgresql_using="gin"),
     )
+
+
+class FileUpload(Base):
+    """A resumable upload into a file repository that is not finished yet.
+
+    The browser sends the file in chunks (``/file-repositories/{id}/uploads``,
+    the tus protocol). Each chunk becomes one part of an S3 multipart upload
+    at ``staging_key``; when the last one arrives the object is hashed, stored
+    under its usual key and recorded as a ``StoredFile`` (``stored_file_id``).
+    A row whose ``expires_at`` has passed is discarded, with its parts, by the
+    ``file_upload_expiry`` maintenance job. The org comes from the repository.
+    """
+
+    __tablename__ = "file_uploads"
+
+    id: Mapped[UUIDType] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid4)
+    file_repository_id: Mapped[UUIDType] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("file_repositories.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    # What the stored file will be: as for a one-request upload.
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    file_type: Mapped[str] = mapped_column(String(50), nullable=False, default="file")
+    content_type: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    folder_path: Mapped[str] = mapped_column(String(500), nullable=False, default="")
+    tags: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    attributes: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict, nullable=False)
+    # Upload-Length and Upload-Offset in the tus protocol.
+    length: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    received: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    staging_key: Mapped[str] = mapped_column(String(500), nullable=False)
+    multipart_upload_id: Mapped[str] = mapped_column(String(1024), nullable=False)
+    # The parts sent so far, in order: [{"number": n, "etag": e, "size": s}].
+    parts: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list, nullable=False)
+    stored_file_id: Mapped[UUIDType | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("stored_files.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    created_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTimeTZ, default=lambda: datetime.now(UTC), nullable=False
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(DateTimeTZ, nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTimeTZ, nullable=False, index=True)
 
 
 # ============================================================
@@ -3384,3 +3649,33 @@ class RunAccessToken(Base):
     hold_until_apply: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
     )
+
+
+# ============================================================
+# Connection tests
+# ============================================================
+
+#: The columns a connection test's outcome depends on.
+CONNECTION_TEST_INPUTS: dict[type[SecretBackend] | type[FileRepository], tuple[str, ...]] = {
+    SecretBackend: ("type", "scheme", "config", "enabled"),
+    FileRepository: ("kind", "endpoint_url", "bucket", "prefix", "config"),
+}
+
+
+@event.listens_for(SecretBackend, "before_update")
+@event.listens_for(FileRepository, "before_update")
+def _forget_outdated_connection_test(
+    _mapper: Any, _connection: Any, target: SecretBackend | FileRepository
+) -> None:
+    """Drop the last test outcome when what it tested changes.
+
+    An event, so that every writer is covered: the settings API, bundle imports
+    and the reconciliation of managed rows from the environment.
+    """
+    attributes = inspect(target).attrs
+    if any(attributes[name].history.has_changes() for name in CONNECTION_TEST_INPUTS[type(target)]):
+        for name in ("last_tested_at", "last_test_ok", "last_test_error"):
+            setattr(target, name, None)
+            # Written even when it was loaded as NULL: a test of the old settings
+            # may have been kept since, and an unchanged column is left out.
+            flag_modified(target, name)

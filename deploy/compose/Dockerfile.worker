@@ -10,12 +10,15 @@
 # 1.26.11 rather than 1.26.10: 1.26.10's net/http carries GO-2026-6859, fixed
 # in 1.26.11, which govulncheck finds reachable in all three binaries built
 # below (the image scan's database does not list it yet).
-ARG GO_VERSION=1.26.11
+# 1.26.12 rather than 1.26.11: 1.26.11's stdlib carries CVE-2026-97044,
+# CVE-2026-97048, CVE-2026-97049 and CVE-2026-97053 (HIGH, fixed in 1.26.12),
+# which the image scan found in /usr/local/bin/shoutrrr.
+ARG GO_VERSION=1.26.12
 # Digest of golang:${GO_VERSION}-bookworm. Pinned because this image compiles
 # a binary that drives the sandbox daemon, which runs privileged, so a moved
 # tag would be a path to the host. Re-resolve when bumping
 # GO_VERSION: docker buildx imagetools inspect golang:<version>-bookworm
-ARG GO_IMAGE_DIGEST=sha256:ea47ee45f1284d60f9cc09cb2c3bb4f508c256b640bd8bb30342ff13d1adcb52
+ARG GO_IMAGE_DIGEST=sha256:d82c8c8dab5c865232fec0667bc1d1e7796800739ec1cac0c9ba88dd744adeb0
 
 FROM golang:${GO_VERSION}-bookworm@${GO_IMAGE_DIGEST} AS shoutrrr-builder
 
@@ -30,15 +33,16 @@ ARG SHOUTRRR_VERSION=0.17.0
 # golang.org/x/net v0.57.0 and x/text v0.40.0, which carry CVE-2026-78669
 # (fixed in x/net 0.60.0) and CVE-2026-56851 (fixed in x/text 0.41.0). No
 # shoutrrr release that builds with Go 1.26 requires a fixed x/net, so the
-# build asks for x/net v0.62.0 (v0.60.0 carries CVE-2026-78661, fixed in
-# 0.62.0), which itself requires x/crypto v0.58.0 and x/text v0.43.0. x/crypto
-# is raised to v0.59.0 too: 0.58.0 carries GO-2026-5932, fixed after it. The
+# build asks for x/net v0.64.0 (v0.60.0 carries CVE-2026-78661, fixed in
+# 0.62.0; v0.62.0 carries CVE-2026-97044, fixed in 0.64.0), which itself
+# requires x/crypto v0.60.0 and x/text v0.44.0. x/crypto 0.58.0 carries
+# GO-2026-5932, fixed after it, so the floor x/net sets is already clear. The
 # shoutrrr source is unchanged, and the binary still names shoutrrr
 # v${SHOUTRRR_VERSION} as its main module. Drop the x/net and x/crypto
 # arguments once a release requires those versions or later.
 WORKDIR /src/shoutrrr
 RUN go mod init hegemony.invalid/shoutrrr-build \
-    && go get github.com/nicholas-fedor/shoutrrr/shoutrrr@v${SHOUTRRR_VERSION} golang.org/x/net@v0.62.0 golang.org/x/crypto@v0.59.0 \
+    && go get github.com/nicholas-fedor/shoutrrr/shoutrrr@v${SHOUTRRR_VERSION} golang.org/x/net@v0.64.0 golang.org/x/crypto@v0.60.0 \
     && CGO_ENABLED=0 go build -o /out/shoutrrr github.com/nicholas-fedor/shoutrrr/shoutrrr
 
 # MIT asks for its text to go with every copy of the binary. Taken from the
@@ -78,11 +82,11 @@ FROM golang:${GO_VERSION}-bookworm@${GO_IMAGE_DIGEST} AS docker-cli-builder
 #   * github.com/go-jose/go-jose/v4 v4.1.5, which carries CVE-2026-116587
 #     (HIGH, fixed in 4.1.6);
 #   * golang.org/x/net v0.60.0, which carries CVE-2026-78661 (HIGH, fixed in
-#     0.62.0);
+#     0.62.0) and CVE-2026-97044 (HIGH, fixed in 0.64.0);
 #   * github.com/klauspost/compress v1.20.1, which carries GO-2026-6865
 #     (fixed in 1.20.2);
 #   * golang.org/x/crypto v0.57.0, which carries GO-2026-5932 (fixed after
-#     0.58.0, so v0.59.0).
+#     0.58.0); v0.60.0, the floor x/net v0.64.0 sets.
 # `go get` resolves them through the Go module proxy, checked against
 # vendor.sum and the checksum database, and `go mod vendor` rewrites vendor/;
 # with-go-mod.sh puts vendor.mod in place as go.mod for both. The CLI's own
@@ -102,8 +106,8 @@ RUN git clone --depth 1 --branch "v${DOCKER_CLI_VERSION}" \
          echo "docker/cli v${DOCKER_CLI_VERSION} is ${actual}, expected ${DOCKER_CLI_COMMIT}" >&2; \
          exit 1; \
        fi \
-    && ./scripts/with-go-mod.sh go get github.com/go-jose/go-jose/v4@v4.1.6 golang.org/x/net@v0.62.0 \
-        github.com/klauspost/compress@v1.20.2 golang.org/x/crypto@v0.59.0 \
+    && ./scripts/with-go-mod.sh go get github.com/go-jose/go-jose/v4@v4.1.6 golang.org/x/net@v0.64.0 \
+        github.com/klauspost/compress@v1.20.2 golang.org/x/crypto@v0.60.0 \
     && ./scripts/with-go-mod.sh go mod vendor \
     && CGO_ENABLED=0 VERSION="${DOCKER_CLI_VERSION}" \
         ./scripts/with-go-mod.sh ./scripts/build/binary \
@@ -128,7 +132,8 @@ RUN install -D -m 0644 -t /out/licenses/docker-cli LICENSE NOTICE
 # Two vendored modules are raised before the build, because no buildx release
 # has the fixes yet (0.38.1, the latest, still vendors x/net v0.59.0):
 # github.com/moby/go-archive v0.2.0 -> v0.3.0 (CVE-2026-17106) and
-# golang.org/x/net v0.58.0 -> v0.62.0 (CVE-2026-78669, CVE-2026-78661). `go get` resolves
+# golang.org/x/net v0.58.0 -> v0.64.0 (CVE-2026-78669, CVE-2026-78661,
+# CVE-2026-97044). `go get` resolves
 # them, and the modules they require, through the Go module proxy, checked
 # against go.sum and the checksum database; `go mod vendor` then rewrites
 # vendor/. buildx's own code is unchanged. Drop the `go get` once a release
@@ -136,7 +141,11 @@ RUN install -D -m 0644 -t /out/licenses/docker-cli LICENSE NOTICE
 # Three more are raised the same way: github.com/containerd/containerd/v2
 # v2.3.6 -> v2.3.7 (CVE-2026-95839, HIGH, the image scan's finding),
 # github.com/klauspost/compress v1.19.2 -> v1.20.2 (GO-2026-6865) and
-# golang.org/x/crypto v0.56.0 -> v0.59.0 (GO-2026-5932, fixed after 0.58.0).
+# golang.org/x/crypto v0.56.0 -> v0.60.0 (GO-2026-5932, fixed after 0.58.0;
+# v0.60.0 is the floor x/net v0.64.0 sets).
+# github.com/go-openapi/swag/yamlutils v0.26.1 -> v0.27.1 (CVE-2026-85280,
+# HIGH, YAML alias expansion in YAMLToJSON); `go get` also lifts its sibling
+# swag modules conv, jsonutils and typeutils to v0.27.1 and adds swag/pools.
 # Drop each once a release vendors it.
 FROM golang:${GO_VERSION}-bookworm@${GO_IMAGE_DIGEST} AS buildx-builder
 
@@ -151,9 +160,10 @@ RUN git clone --depth 1 --branch "v${BUILDX_VERSION}" \
          echo "docker/buildx v${BUILDX_VERSION} is ${actual}, expected ${BUILDX_COMMIT}" >&2; \
          exit 1; \
        fi \
-    && go get github.com/moby/go-archive@v0.3.0 golang.org/x/net@v0.62.0 \
-        github.com/klauspost/compress@v1.20.2 golang.org/x/crypto@v0.59.0 \
+    && go get github.com/moby/go-archive@v0.3.0 golang.org/x/net@v0.64.0 \
+        github.com/klauspost/compress@v1.20.2 golang.org/x/crypto@v0.60.0 \
         github.com/containerd/containerd/v2@v2.3.7 \
+        github.com/go-openapi/swag/yamlutils@v0.27.1 \
     && go mod vendor \
     && CGO_ENABLED=0 go build -mod=vendor -trimpath \
         -ldflags "-s -w -X github.com/docker/buildx/version.Version=v${BUILDX_VERSION} -X github.com/docker/buildx/version.Revision=${BUILDX_COMMIT} -X github.com/docker/buildx/version.Package=github.com/docker/buildx" \
@@ -165,7 +175,7 @@ RUN git clone --depth 1 --branch "v${BUILDX_VERSION}" \
 RUN install -D -m 0644 -t /out/licenses/docker-buildx LICENSE \
     && if [ -f NOTICE ]; then install -m 0644 -t /out/licenses/docker-buildx NOTICE; fi
 
-# Digest of python:3.12-slim, which is a moving tag. Pinned so the base this
+# Digest of python:3.14-slim, which is a moving tag. Pinned so the base this
 # image is built on is a fact in the repository rather than whatever the tag
 # resolved to on the day of the build -- which is what the bill of materials
 # has to state, and could not while this floated.
@@ -181,8 +191,8 @@ RUN install -D -m 0644 -t /out/licenses/docker-buildx LICENSE \
 # three published images on one base that disagreed about which bytes would be
 # three components in the bill of materials, and a reader could not tell whether
 # that was deliberate.
-# Re-resolve with: docker buildx imagetools inspect python:3.12-slim
-FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+# Re-resolve with: docker buildx imagetools inspect python:3.14-slim
+FROM python:3.14-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604
 
 WORKDIR /app
 
@@ -225,6 +235,12 @@ COPY --from=shoutrrr-builder /out/licenses/ /usr/share/doc/hegemony/third-party/
 # and none of them may be mutable. Re-resolve on a version bump with:
 #   docker buildx imagetools inspect ghcr.io/astral-sh/uv:<version>
 COPY --from=ghcr.io/astral-sh/uv:0.13.15@sha256:9e1afff0fa28872489c48436636abdb8b81f1a7cb4ad2052e73cb28b834f0027 /uv /usr/local/bin/uv
+
+# The base image's own pip is never run: uv installs every package into
+# /opt/venv. It goes because pip bundles private copies of msgpack, urllib3
+# and setuptools that the release scan reports and only a pip release can
+# update; a scan finding in a tool nothing runs would still block the release.
+RUN python -m pip uninstall --yes --root-user-action=ignore pip
 
 # Create non-root user BEFORE copying files (avoids slow chown -R on venv)
 RUN useradd --create-home --shell /bin/bash appuser && \

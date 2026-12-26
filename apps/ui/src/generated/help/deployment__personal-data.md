@@ -47,7 +47,7 @@ trace collectors.
 | [Audit log](#audit-log) | `audit_logs` | Forever: `HEGEMONY_AUDIT_RETENTION_DAYS` is unset |
 | [Who created or changed an object](#actor-columns) | Actor columns on most tables | As long as the row |
 | [Approvals, comments and run events](#approvals-comments-and-run-events) | `approval_requests`, `step_runs`, `run_events` | With the run; run event pruning is off |
-| [Run inputs, output and evidence](#run-inputs-output-and-evidence) | `runs`, `step_runs`, `run_events`, `run_artifacts`, object store | Until the run is permanently deleted |
+| [Run inputs, output and evidence](#run-inputs-output-and-evidence) | `runs`, `step_runs`, `run_events`, `run_artifacts`, `run_sources`, object store | Until the run is permanently deleted |
 | [Free text](#free-text) | `flow_definition_versions`, `ssh_host_keys`, `ssh_host_key_exemptions`, `variables`, `description` columns | As long as the row |
 | [Notification recipients](#notification-recipients) | `notification_destinations` | Until the destination is permanently deleted |
 | [Webhook source addresses](#webhook-deliveries) | `webhook_deliveries` | Until the endpoint is permanently deleted |
@@ -124,12 +124,26 @@ until they are permanently deleted.
   IPv6 one.
 - **Where:** `audit_logs`. Entries outlive their organization: deleting an
   organization leaves its entries in place.
+- **Copies:** whoever holds `audit_log:export` can pull every entry they may
+  read, with all of the fields above, into a SIEM or an archive
+  ([Exporting the log](../features/audit-log.md#exporting-the-log)). Each
+  enabled audit sink receives every entry of every organization as soon as it
+  is written ([Streaming the log](../features/audit-log.md#streaming-the-log)).
+  Which fields it gets depends on the sink's format: `hegemony.v1` and
+  `cloudevents.v1` carry all of the fields above; `cef` carries the actor, the
+  client address and user agent, the action, outcome, organization, resource
+  type, id and name, but not the changed values (before and after state) or
+  other details. Retention
+  in those systems is theirs, not Hegemony's; list each sink's receiver as a
+  recipient in your records of processing.
 - **Why:** accountability and security evidence: who changed what, and which
   requests were refused.
 - **How long:** forever by default. Set `HEGEMONY_AUDIT_RETENTION_DAYS` for a
   rolling window; the daily `audit_log_retention` maintenance job then deletes
   older entries
   ([Retention and immutability](../features/audit-log.md#retention-and-immutability)).
+  While an enabled audit sink has not received an entry, it is kept up to
+  `HEGEMONY_AUDIT_STREAM_MAX_HOLD_DAYS` (30 days by default) past that window.
 
 ## Actor columns
 
@@ -142,7 +156,7 @@ person's subject ID or username. Actors that are not people appear as `system`,
 | --- | --- |
 | `created_by`, `updated_by`, `deleted_by` | `sites`, `devices`, `inventory_objects`, `inventory_provider_configs`, `variables`, `flow_definitions`, `runs`, `schedules`, `git_repositories`, `platform_sync_profiles`, `webhook_endpoints` |
 | `created_by`, `updated_by` | `tf_states`, `secrets`, `secrets_backends` |
-| `created_by` | `flow_definition_versions`, `flow_attachments`, `flow_attachment_versions`, `ssh_host_keys` (for an accepted key, the member who accepted it), `ssh_host_key_exemptions`, `trusted_cas`, `tf_state_versions` |
+| `created_by` | `flow_definition_versions`, `flow_attachments`, `flow_attachment_versions`, `ssh_host_keys` (for an accepted key, the member who accepted it), `ssh_host_key_exemptions`, `trusted_cas`, `tf_state_versions`, `file_uploads` (removed with the upload: cancelled, or eligible for removal `HEGEMONY_FILE_UPLOAD_EXPIRY_HOURS` after its last chunk or its finish, after which the `file_upload_expiry` maintenance job removes it once a pass picks it up and its cleanup in the object store succeeds) |
 | `updated_by`, a username | `permission_overrides`, `permission_action_overrides`, `permission_step_up_overrides`, `platform_extensions`, `platform_setting_overrides` |
 | `decided_by`, a username | `approval_requests` |
 | `requested_by` | `git_sync_history`, `platform_sync_runs` |
@@ -163,7 +177,8 @@ person's subject ID or username. Actors that are not people appear as `system`,
   events whose messages name the decider and quote a rejection's comment. A
   decision step's request stores the same two fields, plus the option picked
   (`chosen_option`, an id from the flow, not personal data); its step result
-  repeats the decider and comment as `actor` and `comment`.
+  repeats the decider and comment as `output.actor` and `output.comment`, and
+  names the decider in its `summary`.
   An [external approval](../features/external-approvals.md) stores the
   external system's display name of the person who decided it in
   `decided_by` (`<provider>:<name>`) and their comment from the ticket, plus
@@ -195,6 +210,11 @@ person's subject ID or username. Actors that are not people appear as `system`,
     database, files in the object store). They hold whatever devices and steps
     print: configurations with local user accounts, session listings, log
     lines, interface descriptions, container output.
+  - Sources: the Git and file-repository folders a run's steps named,
+    pinned at run start (`run_sources`, archives in the object store). They
+    hold whatever those folders held at that commit, or the files as they
+    were when the run started. A source steps take by download link keeps
+    only each file's id, path, size and checksum, not the file.
 - **Why:** the run's history and evidence of the change it made.
 - **How long:** until the run is permanently deleted, which also deletes its
   files from the object store. A binary artifact's file can be purged earlier
@@ -446,10 +466,10 @@ out.
 | Source | What it records about people |
 | --- | --- |
 | API access log | Client address, method, path with its query string, and status of each request, except health checks and internal polls. The value of a `ticket` query parameter, the token in a webhook's URL and the token in a file download link (`/dl/…`) are replaced with `[redacted]`. |
-| UI nginx | The nginx image's default access log: client address, request line, status, referrer, user agent and `X-Forwarded-For`. Requests for file download links (`/api/dl/…`) are logged neither there nor in the error log, because the token in their path is their credential. |
+| UI nginx | A JSON access log: client address, method, path without its query string, status, bytes sent, duration, user agent, `X-Forwarded-For` as the client sent it, and a request id. The token in a webhook's URL is replaced with `[redacted]`. Requests for file download links (`/api/dl/…`) are logged neither there nor in the error log, because the token in their path is their credential. The error log is plain text, and names the full request line, query string included, when it records an upstream failure. |
 | Application log | INFO lines when a local user is provisioned (subject ID and username), joins the default organization, or has identity-provider memberships reconciled; WARNING lines naming a user who was denied access; INFO lines naming a user asked to sign in again before a sensitive action; the worker's INFO line naming who decided an approval; webhook warnings with the caller's address. The SSH libraries behind the device transports (scrapli, netmiko, paramiko, asyncssh) stay at INFO even when `HEGEMONY_LOG_LEVEL` is DEBUG, so what a device session sends and receives, credentials and download-link tokens included, is not logged. |
-| `hegemony.audit` logger | Refused requests that name no user (client address and user agent), audit entries a rollback lost, and every audit entry when `HEGEMONY_AUDIT_LOG_MIRROR` is on. |
-| Traces | With `OTEL_EXPORTER_OTLP_ENDPOINT` set, as the production example sets it, API request spans carry the client address, user agent and path; the bundled collector prints sampled spans to its log. Settings → Platform Configuration → Tracing shows where spans go. |
+| `hegemony.audit` logger | Refused requests that name no user (client address and user agent), audit entries a rollback lost, and every audit entry when `HEGEMONY_AUDIT_LOG_MIRROR` is on (a large one with its details shortened). |
+| Traces | With `OTEL_EXPORTER_OTLP_ENDPOINT` set, as the production example sets it, API request spans carry the client address, user agent and path; the bundled collector prints sampled spans to its log. Settings → Platform Configuration → Tracing and metrics shows where spans go. |
 | Other services | Keycloak, Temporal, OpenBao, the S3 gateway and the platform registry write their own logs. |
 
 - **Where:** each container's standard output.

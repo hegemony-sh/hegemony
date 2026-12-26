@@ -1,0 +1,122 @@
+# SPDX-FileCopyrightText: 2026 Rexonix s.r.o.
+# SPDX-FileContributor: Jakub Trávník <jakub.travnik@gmail.com>
+#
+# SPDX-License-Identifier: AGPL-3.0-or-later
+
+# Prometheus alert rules for audit streaming. The API exports the metrics over
+# OTLP when OTEL_EXPORTER_OTLP_METRICS_ENDPOINT is set; the bundled collector
+# serves them at otel-collector:8889/metrics. Load this file through
+# `rule_files` and tune the thresholds to your volume.
+# See docs/features/audit-log.md, "Monitoring the stream".
+#
+# The sink alerts read only the series of the instance that reports itself as
+# lease holder (`and on (job, instance) (... leader == 1)`): after a handover the
+# collector keeps the former holder's last sink figures until metric_expiration,
+# and those must not raise or hold an alert. Test the rules with
+#   promtool test rules deploy/prometheus/audit-stream.rules.test.yml
+#
+# The filter needs each process's own job and instance labels, which the
+# collector sets from service.name and service.instance.id. Prometheus renames
+# them to exported_job/exported_instance unless the scrape job honours them:
+#
+#   scrape_configs:
+#     - job_name: otel-collector
+#       honor_labels: true
+#       static_configs:
+#         - targets: ["otel-collector:8889"]
+
+groups:
+  - name: hegemony-audit-stream
+    rules:
+      - alert: HegemonyAuditStreamNoLeader
+        # No API instance holds the delivery lease, so nothing is sent. Expected
+        # only when HEGEMONY_AUDIT_STREAM_ENABLED=false everywhere.
+        expr: max(hegemony_audit_stream_leader) == 0 or absent(hegemony_audit_stream_leader)
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: No API instance is sending audit entries to sinks
+          description: >-
+            No instance has held the audit stream lease for 5 minutes. Check
+            that the API is running and HEGEMONY_AUDIT_STREAM_ENABLED is on.
+
+      - alert: HegemonyAuditSinkFailing
+        # A receiver refused in a way resending will not fix. Nothing more is
+        # sent until an admin saves a change to the sink.
+        expr: >-
+          max(hegemony_audit_stream_sinks{sink_state="failing"}
+            and on (job, instance) (hegemony_audit_stream_leader == 1)) > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $value }} audit sink(s) stopped after a permanent error"
+          description: >-
+            Open Settings → Audit Streaming, read the sink's last error, fix
+            the settings or the receiver and save the sink to resume delivery.
+
+      - alert: HegemonyAuditSinkRetrying
+        # The receiver has been down, slow or busy for a while.
+        expr: >-
+          max(hegemony_audit_stream_sinks{sink_state="retrying"}
+            and on (job, instance) (hegemony_audit_stream_leader == 1)) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value }} audit sink(s) retrying for 15 minutes"
+          description: >-
+            A receiver keeps failing. Entries wait and are sent once it
+            answers, but they are held only up to HEGEMONY_AUDIT_STREAM_MAX_HOLD_DAYS.
+
+      - alert: HegemonyAuditSinkDisabled
+        # A turned-off sink holds nothing back from retention, so its receiver
+        # misses entries for as long as it stays off.
+        expr: >-
+          max(hegemony_audit_stream_sinks{sink_state="disabled"}
+            and on (job, instance) (hegemony_audit_stream_leader == 1)) > 0
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value }} audit sink(s) turned off for an hour"
+          description: >-
+            A disabled sink receives nothing and retention does not hold its
+            entries. Turn it back on or delete it if it is no longer used.
+
+      - alert: HegemonyAuditSinkLagging
+        # Many entries waiting and the count not falling.
+        expr: >-
+          max by (sink_name) (hegemony_audit_stream_lag
+            and on (job, instance) (hegemony_audit_stream_leader == 1)) > 10000
+          and max by (sink_name) (delta(hegemony_audit_stream_lag[15m])
+            and on (job, instance) (hegemony_audit_stream_leader == 1)) >= 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Audit sink {{ $labels.sink_name }} is {{ $value }} entries behind"
+          description: >-
+            The sink is not catching up. Check its state and last error, and
+            the receiver's capacity.
+
+      - alert: HegemonyAuditSinkMissedEntries
+        # Retention deleted entries before the sink received them; the sink
+        # recorded an audit_stream.gap entry naming the seq range. increase()
+        # cannot see a counter whose first sample is already above zero (a
+        # process's first gap for a sink), so new series count as well.
+        expr: >-
+          sum by (sink_name) (increase(hegemony_audit_stream_missed_total[1h])) > 0
+          or
+          sum by (sink_name) (
+            hegemony_audit_stream_missed_total
+            unless hegemony_audit_stream_missed_total offset 1h
+          ) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "Audit sink {{ $labels.sink_name }} missed {{ $value }} entries"
+          description: >-
+            Entries were deleted before delivery. Pull the missing seq range
+            from the export API if the receiver must have them.

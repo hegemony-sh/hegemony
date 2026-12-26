@@ -361,6 +361,25 @@ async def test_a_stored_value_applies_at_once_and_is_audited(
 
 
 @pytest.mark.asyncio
+async def test_a_setting_answers_to_its_1_0_name(api_client, db_session, restore_settings) -> None:
+    """A script written for 1.0 keeps working; the value is stored under today's name."""
+    from sqlalchemy import select
+
+    from apps.api.models import PlatformSettingOverride
+
+    path = "/settings/platform-configuration/bff_ticket_redis_socket_timeout_seconds"
+    stored = await api_client.put(path, json={"value": 4})
+
+    assert stored.status_code == 200, stored.text
+    assert stored.json()["key"] == "bff_ticket_valkey_socket_timeout_seconds"
+    assert (await db_session.execute(select(PlatformSettingOverride.key))).scalars().all() == [
+        "bff_ticket_valkey_socket_timeout_seconds"
+    ]
+    assert (await api_client.delete(path)).status_code == 200
+    assert (await db_session.execute(select(PlatformSettingOverride.key))).first() is None
+
+
+@pytest.mark.asyncio
 async def test_an_invalid_value_is_refused_with_the_reason(api_client, restore_settings) -> None:
     response = await api_client.put(
         "/settings/platform-configuration/worker_heartbeat_interval_seconds", json={"value": 0}

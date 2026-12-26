@@ -26,6 +26,20 @@ _LEGACY_TICKET_STORE_ENV = {
     for suffix in ("URL", "SOCKET_CONNECT_TIMEOUT_SECONDS", "SOCKET_TIMEOUT_SECONDS")
 }
 
+# Settings renamed since 1.0 that can be stored under Settings -> Platform
+# Configuration: old name -> new name. An export made before the rename, or a
+# script that writes the setting, still uses the old one.
+_RENAMED_SETTINGS = {
+    f"bff_ticket_redis_{suffix}": f"bff_ticket_valkey_{suffix}"
+    for suffix in ("socket_connect_timeout_seconds", "socket_timeout_seconds")
+}
+
+
+def current_setting_name(name: str) -> str:
+    """The name of a setting today, given that name or the one it had in 1.0."""
+    return _RENAMED_SETTINGS.get(name, name)
+
+
 # Placeholder tokens shipped in .env examples and the demo stack.
 # Production must never run with one of these well-known values.
 KNOWN_PLACEHOLDER_TOKENS = frozenset(
@@ -87,6 +101,16 @@ class Settings(BaseSettings):
             "Full URL that every process sends its trace spans to over OTLP/HTTP, "
             "path included (http://otel-collector:4318/v1/traces). Unset sends no spans. "
             "Env: OTEL_EXPORTER_OTLP_ENDPOINT"
+        ),
+    )
+    otel_exporter_otlp_metrics_endpoint: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT"),
+        description=(
+            "Full URL that every process sends its metrics to over OTLP/HTTP, path included "
+            "(http://otel-collector:4318/v1/metrics), once a minute unless "
+            "OTEL_METRIC_EXPORT_INTERVAL (milliseconds) says otherwise. Unset sends no "
+            "metrics. Env: OTEL_EXPORTER_OTLP_METRICS_ENDPOINT"
         ),
     )
     otel_traces_exporter: str = Field(
@@ -618,6 +642,15 @@ class Settings(BaseSettings):
             "Env: HEGEMONY_MAINTENANCE_AUDIT_LOG_RETENTION_MAX_BATCHES"
         ),
     )
+    maintenance_file_upload_expiry_interval_seconds: int = Field(
+        default=3600,
+        ge=0,
+        description=(
+            "Interval for the job that discards resumable file uploads left unfinished "
+            "for HEGEMONY_FILE_UPLOAD_EXPIRY_HOURS, in seconds. 0 disables the job. "
+            "Env: HEGEMONY_MAINTENANCE_FILE_UPLOAD_EXPIRY_INTERVAL_SECONDS"
+        ),
+    )
     maintenance_internal_idempotency_key_pruning_interval_seconds: int = Field(
         default=3600,
         ge=0,
@@ -771,6 +804,17 @@ class Settings(BaseSettings):
         description=(
             "Profiles processed per platform sync maintenance tick. "
             "Env: HEGEMONY_MAINTENANCE_PLATFORM_SYNC_BATCH_SIZE"
+        ),
+    )
+    maintenance_connection_check_interval_seconds: int = Field(
+        default=900,
+        ge=0,
+        description=(
+            "How often each enabled secret backend and each file repository has its "
+            "connection tested, in seconds. The result is the health shown in Settings. "
+            "Each test calls the external service, so raise this for a service that limits "
+            "or charges for calls. 0 disables the job. "
+            "Env: HEGEMONY_MAINTENANCE_CONNECTION_CHECK_INTERVAL_SECONDS"
         ),
     )
     maintenance_inventory_provider_sync_interval_seconds: int = Field(
@@ -980,12 +1024,13 @@ class Settings(BaseSettings):
     # BFF session-ticket storage backend
     # Ticket store variables used the older store's name until 1.1. Those
     # names are still read when the new ones are unset, so an existing
-    # deployment keeps working; the docs only name the new ones.
+    # deployment keeps working; the docs list them as deprecated aliases.
     bff_ticket_store: str = Field(
         default="memory",
         description=(
             "Backend for BFF session tickets: 'memory' (single API instance only) or "
-            "'valkey' (required for load-balanced/multi-replica deployments). "
+            "'valkey' (required for load-balanced/multi-replica deployments); 'redis' is a "
+            "deprecated alias of 'valkey'. "
             "Env: HEGEMONY_BFF_TICKET_STORE"
         ),
     )
@@ -1005,7 +1050,8 @@ class Settings(BaseSettings):
         ),
         description=(
             "Valkey connection URL for the BFF ticket store, e.g. valkey://valkey:6379/0. "
-            "Required when bff_ticket_store='valkey'. Env: HEGEMONY_BFF_TICKET_VALKEY_URL"
+            "Required when bff_ticket_store='valkey'. Env: HEGEMONY_BFF_TICKET_VALKEY_URL "
+            f"(deprecated alias: {_LEGACY_TICKET_STORE_ENV['URL']})"
         ),
     )
     bff_ticket_valkey_socket_connect_timeout_seconds: float = Field(
@@ -1018,7 +1064,8 @@ class Settings(BaseSettings):
         description=(
             "Socket connect timeout in seconds for the Valkey-backed BFF ticket store. "
             "Keep this short so ticket issuance/consumption fails fast when Valkey is "
-            "unreachable. Env: HEGEMONY_BFF_TICKET_VALKEY_SOCKET_CONNECT_TIMEOUT_SECONDS"
+            "unreachable. Env: HEGEMONY_BFF_TICKET_VALKEY_SOCKET_CONNECT_TIMEOUT_SECONDS "
+            f"(deprecated alias: {_LEGACY_TICKET_STORE_ENV['SOCKET_CONNECT_TIMEOUT_SECONDS']})"
         ),
     )
     bff_ticket_valkey_socket_timeout_seconds: float = Field(
@@ -1031,7 +1078,8 @@ class Settings(BaseSettings):
         description=(
             "Socket read/write timeout in seconds for the Valkey-backed BFF ticket store. "
             "Keep this short so SSE auth degrades quickly when Valkey is unhealthy. "
-            "Env: HEGEMONY_BFF_TICKET_VALKEY_SOCKET_TIMEOUT_SECONDS"
+            "Env: HEGEMONY_BFF_TICKET_VALKEY_SOCKET_TIMEOUT_SECONDS "
+            f"(deprecated alias: {_LEGACY_TICKET_STORE_ENV['SOCKET_TIMEOUT_SECONDS']})"
         ),
     )
 
@@ -1112,6 +1160,90 @@ class Settings(BaseSettings):
             "Also write every committed audit entry to the structured log (logger "
             "hegemony.audit) for log shipping. Entries lost to a rollback and failed "
             "writes are always logged, mirror or not. Env: HEGEMONY_AUDIT_LOG_MIRROR"
+        ),
+    )
+
+    audit_stream_enabled: bool = Field(
+        default=True,
+        description=(
+            "Run the audit stream dispatcher in this API process. It sends the audit log to "
+            "the sinks configured under Settings; with none configured it does no work. "
+            "Every instance runs it and one at a time sends (a lease in the database). "
+            "Env: HEGEMONY_AUDIT_STREAM_ENABLED"
+        ),
+    )
+
+    audit_stream_poll_seconds: float = Field(
+        default=2.0,
+        gt=0,
+        le=300,
+        description=(
+            "Seconds the audit stream dispatcher waits between passes when it has nothing "
+            "left to send. Env: HEGEMONY_AUDIT_STREAM_POLL_SECONDS"
+        ),
+    )
+
+    audit_stream_lease_seconds: int = Field(
+        default=30,
+        ge=5,
+        le=3600,
+        description=(
+            "How long the API instance running the audit stream dispatcher holds its lease "
+            "without renewing it; another instance takes over after that. "
+            "Env: HEGEMONY_AUDIT_STREAM_LEASE_SECONDS"
+        ),
+    )
+
+    audit_stream_send_timeout_seconds: float = Field(
+        default=30.0,
+        gt=0,
+        le=600,
+        description=(
+            "Upper bound in seconds for one batch sent to an audit sink; a send that takes "
+            "longer counts as a failure that may pass and is retried. "
+            "Env: HEGEMONY_AUDIT_STREAM_SEND_TIMEOUT_SECONDS"
+        ),
+    )
+
+    audit_stream_max_backoff_seconds: int = Field(
+        default=300,
+        ge=1,
+        le=86400,
+        description=(
+            "Longest wait in seconds between retries to an audit sink that keeps failing. "
+            "Env: HEGEMONY_AUDIT_STREAM_MAX_BACKOFF_SECONDS"
+        ),
+    )
+
+    audit_stream_max_hold_days: int = Field(
+        default=30,
+        ge=1,
+        description=(
+            "Retention keeps audit entries an enabled sink has not received yet, for at "
+            "most this many days past their retention period. After that they are deleted "
+            "and the sink's next delivery records an audit_stream.gap entry. "
+            "Env: HEGEMONY_AUDIT_STREAM_MAX_HOLD_DAYS"
+        ),
+    )
+
+    audit_stream_instance_id: str = Field(
+        default="hegemony",
+        min_length=1,
+        max_length=128,
+        pattern=r"^[A-Za-z0-9._-]+$",
+        description=(
+            "Names this installation in streamed audit events: the CloudEvents source "
+            "(urn:hegemony:<id>), the syslog host name and request headers. "
+            "Env: HEGEMONY_AUDIT_STREAM_INSTANCE_ID"
+        ),
+    )
+
+    audit_stream_allow_local_destinations: bool = Field(
+        default=False,
+        description=(
+            "Let audit sinks connect to loopback and link-local addresses, cloud metadata "
+            "endpoints included. Off by default; turn on only for a receiver on the API's "
+            "own host. Env: HEGEMONY_AUDIT_STREAM_ALLOW_LOCAL_DESTINATIONS"
         ),
     )
 
@@ -1235,7 +1367,8 @@ class Settings(BaseSettings):
     sandbox_api_base_url: str = Field(
         default="",
         description=(
-            "Base URL step containers use to reach the API (managed state). Empty uses "
+            "Base URL step containers use to reach the API (managed state, download links "
+            "for run source files). Empty uses "
             "HEGEMONY_API_BASE_URL; the worker resolves its host name and hands the "
             "address to the container. Env: HEGEMONY_SANDBOX_API_BASE_URL"
         ),
@@ -1325,6 +1458,16 @@ class Settings(BaseSettings):
         default=4_294_967_296,  # 4 GB
         description="Maximum allowed file size in bytes",
     )
+    file_upload_expiry_hours: int = Field(
+        default=24,
+        ge=1,
+        le=720,
+        description=(
+            "How long a resumable file upload may stay unfinished, in hours. After it, "
+            "the upload and the parts it sent are discarded and the file must be sent again. "
+            "Env: HEGEMONY_FILE_UPLOAD_EXPIRY_HOURS"
+        ),
+    )
 
     run_artifact_max_file_size_bytes: int = Field(
         default=52_428_800,  # 50 MB
@@ -1332,6 +1475,31 @@ class Settings(BaseSettings):
         description="Maximum size in bytes for a downloadable binary run artifact. "
         "Generated files larger than this are skipped. "
         "Env: HEGEMONY_RUN_ARTIFACT_MAX_FILE_SIZE_BYTES",
+    )
+
+    run_source_max_bytes: int = Field(
+        default=268_435_456,  # 256 MiB
+        gt=0,
+        description="Maximum size in bytes of one run source a step copies into its "
+        "container: the files of a Git repository folder at the commit a run pins (symbolic "
+        "links left out), or of a file-repository folder. A run whose source is larger is "
+        "refused before it starts. Files a step takes by download link do not count. "
+        "Env: HEGEMONY_RUN_SOURCE_MAX_BYTES",
+    )
+    run_source_max_files: int = Field(
+        default=10_000,
+        gt=0,
+        description="Maximum number of files in one file-repository run source. A run whose "
+        "source holds more is refused before it starts. "
+        "Env: HEGEMONY_RUN_SOURCE_MAX_FILES",
+    )
+    run_source_max_links: int = Field(
+        default=100,
+        gt=0,
+        description="Maximum number of files in one file-repository run source that a step "
+        "takes by download link (one link per file). A run whose source holds more is "
+        "refused before it starts; copy larger folders instead. "
+        "Env: HEGEMONY_RUN_SOURCE_MAX_LINKS",
     )
 
     # ================================

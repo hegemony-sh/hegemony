@@ -15,13 +15,8 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-  getDevice,
-  createDevice,
-  updateDevice,
-  listSites,
-  getInstalledPlugins,
-} from '../api/client';
+import { useDeviceTransportOptions } from '@/hooks/useDeviceTransportOptions';
+import { getDevice, createDevice, updateDevice, listSites } from '../api/client';
 import type { DeviceAccessConfig, DeviceCreate, Site } from '../api/contract';
 import { apiDefaults } from '../api/contract';
 import { EmptyState } from '@/components/EmptyState';
@@ -107,6 +102,13 @@ function scopedFlagOr(
   return typeof value === 'boolean' ? value : fallback;
 }
 
+/** A port number from a form field, or null when it is blank or no port. */
+function parsePort(value: string): number | null {
+  // Number(), not parseInt(): see the jump host port below.
+  const port = Number(value.trim());
+  return value.trim() && Number.isInteger(port) && port >= 1 && port <= 65535 ? port : null;
+}
+
 function hasScope(config: DeviceAccessConfig | undefined, scope: string): boolean {
   const scoped = config?.[scope];
   return !!scoped && typeof scoped === 'object' && !Array.isArray(scoped);
@@ -132,7 +134,7 @@ function buildAccessConfig(
     winrmPort: string;
     winrmHttps: boolean;
     winrmVerifyTls: boolean;
-    winrmCaCertRef: string;
+    gnmiPort: string;
   },
   existing?: DeviceAccessConfig,
 ): DeviceAccessConfig {
@@ -195,7 +197,6 @@ function buildAccessConfig(
     const winrm = scope('winrm');
     setOrDelete(winrm, 'username_ref', values.winrmUsernameRef);
     setOrDelete(winrm, 'password_ref', values.winrmPasswordRef);
-    setOrDelete(winrm, 'ca_cert_ref', values.winrmCaCertRef);
     // Stored only when they differ from the defaults (HTTPS, certificate checked).
     if (values.winrmHttps) delete winrm.https;
     else winrm.https = false;
@@ -210,6 +211,12 @@ function buildAccessConfig(
   } else {
     accessConfig.winrm = {};
   }
+
+  // gNMI: the gnmi steps dial this port for the device instead of the step's.
+  // Clearing it drops the scope (empty scopes are removed below).
+  const gnmiPort = parsePort(values.gnmiPort);
+  if (gnmiPort !== null) scope('gnmi').port = gnmiPort;
+  else if (hasScope(accessConfig, 'gnmi')) delete scope('gnmi').port;
 
   for (const name of Object.keys(accessConfig)) {
     const scoped = accessConfig[name];
@@ -255,14 +262,6 @@ export default function DeviceForm() {
     queryFn: () => listSites(undefined, true),
   });
 
-  // Installed device-transport plugins drive the SSH transport options
-  const { data: installedPlugins } = useQuery({
-    queryKey: ['installed-plugins'],
-    queryFn: getInstalledPlugins,
-    staleTime: 5 * 60 * 1000,
-    retry: false,
-  });
-
   // Form state
   const [attributes, setAttributes] = useState<AttributeDraft[]>([]);
   const [mgmtIps, setMgmtIps] = useState('');
@@ -291,7 +290,7 @@ export default function DeviceForm() {
   const [winrmPort, setWinrmPort] = useState('');
   const [winrmHttps, setWinrmHttps] = useState(true);
   const [winrmVerifyTls, setWinrmVerifyTls] = useState(true);
-  const [winrmCaCertRef, setWinrmCaCertRef] = useState('');
+  const [gnmiPort, setGnmiPort] = useState('');
 
   const [formInitialized, setFormInitialized] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -306,17 +305,10 @@ export default function DeviceForm() {
   const resolvedSiteId =
     siteId || (mode !== 'create' ? (device?.site_id ?? NONE_VALUE) : NONE_VALUE);
 
-  // Options come from the installed hegemony.device_transports plugins; keep
-  // the current value selectable even if its wheel is gone from this install.
-  const transportOptions = useMemo(() => {
-    const ids = new Set<string>();
-    const group = installedPlugins?.groups.find((g) => g.group === 'hegemony.device_transports');
-    for (const t of group?.types ?? []) if (t.type_name) ids.add(t.type_name);
-    if (ids.size === 0) ids.add('netmiko');
-    // Radix Select forbids an empty-string item value, so never add ''.
-    if (sshTransport && sshTransport !== NONE_VALUE) ids.add(sshTransport);
-    return [...ids].sort();
-  }, [installedPlugins, sshTransport]);
+  // Options come from the installed hegemony.device_transports plugins.
+  const { ids: transportOptions } = useDeviceTransportOptions(
+    sshTransport !== NONE_VALUE ? sshTransport : undefined,
+  );
 
   const formSnapshot = useMemo(
     () =>
@@ -348,12 +340,13 @@ export default function DeviceForm() {
         winrmPort,
         winrmHttps,
         winrmVerifyTls,
-        winrmCaCertRef,
+        gnmiPort,
       }),
     [
       attributes,
       mgmtIps,
       enablePasswordRef,
+      gnmiPort,
       hostname,
       jumpAllowLegacy,
       jumpHost,
@@ -372,7 +365,6 @@ export default function DeviceForm() {
       sshTransport,
       sshUsernameRef,
       tags,
-      winrmCaCertRef,
       winrmEnabled,
       winrmHttps,
       winrmPasswordRef,
@@ -412,7 +404,7 @@ export default function DeviceForm() {
         winrmPort: '',
         winrmHttps: true,
         winrmVerifyTls: true,
-        winrmCaCertRef: '',
+        gnmiPort: '',
       });
     }
 
@@ -450,7 +442,7 @@ export default function DeviceForm() {
       winrmPort: scopedNumber(device.access_config, 'winrm', 'port'),
       winrmHttps: scopedFlagOr(device.access_config, 'winrm', 'https', true),
       winrmVerifyTls: scopedFlagOr(device.access_config, 'winrm', 'verify_tls', true),
-      winrmCaCertRef: scopedRef(device.access_config, 'winrm', 'ca_cert_ref'),
+      gnmiPort: scopedNumber(device.access_config, 'gnmi', 'port'),
     });
   }, [device, mode]);
 
@@ -507,7 +499,7 @@ export default function DeviceForm() {
     setWinrmPort(scopedNumber(device.access_config, 'winrm', 'port'));
     setWinrmHttps(scopedFlagOr(device.access_config, 'winrm', 'https', true));
     setWinrmVerifyTls(scopedFlagOr(device.access_config, 'winrm', 'verify_tls', true));
-    setWinrmCaCertRef(scopedRef(device.access_config, 'winrm', 'ca_cert_ref'));
+    setGnmiPort(scopedNumber(device.access_config, 'gnmi', 'port'));
     setTags(tagsToChips(effectiveTags(device)));
 
     setFormInitialized(true);
@@ -581,7 +573,7 @@ export default function DeviceForm() {
             winrmPort,
             winrmHttps,
             winrmVerifyTls,
-            winrmCaCertRef,
+            gnmiPort,
           },
           mode === 'create' ? undefined : device?.access_config,
         ),
@@ -1130,21 +1122,6 @@ export default function DeviceForm() {
                       />
                     </div>
 
-                    <div className="space-y-1.5">
-                      <Label htmlFor="winrmCaCertRef">CA Certificate Ref</Label>
-                      <Input
-                        id="winrmCaCertRef"
-                        value={winrmCaCertRef}
-                        disabled={!winrmHttps || !winrmVerifyTls}
-                        onChange={(e) => setWinrmCaCertRef(e.target.value)}
-                        placeholder="{{ secret('vault://win/ca_pem') }}"
-                      />
-                      <p className="text-xs text-muted-foreground">
-                        Optional. The CA that signed the host&apos;s certificate, when the
-                        worker&apos;s own trust store does not have it.
-                      </p>
-                    </div>
-
                     <div className="space-y-1.5 md:col-span-2">
                       <label
                         htmlFor="winrmHttps"
@@ -1170,12 +1147,37 @@ export default function DeviceForm() {
                         Check the host&apos;s TLS certificate
                       </label>
                       <p className="text-xs text-muted-foreground">
-                        Keep both on. Over plain HTTP the messages are still encrypted with the NTLM
-                        session key, but the host is not authenticated.
+                        Keep both on. The certificate is checked against the worker&apos;s trust
+                        store plus the organization&apos;s Trusted CAs (Settings). Over plain HTTP
+                        the messages are still encrypted with the NTLM session key, but the host is
+                        not authenticated.
                       </p>
                     </div>
                   </div>
                 )}
+              </div>
+              <div className="border-t border-border pt-4 space-y-3">
+                <h4 className="text-sm font-medium text-foreground">
+                  gNMI (gRPC Network Management Interface)
+                </h4>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="gnmiPort">gNMI Port</Label>
+                    <Input
+                      id="gnmiPort"
+                      type="number"
+                      min={1}
+                      max={65535}
+                      value={gnmiPort}
+                      onChange={(e) => setGnmiPort(e.target.value)}
+                      placeholder="The step's port (9339 by default)"
+                    />
+                  </div>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Only when this device serves gNMI on another port than the gnmi steps name, for
+                  example 57400 on Nokia SR Linux. The steps log in with the SSH settings above.
+                </p>
               </div>
             </div>
 

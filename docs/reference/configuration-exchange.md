@@ -147,6 +147,15 @@ A bundle that names a file by id imports it as it is.
 The flow editor's YAML tab shows devices and files the same way, and turns
 them back into ids when you save.
 
+A step's handler settings go under `params`. Older flows may keep some under
+`config`, which is deprecated: the import moves those settings into
+`params` (a key set under both keeps its `params` value, as it did at run
+time), leaves `config` empty, and lists each such step as a warning in the
+preview and the import result. Move the settings to `params` in the source
+file to clear the warning. Container steps take their settings from `params`
+only, so their `config` is not moved: the import drops it with a warning in
+the log, as before.
+
 ## Form compatibility
 
 Exports use `schema_version: 3` and store a flow's run-input form under
@@ -501,6 +510,7 @@ flow_defaults:
     handler: null
     policy: null
     mounted_files: null
+    transport: null
     trigger_limit: null
     join_mode: null
     failure_policy: null

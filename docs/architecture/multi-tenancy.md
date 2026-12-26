@@ -52,7 +52,11 @@ order is:
 3. **Sole membership.** No header and the caller belongs to exactly one
    org → that org.
 4. **Platform-admin default.** A platform admin (see below) with no header
-   and no single membership falls back to the `default` org.
+   and no single membership falls back to the `default` org. So does a
+   *platform auditor token* (a platform PAT whose scopes are exactly
+   `auditor`) with no header, even while the `default` org is deactivated,
+   since the org is only a placeholder for it; it may then call only the
+   audit-log routes, which read every organization for it.
 5. **Unresolvable.** No memberships → **403**; multiple memberships with no
    header → **400** (`X-Org-Id` required).
 
@@ -148,7 +152,7 @@ that is intentionally common.
 | Postgres database | Shared | `org_id` column + session-level query net + explicit `org_filter()` |
 | Temporal namespace + task queue | Shared | `workflow_id` prefixed `‹slug›--‹run_id›`; `org_id`/`org_slug` in workflow memo; the `runs` row is org-scoped |
 | Secret store (OpenBao) | Shared backend | Secret paths namespaced `orgs/‹slug›/secrets/…`; paths outside `orgs/` belong to the default org; browse/discovery filters foreign namespaces |
-| Object storage (S3) | Shared bucket | Each org gets an org-scoped `file_repositories` row pointing at the shared bucket, provisioned automatically on org creation; non-default orgs get an isolated key prefix `‹s3_prefix›/orgs/‹slug›/…`. Objects also hang off org-scoped rows (`stored_files`, `run_artifacts`) |
+| Object storage (S3) | Shared bucket | Each org gets an org-scoped `file_repositories` row pointing at the shared bucket, provisioned automatically on org creation; non-default orgs get an isolated key prefix `‹s3_prefix›/orgs/‹slug›/…`. Objects also hang off org-scoped rows (`stored_files`, `run_artifacts`, `run_sources`) |
 | Worker pool / scheduler | Shared | Execution infra is org-agnostic; each run carries its org context |
 
 Explicitly **not** per-tenant (by design): per-org Keycloak realms, per-org
@@ -176,6 +180,9 @@ parent) in the [scope matrix](#scope-matrix) below.
 | `worker_heartbeats`, `maintenance_jobs` | Shared worker/scheduler state |
 | `internal_idempotency_keys` | Kept answers of services' internal writes, keyed by kind of service; a replay goes only to the same kind of service, method and path ([Repeated Writes](auth.md#repeated-writes)) |
 | `inventory_schema_cache` | Shared API structure of inventory sources; never credentials, rows or custom-field values |
+| `audit_log_sequence` | One counter: the highest audit-log `seq` given, for the whole journal ([Exporting the log](../features/audit-log.md#exporting-the-log)) |
+| `audit_sinks` | Audit stream destinations; each receives every organization's entries, so only a platform admin manages them ([Streaming the log](../features/audit-log.md#streaming-the-log)) |
+| `audit_stream_lease` | Which API instance sends the audit stream; one row, no tenant data |
 | `config_exchange_locks` | Cross-org CX coordination locks |
 | `platform_extensions` | Which installed extensions a platform admin enabled |
 | `platform_setting_overrides` | Platform settings a platform admin changed in the UI ([Platform Configuration](../features/platform-configuration.md)) |
@@ -217,7 +224,8 @@ new model cannot silently dodge tenancy).
   org_idp_mappings, secrets_backends, permission_overrides,
   permission_action_overrides, permission_step_up_overrides,
   worker_heartbeats, maintenance_jobs, internal_idempotency_keys,
-  config_exchange_locks, platform_extensions, platform_setting_overrides.
+  config_exchange_locks, platform_extensions, platform_setting_overrides,
+  audit_log_sequence.
 
 An extension's own tables (its migrations create them, see
 [Extensions](../development/extensions.md#tables-of-its-own)) are not in
@@ -370,7 +378,9 @@ admins toggle it per org.
 - **Bound PAT** — locked to its org; a conflicting `X-Org-Id` → 403. Org
   admins may mint only org-bound PATs.
 - **Platform PAT** (`NULL` org) — admin-only to mint; selects an org via
-  `X-Org-Id`.
+  `X-Org-Id`. One whose scopes are exactly `auditor` is a platform auditor
+  token: it reads the audit log of every organization and may call no other
+  org-scoped route.
 
 A run step's token (`run_access_tokens`, org derived through its run) is bound
 the same way: to its run's organization, with no header override. Managed

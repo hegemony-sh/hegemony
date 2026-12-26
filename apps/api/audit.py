@@ -13,7 +13,6 @@ better; the data rules (vocabulary, redaction, diff, digests) live in
 :mod:`packages.core.audit`. See ``docs/development/audit-logging.md``.
 """
 
-import json
 import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -21,7 +20,7 @@ from enum import Enum
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import delete, select, text
+from sqlalchemy import and_, delete, func, or_, select, text
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -29,10 +28,12 @@ from packages.core.audit import (
     AUDIT_RESOURCE_NAME_ATTRS,
     compute_changes,
     derive_resource_name,
+    details_size,
     digest_value,
     is_valid_event_type,
     redact_changes,
     redact_for_audit,
+    shrink_details,
 )
 from packages.core.enums import AuditAction, AuditOutcome, AuditResourceType
 from packages.core.extensions import extension_audit_vocabulary
@@ -114,67 +115,18 @@ def _entity_display_name(entity: Any) -> str | None:
     return None
 
 
-#: Keys :func:`_bound_details` gives up last, in the order it gives them up.
-#: The snapshots go first because the ``changes`` map already says what moved
-#: between them; the diff itself goes only when nothing else is left.
-_DETAILS_SHED_ORDER = ("before", "after")
-
-#: Never digested: without these an entry stops being readable at all.
-_DETAILS_KEPT = frozenset({"request", "truncated", "reason", "status_code", "operation"})
-
-
-def _details_size(value: Any) -> int:
-    return len(json.dumps(value, default=str).encode("utf-8"))
-
-
 def _bound_details(details: dict[str, Any]) -> dict[str, Any]:
     """Keep one entry's details under ``audit_details_max_bytes``.
 
-    Over the limit, values give way to their digests until the entry fits,
-    and it is marked ``truncated``. The snapshots go first, because the
-    field-level ``changes`` already say what moved between them; then the
-    event-specific keys, largest first; then the values inside ``changes``,
-    keeping the field names, because which fields changed is the last thing
-    worth having; and only then ``changes`` itself. A caller that hands over
-    one enormous ``extra_details`` value is bounded like any other.
+    Over the limit, values give way to their digests
+    (:func:`packages.core.audit.shrink_details`) and the details are marked
+    ``truncated``. A caller that hands over one enormous ``extra_details``
+    value is bounded like any other.
     """
     limit = get_settings().audit_details_max_bytes
-    if _details_size(details) <= limit:
+    if details_size(details) <= limit:
         return details
-
-    bounded = dict(details)
-    bounded["truncated"] = True
-    for key in _DETAILS_SHED_ORDER:
-        if key in bounded:
-            bounded[key] = {"truncated": True, **digest_value(bounded[key])}
-    if _details_size(bounded) <= limit:
-        return bounded
-
-    heaviest = sorted(
-        (
-            (key, value)
-            for key, value in bounded.items()
-            if key not in _DETAILS_KEPT and key not in _DETAILS_SHED_ORDER and key != "changes"
-        ),
-        key=lambda item: _details_size(item[1]),
-        reverse=True,
-    )
-    for key, value in heaviest:
-        bounded[key] = {"truncated": True, **digest_value(value)}
-        if _details_size(bounded) <= limit:
-            return bounded
-
-    changes = bounded.get("changes")
-    if isinstance(changes, dict) and changes:
-        # Which fields changed is the last thing worth keeping, so the values
-        # go before the field names do.
-        bounded["changes"] = {
-            field: {"truncated": True, **digest_value(change)} for field, change in changes.items()
-        }
-        if _details_size(bounded) <= limit:
-            return bounded
-        bounded["changes"] = {"truncated": True, **digest_value(changes)}
-    return bounded
+    return shrink_details({**details, "truncated": True}, limit)
 
 
 def _audit_context_org() -> UUID | Unscoped:
@@ -513,6 +465,35 @@ class AuditCleanupResult:
     cutoff: datetime | None
 
 
+async def retention_deletable_clause(db: AsyncSession, cutoff: datetime) -> Any:
+    """Which entries retention may delete: older than ``cutoff``, unless a sink still needs them.
+
+    An enabled audit stream sink (``AuditSink``) that has not received an entry
+    yet holds it: retention keeps every entry numbered after the lowest
+    checkpoint among enabled sinks, and every entry not numbered yet, for up to
+    ``HEGEMONY_AUDIT_STREAM_MAX_HOLD_DAYS`` past ``cutoff``. After that they go
+    too, and the sink's next delivery records an ``audit_stream.gap`` entry.
+    A disabled sink holds nothing.
+    """
+    from .models import AuditSink
+
+    lowest = (
+        await db.execute(
+            select(func.min(AuditSink.delivered_seq)).where(AuditSink.enabled.is_(True))
+        )
+    ).scalar_one_or_none()
+    if lowest is None:
+        return AuditLog.ts < cutoff
+    hold_cutoff = cutoff - timedelta(days=get_settings().audit_stream_max_hold_days)
+    return and_(
+        AuditLog.ts < cutoff,
+        or_(
+            AuditLog.ts < hold_cutoff,
+            and_(AuditLog.seq.is_not(None), AuditLog.seq <= lowest),
+        ),
+    )
+
+
 async def cleanup_old_audit_logs(
     db: AsyncSession,
     *,
@@ -523,7 +504,11 @@ async def cleanup_old_audit_logs(
     """Delete audit log entries older than the configured retention period.
 
     Uses ``audit_retention_days``; unset means keep forever and nothing is
-    deleted. Rows go in bounded batches (ids selected via ``ix_audit_logs_ts_id``,
+    deleted. Entries an enabled audit stream sink has not received yet are
+    kept, for a bounded time (:func:`retention_deletable_clause`); with a sink
+    enabled, every entry is numbered first so a deleted one shows as a gap,
+    and the sequencer lock is held so a sink enabled meanwhile waits. Rows go in
+    bounded batches (ids selected via ``ix_audit_logs_ts_id``,
     then deleted by id) so a large backlog never holds one long lock, and the
     pass records itself as an ``audit_log.pruned`` entry. On PostgreSQL the
     append-only trigger is lifted for this transaction only
@@ -546,6 +531,17 @@ async def cleanup_old_audit_logs(
     if batch_size < 0 or max_batches < 0:
         raise ValueError("batch_size and max_batches must not be negative")
     cutoff = (now or datetime.now(UTC)) - timedelta(days=retention_days)
+    from .models import AuditSink
+    from .services.audit_sequence import lock_audit_sequence, sequence_all_audit_entries
+
+    # Serialise with adding or enabling a sink (they take the same lock), so the
+    # checkpoints read below cannot miss a sink enabled while this pass deletes.
+    await lock_audit_sequence(db)
+    if await db.scalar(select(AuditSink.id).where(AuditSink.enabled.is_(True)).limit(1)):
+        # Number every entry first. An entry deleted unnumbered leaves no hole
+        # in seq, so the sink would never record the audit_stream.gap for it.
+        await sequence_all_audit_entries(db)
+    deletable = await retention_deletable_clause(db, cutoff)
 
     bind = db.bind
     if bind is not None and bind.dialect.name == "postgresql":
@@ -558,7 +554,7 @@ async def cleanup_old_audit_logs(
             (
                 await db.execute(
                     select(AuditLog.id)
-                    .where(AuditLog.ts < cutoff)
+                    .where(deletable)
                     # (ts, id) is both the index this walks and a total order,
                     # so rows sharing a timestamp are batched deterministically
                     # instead of arbitrarily.

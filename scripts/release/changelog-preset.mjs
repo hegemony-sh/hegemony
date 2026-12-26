@@ -9,13 +9,17 @@
 // @semantic-release/commit-analyzer and @semantic-release/release-notes-generator
 // both load it through the `config` option in .releaserc.json, so the version
 // and the notes read a commit the same way. It is the default `angular` preset
-// with three corrections:
+// with four corrections:
 //
 // * `!` before the colon marks a breaking change (`feat(api)!: ...`), as
 //   Conventional Commits says. The angular preset does not know the `!`: it
 //   reads no type from such a header, so the commit released nothing and was
 //   missing from the notes. Without a `BREAKING CHANGE:` footer the subject
 //   becomes the note.
+// * A breaking-change footer counts only as Conventional Commits writes it: in
+//   capitals and with a colon. The parser's own pattern ignores case and takes
+//   a space for the colon, so a sentence in a commit body that wrapped just
+//   before "breaking change" made 2.0.0-rc.1 out of a minor release.
 // * Only `#123`-style references are kept. The generator parses issue
 //   references with the prefixes `#` and `gh-` and links any word after
 //   them, so a commit body that mentions a tool named `gh-aw` would ship as
@@ -25,7 +29,8 @@
 //   footer runs to the end of the commit message, trailers included, so the
 //   notes would carry every `Co-Authored-By:` and `Claude-Session:` line
 //   after each note. Trailing lines of the form `Some-Token: value` are cut
-//   from a note's text; the note itself is untouched.
+//   from a note's text; the note itself is untouched, and so is its first
+//   line, which can look like a trailer (`X-Frame-Options: now required`).
 //
 // Everything else (sections, sorting, templates) is the angular preset's.
 //
@@ -45,9 +50,16 @@ const ISSUE_NUMBER = /^\d+$/;
 export const HEADER = /^(\w*)(?:\(([^)]*)\))?!?: (.*)$/;
 export const BREAKING_HEADER = /^(\w*)(?:\(([^)]*)\))?!: (.*)$/;
 
+// The footer pattern, built from the keywords the parser hands over
+// ("BREAKING CHANGE|BREAKING-CHANGE"). It is the parser's own pattern without
+// its `i` flag and with the colon required.
+export function notesPattern(keywords) {
+  return new RegExp(`^[\\s|*]*(${keywords}):\\s*(.*)`);
+}
+
 export function stripTrailers(text) {
   const lines = String(text).trimEnd().split("\n");
-  while (lines.length > 0) {
+  while (lines.length > 1) {
     const last = lines[lines.length - 1];
     if (last.trim() === "" || TRAILER_LINE.test(last)) {
       lines.pop();
@@ -85,6 +97,7 @@ export default async function preset() {
       ...base.parser,
       headerPattern: HEADER,
       breakingHeaderPattern: BREAKING_HEADER,
+      notesPattern,
       issuePrefixes: ["#"],
     },
     writer: {

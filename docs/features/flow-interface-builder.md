@@ -468,10 +468,32 @@ devices that match then.
 - **Preview** (`POST /flows/{id}/interface/preview-resolve`) resolves the query
   the same way and reports the same refusals as errors.
 
-The run form shows a query default under the device picker and leaves the
-field empty, so run creation applies the query; picking devices replaces it.
-The builder has no query editor yet: set `allow_query` and the query in the
-flow's JSON or through Configuration Exchange.
+While no devices are picked, the run form shows the query in the device field
+itself, for example **Default: devices matching tag.role = edge**. The default
+is not submitted, so run creation applies the query; picking devices replaces
+it. Clearing the picked devices leaves the field empty (**No devices
+selected**) and does not bring the default back.
+
+**In the form editor**, a device field's Properties tab sets all of this:
+
+- **Default** is either **Preselected devices** or a **Device query**. Choosing
+  a query turns on **Allow device queries**, which cannot be turned off while
+  the default is a query. Changing the kind asks first when it would drop
+  devices or filters. Going back to devices leaves queries allowed.
+- **Add filter** adds a site, inventory source, platform, maintenance state,
+  sync status or tag filter with one or several values. Platforms, tag names
+  and tag values are suggested from the first 200 devices of the inventory, and
+  any other text can be typed. A platform matches on part of its name; the other
+  filters match whole values.
+- **Allow device queries** alone lets a schedule, a webhook or an API request
+  send a query to a field that has no query default.
+- **Most devices a query may match** is `query_max_devices`.
+- An unfinished or invalid filter is reported under it. It stays in the form,
+  so the flow does not validate until it is completed or removed: leaving it
+  out would widen the query.
+- **Show matching devices** asks the preview endpoint which devices the query
+  matches now. It uses the field's saved settings, so save the flow after
+  changing them; the query itself need not be saved.
 
 ## Versioning, storage, and export
 

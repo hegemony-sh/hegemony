@@ -4,7 +4,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 
 # OpenTelemetry Collector configuration for Hegemony
-# Receives traces from API and Worker, exports to console/logging
+# Receives traces and metrics from the API, worker and scheduler. Traces go to
+# the console log; metrics are served for Prometheus to scrape on port 8889.
 
 receivers:
   otlp:
@@ -19,12 +20,13 @@ processors:
     timeout: 1s
     send_batch_size: 1024
 
-  # Add resource attributes
+  # Fill deployment.environment only where a process did not set it; the
+  # platform's processes set it from HEGEMONY_ENVIRONMENT.
   resource:
     attributes:
       - key: deployment.environment
         value: dev
-        action: upsert
+        action: insert
 
 exporters:
   # Console/debug output
@@ -39,9 +41,21 @@ exporters:
   #   tls:
   #     insecure: true
 
-  # Prometheus metrics (optional, for future use)
-  # prometheus:
-  #   endpoint: "0.0.0.0:8889"
+  # Metrics for Prometheus to scrape at otel-collector:8889/metrics. The
+  # names follow Prometheus rules (hegemony.audit_stream.lag becomes
+  # hegemony_audit_stream_lag); deploy/prometheus/ has alert rules for them.
+  prometheus:
+    endpoint: "0.0.0.0:8889"
+    # Resource attributes (deployment.environment, service.version) become
+    # labels; service.name and service.instance.id already become job and
+    # instance.
+    resource_constant_labels:
+      included: ["*"]
+      excluded: [service.name, service.instance.id, service.namespace]
+    # Drop a series two minutes after its last update (the default is five),
+    # so a stopped instance stops counting as the lease holder soon. Keep it
+    # above OTEL_METRIC_EXPORT_INTERVAL (60 s) and the scrape interval.
+    metric_expiration: 2m
 
 extensions:
   health_check:
@@ -56,10 +70,10 @@ service:
       receivers: [otlp]
       processors: [batch, resource]
       exporters: [debug]
-    # metrics:
-    #   receivers: [otlp]
-    #   processors: [batch]
-    #   exporters: [prometheus]
+    metrics:
+      receivers: [otlp]
+      processors: [batch, resource]
+      exporters: [prometheus]
     # logs:
     #   receivers: [otlp]
     #   processors: [batch]

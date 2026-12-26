@@ -755,6 +755,32 @@ async def test_a_file_a_flow_names_only_by_id_can_still_be_moved(db_session):
 
 
 @pytest.mark.asyncio
+async def test_a_file_a_flow_names_by_path_cannot_be_renamed(db_session):
+    from apps.api.routers.repositories import update_file
+    from apps.api.schemas import StoredFileUpdate
+
+    with org_context_vars(DEFAULT_ORG_ID):
+        repo = await _repo(db_session, DEFAULT_ORG_ID)
+        stored = await _file(db_session, repo, "cat9k.bin", folder="iosxe")
+        await _flow(db_session, DEFAULT_ORG_ID, "Stage Flow", _step_definition("iosxe/cat9k.bin"))
+
+        with pytest.raises(HTTPException) as exc:
+            await update_file(
+                file_id=stored.id,
+                request=StoredFileUpdate(filename="cat9k-old.bin"),
+                principal=None,
+                org=DEFAULT_ORG_CTX,
+                db=db_session,
+            )
+
+    assert exc.value.status_code == 409
+    assert "Stage Flow" in str(exc.value.detail)
+    assert "renaming it would break them" in str(exc.value.detail)
+    await db_session.refresh(stored)
+    assert stored.filename == "cat9k.bin"
+
+
+@pytest.mark.asyncio
 async def test_a_folder_holding_a_file_a_flow_names_by_path_cannot_be_renamed(
     db_session,
 ):

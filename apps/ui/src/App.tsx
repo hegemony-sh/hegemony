@@ -80,6 +80,7 @@ const RegistryCredentialDetail = lazy(() => import('./pages/RegistryCredentialDe
 const RegistryCredentialForm = lazy(() => import('./pages/RegistryCredentialForm'));
 const SettingsSshHostKeys = lazy(() => import('./pages/SettingsSshHostKeys'));
 const SettingsTrustedCas = lazy(() => import('./pages/SettingsTrustedCas'));
+const SettingsAuditStreaming = lazy(() => import('./pages/SettingsAuditStreaming'));
 const TfStates = lazy(() => import('./pages/TfStates'));
 const TfStateDetail = lazy(() => import('./pages/TfStateDetail'));
 const ExtensionPage = lazy(() => import('./pages/ExtensionPage'));
@@ -459,6 +460,7 @@ export const routeChildren: RouteObject[] = [
   },
   { path: 'settings/ssh-host-keys', element: <SettingsSshHostKeys /> },
   { path: 'settings/trusted-cas', element: <SettingsTrustedCas /> },
+  { path: 'settings/audit-streaming', element: <SettingsAuditStreaming /> },
   // Binary Artifacts moved from Settings to the Artifacts group; the old address still works.
   {
     path: 'settings/binary-artifacts',

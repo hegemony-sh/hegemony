@@ -28,6 +28,8 @@ Task-shaped guides to the screens in the application. Read these if you are runn
 
 - [API Tokens](guides/api-tokens.md)
 - [Approvals](guides/approvals.md)
+- [Approving Changes in Jira](guides/jira-approvals.md)
+- [Approving Changes in ServiceNow](guides/servicenow-approvals.md)
 - [Binary Artifacts](guides/binary-artifacts.md)
 - [Building Flows](guides/flows.md)
 - [Configuration Exchange](guides/configuration-exchange.md)
@@ -102,6 +104,7 @@ How the platform is put together, for readers changing it.
 Getting a real instance up, and what to change before it serves anyone.
 
 - [Instance Bootstrap](instance-bootstrap.md)
+- [Log Shipping](deployment/log-shipping.md)
 - [Personal Data Inventory](deployment/personal-data.md)
 - [Production Hardening](deployment/production-hardening.md)
 - [Self-Hosted Evaluation](deployment/evaluation.md)
@@ -118,6 +121,7 @@ Runbooks and operational guidance for a running deployment.
 - [Removing Hegemony](operations/removal.md)
 - [Temporal Admin Access](operations/temporal-admin-access.md)
 - [Temporal Retention & History Limits](operations/temporal-history-limits.md)
+- [Upgrading Hegemony](operations/upgrading.md)
 - [Upgrading Temporal](operations/temporal-upgrade.md)
 
 ## Development
@@ -130,6 +134,7 @@ Conventions, tooling, and design records for contributors.
 - [Database Migrations](development/migrations.md)
 - [Documentation System](development/documentation-system.md)
 - [Extension Development](development/extensions.md)
+- [Flow End-to-End Tests](development/flow-e2e-tests.md)
 - [Fuzzing](development/fuzzing.md)
 - [Inventory Plugin Development](development/inventory-plugins.md)
 - [Performance Testing](development/performance-testing.md)

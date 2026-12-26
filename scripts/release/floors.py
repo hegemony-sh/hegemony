@@ -7,10 +7,11 @@
 
 Each first-party plugin package is declared as ``hegemony-<pkg>>=X.Y.Z,<X.(Y+1).0``:
 a floor at the version the platform was built against and a one-minor window
-above it. ``[tool.uv.sources]`` overrides every one of them with the editable
-sibling checkout, so uv never enforces the range -- which is exactly why nothing
-noticed when a pin moved past it. Renovate bumps the pins; this script is what
-makes a bump that crosses a floor visible.
+above it. uv resolves the packages from PyPI within those ranges, but a pin
+can still move past one: Renovate bumps ``.github/plugin-pins.json`` without
+touching ``pyproject.toml``, and ``task plugins:link`` (editable checkouts)
+bypasses the ranges. This script is what makes a bump that crosses a floor
+visible.
 
 Two modes::
 

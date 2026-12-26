@@ -14,7 +14,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import case, func, select
 from sqlalchemy.exc import IntegrityError
@@ -52,6 +52,7 @@ from ..models import (
     Run,
     RunArtifact,
     RunEvent,
+    RunSource,
     RunTarget,
     Schedule as ScheduleModel,
     SecretBackend,
@@ -75,6 +76,7 @@ from ..schemas import (
     PlatformSettingsOverridesInternal,
     RegistryCredentialInternal,
     RunCreate,
+    RunSourceInfo,
     ScheduleTriggerResponse,
     UpdateApprovalPayload,
     WindowWaitSettleRequest,
@@ -90,8 +92,10 @@ from ..services.notifications import (
     build_run_context,
     get_notification_destinations_for_event,
     load_flow_notification_override,
+    trigger_notification_workflow,
 )
 from ..services.run_events import append_run_finished_event
+from ..services.run_status_sync import close_dangling_rows
 from ..services.run_tokens import end_run_access
 from ..services.run_windows import settle_window_wait
 from ..services.runs import create_run_from_request
@@ -325,6 +329,25 @@ async def update_run_internal(
     # Track old status for notification
     old_status = run.status
     new_status = RunStatus(update["status"]) if "status" in update else None
+
+    # A cancelled run is over and its cancel has been announced. A worker that
+    # has not noticed yet (or an older one, which reported the cancel as a
+    # failure) must not reopen it or end it another way. Only CANCELLED is
+    # final here: a run may still report over its own FAILED, as an older
+    # run does when a wired output takes it on.
+    if old_status == RunStatus.CANCELLED and new_status not in (None, RunStatus.CANCELLED):
+        logger.info(
+            json.dumps(
+                {
+                    "action": "ignored_status_of_cancelled_run",
+                    "run_id": str(run_id),
+                    "status": new_status.value,
+                }
+            )
+        )
+        # Ends the transaction that holds the row lock.
+        await db.rollback()
+        return {"status": "ok", "notification": None}
 
     if "status" in update:
         run.status = RunStatus(update["status"])
@@ -712,9 +735,9 @@ async def cancel_run_internal(
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, str]:
     """Best-effort internal cancellation for child runs."""
-    from sqlalchemy import update as sql_update
-
-    result = await db.execute(select(Run).where(Run.id == run_id))
+    # Locked until the commit: a second cancel that comes meanwhile waits, then
+    # finds the run cancelled, so run.cancelled is sent once.
+    result = await db.execute(select(Run).where(Run.id == run_id).with_for_update())
     run = result.scalar_one_or_none()
     if not run:
         raise HTTPException(status_code=404, detail="Run not found")
@@ -742,27 +765,10 @@ async def cancel_run_internal(
             detail="Failed to request Temporal cancellation",
         ) from exc
 
-    await db.execute(
-        sql_update(StepRun)
-        .where(
-            StepRun.id.in_(
-                select(ApprovalRequest.step_run_id)
-                .where(ApprovalRequest.run_id == run_id)
-                .where(ApprovalRequest.status == ApprovalStatus.PENDING)
-                .where(ApprovalRequest.step_run_id.is_not(None))
-            )
-        )
-        .where(StepRun.status.in_([StepStatus.PENDING, StepStatus.RUNNING]))
-        .values(status=StepStatus.CANCELLED, finished_at=datetime.now(UTC))
-    )
-    await db.execute(
-        sql_update(ApprovalRequest)
-        .where(ApprovalRequest.run_id == run_id)
-        .where(ApprovalRequest.status == ApprovalStatus.PENDING)
-        .values(status=ApprovalStatus.CANCELLED, decided_at=datetime.now(UTC))
-    )
     run.status = RunStatus.CANCELLED
     run.finished_at = datetime.now(UTC)
+    run.is_paused = False
+    run.paused_at = None
     # Only a parent run's Run Flow step cancels a run through this route.
     parent_name = (
         await db.scalar(select(Run.name).where(Run.id == run.parent_run_id))
@@ -772,8 +778,26 @@ async def cancel_run_internal(
     await append_run_finished_event(
         db, run, actor=f"parent run '{parent_name}'" if parent_name else "parent run"
     )
-    await end_run_access(db, run.id)
+    await close_dangling_rows(db, run, "Run cancelled by its parent run")
     await db.commit()
+
+    # The child's workflow reports no status of its own when it is cancelled,
+    # so its run.cancelled is sent here. The cancel is already durable: a
+    # notification that cannot be sent must not fail it.
+    try:
+        await trigger_notification_workflow(
+            run=run, event=NotificationEvent.RUN_CANCELLED.value, db=db
+        )
+    except Exception as exc:
+        logger.warning(
+            json.dumps(
+                {
+                    "action": "cancel_child_run_notification_failed",
+                    "run_id": str(run_id),
+                    "error": str(exc),
+                }
+            )
+        )
     return {"status": RunStatus.CANCELLED.value, "run_id": str(run.id)}
 
 
@@ -1662,6 +1686,88 @@ async def get_flow_attachments_internal(
     result = await db.execute(select(FlowAttachment).where(FlowAttachment.flow_id == flow_id))
     attachments = result.scalars().all()
     return [AttachmentContent(filename=a.filename, content=a.content) for a in attachments]
+
+
+@router.get(
+    "/runs/{run_id}/sources",
+    response_model=list[RunSourceInfo],
+    responses={404: {"description": "Run not found", "model": ErrorDetail}},
+)
+async def list_run_sources_internal(
+    run_id: UUID,
+    db: AsyncSession = Depends(get_db),
+) -> list[RunSourceInfo]:
+    """The sources the run pinned when it started, for the worker to match a step's.
+
+    A file-repository source lists its pinned files, which a step takes by
+    download link by their ids.
+    """
+    from ..services.run_sources import list_run_source_infos
+
+    if await db.scalar(select(Run.id).where(Run.id == run_id)) is None:
+        raise HTTPException(status_code=404, detail="Run not found")
+    return await list_run_source_infos(db, run_id)
+
+
+@router.get(
+    "/runs/{run_id}/sources/{source_id}/archive",
+    response_class=StreamingResponse,
+    responses={
+        200: {"content": {"application/x-tar": {}}, "description": "The source's tar archive"},
+        404: {"description": "Run source not found", "model": ErrorDetail},
+        503: {"description": "Object storage is not reachable", "model": ErrorDetail},
+    },
+)
+async def download_run_source_internal(
+    run_id: UUID,
+    source_id: UUID,
+    db: AsyncSession = Depends(get_db),
+) -> StreamingResponse:
+    """Stream a run source's tar archive from object storage to the worker.
+
+    The ``X-Hegemony-Sha256`` header carries the archive's SHA-256, which the
+    worker checks before it gives the files to a step.
+    """
+    from ..services.s3_client import (
+        STORE_UNREACHABLE_ERRORS,
+        get_object_info,
+        object_missing,
+        stream_object,
+    )
+
+    source = await db.get(RunSource, source_id)
+    if source is None or source.run_id != run_id:
+        raise HTTPException(status_code=404, detail="Run source not found")
+    if not source.object_key:
+        # A file-repository source its steps take by download link only.
+        raise HTTPException(status_code=404, detail="Run source has no archive")
+    try:
+        await asyncio.to_thread(get_object_info, source.object_bucket, source.object_key)
+    except STORE_UNREACHABLE_ERRORS as exc:
+        raise HTTPException(status_code=503, detail="Object storage is not reachable") from exc
+    except ValueError as exc:
+        # get_object_info wraps every storage error in ValueError; only a
+        # missing key is a 404, anything else (store down, refused) is 503 so
+        # the worker's download retries still apply.
+        if not object_missing(exc):
+            logger.warning(
+                "Run source archive unavailable",
+                extra={"run_id": str(run_id), "source_id": str(source_id), "error": str(exc)},
+            )
+            raise HTTPException(status_code=503, detail="Object storage is not reachable") from exc
+        logger.error(
+            "Run source archive missing",
+            extra={"run_id": str(run_id), "source_id": str(source_id), "error": str(exc)},
+        )
+        raise HTTPException(status_code=404, detail="Run source archive not found") from exc
+    return StreamingResponse(
+        stream_object(source.object_bucket, source.object_key),
+        media_type="application/x-tar",
+        headers={
+            "Content-Length": str(source.size_bytes),
+            "X-Hegemony-Sha256": source.sha256,
+        },
+    )
 
 
 @router.get(

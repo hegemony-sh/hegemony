@@ -12,10 +12,18 @@ every offered option is a successful answer.
 
 from types import SimpleNamespace
 from typing import Any
+from uuid import uuid4
 
 import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from apps.worker.flow_activities import approval_prompt_defaults, build_approval_meta_json
+from apps.api.models import FlowDefinition, Run, StepRun
+from apps.api.routers.internal import get_step_outputs_internal, update_step_run_internal
+from apps.worker.flow_activities import (
+    _build_expression_env,
+    approval_prompt_defaults,
+    build_approval_meta_json,
+)
 from apps.worker.flow_graph_runtime import (
     NODE_TYPE_DECISION,
     GraphRuntime,
@@ -26,6 +34,7 @@ from apps.worker.flow_graph_runtime import (
 from apps.worker.flow_workflow import FlowInput
 from apps.worker.graph_engine.engine import GraphExecutionEngine, _outcome_completes_token
 from apps.worker.graph_engine.state import GraphExecutionState
+from packages.core.enums import RunStatus, StepStatus
 
 OPTIONS = [{"id": "go", "label": "Go ahead"}, {"id": "wait", "label": "Wait"}]
 
@@ -181,11 +190,14 @@ class TestDecisionEngine:
         step_update = next(args for name, args in activities if name == "update_step_status")
         assert step_update[1] == "SUCCESS"
         assert step_update[3] == {
-            "decision": "decided",
-            "option": "wait",
-            "label": "Wait",
-            "actor": "alice",
-            "comment": "after the freeze",
+            "summary": "'Wait' chosen by alice",
+            "output": {
+                "decision": "decided",
+                "option": "wait",
+                "label": "Wait",
+                "actor": "alice",
+                "comment": "after the freeze",
+            },
         }
 
     @pytest.mark.asyncio
@@ -215,12 +227,14 @@ class TestDecisionEngine:
     async def test_blocking_decision_returns_the_option_outcome(self) -> None:
         host = _Host()
 
-        async def _execute_approval_step(step, flow_input):
+        async def _execute_approval_step(step, flow_input, **_kwargs):
             return {"success": True, "outcome": "case:go"}
 
         host._execute_approval_step = _execute_approval_step  # type: ignore[attr-defined]
         engine = _engine(host)
-        assert await engine._execute_approval({"step_id": "pick"}) == "case:go"
+        assert (
+            await engine._execute_approval(GraphExecutionState(), {"step_id": "pick"}) == "case:go"
+        )
 
 
 class TestBlockingDecision:
@@ -293,8 +307,9 @@ class TestBlockingDecision:
         assert waits == [True]
         assert result == {"success": True, "outcome": "case:wait"}
         assert wf._parallel_approval_decisions == {}
-        step_statuses = [a[1] for name, a in calls if name == "update_step_status"]
-        assert step_statuses[-1] == "SUCCESS"
+        step_updates = [a for name, a in calls if name == "update_step_status"]
+        assert step_updates[-1][1] == "SUCCESS"
+        assert step_updates[-1][3]["output"]["option"] == "wait"
 
     @pytest.mark.asyncio
     async def test_the_request_is_created_as_a_decision(
@@ -315,3 +330,95 @@ class TestBlockingDecision:
         assert request.kind == "decision"
         assert request.meta_json["options"] == OPTIONS
         assert request.title == "Decision required: Pick"
+
+
+class TestDecisionOutputReachesLaterSteps:
+    """``steps.<id>.output.option`` after a decision, as docs/guides/approvals.md promises.
+
+    Runs the decision in the engine, stores what the worker sends through the
+    API's step-run update, reads it back from the step-outputs endpoint and
+    evaluates the expression a Set Variables node would.
+    """
+
+    @pytest.mark.asyncio
+    async def test_later_steps_read_the_choice(
+        self,
+        activities: list[tuple[str, tuple]],
+        db_session: AsyncSession,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The choice the worker stores comes back as ``steps.pick.output.*``."""
+        flow = FlowDefinition(
+            id=uuid4(), name="Pick", definition_json={"graph": _graph()}, version=1
+        )
+        run = Run(
+            id=uuid4(),
+            name="pick-run",
+            flow_id=flow.id,
+            flow_version=1,
+            flow_name="Pick",
+            workflow_id=f"wf-{uuid4().hex[:8]}",
+            status=RunStatus.WAITING_APPROVAL,
+        )
+        step_run = StepRun(
+            id=uuid4(),
+            run_id=run.id,
+            step_id="pick",
+            name="Pick",
+            tags_json={},
+            handler="control.decision",
+            sequence=1,
+            status=StepStatus.RUNNING,
+        )
+        db_session.add_all([flow, run, step_run])
+        await db_session.commit()
+
+        host = _Host()
+        state = GraphExecutionState()
+        _pending(state)
+        host._parallel_approval_decisions["appr-1"] = {
+            "approval_id": "appr-1",
+            "decision": "choose",
+            "option": "wait",
+            "option_label": "Wait",
+            "actor": "alice",
+            "comment": "after the freeze",
+        }
+        await _engine(host)._process_approval_decisions(state)
+
+        _sr_id, status, error, result_json = next(
+            args for name, args in activities if name == "update_step_status"
+        )
+        await update_step_run_internal(
+            step_run.id,
+            {"status": status, "error": error, "result_json": result_json},
+            db=db_session,
+        )
+        served = await get_step_outputs_internal(run.id, db=db_session)
+        step_outputs = served.model_dump(mode="json")["step_outputs"]
+
+        async def fake_fetch(_run_id: str) -> dict[str, Any]:
+            return step_outputs
+
+        async def no_variables(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+            return {}
+
+        monkeypatch.setattr("apps.worker.flow_activities._fetch_step_outputs", fake_fetch)
+        monkeypatch.setattr("apps.worker.template_resolver._get_org_variables", no_variables)
+        env = await _build_expression_env(
+            run_id=str(run.id),
+            resolved_inputs=None,
+            run_vars=None,
+            loop_frames=None,
+            flow_name="Pick",
+            run_name="pick-run",
+        )
+
+        def read(expr: str) -> Any:
+            return env.from_string("{{ " + expr + " }}").render()
+
+        assert read("steps.pick.output.option") == "wait"
+        assert read("steps['pick'].output.label") == "Wait"
+        assert read("steps.pick.output.actor") == "alice"
+        assert read("steps.pick.output.comment") == "after the freeze"
+        assert read("steps.pick.summary") == "'Wait' chosen by alice"

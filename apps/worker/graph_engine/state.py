@@ -218,6 +218,17 @@ class GraphExecutionState:
     terminal_reached: bool = False
     terminal_node_id: str | None = None
     terminal_outcome: str | None = None
+    # The first step whose failure outcome (failure, rejected, expired, ...)
+    # had no outgoing edge, so its token was dropped there. A run that then
+    # ends without reaching a terminal failed at this step: it is reported as
+    # the run's failed_at_step_id.
+    unrouted_failure_step_id: str | None = None
+    # That step's own error, when it is the reason to report for the run in
+    # place of the engine's "ended without reaching a terminal node".
+    unrouted_failure_error: str | None = None
+    # node_id -> why a Pause or a blocking approval just failed; the scheduler
+    # takes it when it routes the outcome.
+    step_failure_errors: dict[str, str] = field(default_factory=dict)
 
     # =========================================================================
     # Helper methods (thin wrappers - no behavior change)

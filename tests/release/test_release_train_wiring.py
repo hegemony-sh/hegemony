@@ -255,7 +255,8 @@ def test_the_preset_cleans_a_commit_the_way_the_writer_will() -> None:
     Driven directly, with a commit shaped as the angular transform leaves it:
     the release tooling is not installed here, and the wrapper around it is
     one line the wiring test above pins. A wide gap after a trailer's colon is
-    still a trailer; a one-word ``Note:`` line is prose.
+    still a trailer; a one-word ``Note:`` line is prose. A subject used as the
+    note stays, even when it looks like a trailer.
     """
     preset = (REPO_ROOT / "scripts" / "release" / "changelog-preset.mjs").as_uri()
     script = f"""
@@ -268,8 +269,12 @@ const note = [
   "Claude-Session: https://example.com/session",
   "Docs-Not-Needed: covered elsewhere",
 ].join("\\n");
+const subject = "X-Frame-Options: require SAMEORIGIN";
 const commit = cleanCommit({{
-  notes: [{{ title: "BREAKING CHANGES", text: note }}],
+  notes: [
+    {{ title: "BREAKING CHANGES", text: note }},
+    {{ title: "BREAKING CHANGES", text: subject }},
+  ],
   references: [
     {{ prefix: "#", issue: "123" }},
     {{ prefix: "#", issue: "aw" }},
@@ -290,7 +295,11 @@ process.stdout.write(JSON.stringify(commit));
             {
                 "title": "BREAKING CHANGES",
                 "text": "the note ends here.\nNote: one-word tokens are prose and stay.",
-            }
+            },
+            {
+                "title": "BREAKING CHANGES",
+                "text": "X-Frame-Options: require SAMEORIGIN",
+            },
         ],
         "references": [{"prefix": "#", "issue": "123"}, {"prefix": "gh-", "issue": "45"}],
     }
@@ -339,6 +348,38 @@ process.stdout.write(JSON.stringify({{
         timeout=60,
     )
     assert json.loads(result.stdout) == {"parsed": parsed, "breaking": breaking}
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to run the preset")
+@pytest.mark.parametrize(
+    ("line", "note"),
+    [
+        ("BREAKING CHANGE: the old field is gone", "the old field is gone"),
+        ("BREAKING-CHANGE: the old field is gone", "the old field is gone"),
+        ("BREAKING CHANGE:", ""),
+        ("breaking change and would have made a major version.", None),
+        ("breaking change: in lower case, this is prose", None),
+        ("BREAKING CHANGE could ship unnoticed", None),
+    ],
+)
+def test_only_a_real_footer_marks_a_breaking_change(line: str, note: str | None) -> None:
+    """Prose that wrapped before "breaking change" once released 2.0.0-rc.1."""
+    preset = (REPO_ROOT / "scripts" / "release" / "changelog-preset.mjs").as_uri()
+    script = f"""
+import {{ notesPattern }} from {json.dumps(preset)};
+const match = {json.dumps(line)}.match(notesPattern("BREAKING CHANGE|BREAKING-CHANGE"));
+console.log(JSON.stringify(match ? match[2] : null));
+"""
+    result = subprocess.run(
+        ["node", "--input-type=module", "-e", script],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert json.loads(result.stdout) == note
+    # The parser uses the pattern only if preset() passes it on.
+    text = (REPO_ROOT / "scripts" / "release" / "changelog-preset.mjs").read_text(encoding="utf-8")
+    assert re.search(r"^ +notesPattern,$", text, re.MULTILINE)
 
 
 def test_the_release_page_tells_a_prerelease_from_a_stable_release() -> None:
@@ -584,3 +625,26 @@ def test_the_preset_reaches_the_angular_preset_through_the_release_tools() -> No
     assert 'export { default } from "conventional-changelog-angular";' in reexport
     locked = json.loads((tools / "package-lock.json").read_text(encoding="utf-8"))["packages"]
     assert "node_modules/conventional-changelog-angular" in locked
+
+
+def test_the_plugin_wheel_check_runs_in_ci_and_the_release_gate() -> None:
+    """The Taskfile task, CI and the release gate run one wheel check, after the siblings."""
+    taskfile = yaml.safe_load((REPO_ROOT / "Taskfile.yml").read_text(encoding="utf-8"))
+    (command,) = taskfile["tasks"]["release:plugins:wheels"]["cmds"]
+    assert command == "python3 scripts/release/check-plugin-wheels.py"
+    name = "Check the pinned plugins have wheels for the images' Python"
+    ci = yaml.safe_load((WORKFLOWS / "ci.yml").read_text(encoding="utf-8"))
+    release = yaml.safe_load((WORKFLOWS / "release.yml").read_text(encoding="utf-8"))
+    for steps, before in [
+        (ci["jobs"]["license-compliance"]["steps"], None),
+        (release["jobs"]["release"]["steps"], "Run semantic-release"),
+    ]:
+        names = [s.get("name", s.get("uses", "")) for s in steps]
+        step = steps[names.index(name)]
+        assert step["run"] == command
+        assert names.index("Checkout pinned sibling repos") < names.index(name)
+        assert names.index("Install uv") < names.index(name)
+        if before:
+            assert names.index(name) < names.index(before), (
+                "the gate runs before anything is tagged"
+            )

@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from apps.worker.flow_activities import BranchOutput, SetVarsOutput
+from apps.worker.flow_activities import BranchOutput, SetVarsOutput, StepOutput
 from apps.worker.flow_graph_runtime import GraphRuntime
 from apps.worker.flow_workflow import FlowInput
 from apps.worker.graph_engine import engine as engine_mod
@@ -29,6 +29,9 @@ class _FakeWorkflow:
             warning=lambda *a, **k: None,
             error=lambda *a, **k: None,
         )
+
+    def cancellation_reason(self) -> str | None:
+        return None
 
     async def execute_activity(self, activity_fn, *args, **kwargs):
         name = getattr(activity_fn, "__name__", str(activity_fn))
@@ -184,3 +187,126 @@ async def test_loop_max_iterations_without_edge_fails_run(monkeypatch):
     assert result["success"] is False
     assert "max_iterations" in result["error"]
     assert any(name == "update_run_status" for name, _a, _k in fake.activity_calls)
+
+
+class _RunningWorkflow(_FakeWorkflow):
+    """Enough of the workflow for ``engine.run`` over foreground steps."""
+
+    _is_paused = False
+
+    def info(self):
+        return SimpleNamespace(
+            is_continue_as_new_suggested=lambda: False,
+            get_current_history_length=lambda: 0,
+        )
+
+    async def _wait_if_paused(self, run_id):
+        return None
+
+
+def _step_output(success: bool) -> StepOutput:
+    return StepOutput(
+        success=success,
+        summary="ok" if success else "failed",
+        error=None if success else "assertion failed",
+        metrics={},
+        evidence_count=0,
+        output={},
+    )
+
+
+async def _run_two_step_flow(
+    monkeypatch, *, check_passes: bool, wire_failure: bool, wire_success: bool = True
+) -> tuple:
+    """start -> nap -> check -> never -> end, ``check`` failing unless it passes."""
+    edges = [
+        {"id": "e1", "source": "start", "source_outcome": "start", "target": "nap"},
+        {"id": "e2", "source": "nap", "source_outcome": "success", "target": "check"},
+        {"id": "e4", "source": "never", "source_outcome": "success", "target": "end"},
+    ]
+    if wire_success:
+        edges.append(
+            {"id": "e3", "source": "check", "source_outcome": "success", "target": "never"}
+        )
+    if wire_failure:
+        edges.append({"id": "e5", "source": "check", "source_outcome": "failure", "target": "end"})
+    graph = {
+        "nodes": [
+            {"id": "start", "type": "start", "name": "S"},
+            {"id": "nap", "type": "step", "name": "Nap", "handler": "x.nap"},
+            {"id": "check", "type": "step", "name": "Check", "handler": "x.check"},
+            {"id": "never", "type": "step", "name": "Never", "handler": "x.never"},
+            {"id": "end", "type": "terminal", "name": "T", "terminal_status": "success"},
+        ],
+        "edges": edges,
+    }
+    results = _base_results()
+    results["execute_step"] = lambda args, _k: _step_output(
+        args[0].step_id != "check" or check_passes
+    )
+    fake = _RunningWorkflow(results)
+    monkeypatch.setattr(engine_mod, "workflow", fake)
+    engine = GraphExecutionEngine(
+        wf=fake,  # type: ignore[arg-type]
+        runtime=GraphRuntime.compile(graph),
+        flow_input=FlowInput(
+            run_id="run-1", flow_name="flow", target_devices_by_role={}, params={}, graph={}
+        ),
+    )
+    state = GraphExecutionState()
+    for node_id in engine.runtime.get_initial_nodes():
+        state.enqueue(node_id, None)
+    result = await engine.run(state)
+    statuses = [k["args"] for name, _a, k in fake.activity_calls if name == "update_run_status"]
+    executed = [a[0].step_id for name, a, _k in fake.activity_calls if name == "execute_step"]
+    return result, statuses, executed
+
+
+@pytest.mark.asyncio
+async def test_unrouted_step_failure_names_the_step_the_run_failed_at(monkeypatch):
+    """A step that fails with no failure edge is the run's failed_at_step_id."""
+    result, statuses, executed = await _run_two_step_flow(
+        monkeypatch, check_passes=False, wire_failure=False
+    )
+
+    assert result["success"] is False
+    assert "without reaching a terminal node" in result["error"]
+    assert executed == ["nap", "check"]
+    run_id, status, _error, failed_at_step_id = statuses[-1]
+    assert (run_id, status, failed_at_step_id) == ("run-1", "FAILED", "check")
+
+
+@pytest.mark.asyncio
+async def test_routed_step_failure_is_not_the_run_failure(monkeypatch):
+    """A failure that follows its failure edge to a terminal leaves no failed step."""
+    result, statuses, executed = await _run_two_step_flow(
+        monkeypatch, check_passes=False, wire_failure=True
+    )
+
+    assert result == {"success": True, "terminal_node": "end"}
+    assert executed == ["nap", "check"]
+    assert statuses[-1][1] == "SUCCESS"
+    assert all(len(args) < 4 or args[3] is None for args in statuses)
+
+
+@pytest.mark.asyncio
+async def test_unrouted_success_names_no_failed_step(monkeypatch):
+    """A run that runs out of edges after a success fails without blaming a step."""
+    result, statuses, executed = await _run_two_step_flow(
+        monkeypatch, check_passes=True, wire_failure=False, wire_success=False
+    )
+
+    assert result["success"] is False
+    assert executed == ["nap", "check"]
+    run_id, status, _error, failed_at_step_id = statuses[-1]
+    assert (run_id, status, failed_at_step_id) == ("run-1", "FAILED", None)
+
+
+def test_only_the_first_unrouted_failure_is_kept():
+    state = GraphExecutionState()
+
+    GraphExecutionEngine._note_unrouted_failure(state, "a", "success")
+    assert state.unrouted_failure_step_id is None
+    GraphExecutionEngine._note_unrouted_failure(state, "b", "rejected")
+    GraphExecutionEngine._note_unrouted_failure(state, "c", "failure")
+    assert state.unrouted_failure_step_id == "b"

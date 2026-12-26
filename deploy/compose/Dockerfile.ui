@@ -12,9 +12,9 @@
 # daemon, so a moving base is a supply-chain path to the host. No such
 # argument applies here, and a floating tag keeps picking up Node security
 # rebuilds by itself -- which is exactly what this image needs.
-FROM node:24-alpine
+FROM node:26-alpine
 
-# node:24-alpine already ships npm 11.x, so this is no longer the major
+# node:26-alpine already ships npm 11.x, so this is no longer the major
 # upgrade it was on node:20. It is kept because the pin fixes which npm --
 # and so which vendored `tar` -- the image carries. 11.21.1 vendors tar
 # 7.5.22; note that npm 12.0.2 vendors an *older* 7.5.19, so the 11.x line is
@@ -28,7 +28,7 @@ FROM node:24-alpine
 ARG NPM_VERSION=11.21.2
 
 # Apply security patches, mirroring Dockerfile.ui.prod's nginx stage. The
-# floating node:24-alpine tag picks up Node security rebuilds, but not Alpine
+# floating node:26-alpine tag picks up Node security rebuilds, but not Alpine
 # package updates published between them -- CVE-2026-14456 (openssl DoS,
 # libcrypto3/libssl3 3.5.7-r0 -> 3.5.8-r0) was fixed upstream and still
 # present in the base. This is why the prod image scanned clean while this

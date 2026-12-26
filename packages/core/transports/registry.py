@@ -62,7 +62,10 @@ def ensure_transports_loaded() -> None:
         if _loaded:
             return
         load_entry_point_plugins(
-            TRANSPORT_ENTRY_POINT_GROUP, TransportRegistry(), kind="device transport"
+            TRANSPORT_ENTRY_POINT_GROUP,
+            TransportRegistry(),
+            kind="device transport",
+            registered_types=_TRANSPORTS,
         )
         _loaded = True
 

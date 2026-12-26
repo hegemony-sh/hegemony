@@ -22,7 +22,11 @@ collecting its credentials (a "man-in-the-middle" attack).
   `services.open_shell`).
 - **Network-CLI steps** (`netcli.*`, and any handler that opens a session
   with `services.connect`), whichever transport the device uses: netmiko,
-  asyncssh or scrapli.
+  asyncssh, scrapli or napalm.
+- **NAPALM steps** (`napalm.*`, and any handler that opens a session with
+  `services.open_napalm`). The session always uses the napalm transport,
+  which logs in through the netmiko transport, whatever transport the device
+  names for its CLI steps.
 - **NETCONF steps** (`netconf.*`, and any handler that opens a session with
   `services.open_netconf`). The key is checked for the
   NETCONF port (830 by default), so a device's first NETCONF session learns
@@ -30,8 +34,8 @@ collecting its credentials (a "man-in-the-middle" attack).
 
 A device reached over [WinRM](../guides/devices.md#winrm-windows-servers)
 has no SSH host key. Its WinRM listener proves who it is with its TLS
-certificate instead, which the worker checks against its trust store or the
-device's **CA Certificate Ref**.
+certificate instead, which the worker checks against its trust store plus the
+organization's [Trusted CAs](trusted-cas.md).
 
 For all of them, the device and, when the device has one, its
 [jump host](../guides/devices.md#jump-host-bastion) are checked the same way.
@@ -41,8 +45,8 @@ fails. This covers a netmiko, asyncssh or scrapli transport older than step
 plugins 0.28.0, where the message names the package to upgrade, and a device
 transport from another plugin that does not support the check, where the
 message names the transport. A transport from another plugin is not
-supported in any case: only the netmiko, asyncssh and scrapli transports
-shipped with Hegemony are
+supported in any case: only the netmiko, asyncssh, scrapli and napalm
+transports shipped with Hegemony are
 ([Compatibility Rules](../development/compatibility.md#device-transports)).
 
 Not checked:
@@ -305,7 +309,7 @@ network-CLI steps. The artifact has one entry per device and hop (`device`, or
 | `post_quantum_kex` | `true` when the key exchange includes a post-quantum algorithm (ML-KEM, Streamlined NTRU Prime or Classic McEliece). |
 | `host_key` | The host key's signature algorithm, for example `ssh-ed25519`. |
 | `cipher`, `mac` | The cipher and MAC from the worker to the device. `mac` is empty for a cipher with integrity built in. |
-| `transport` | The device transport: netmiko, asyncssh or scrapli, or `shell` for a shell step's session. |
+| `transport` | The device transport: netmiko, asyncssh, scrapli or napalm, or `shell` for a shell step's session. |
 | `legacy_algorithms` | What the hop agreed on that its transport offers only with **Allow legacy SSH algorithms**, by kind (`kex`, `host_key`, `cipher`, `mac`); empty when nothing legacy was used. |
 | `weak_host_key` | `true` when the host presented a DSA key or an RSA key under 2048 bits, which only a hop that allows legacy SSH accepts; `false` for a strong key; `null` when the key could not be classified. |
 | `legacy_allowed_by_inventory` | `true` when the device (or, for a `jump_host` entry, the jump host) has the legacy setting in its access configuration. |

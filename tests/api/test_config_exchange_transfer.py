@@ -12,6 +12,8 @@ and leaves the source as it was.
 
 from __future__ import annotations
 
+from uuid import uuid4
+
 import pytest
 import yaml
 from sqlalchemy import select
@@ -21,6 +23,7 @@ from apps.api.models import (
     FlowDefinition,
     NotificationDestination,
     Schedule,
+    Secret,
     Variable,
     WebhookEndpoint,
 )
@@ -30,12 +33,13 @@ from apps.api.services.config_exchange_transfer import (
     list_transfer_flows,
 )
 from apps.api.services.sync.operations.errors import InvalidPayloadError
+from apps.api.services.sync.serialization.adapters.secret import SecretAdapter
 from apps.api.services.sync.serialization.layouts.single_yaml import import_single_yaml
 from apps.api.tenancy import DEFAULT_ORG_SLUG, current_org_id
 
 
-def _step(node_id: str, handler: str, config: dict) -> dict:
-    return {"id": node_id, "type": "step", "name": node_id, "handler": handler, "config": config}
+def _step(node_id: str, handler: str, params: dict) -> dict:
+    return {"id": node_id, "type": "step", "name": node_id, "handler": handler, "params": params}
 
 
 def _flow(name: str, *steps: dict, form: dict | None = None) -> dict:
@@ -268,7 +272,7 @@ class TestBundleContents:
 
         parent = next(f for f in data["flows"] if f["name"] == "parent")
         call = next(n for n in parent["definition"]["graph"]["nodes"] if n["id"] == "call")
-        assert call["config"] == {"flow_name": "child"}
+        assert call["params"] == {"flow_name": "child"}
         assert any("pinned version" in w for w in bundle.warnings)
 
     @pytest.mark.asyncio
@@ -333,8 +337,9 @@ class TestSourceOnlyReferences:
         bundle = await _build(db_session, second_org)
         call = _parent_step(yaml.safe_load(bundle.yaml_content), "call")
 
-        assert call["config"] == {"flow_name": "child"}
-        assert "version" not in (call.get("params") or {})
+        # The export writes the stored config under params, without the pin.
+        assert call["params"] == {"flow_name": "child"}
+        assert "config" not in call
         assert sum("pinned version" in w for w in bundle.warnings) == 1
 
     @pytest.mark.asyncio
@@ -361,7 +366,7 @@ class TestSourceOnlyReferences:
 
         # The destination travels by name, and nothing is left to do by hand.
         assert str(destination.id) not in bundle.yaml_content
-        assert _parent_step(data, "say")["config"]["destination_id"] == "other-email"
+        assert _parent_step(data, "say")["params"]["destination_id"] == "other-email"
         assert _names(data, "notification_destinations") == ["other-email"]
         assert not any("destination" in w for w in bundle.warnings)
 
@@ -390,8 +395,10 @@ class TestSourceOnlyReferences:
                 FlowDefinition.org_id == second_org.id, FlowDefinition.name == "parent"
             )
         )
+        # The source step stored the setting under the deprecated config key;
+        # the export and the import carry it under params.
         say = next(n for n in flow.definition_json["graph"]["nodes"] if n["id"] == "say")
-        assert say["config"]["destination_id"] == str(copied.id)
+        assert say["params"]["destination_id"] == str(copied.id)
         assert copied.id != destination.id
 
     @pytest.mark.asyncio
@@ -658,3 +665,16 @@ class TestRouter:
             )
         assert built.value.status_code == 400
         assert "INVALID_PAYLOAD" in str(built.value.detail)
+
+
+@pytest.mark.asyncio
+async def test_building_a_copy_reads_no_secret(db_session, source, second_org, monkeypatch):
+    """The bundle lists the references the flows hold; what they name is not looked at."""
+
+    async def exported(*_args):
+        raise AssertionError("a secret was exported")
+
+    monkeypatch.setattr(SecretAdapter, "_read_backend_key_names", staticmethod(exported))
+    db_session.add(Secret(id=uuid4(), name="token", folder="orgs/default/api"))
+    await db_session.commit()
+    assert (await _build(db_session, second_org)).items

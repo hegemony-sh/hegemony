@@ -10,11 +10,13 @@ from packages.core.audit import (
     CHANGE_MAX_LEAVES,
     compute_changes,
     derive_resource_name,
+    details_size,
     digest_value,
     is_redacted_key,
     is_valid_event_type,
     redact_changes,
     redact_for_audit,
+    shrink_details,
 )
 
 
@@ -320,3 +322,13 @@ class TestAChangeReportedAtTheMapItself:
             }
         )
         assert "tok" not in blob
+
+
+def test_a_value_digested_before_does_not_stop_the_shortening():
+    """A digest already in the details can be the largest value and still save nothing."""
+    digested = {"truncated": True, "sha256": "0" * 64, "bytes": 1_000_000}
+    details = {"earlier": digested, **{f"k{i}": "x" * 112 for i in range(10)}}
+    limit = details_size(details) - 10
+    shrunk = shrink_details(details, limit)
+    assert details_size(shrunk) <= limit
+    assert shrunk["earlier"] == digested

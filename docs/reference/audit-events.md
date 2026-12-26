@@ -60,7 +60,8 @@ Which API routes write an entry to the [audit log](../features/audit-log.md), an
 | `POST` | `/internal/runs/{run_id}/ssh-host-keys/learn` | `ssh_host_key` | `create`, `update`, `access` | after |
 | `POST` | `/internal/runs/{run_id}/ssh-host-keys/mismatch` | `ssh_host_key` | `access` | none |
 | `POST` | `/file-repositories/{file_repository_id}/files/import` | `stored_file` | `import` | after |
-| `POST` | `/file-repositories/{file_repository_id}/files/upload` | `stored_file` | `upload`, `restore` | after |
+| `POST` | `/file-repositories/{file_repository_id}/files/upload` | `stored_file` | `upload`, `restore` | mixed |
+| `PATCH` | `/file-repositories/{file_repository_id}/uploads/{upload_id}` | `stored_file` | `upload`, `restore` | mixed |
 | `POST` | `/file-repositories/{file_repository_id}/set-default` | `file_repository` | `set_default` | both |
 | `DELETE` | `/files/{file_id}` | `stored_file` | `permanent_delete` | before |
 | `POST` | `/flows` | `flow` | `create` | after |
@@ -163,6 +164,9 @@ Which API routes write an entry to the [audit log](../features/audit-log.md), an
 | `PUT` | `/settings/permissions/actions/step-up` | `permission_step_up_override` | `create`, `update` | both |
 | `PUT` | `/settings/permissions/actions/override` | `permission_action_override` | `create`, `update` | both |
 | `PUT` | `/settings/permissions/override` | `permission_override` | `create`, `update` | both |
+| `POST` | `/settings/audit-sinks` | `audit_sink` | `create` | after |
+| `DELETE` | `/settings/audit-sinks/{sink_id}` | `audit_sink` | `delete` | before |
+| `PATCH` | `/settings/audit-sinks/{sink_id}` | `audit_sink` | `update` | both |
 | `POST` | `/settings/secrets-backends` | `secret_backend` | `create` | after |
 | `DELETE` | `/settings/secrets-backends/{backend_id}` | `secret_backend` | `delete` | before |
 | `PATCH` | `/settings/secrets-backends/{backend_id}` | `secret_backend` | `update` | both |
@@ -212,6 +216,8 @@ Routes that change nothing durable, or whose effects another record already capt
 
 | Method | Path | Reason |
 | --- | --- | --- |
+| `POST` | `/file-repositories/{file_repository_id}/uploads` | starts a resumable upload, which holds no file yet; the chunk that finishes it audits the stored file |
+| `DELETE` | `/file-repositories/{file_repository_id}/uploads/{upload_id}` | cancels a resumable upload, which never held a file; a finished upload's file stays and is deleted on its own route |
 | `POST` | `/api/v1/monitor-samples/batch` | high-volume worker telemetry; the monitor samples themselves are the record |
 | `POST` | `/api/v1/monitors` | worker monitor lifecycle; run_events and the monitor rows are the record |
 | `PATCH` | `/api/v1/monitors/{monitor_db_id}` | worker monitor lifecycle; run_events and the monitor rows are the record |
@@ -221,7 +227,7 @@ Routes that change nothing durable, or whose effects another record already capt
 | `POST` | `/binary-artifacts/bulk-download` | read-only download (POST carries the id list) |
 | `POST` | `/config-exchange/operations/{correlation_id}/cancel` | always answers 409; nothing changes |
 | `POST` | `/config-exchange/transfer/bundle` | read-only; builds a bundle whose import through /config-exchange/operations is audited |
-| `POST` | `/file-repositories/{file_repository_id}/test-connection` | connectivity probe; only last_connected_at bookkeeping changes |
+| `POST` | `/file-repositories/{file_repository_id}/test-connection` | connectivity probe; only last_tested_* and last_connected_at bookkeeping changes |
 | `POST` | `/registry-credentials/{credential_id}/test` | login probe; only last_connected_at bookkeeping changes |
 | `POST` | `/internal/runs/{run_id}/ssh-host-keys/trust` | read-only query carried in a POST body (the keys a step checks a host against) |
 | `POST` | `/files/{file_id}/download-url` | read-only presigned URL issuance |
@@ -256,10 +262,12 @@ Routes that change nothing durable, or whose effects another record already capt
 | `POST` | `/notifications/destinations/test-config` | read-only probe of a submitted config |
 | `POST` | `/schedules/validate-cron` | read-only validation |
 | `POST` | `/secrets/{secret_id}/duplicate` | not implemented; answers 501 |
-| `POST` | `/settings/secrets-backends/{backend_id}/test` | connectivity probe; nothing changes |
+| `POST` | `/settings/audit-sinks/{sink_id}/test` | connectivity probe; sends no audit events and nothing changes |
+| `POST` | `/settings/secrets-backends/{backend_id}/test` | connectivity probe; only last_tested_* bookkeeping changes |
 | `POST` | `/variable-contexts` | read-only query carried in a POST body |
 | `POST` | `/variable-contexts/validate` | read-only validation |
 | `POST` | `/webhooks/{webhook_id}/test` | read-only validation |
+| `POST` | `/registry/token` | Always 404: tells a registry client to use GET. Changes nothing. |
 
 ## Known gaps
 

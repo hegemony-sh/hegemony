@@ -972,5 +972,57 @@
       "ok": false,
       "message": "Must pick at least 2 devices"
     }
+  ],
+  "device_queries": [
+    { "value": { "query": { "tag.role": "edge", "provider_id": "local" } }, "ok": true },
+    { "value": { "query": { "tag.role": ["edge", "core"], "platform": " ios-xe " } }, "ok": true },
+    { "value": { "query": { "site_id": "__null__" } }, "ok": true },
+    { "value": { "query": { "site_id": ["6f9619ff-8b86-4d01-b42d-00cf4fc964ff"] } }, "ok": true },
+    { "value": { "query": { "site_id": "{6F9619FF8B864D01B42D00CF4FC964FF}" } }, "ok": true },
+    {
+      "value": {
+        "query": { "maintenance_state": ["active", "maintenance"], "sync_status": "stale" }
+      },
+      "ok": true
+    },
+    { "value": { "query": {} }, "ok": false },
+    { "value": { "query": "platform=a" }, "ok": false },
+    { "value": { "query": null }, "ok": false },
+    { "value": { "query": { "": "a" } }, "ok": false },
+    { "value": { "query": { "hostname": "a" } }, "ok": false },
+    { "value": { "query": { "tag.": "a" } }, "ok": false },
+    { "value": { "query": { "tag. ": "a" } }, "ok": false },
+    { "value": { "query": { "tag.role": "" } }, "ok": false },
+    { "value": { "query": { "tag.role": [] } }, "ok": false },
+    { "value": { "query": { "tag.role": ["edge", " "] } }, "ok": false },
+    { "value": { "query": { "platform": 3 } }, "ok": false },
+    { "value": { "query": { "platform": null } }, "ok": false },
+    { "value": { "query": { "platform": "__null__" } }, "ok": false },
+    { "value": { "query": { "site_id": ["__null__"] } }, "ok": false },
+    { "value": { "query": { "site_id": "edge" } }, "ok": false },
+    { "value": { "query": { "maintenance_state": "sleeping" } }, "ok": false },
+    { "value": { "query": { "sync_status": ["active", "gone"] } }, "ok": false },
+    { "value": { "query": { "platform": "a" }, "extra": 1 }, "ok": false }
+  ],
+  "device_query_settings": [
+    {
+      "config": { "allow_query": true },
+      "default": { "query": { "tag.role": "edge" } },
+      "ok": true
+    },
+    { "config": { "allow_query": true, "query_max_devices": 1 }, "default": null, "ok": true },
+    { "config": { "allow_query": false, "query_max_devices": null }, "default": null, "ok": true },
+    { "config": {}, "default": { "query": { "tag.role": "edge" } }, "ok": false },
+    {
+      "config": { "allow_query": false },
+      "default": { "query": { "tag.role": "edge" } },
+      "ok": false
+    },
+    { "config": { "allow_query": "yes" }, "default": null, "ok": false },
+    { "config": { "allow_query": null }, "default": null, "ok": false },
+    { "config": { "query_max_devices": 0 }, "default": null, "ok": false },
+    { "config": { "query_max_devices": 1.5 }, "default": null, "ok": false },
+    { "config": { "query_max_devices": "5" }, "default": null, "ok": false },
+    { "config": { "query_max_devices": true }, "default": null, "ok": false }
   ]
 }

@@ -886,12 +886,16 @@ function DeviceTargetInput({
   }, [fields, lockedFilters, sources]);
 
   // A device query (the field's value, or its default while the field is left
-  // empty) is resolved by the API when the run starts; picking devices replaces it.
+  // unset) is resolved by the API when the run starts; picking devices replaces it.
+  // A cleared picker holds [], which is sent as is and gets no default.
   const queryValue = isDeviceQueryValue(value)
     ? value
     : value === undefined && isDeviceQueryValue(field.default_value)
       ? field.default_value
       : null;
+  const querySummary =
+    queryValue &&
+    `${value === undefined ? 'Default: devices' : 'Devices'} matching ${describeDeviceQuery(queryValue)}`;
 
   return (
     <>
@@ -908,12 +912,11 @@ function DeviceTargetInput({
         disabled={disabled}
         lockedFilters={lockedFilters}
         lockedFiltersHint={lockedFiltersHint}
+        emptySummary={querySummary}
       />
       {queryValue && (
         <p className="text-xs text-muted-foreground" data-testid={`device-query-${fieldId}`}>
-          {value === undefined ? 'Default: the' : 'The'} devices matching{' '}
-          <code>{describeDeviceQuery(queryValue)}</code> when the run starts. Pick devices to target
-          those instead.
+          Matched when the run starts. Pick devices to target those instead.
         </p>
       )}
     </>

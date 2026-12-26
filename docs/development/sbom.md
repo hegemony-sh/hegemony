@@ -142,6 +142,12 @@ it was written for. Keying on the exact version is what makes it safe: a version
 bump stops the override matching and the gate fails until the new release is
 re-read.
 
+The other common case is a legacy `license` field that is free text rather than
+an SPDX identifier: `Apache 2.0` (`junos-eznc`), `BSD-3` (`pyeapi`) or
+`BSD License` (`netaddr`), all pulled in by NAPALM. `task licenses:python:verify`
+fails on such a value until someone reads the licence file and records the SPDX
+identifier it supports, because "BSD" alone does not say which BSD licence it is.
+
 The same table settles the allowlist gate (`pip-licenses --allow-only`) for a
 distribution that ships no licence metadata at all, which `pip-licenses`
 reports as `UNKNOWN` (`pysnmp` is one). `scripts/first-party-packages.py
@@ -169,7 +175,8 @@ its `pkg:pypi/...` package URL and the hashes `uv.lock` verifies; the local
 registry extension carries none, since a `pkg:pypi/...` would name a registry
 release that may not be these bytes. Those licences are checked where they are stated, by
 `task licenses:plugins`, which also runs each plugin repository's own image
-licence gate at its pin; the images a plugin repository publishes (today
+licence gate at its pin (all five pinned repositories, the audit sink one
+included); the images a plugin repository publishes (today
 `ghcr.io/hegemony-sh/ansible-runner`, `ghcr.io/hegemony-sh/opentofu-runner` and
 `ghcr.io/hegemony-sh/git-runner`)
 are outside these bills of materials and carry their own notices (see
@@ -181,7 +188,7 @@ package URL is emitted without a version and the component says
 `hegemony:os:pinned: false`.
 
 **Contents of container images.** Nothing here enumerates what is inside
-`postgres:15-alpine`, or even `python:3.12-slim`. Every container component is
+`postgres:15-alpine`, or even `python:3.14-slim`. Every container component is
 covered by a `composition` with `aggregate: incomplete`, and their internal
 dependencies by one with `aggregate: unknown`.
 
@@ -208,7 +215,7 @@ contradictory claims with nothing to tell them apart.
 **Which bytes an unpinned tag named.** Every base image the five published
 Dockerfiles convey is now pinned by digest, so where a digest exists it is the
 component's version and the tag is kept as a package-URL qualifier. Every base the five Dockerfiles use is pinned, conveyed or not — including the
-`node:24-alpine` builder stage in `Dockerfile.ui.prod`, which ships nothing but
+`node:26-alpine` builder stage in `Dockerfile.ui.prod`, which ships nothing but
 compiles the bundle that does, so a moving toolchain is a supply-chain path to a
 conveyed artefact. The same base stays floating in the dev `Dockerfile.ui`,
 where Node is the runtime rather than the compiler and wants security rebuilds.
@@ -288,7 +295,7 @@ image and belongs in that assessment.
 ### Two cases worth knowing about
 
 **The ui image contains no npm package.** `Dockerfile.ui.prod` runs `npm ci` and
-`npm run build` in a `node:24-alpine` stage, then starts again from `nginx:alpine`
+`npm run build` in a `node:26-alpine` stage, then starts again from `nginx:alpine`
 and copies in only the built `dist/`. So "drop the devDependencies" would be wrong
 in both directions: it would drop packages whose code a bundler inlines into the
 bundle, and it would imply that everything remaining is present in the runtime

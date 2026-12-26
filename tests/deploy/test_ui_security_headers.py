@@ -117,6 +117,23 @@ def test_an_issuer_that_is_not_a_plain_url_is_left_out(tmp_path: Path, issuer: s
     assert headers["X-Content-Type-Options"] == ["nosniff"]
 
 
+def test_warnings_are_json_lines_with_a_level(tmp_path: Path) -> None:
+    """The script's warnings reach the container log as the rest of the stack
+    writes it (packages/core/logging_setup.py), so the log shipper reads the
+    level; an environment value in the message cannot break the line."""
+    import json
+
+    issuer = 'https://a"b\\c\nd'
+    _, stderr = _render(
+        tmp_path, HEGEMONY_KEYCLOAK_PUBLIC_ISSUER=issuer, HEGEMONY_UI_HSTS_MAX_AGE="1y"
+    )
+    lines = [json.loads(line) for line in stderr.splitlines()]
+    assert [line["level"] for line in lines] == ["WARNING", "WARNING"]
+    assert {line["logger"] for line in lines} == {"hegemony.ui.security_headers"}
+    assert 'https://a"b\\c d' in lines[0]["msg"]
+    assert all({"ts", "level", "logger", "msg"} <= set(line) for line in lines)
+
+
 def test_hsts_is_sent_only_with_a_number_of_seconds(tmp_path: Path) -> None:
     on, _ = _render(tmp_path, HEGEMONY_UI_HSTS_MAX_AGE="31536000")
     off, stderr = _render(tmp_path, HEGEMONY_UI_HSTS_MAX_AGE="1y")

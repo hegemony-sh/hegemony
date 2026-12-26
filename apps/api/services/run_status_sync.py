@@ -46,15 +46,16 @@ async def _commit_if_requested(db: AsyncSession, run: RunModel, *, commit: bool)
         await db.flush()
 
 
-async def _cancel_dangling_approvals(db: AsyncSession, run: RunModel, reason: str) -> None:
+async def close_dangling_rows(db: AsyncSession, run: RunModel, reason: str) -> None:
     """Close dangling child rows for a run that just reached a terminal state.
 
     A terminal workflow can no longer consume approval decisions or finish
     its steps, so leaving approvals PENDING keeps dead approval gates
     actionable in the UI forever, and leaving step runs RUNNING shows a
     permanently in-flight step on a finished run — e.g. after Temporal
-    force-terminates a parked run over its history limits. Mirrors the
-    explicit cancel path (routers/runs.py cancel_run). Rides the caller's
+    force-terminates a parked run over its history limits. A parent run's
+    cancel of its child uses it too; the explicit cancel path (routers/runs.py
+    cancel_run) does the same and more. Rides the caller's
     transaction; _commit_if_requested decides whether it commits.
     """
     now = datetime.now(UTC)
@@ -166,7 +167,7 @@ async def sync_run_status_from_temporal(
             await append_run_finished_event(
                 db, run, error=run.error_message if new_status == RunStatus.FAILED else None
             )
-            await _cancel_dangling_approvals(db, run, "Run ended: workflow completed in Temporal")
+            await close_dangling_rows(db, run, "Run ended: workflow completed in Temporal")
             await _commit_if_requested(db, run, commit=commit)
             logger.info("Synced completed workflow %s to status %s", run.id, new_status.value)
             return run
@@ -185,7 +186,7 @@ async def sync_run_status_from_temporal(
             run.finished_at = datetime.now(UTC)
             _clear_pause_state(run)
             await append_run_finished_event(db, run, error=run.error_message)
-            await _cancel_dangling_approvals(
+            await close_dangling_rows(
                 db, run, f"Run ended: workflow {temporal_status.lower()} in Temporal"
             )
             await _commit_if_requested(db, run, commit=commit)
@@ -201,7 +202,7 @@ async def sync_run_status_from_temporal(
             run.finished_at = datetime.now(UTC)
             _clear_pause_state(run)
             await append_run_finished_event(db, run, error=run.error_message)
-            await _cancel_dangling_approvals(db, run, "Run ended: workflow not found in Temporal")
+            await close_dangling_rows(db, run, "Run ended: workflow not found in Temporal")
             await _commit_if_requested(db, run, commit=commit)
         else:
             logger.error(

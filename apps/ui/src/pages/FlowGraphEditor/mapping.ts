@@ -109,6 +109,59 @@ export function getBlockingOutgoingEdgeForConnection<
 }
 
 /**
+ * Container options stay under `config` when the rest moves: admission refuses
+ * them there on save, and moving them would put them where it admits them.
+ * The same list as the API's `CONTAINER_ADMISSION_FIELDS`.
+ */
+const CONTAINER_ADMISSION_FIELDS = new Set([
+  'egress_mode',
+  'egress_allow',
+  'egress_deny',
+  'network_mode',
+  'attach_docker_socket',
+  'privileged',
+  'pid_mode',
+  'extra_mounts',
+]);
+
+/**
+ * A node's handler settings as the editor holds them: `params`, with any
+ * settings left under the deprecated `config` key merged underneath.
+ *
+ * The worker runs a step with `{...config, ...params}` (`container.run` with
+ * params alone), and the editor reads only `params`, so a flow imported or
+ * written by hand with settings under `config` would open with its fields
+ * empty. Merging here shows what the step runs, and the next save stores it
+ * under `params`, as the API's `fold_step_config_into_params` does. Like it,
+ * this leaves container options under `config`. Only `container.run` is
+ * skipped by name: this mapping has no handler catalog, and other
+ * container-backed steps cannot hold `config` (a save refuses it, an import
+ * drops it).
+ */
+function stepSettingsFromApi(apiNode: {
+  handler?: string | null;
+  config?: Record<string, unknown> | null;
+  params?: Record<string, unknown> | null;
+}): { config?: Record<string, unknown>; params?: Record<string, unknown> } {
+  const config = apiNode.config ?? undefined;
+  const params = apiNode.params ?? undefined;
+  const hasConfig = !!config && Object.keys(config).length > 0;
+  if (!hasConfig || apiNode.handler === 'container.run') {
+    return { ...(config && { config }), ...(params && { params }) };
+  }
+  // No prototype, so a key named `__proto__` is kept as a setting.
+  const moved: Record<string, unknown> = Object.create(null);
+  const kept: Record<string, unknown> = Object.create(null);
+  for (const [key, value] of Object.entries(config)) {
+    (CONTAINER_ADMISSION_FIELDS.has(key) ? kept : moved)[key] = value;
+  }
+  return {
+    ...(Object.keys(kept).length > 0 && { config: kept }),
+    params: { ...moved, ...params },
+  };
+}
+
+/**
  * Convert API graph definition to React Flow nodes and edges
  */
 export function apiToReactFlow(definition: FlowGraphDefinition): {
@@ -125,8 +178,7 @@ export function apiToReactFlow(definition: FlowGraphDefinition): {
       // Copy optional fields
       ...(Object.keys(tags).length > 0 && { tags }),
       ...(apiNode.handler && { handler: apiNode.handler }),
-      ...(apiNode.config && { config: apiNode.config }),
-      ...(apiNode.params && { params: apiNode.params }),
+      ...stepSettingsFromApi(apiNode),
       ...(apiNode.policy && { policy: apiNode.policy }),
       ...(apiNode.target_selectors && {
         target_selectors: apiNode.target_selectors,
@@ -139,6 +191,8 @@ export function apiToReactFlow(definition: FlowGraphDefinition): {
       ...('trigger_limit' in apiNode && {
         trigger_limit: apiNode.trigger_limit,
       }),
+      // Per-step device-transport override (absent = each device's own)
+      ...(apiNode.transport && { transport: apiNode.transport }),
       // Per-step worker-placement override (absent = inherit flow default)
       ...('execution_affinity' in apiNode &&
         apiNode.execution_affinity != null && {
@@ -161,7 +215,9 @@ export function apiToReactFlow(definition: FlowGraphDefinition): {
       ...(apiNode.cases && { cases: apiNode.cases }),
       ...(apiNode.value_expr && { value_expr: apiNode.value_expr }),
       // Decision node fields
-      ...(apiNode.options && { options: apiNode.options.map((o) => ({ ...o })) }),
+      ...(apiNode.options && {
+        options: apiNode.options.map((o) => ({ ...o })),
+      }),
       // Loop node fields
       ...(apiNode.loop_mode && { loop_mode: apiNode.loop_mode }),
       ...(apiNode.condition && { condition: apiNode.condition }),
@@ -266,7 +322,10 @@ export function apiToReactFlow(definition: FlowGraphDefinition): {
           waypoints: apiEdge.waypoints.map((w) => ({ x: w.x, y: w.y })),
         }),
         ...(apiEdge.label_offset && {
-          label_offset: { x: apiEdge.label_offset.x, y: apiEdge.label_offset.y },
+          label_offset: {
+            x: apiEdge.label_offset.x,
+            y: apiEdge.label_offset.y,
+          },
         }),
         // Shown when no label is stored; never written back (see edgeLabels.ts).
         // The editor recomputes it from the live node, so renames show at once.
@@ -432,6 +491,7 @@ export function reactFlowToApi(
         target_selectors: data.target_selectors,
         mounted_files: data.mounted_files,
         ...('trigger_limit' in data && { trigger_limit: data.trigger_limit }),
+        ...(data.transport && { transport: data.transport }),
         ...(data.execution_affinity != null && {
           execution_affinity: data.execution_affinity,
         }),

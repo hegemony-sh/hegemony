@@ -18,7 +18,7 @@ import posixpath
 import socket
 import ssl
 import tempfile
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, BinaryIO, Literal, cast
@@ -79,6 +79,7 @@ from ..schemas import (
     StoredFileUpdate,
     normalize_object_prefix,
 )
+from ..services.connection_checks import check_file_repository, record_connection_test
 from ..services.s3_client import (
     STORE_UNREACHABLE_ERRORS,
     delete_object,
@@ -389,6 +390,21 @@ def _file_fields_or_422(
         raise HTTPException(status_code=422, detail=str(exc)) from None
 
 
+async def _lock_file_repository(db: AsyncSession, file_repository_id: UUID) -> None:
+    """Lock the repository's row until the caller commits.
+
+    Two changes that check the repository's files and then write must not both
+    pass the check: the second waits here and then sees what the first did.
+    FOR NO KEY UPDATE: uploads into the repository (whose rows take a key
+    share on it) are not held up.
+    """
+    await db.execute(
+        select(FileRepositoryModel.id)
+        .where(FileRepositoryModel.id == file_repository_id)
+        .with_for_update(key_share=True)
+    )
+
+
 async def _find_folder_conflict(
     db: AsyncSession,
     file_repository_id: UUID,
@@ -414,6 +430,95 @@ async def _find_folder_conflict(
 
     result = await db.execute(query.limit(1))
     return result.scalar_one_or_none()
+
+
+async def _refuse_a_taken_name(
+    db: AsyncSession, file_repository_id: UUID, filename: str, folder_path: str
+) -> None:
+    """Refuse (409) a new file whose name another live file in the folder has.
+
+    Two files under one path make a reference to it ambiguous. The same
+    content is not a conflict: callers return the existing file before this.
+    """
+    if await _find_folder_conflict(db, file_repository_id, filename, folder_path) is not None:
+        where = f"folder {folder_path}" if folder_path else "the repository root"
+        raise HTTPException(
+            status_code=409,
+            detail=f"A file named {filename} already exists in {where}",
+        )
+
+
+async def _claim_new_file(
+    db: AsyncSession,
+    file_repository_id: UUID,
+    sha256: str,
+    filename: str,
+    folder_path: str,
+    *,
+    written: tuple[str, str, Any] | None = None,
+) -> StoredFileModel | None:
+    """Check again, under the repository lock, just before a new file is saved.
+
+    The checks before the object store write run unlocked, so that uploads do
+    not wait on each other while bytes are sent. Two of them can both pass:
+    here the second waits for the first to commit and then sees its file. The
+    same content returns that file; another file under the name is refused.
+    The lock is held until the caller commits.
+
+    *written* is the object this request already put (bucket, key,
+    connection): when no row is saved for it, it is logged and kept (see
+    ``_note_unclaimed_object``).
+    """
+    await _lock_file_repository(db, file_repository_id)
+    same = await db.execute(
+        select(StoredFileModel).where(
+            StoredFileModel.file_repository_id == file_repository_id,
+            StoredFileModel.sha256 == sha256,
+            StoredFileModel.deleted_at.is_(None),
+        )
+    )
+    existing = same.scalar_one_or_none()
+    try:
+        if existing is None:
+            await _refuse_a_taken_name(db, file_repository_id, filename, folder_path)
+    except HTTPException:
+        await _note_unclaimed_object(db, file_repository_id, written)
+        raise
+    if existing is not None:
+        await _note_unclaimed_object(db, file_repository_id, written)
+    return existing
+
+
+async def _note_unclaimed_object(
+    db: AsyncSession, file_repository_id: UUID, written: tuple[str, str, Any] | None
+) -> None:
+    """Log an object this request put that no row points at; it is kept.
+
+    The key is derived from the content and the name, so another upload of
+    the same bytes under the same name, into another folder, may have written
+    it too and still be about to save its row. Deleting it here could leave
+    that row pointing at nothing; an unused object is the lesser harm, and a
+    later upload of the same file reuses it.
+    """
+    if written is None:
+        return
+    _bucket, key, _conn = written
+    used = await db.execute(
+        select(StoredFileModel.id).where(
+            StoredFileModel.file_repository_id == file_repository_id,
+            StoredFileModel.object_key == key,
+        )
+    )
+    if used.first() is None:
+        logger.warning(
+            json.dumps(
+                {
+                    "action": "upload_object_unclaimed",
+                    "file_repository_id": str(file_repository_id),
+                    "object_key": key,
+                }
+            )
+        )
 
 
 def _replace_folder_prefix(path: str, source_prefix: str, destination_prefix: str) -> str:
@@ -1362,15 +1467,8 @@ async def _another_copy_remains(
     from ..services.file_refs import file_path
 
     # Two moves or deletes of the copies at one path must not each count the
-    # other as the copy that remains: the repository's row is locked until
-    # the caller commits, so the second one sees what the first one did.
-    # FOR NO KEY UPDATE: uploads into the repository (whose rows take a key
-    # share on it) are not held up.
-    await db.execute(
-        select(FileRepositoryModel.id)
-        .where(FileRepositoryModel.id == stored_file.file_repository_id)
-        .with_for_update(key_share=True)
-    )
+    # other as the copy that remains.
+    await _lock_file_repository(db, stored_file.file_repository_id)
     # The folder as a reference's path finds it: stored text, not decoded.
     folder = file_path(stored_file).rpartition("/")[0]
     folder_expr = _folder_expr()
@@ -1452,6 +1550,7 @@ async def _refuse_moving_files_flows_name(
     caller_org_id: UUID,
     *,
     whole_subtree: bool = False,
+    action: str = "moving",
 ) -> None:
     """Refuse (409) a move or rename that would change the path a flow names.
 
@@ -1461,7 +1560,8 @@ async def _refuse_moving_files_flows_name(
     moving an extra copy while another file keeps the path. The flows are
     scanned once per repository, however many files move.
     ``whole_subtree``: every file under the moved folder moves, so no copy of
-    one stays behind and the copy check is skipped.
+    one stays behind and the copy check is skipped. ``action`` names the
+    change in the refusal ("moving", "renaming").
     """
     from ..services.file_refs import file_path, iter_file_refs
 
@@ -1521,8 +1621,31 @@ async def _refuse_moving_files_flows_name(
             detail += f" (+{foreign_count} in other organizations)"
     else:
         detail = f"{foreign_count} flow(s) in other organizations name {files_text} by its path"
-    detail += "; moving it would break them. Change those flows first."
+    detail += f"; {action} it would break them. Change those flows first."
     raise HTTPException(status_code=409, detail=detail)
+
+
+async def _refuse_renaming_a_file_runs_download(
+    db: AsyncSession, stored_file: StoredFileModel
+) -> None:
+    """Refuse (409) renaming a file a running step holds a download link to.
+
+    The link carries the file's name and opens the file only under it, so a
+    rename would break a transfer to a device in the middle of a run.
+    """
+    from ..services.file_links import runs_with_live_links
+
+    runs = await runs_with_live_links(db, stored_file.id)
+    if runs:
+        listed = ", ".join(str(run_id) for run_id in runs[:3])
+        more = f" (+{len(runs) - 3} more)" if len(runs) > 3 else ""
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"A running step is downloading {stored_file.filename} (run {listed}{more}); "
+                "renaming it would break the download. Rename it after the run ends."
+            ),
+        )
 
 
 async def _refuse_renaming_a_repository_flows_name(
@@ -1642,6 +1765,7 @@ def _file_repository_response(file_repository: FileRepositoryModel) -> FileRepos
     response.secret_access_key_ref_set = bool(config.get("secret_access_key_ref"))
     response.shared = is_shared_org_row(file_repository)
     if response.shared:
+        response.last_test_error = None
         info = get_storage_kind(file_repository.kind)
         if info is None:
             # Fail closed: without the kind's sensitive-field declaration
@@ -2101,6 +2225,7 @@ async def test_file_repository_connection(
     """Probe the repository's bucket with its effective connection identity.
 
     Always returns HTTP 200; failures are encoded in ``ok``/``error_kind``.
+    The outcome is kept as the repository's health.
     Shared-org repositories 404 like other mutations — tenants must not be
     able to probe the owning org's credentials.
     """
@@ -2108,48 +2233,12 @@ async def test_file_repository_connection(
     if not file_repository:
         raise HTTPException(status_code=404, detail="File repository not found")
 
-    info = get_storage_kind(file_repository.kind)
-    if info is None:
-        return FileRepositoryTestConnectionResult(
-            ok=False,
-            bucket=file_repository.bucket,
-            message=f"Kind '{file_repository.kind}' is not registered",
-            error_kind="unknown",
-        )
-    try:
-        conn = await resolve_repository_connection(db, file_repository)
-    except StorageConnectionError as exc:
-        return FileRepositoryTestConnectionResult(
-            ok=False,
-            bucket=file_repository.bucket,
-            message=str(exc),
-            error_kind=_normalize_test_error_kind(exc.error_kind),
-        )
-
-    try:
-        outcome = await info.test_connection(file_repository, conn)
-    except Exception as exc:
-        # The kind contract says test_connection encodes failures in the
-        # outcome instead of raising; a raising kind (plugin bug) must not
-        # break the documented always-200 envelope. Class name only — the
-        # exception text may embed endpoint or credential material.
-        logger.warning(
-            "test_file_repository_connection_kind_raised",
-            extra={
-                "file_repository_id": str(file_repository.id),
-                "kind": file_repository.kind,
-                "error": type(exc).__name__,
-            },
-        )
-        return FileRepositoryTestConnectionResult(
-            ok=False,
-            bucket=file_repository.bucket,
-            message=f"Connection test failed ({type(exc).__name__})",
-            error_kind="unknown",
-        )
-    if outcome.ok:
-        file_repository.last_connected_at = datetime.now(UTC)
-        await db.commit()
+    outcome = await check_file_repository(db, file_repository)
+    await record_connection_test(
+        db,
+        file_repository,
+        None if outcome.ok else outcome.message or "Connection test failed",
+    )
 
     logger.info(
         "test_file_repository_connection",
@@ -2683,6 +2772,177 @@ async def delete_file_repository_folder(
     return {"status": "deleted", "path": normalized_path}
 
 
+async def _store_received_file(
+    db: AsyncSession,
+    principal: Any,
+    file_repository: FileRepositoryModel,
+    *,
+    computed_sha256: str,
+    computed_md5: str,
+    size_bytes: int,
+    filename: str | None,
+    file_type: str,
+    content_type: str | None,
+    file_folder: str,
+    file_tags: dict[str, Any],
+    file_attributes: dict[str, Any],
+    write: Callable[[str, Any], Awaitable[None]],
+    via: str,
+) -> StoredFile:
+    """Save a file whose bytes the API has received and hashed.
+
+    Shared by the one-request upload and the resumable upload. Content the
+    repository already holds returns that file as it is; a soft-deleted file
+    with the same object key comes back under the name and folder given;
+    another file under the name is refused (409). Otherwise *write* puts the
+    object at its key (it gets the key and the repository's connection),
+    and the row is saved after the name is checked again under the lock.
+    """
+    # Check for existing file with same SHA-256 (dedup)
+    existing = await db.execute(
+        select(StoredFileModel).where(
+            StoredFileModel.file_repository_id == file_repository.id,
+            StoredFileModel.sha256 == computed_sha256,
+            StoredFileModel.deleted_at.is_(None),
+        )
+    )
+    existing_file = existing.scalar_one_or_none()
+    if existing_file:
+        # Return existing file (idempotent)
+        logger.info(f"File with SHA-256 {computed_sha256} already exists, returning existing")
+        return StoredFile.model_validate(existing_file)
+
+    # Build object key: {prefix}/{type}/{sha256[:2]}/{sha256}/{filename}
+    filename = _validate_object_filename(filename or "upload.bin")
+    await _refuse_a_taken_name(db, file_repository.id, filename, file_folder or "")
+    object_key = _object_key_or_400(file_repository.prefix, file_type, computed_sha256, filename)
+
+    # Check for existing file with same object_key (could be soft-deleted)
+    # If found, reuse the existing record by restoring it
+    existing_key = await db.execute(
+        select(StoredFileModel).where(
+            StoredFileModel.file_repository_id == file_repository.id,
+            StoredFileModel.object_key == object_key,
+        )
+    )
+    existing_key_file = existing_key.scalar_one_or_none()
+    if existing_key_file:
+        # File with this object_key exists (possibly soft-deleted)
+        # Restore it and update metadata
+        claimed = await _claim_new_file(
+            db, file_repository.id, computed_sha256, filename, file_folder or ""
+        )
+        if claimed is not None:
+            return StoredFile.model_validate(claimed)
+        # Read the row again under the lock: it was loaded before, and a
+        # restore, rename and delete since then would leave a stale copy.
+        await db.refresh(existing_key_file)
+        before_state = entity_to_dict(existing_key_file, STORED_FILE_AUDIT_FIELDS)
+        # It comes back under the name just checked: a rename since it was
+        # stored may have given it another name, which may now be taken.
+        existing_key_file.filename = filename
+        existing_key_file.deleted_at = None
+        existing_key_file.updated_at = datetime.now(UTC).replace(tzinfo=None)
+        existing_key_file.folder_path = file_folder
+        existing_key_file.tags = file_tags
+        existing_key_file.attributes = file_attributes
+        await db.commit()
+        await db.refresh(existing_key_file)
+
+        # Emit audit log for restored file
+        actor_sub, actor_username = get_actor_info(principal)
+        await emit_audit_log(
+            db=db,
+            event_type="entity.restored",
+            action=AuditAction.RESTORE,
+            outcome="success",
+            resource_type="stored_file",
+            resource_id=str(existing_key_file.id),
+            actor_sub=actor_sub,
+            actor_username=actor_username,
+            before_state=before_state,
+            after_state=entity_to_dict(existing_key_file, STORED_FILE_AUDIT_FIELDS),
+            extra_details={
+                "file_repository_id": str(file_repository.id),
+                "object_key": object_key,
+                "via": via,
+            },
+        )
+        await db.commit()
+
+        logger.info(f"File with object_key {object_key} already exists, restored/updated existing")
+        return StoredFile.model_validate(existing_key_file)
+
+    # Write the object (the connection is resolved late: the dedup/restore
+    # paths above never touch object storage, so they must not fail on a
+    # broken connection)
+    conn = await _resolve_connection_or_503(db, file_repository)
+    await write(object_key, conn)
+
+    claimed = await _claim_new_file(
+        db,
+        file_repository.id,
+        computed_sha256,
+        filename,
+        file_folder or "",
+        written=(file_repository.bucket, object_key, conn),
+    )
+    if claimed is not None:
+        return StoredFile.model_validate(claimed)
+
+    # Create StoredFile record
+    stored_file = StoredFileModel(
+        id=uuid4(),
+        file_repository_id=file_repository.id,
+        type=file_type,
+        filename=filename,
+        content_type=content_type,
+        size_bytes=size_bytes,
+        sha256=computed_sha256,
+        md5=computed_md5,
+        object_key=object_key,
+        source="upload",
+        folder_path=file_folder,
+        tags=file_tags,
+        attributes=file_attributes,
+        created_at=datetime.now(UTC).replace(tzinfo=None),
+    )
+    db.add(stored_file)
+
+    # Emit audit log
+    actor_sub, actor_username = get_actor_info(principal)
+    await emit_audit_log(
+        db=db,
+        event_type="entity.created",
+        action="upload",
+        outcome="success",
+        resource_type="stored_file",
+        resource_id=str(stored_file.id),
+        actor_sub=actor_sub,
+        actor_username=actor_username,
+        after_state=entity_to_dict(stored_file, STORED_FILE_AUDIT_FIELDS),
+        extra_details={"via": via},
+    )
+
+    await db.commit()
+    await db.refresh(stored_file)
+
+    logger.info(
+        json.dumps(
+            {
+                "action": "upload_file",
+                "via": via,
+                "file_id": str(stored_file.id),
+                "filename": filename,
+                "size_bytes": size_bytes,
+                "sha256": computed_sha256,
+            }
+        )
+    )
+
+    return StoredFile.model_validate(stored_file)
+
+
 # ============================================================
 # File upload endpoint (on file repository)
 # ============================================================
@@ -2692,7 +2952,13 @@ async def delete_file_repository_folder(
     "/{file_repository_id}/files/upload",
     response_model=StoredFile,
     status_code=201,
-    responses=AUTH_ERROR_RESPONSES,
+    responses={
+        **AUTH_ERROR_RESPONSES,
+        409: {
+            "description": "Conflict - another file in the folder has this name",
+            "model": ConflictDetail,
+        },
+    },
 )
 async def upload_file(
     file_repository_id: UUID,
@@ -2770,132 +3036,32 @@ async def upload_file(
                 detail=f"SHA-256 mismatch: expected {expected_sha256}, got {computed_sha256}",
             )
 
-        # Check for existing file with same SHA-256 (dedup)
-        existing = await db.execute(
-            select(StoredFileModel).where(
-                StoredFileModel.file_repository_id == file_repository_id,
-                StoredFileModel.sha256 == computed_sha256,
-                StoredFileModel.deleted_at.is_(None),
+        async def _put_spooled(object_key: str, conn: Any) -> None:
+            temp_file.seek(0)
+            await _put_object_or_400(
+                bucket=file_repository.bucket,
+                key=object_key,
+                body=cast(BinaryIO, temp_file),
+                content_type=file.content_type,
+                conn=conn,
             )
-        )
-        existing_file = existing.scalar_one_or_none()
-        if existing_file:
-            # Return existing file (idempotent)
-            logger.info(f"File with SHA-256 {computed_sha256} already exists, returning existing")
-            return StoredFile.model_validate(existing_file)
 
-        # Build object key: {prefix}/{type}/{sha256[:2]}/{sha256}/{filename}
-        filename = _validate_object_filename(file.filename or "upload.bin")
-        object_key = _object_key_or_400(
-            file_repository.prefix, file_type, computed_sha256, filename
-        )
-
-        # Check for existing file with same object_key (could be soft-deleted)
-        # If found, reuse the existing record by restoring it
-        existing_key = await db.execute(
-            select(StoredFileModel).where(
-                StoredFileModel.file_repository_id == file_repository_id,
-                StoredFileModel.object_key == object_key,
-            )
-        )
-        existing_key_file = existing_key.scalar_one_or_none()
-        if existing_key_file:
-            # File with this object_key exists (possibly soft-deleted)
-            # Restore it and update metadata
-            existing_key_file.deleted_at = None
-            existing_key_file.updated_at = datetime.now(UTC).replace(tzinfo=None)
-            existing_key_file.folder_path = file_folder
-            existing_key_file.tags = file_tags
-            existing_key_file.attributes = file_attributes
-            await db.commit()
-            await db.refresh(existing_key_file)
-
-            # Emit audit log for restored file
-            actor_sub, actor_username = get_actor_info(principal)
-            await emit_audit_log(
-                db=db,
-                event_type="entity.restored",
-                action=AuditAction.RESTORE,
-                outcome="success",
-                resource_type="stored_file",
-                resource_id=str(existing_key_file.id),
-                actor_sub=actor_sub,
-                actor_username=actor_username,
-                after_state=entity_to_dict(existing_key_file, STORED_FILE_AUDIT_FIELDS),
-                extra_details={
-                    "file_repository_id": str(file_repository_id),
-                    "object_key": object_key,
-                    "via": "upload",
-                },
-            )
-            await db.commit()
-
-            logger.info(
-                f"File with object_key {object_key} already exists, restored/updated existing"
-            )
-            return StoredFile.model_validate(existing_key_file)
-
-        # Upload to S3 (resolved late: the dedup/restore paths above never
-        # touch object storage, so they must not fail on a broken connection)
-        conn = await _resolve_connection_or_503(db, file_repository)
-        temp_file.seek(0)
-        await _put_object_or_400(
-            bucket=file_repository.bucket,
-            key=object_key,
-            body=cast(BinaryIO, temp_file),
+        return await _store_received_file(
+            db,
+            principal,
+            file_repository,
+            computed_sha256=computed_sha256,
+            computed_md5=computed_md5,
+            size_bytes=total_size,
+            filename=file.filename,
+            file_type=file_type,
             content_type=file.content_type,
-            conn=conn,
+            file_folder=file_folder,
+            file_tags=file_tags,
+            file_attributes=file_attributes,
+            write=_put_spooled,
+            via="upload",
         )
-
-    # Create StoredFile record
-    stored_file = StoredFileModel(
-        id=uuid4(),
-        file_repository_id=file_repository_id,
-        type=file_type,
-        filename=filename,
-        content_type=file.content_type,
-        size_bytes=total_size,
-        sha256=computed_sha256,
-        md5=computed_md5,
-        object_key=object_key,
-        source="upload",
-        folder_path=file_folder,
-        tags=file_tags,
-        attributes=file_attributes,
-        created_at=datetime.now(UTC).replace(tzinfo=None),
-    )
-    db.add(stored_file)
-
-    # Emit audit log
-    actor_sub, actor_username = get_actor_info(principal)
-    await emit_audit_log(
-        db=db,
-        event_type="entity.created",
-        action="upload",
-        outcome="success",
-        resource_type="stored_file",
-        resource_id=str(stored_file.id),
-        actor_sub=actor_sub,
-        actor_username=actor_username,
-        after_state=entity_to_dict(stored_file, STORED_FILE_AUDIT_FIELDS),
-    )
-
-    await db.commit()
-    await db.refresh(stored_file)
-
-    logger.info(
-        json.dumps(
-            {
-                "action": "upload_file",
-                "file_id": str(stored_file.id),
-                "filename": filename,
-                "size_bytes": total_size,
-                "sha256": computed_sha256,
-            }
-        )
-    )
-
-    return StoredFile.model_validate(stored_file)
 
 
 # ============================================================
@@ -2907,7 +3073,13 @@ async def upload_file(
     "/{file_repository_id}/files/import",
     response_model=StoredFile,
     status_code=201,
-    responses=AUTH_ERROR_RESPONSES,
+    responses={
+        **AUTH_ERROR_RESPONSES,
+        409: {
+            "description": "Conflict - another file in the folder has this name",
+            "model": ConflictDetail,
+        },
+    },
 )
 async def import_file(
     file_repository_id: UUID,
@@ -3058,6 +3230,9 @@ async def import_file(
                         if existing_file:
                             logger.info(f"File with SHA-256 {computed_sha256} already exists")
                             return StoredFile.model_validate(existing_file)
+                        await _refuse_a_taken_name(
+                            db, file_repository_id, filename, file_folder or ""
+                        )
 
                         # Build object key
                         object_key = _object_key_or_400(
@@ -3079,6 +3254,17 @@ async def import_file(
 
     except httpx.HTTPError as e:
         raise HTTPException(status_code=400, detail=f"Failed to download file: {e}") from e
+
+    claimed = await _claim_new_file(
+        db,
+        file_repository_id,
+        computed_sha256,
+        filename,
+        file_folder or "",
+        written=(file_repository.bucket, object_key, conn),
+    )
+    if claimed is not None:
+        return StoredFile.model_validate(claimed)
 
     # Store source URL without query string for privacy
     source_url = request.url.split("?")[0]
@@ -3253,7 +3439,15 @@ async def get_file(
     response_model=StoredFile,
     responses={
         **AUTH_ERROR_RESPONSES,
+        400: {"description": "The new filename is not one path segment", "model": ErrorDetail},
         404: {"description": "File not found", "model": ErrorDetail},
+        409: {
+            "description": (
+                "Conflict - a file with the new name already exists in the folder, a "
+                "flow names the file by its path, or a running step is downloading it"
+            ),
+            "model": ConflictDetail,
+        },
         422: _validation_or_detail_422(
             "Invalid edit: FastAPI's validation errors for the request body, or a "
             "text detail when the merged tags or attributes break a limit"
@@ -3267,16 +3461,21 @@ async def update_file(
     org: CurrentOrg,
     db: AsyncSession = Depends(get_db),
 ) -> StoredFile:
-    """Edit a file's tags and attributes, field by field.
+    """Rename a file, or edit its tags and attributes field by field.
 
     Only the keys the request names change: ``remove_tags`` and
     ``remove_attributes`` drop keys (a key the file lacks is ignored), then
     ``tags`` and ``attributes`` add or overwrite keys. Two people editing
     different keys at the same time both keep their change.
 
-    The stored object is not touched: tags and attributes live only in the
-    catalog. The folder changes with ``POST /files/{file_id}/move``. Strict
-    own-org lookup: shared-org files are read-only for tenants.
+    ``filename`` renames the file in its folder. It is refused (409) when
+    another file in the folder has that name, when a flow names the file by
+    its path (as a move is), or while a running step holds a download link to
+    it (the link carries the name).
+
+    The stored object is not touched: the name, tags and attributes live only
+    in the catalog. The folder changes with ``POST /files/{file_id}/move``.
+    Strict own-org lookup: shared-org files are read-only for tenants.
     """
     result = await db.execute(
         select(StoredFileModel)
@@ -3290,6 +3489,29 @@ async def update_file(
     stored_file = result.scalar_one_or_none()
     if not stored_file:
         raise HTTPException(status_code=404, detail="File not found")
+
+    before_filename = stored_file.filename
+    new_filename = before_filename
+    if request.filename is not None and request.filename != before_filename:
+        new_filename = _validate_object_filename(request.filename)
+        # Locked before the name is checked: two renames of different files
+        # to one free name must not both pass the check.
+        await _lock_file_repository(db, stored_file.file_repository_id)
+        folder = _file_folder_path(stored_file)
+        conflict = await _find_folder_conflict(
+            db,
+            file_repository_id=stored_file.file_repository_id,
+            filename=new_filename,
+            folder_path=folder,
+            exclude_file_id=stored_file.id,
+        )
+        if conflict is not None:
+            raise HTTPException(
+                status_code=409,
+                detail=f"A file named {new_filename} already exists in this folder",
+            )
+        await _refuse_moving_files_flows_name(db, [stored_file], org.org_id, action="renaming")
+        await _refuse_renaming_a_file_runs_download(db, stored_file)
 
     before_tags = dict(stored_file.tags or {})
     before_attributes = dict(stored_file.attributes or {})
@@ -3305,9 +3527,15 @@ async def update_file(
 
     # Compared as JSON, not as Python values: True == 1 in Python, but
     # changing an attribute from 1 to true is a change.
-    if _same_json(new_tags, before_tags) and _same_json(new_attributes, before_attributes):
+    if (
+        new_filename == before_filename
+        and _same_json(new_tags, before_tags)
+        and _same_json(new_attributes, before_attributes)
+    ):
         return StoredFile.model_validate(stored_file)
 
+    before_fields = entity_to_dict(stored_file, STORED_FILE_AUDIT_FIELDS)
+    stored_file.filename = new_filename
     stored_file.tags = new_tags
     stored_file.attributes = new_attributes
     # A change only of a value's JSON type compares equal in Python too, so
@@ -3327,7 +3555,7 @@ async def update_file(
         actor_sub=actor_sub,
         actor_username=actor_username,
         before_state={
-            **entity_to_dict(stored_file, STORED_FILE_AUDIT_FIELDS),
+            **before_fields,
             "tags": before_tags,
             "attributes": before_attributes,
         },
@@ -3387,6 +3615,9 @@ async def get_file_download_url(
         expiry_seconds=settings.s3_presign_expiry_seconds,
         use_external_url=True,
         conn=conn,
+        # The catalog name, not the key's last segment: a renamed file keeps
+        # its key, and a browser would otherwise save it under the old name.
+        content_disposition=attachment_content_disposition(stored_file.filename),
     )
 
     expires_at = datetime.now(UTC) + timedelta(seconds=settings.s3_presign_expiry_seconds)

@@ -34,6 +34,7 @@ Hegemony uses [Task](https://taskfile.dev/) as the canonical command runner: if 
 | `task md:lint:fix` | Lint+fix Markdown (markdownlint-cli2) |
 | `task docs:check-links` | Verify local doc links and docs/*.md references from code resolve |
 | `task docs:screenshots` | Regenerate documentation screenshots (docs/assets/screenshots/) from the docs-shots manifest |
+| `task docs:screenshots:drop-noise` | Restore regenerated screenshots that differ from HEAD by fewer than 500 pixels (anti-aliasing noise) |
 | `task docs:generate` | Regenerate the docs index, docs/reference/ pages, and the UI help-content module |
 | `task docs:verify-sync` | Verify generated reference docs are in sync (fails if out of date) |
 | `task docs:verify-claims` | Verify factual claims in Markdown docs against sources of truth |
@@ -64,13 +65,15 @@ Hegemony uses [Task](https://taskfile.dev/) as the canonical command runner: if 
 | `task test:audit:coverage` | Verify every mutating route carries an audit decision and reaches an audit emitter |
 | `task test:schema` | Run schema alignment tests only |
 | `task test:cov` | Run Python tests with coverage in parallel (pytest-xdist, loadfile) |
+| `task test:e2e:flows` | Run real flows on a throwaway stack (API, Temporal, worker with the pinned step plugins); CI flow-e2e |
+| `task test:winrm` | Run the WinRM round trip against a real Windows host (HEGEMONY_TEST_WINRM_*); CI winrm-roundtrip |
 | `task fuzz:replay` | Replay every fuzz target's seed corpus once, no fuzzing (CI Lint &amp; Test (Python)) |
 | `task fuzz:run` | Fuzz locally, then minimize and replay under coverage (usage: task fuzz:run TARGET=egress_rule_fuzzer FUZZ_SECONDS=60) |
 | `task fuzz:typecheck` | Type check the fuzz harnesses strictly (needs the fuzz group, which plain `ty check` leaves out) |
 | `task test:cron-compat` | Test cron expression compatibility between cronsim (backend) and cronstrue (frontend) |
 | `task test:cron-compat:strict` | Test cron compatibility (fail on validation mismatches) |
 | `task perf:up` | Start the throwaway load-test stack (auth off, API on 127.0.0.1:18000; HEGEMONY_PERF_IMAGE_TAG to use a release) |
-| `task perf:run` | Run a load profile against the perf stack (PROFILE=tiny\|smoke\|stress\|ramp, default smoke) |
+| `task perf:run` | Run a load profile against the perf stack (PROFILE=tiny\|smoke\|stress\|ramp, default smoke; HEGEMONY_PERF_API_PORT as for perf:up) |
 | `task perf:down` | Remove the load-test stack and its volumes |
 | `task py:vulture` | Find dead Python code (vulture) |
 | `task api:openapi:lint` | Lint OpenAPI schema (Spectral) |
@@ -129,6 +132,7 @@ Hegemony uses [Task](https://taskfile.dev/) as the canonical command runner: if 
 | `task siblings:checkout` | Clone or update the four plugin repositories beside this one and check out their pinned commits |
 | `task plugins:link` | Install the sibling plugin checkouts into .venv, editable, in place of the PyPI packages |
 | `task release:manifest:check` | Verify the plugin pins, sibling checkouts, pyproject version floors and uv.lock versions are consistent (offline) |
+| `task release:plugins:wheels` | Verify every pinned plugin dependency has a wheel for the images' Python (needs the sibling checkouts and the package index) |
 | `task release:lock:check` | Verify uv.lock matches pyproject.toml |
 | `task release:manifest:build` | Build hegemony-release.json from the pins and the plugin release tags (strict; needs the plugin repos) |
 | `task release:sdk:range` | Print the oldest and newest hegemony-step-sdk the platform supports (the floor and the pin) |

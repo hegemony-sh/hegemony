@@ -25,6 +25,9 @@
 #   HEGEMONY_PERF_API_PORT   loopback port for the API (default 18000)
 #   HEGEMONY_PERF_EXTRA_FILES  more compose files to apply last, space-separated
 #                            (e.g. deploy/compose/docker-compose.otel.yml)
+#   HEGEMONY_PERF_PROJECT    Compose project name (default hegemony-perf); the flow
+#                            end-to-end tests (scripts/e2e/run_flows.py) run their
+#                            own stack under another name next to this one
 #
 # The stack runs with authentication off, so it is for a disposable machine
 # (a CI runner, a laptop) only. See docs/development/performance-testing.md.
@@ -37,7 +40,7 @@ PERF_DIR="${HEGEMONY_PERF_DIR:-$REPO_ROOT/.perf}"
 # made absolute here, where it was meant.
 case "$PERF_DIR" in /*) ;; *) PERF_DIR="$PWD/$PERF_DIR" ;; esac
 ENV_FILE="$PERF_DIR/.env.perf"
-PROJECT="hegemony-perf"
+PROJECT="${HEGEMONY_PERF_PROJECT:-hegemony-perf}"
 export HEGEMONY_PERF_WORKERS="${HEGEMONY_PERF_WORKERS:-2}"
 export HEGEMONY_PERF_API_WORKERS="${HEGEMONY_PERF_API_WORKERS:-1}"
 case "$HEGEMONY_PERF_API_WORKERS" in
@@ -100,6 +103,7 @@ write_env() {
     -e "s|^HEGEMONY_PAT_PEPPER=.*|HEGEMONY_PAT_PEPPER=$(openssl rand -hex 32)|" \
     -e "s|^HEGEMONY_TF_STATE_ENCRYPTION_KEY=.*|HEGEMONY_TF_STATE_ENCRYPTION_KEY=$(openssl rand -base64 32)|" \
     -e "s|^OTEL_EXPORTER_OTLP_ENDPOINT=.*|OTEL_EXPORTER_OTLP_ENDPOINT=|" \
+    -e "s|^OTEL_EXPORTER_OTLP_METRICS_ENDPOINT=.*|OTEL_EXPORTER_OTLP_METRICS_ENDPOINT=|" \
     -e "s|^HEGEMONY_API_EXTERNAL_URL=.*|HEGEMONY_API_EXTERNAL_URL=http://127.0.0.1:$HEGEMONY_PERF_API_PORT|" \
     "$COMPOSE_DIR/.env.prod.example" >"$tmp"
   chmod 600 "$tmp"

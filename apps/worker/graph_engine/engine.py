@@ -121,6 +121,7 @@ from ..flow_graph_runtime import (
     TokenState,
     case_outcome,
     decision_option_ids,
+    decision_step_result,
 )
 from ..wait_window_step import STRICT_RETRY, WAIT_WINDOW_HANDLER_ID, WindowWaits
 from .state import GraphExecutionState, LoopExecState
@@ -188,9 +189,83 @@ _PATCH_TIMED_OUT_APPROVAL_TAKES_KEPT_DECISION = "timed-out-approval-takes-kept-d
 # carries on, with execute_step for every sleep step.
 _PATCH_DURABLE_GENERAL_SLEEP = "durable-general-sleep"
 
+# Workflow patch: a Pause, an approval, a decision or a window wait that fails
+# with nowhere to go inside a loop with parallel iterations retires its
+# iteration under the loop's failure policy, as any other step does. Before the
+# patch the iteration was dropped: the loop never closed, its remaining
+# iterations never started, and the run ended without a terminal. A run that
+# did so replays, and carries on, as it recorded.
+_PATCH_FAILED_WAIT_RETIRES_ITERATION = "failed-wait-retires-iteration"
+
+# Workflow patch: cancelling the run ends it cancelled, whatever it was doing.
+# A cancel that lands on a running activity surfaces as an ActivityError. Before
+# the patch the engine took that for a crash and marked the run FAILED (a false
+# run.failed), and the calls that tolerate their own failure (a notification,
+# stopping a monitor) swallowed the cancel, so the run went on. An activity that
+# is cancelled while the run is not fails its step, as a timeout does. A run
+# cancelled before the patch replays as it recorded.
+_PATCH_CANCELLED_RUN_STAYS_CANCELLED = "cancelled-run-stays-cancelled"
+
+# Workflow patch: the watch of an external approval ends when the workflow
+# cancels it. The cancel surfaces as the watch activity's ActivityError, which
+# the watch loop took for a failed watch: it started a timer and, in a run that
+# outlived it, a second watch of an approval already settled. A run that did so
+# before the patch replays, and carries on, as it recorded.
+_PATCH_CANCELLED_APPROVAL_WATCH_ENDS = "cancelled-approval-watch-ends"
+
+# Workflow patch: a cancelled run starts no more work. Temporal delivers a
+# cancel once, and an update that may fail without failing the run (a loop's
+# progress, the saved variables) swallowed one that landed on it. The run then
+# carried on, changing devices, while the UI showed it cancelled. The engine
+# now asks before it starts a node or a step and before it waits. A run that
+# lost its cancel before the patch replays as it recorded.
+_PATCH_CANCELLED_RUN_STARTS_NOTHING = "cancelled-run-starts-nothing"
+
 # Limit for each of the sleep step's two activities: rendering the settings
 # (step outputs, secrets) or saving the evidence, each with its own retries.
 _SLEEP_ACTIVITY_TIMEOUT = timedelta(seconds=60)
+
+
+def run_is_cancelled() -> bool:
+    """Whether someone cancelled this run, as opposed to one of its activities.
+
+    Asks Temporal for the cancel request itself: the error alone cannot tell,
+    since an activity its join cancelled raises the same one.
+    """
+    return workflow.cancellation_reason() is not None and workflow.patched(
+        _PATCH_CANCELLED_RUN_STAYS_CANCELLED
+    )
+
+
+def swallows_run_cancel(error: BaseException) -> bool:
+    """Whether tolerating ``error`` would lose the run's cancel.
+
+    Temporal delivers a cancel once, to whatever the run awaits then. Code that
+    carries on after a failed activity re-raises when this is true.
+    """
+    return is_cancelled_exception(error) and run_is_cancelled()
+
+
+def raise_if_run_cancelled() -> None:
+    """End the run here if someone cancelled it and the cancel got lost.
+
+    Call it before work or a wait that a cancelled run must not start.
+    """
+    if workflow.cancellation_reason() is not None and workflow.patched(
+        _PATCH_CANCELLED_RUN_STARTS_NOTHING
+    ):
+        raise TemporalCancelledError("Run cancelled")
+
+
+def _is_run_cancel(error: BaseException) -> bool:
+    """Whether a step's activity error is the run's cancel, not the step's failure."""
+    run_cancelled = workflow.cancellation_reason() is not None
+    activity_cancelled = is_cancelled_exception(error)
+    if run_cancelled == activity_cancelled:
+        return run_cancelled
+    # Before the patch only the error counted.
+    patched = workflow.patched(_PATCH_CANCELLED_RUN_STAYS_CANCELLED)
+    return run_cancelled if patched else activity_cancelled
 
 
 def _activity_error_text(error: BaseException) -> str:
@@ -223,6 +298,15 @@ _TRIGGER_LIMITED_NODE_TYPES = (
     NODE_TYPE_WAIT_WINDOW,
     NODE_TYPE_BRANCH,
     NODE_TYPE_SET_VARS,
+)
+# Nodes that run as a step run: a failure outcome of one with no edge to
+# follow names the step the run failed at (GraphExecutionState.unrouted_failure_step_id).
+_STEP_LIKE_NODE_TYPES = (
+    NODE_TYPE_STEP,
+    NODE_TYPE_APPROVAL,
+    NODE_TYPE_DECISION,
+    NODE_TYPE_PAUSE,
+    NODE_TYPE_WAIT_WINDOW,
 )
 
 # Rough per-node Temporal history-event cost (activities x ~6 events each),
@@ -319,8 +403,10 @@ async def _keep_watching(start: Callable[[], Any], approval_id: str) -> None:
     was away, its provider is not installed on this worker). The approval
     still waits, so the watch starts again after a pause that doubles, up to
     half an hour, with a warning each time. The workflow cancels this task
-    when the approval ends; the cancel reaches the running watch activity.
+    when the approval ends; the cancel reaches the running watch activity,
+    which ends as cancelled, and the watch is over.
     """
+    task = asyncio.current_task()
     delay = APPROVAL_WATCH_RESTART_SECONDS
     while True:
         try:
@@ -332,10 +418,16 @@ async def _keep_watching(start: Callable[[], Any], approval_id: str) -> None:
         failure = watch_failure(result)
         if failure is None:
             return
-        workflow.logger.warning(
-            f"External approval watch ended without a decision (approval_id={approval_id}): "
-            f"{failure}. Starting it again in {delay} s; the approval still waits."
-        )
+        # Ask the task, not the error: only the workflow cancels this task, while
+        # its activity can be cancelled by others with the approval still waiting.
+        settled = task is not None and task.cancelling() > 0
+        if settled and workflow.patched(_PATCH_CANCELLED_APPROVAL_WATCH_ENDS):
+            return
+        if not settled:
+            workflow.logger.warning(
+                f"External approval watch ended without a decision (approval_id={approval_id}): "
+                f"{failure}. Starting it again in {delay} s; the approval still waits."
+            )
         await workflow.sleep(delay)
         delay = min(delay * 2, APPROVAL_WATCH_RESTART_MAX_SECONDS)
 
@@ -511,6 +603,8 @@ class GraphExecutionEngine:
                         "long run may still hit the server's history limits"
                     )
 
+                raise_if_run_cancelled()
+
                 # Check pause before scheduling new work
                 await wf._wait_if_paused(run_id)
 
@@ -528,6 +622,7 @@ class GraphExecutionEngine:
                     # and the next outer iteration parks on the pause.
                     if wf._is_paused:
                         break
+                    raise_if_run_cancelled()
                     dequeued = state.dequeue()
                     if dequeued is None:
                         break
@@ -711,6 +806,11 @@ class GraphExecutionEngine:
                     next_nodes = runtime.get_next_nodes_with_tokens(node_id, outcome, out_token)
                     for next_id, next_token in next_nodes:
                         state.enqueue(next_id, next_token)
+                    error = state.step_failure_errors.pop(node_id, None)
+                    if not next_nodes and node_type in _STEP_LIKE_NODE_TYPES:
+                        await self._settle_unrouted_failure(
+                            state, node_id, out_token, outcome, error
+                        )
 
                 # Batch-start all collected parallel steps
                 if pending_parallel_steps:
@@ -775,6 +875,7 @@ class GraphExecutionEngine:
                 # (always consumed by _process_window_waits), a wait that is
                 # due, and one timer for the earliest window start.
                 if only_pending_approvals or only_pending_windows:
+                    raise_if_run_cancelled()
                     with contextlib.suppress(TimeoutError):
                         await workflow.wait_condition(
                             lambda: (
@@ -813,6 +914,12 @@ class GraphExecutionEngine:
             await wf._stop_monitors(run_id)
             raise
         except Exception as e:
+            if run_is_cancelled():
+                # Whoever cancelled the run has recorded that (status, finished
+                # event, notification): report no status over it.
+                workflow.logger.info(f"Workflow cancelled during an activity: {e}")
+                await wf._stop_monitors(run_id)
+                raise TemporalCancelledError("Run cancelled") from e
             workflow.logger.error(f"Graph execution error: {e}")
             await wf._stop_monitors(run_id)
             result: UpdateRunStatusOutput = await workflow.execute_activity(
@@ -863,11 +970,16 @@ class GraphExecutionEngine:
                 "Execution ended without reaching a terminal node "
                 "(no further work scheduled and no terminal hit)"
             )
-        workflow.logger.error(error_msg, extra={"run_id": run_id})
+        # The step whose unrouted failure left the run without a way on, when
+        # one did: the run failed there ({{ run.failed_at_step_id }}).
+        failed_at_step_id = state.unrouted_failure_step_id
+        workflow.logger.error(error_msg, extra={"run_id": run_id, "step_id": failed_at_step_id})
+        if state.unrouted_failure_error:
+            error_msg = state.unrouted_failure_error
 
         result: UpdateRunStatusOutput = await workflow.execute_activity(
             update_run_status,
-            args=[run_id, RunStatus.FAILED.value, error_msg, None],
+            args=[run_id, RunStatus.FAILED.value, error_msg, failed_at_step_id],
             start_to_close_timeout=timedelta(seconds=10),
             retry_policy=RetryPolicy(maximum_attempts=3),
         )
@@ -984,7 +1096,9 @@ class GraphExecutionEngine:
                 start_to_close_timeout=timedelta(seconds=10),
                 retry_policy=RetryPolicy(maximum_attempts=3),
             )
-        except ActivityError:
+        except ActivityError as error:
+            if swallows_run_cancel(error):
+                raise
             # Workers share one task queue, so mid-upgrade an older worker,
             # whose update_run_status takes no terminal arguments, can take
             # every attempt. Report the end without them: the run's status
@@ -1560,6 +1674,7 @@ class GraphExecutionEngine:
                         start_to_close_timeout=timedelta(seconds=10),
                         retry_policy=RetryPolicy(maximum_attempts=2),
                     )
+                raise_if_run_cancelled()
                 await workflow.sleep(wait_sec)
             self._reset_loop_body(state, node_id)
             if token is None:
@@ -2442,6 +2557,7 @@ class GraphExecutionEngine:
             "policy": node.get("policy") or {},
             "target_selectors": node.get("target_selectors") or [],
             "mounted_files": node.get("mounted_files"),
+            "transport": node.get("transport"),
             # A decision node's options (None for every other node)
             "options": node.get("options") if node_type == NODE_TYPE_DECISION else None,
         }
@@ -2449,7 +2565,7 @@ class GraphExecutionEngine:
         # Handle pause steps - always blocking (pausing the whole run is the point)
         is_pause_step = node_type == NODE_TYPE_PAUSE or step["handler"] == "control.pause"
         if is_pause_step:
-            outcome = await self._execute_pause(step)
+            outcome = await self._execute_pause(state, step, token)
             return self._finalize_step_token(token, outcome, node_id)
 
         # Wait-for-window steps park like an approval on a branch: the node
@@ -2468,7 +2584,7 @@ class GraphExecutionEngine:
 
         # Handle approval steps
         if is_approval_step and not is_parallel_approval:
-            outcome = await self._execute_approval(step)
+            outcome = await self._execute_approval(state, step)
             return self._finalize_step_token(token, outcome, node_id)
 
         if is_parallel_approval:
@@ -2482,32 +2598,61 @@ class GraphExecutionEngine:
         # Regular step execution
         return await self._execute_regular_step(state, step, node_id, token, exec_key)
 
-    async def _execute_pause(self, step: dict[str, Any]) -> str:
+    async def _execute_pause(
+        self, state: GraphExecutionState, step: dict[str, Any], token: Token | None
+    ) -> str:
         """Execute a pause step (blocks until resume signal or timeout).
+
+        A timeout must not fail a run that goes on: down the step's Failure
+        output, with the work other branches still have, or to a parallel
+        loop that applies its failure policy (and then fails the run itself).
 
         Returns:
             Outcome string (success/failure).
         """
-        result = await self.wf._execute_pause_step(step, self.flow_input)
-        return OUTCOME_SUCCESS if result.get("success") else OUTCOME_FAILURE
+        node_id = step["step_id"]
+        failure_wired = bool(self.runtime.get_next_nodes(node_id, OUTCOME_FAILURE))
+        result = await self.wf._execute_pause_step(
+            step,
+            self.flow_input,
+            run_goes_on=failure_wired
+            or state.has_pending_work()
+            or self._failed_wait_retires_iteration(token),
+        )
+        if result.get("success"):
+            return OUTCOME_SUCCESS
+        state.step_failure_errors[node_id] = result.get("error") or ""
+        return OUTCOME_FAILURE
 
-    async def _execute_approval(self, step: dict[str, Any]) -> str:
+    async def _execute_approval(self, state: GraphExecutionState, step: dict[str, Any]) -> str:
         """Execute a non-parallel approval step.
 
         Returns:
             Outcome string (approved/rejected/expired/cancelled).
         """
+        node_id = step.get("step_id") or ""
+        # A rejection or timeout with somewhere to go must not fail the run.
+        rejected_wired = bool(self.runtime.get_next_nodes(node_id, OUTCOME_REJECTED))
+        expired_wired = bool(self.runtime.get_next_nodes(node_id, OUTCOME_EXPIRED))
         if external_approval_setting(step) is None:
-            result = await self.wf._execute_approval_step(step, self.flow_input)
+            result = await self.wf._execute_approval_step(
+                step,
+                self.flow_input,
+                rejected_wired=rejected_wired,
+                expired_wired=expired_wired,
+            )
         else:
-            node_id = step.get("step_id") or ""
             result = await self.wf._execute_approval_step(
                 step,
                 self.flow_input,
                 start_watch=lambda approval_id, timeout: self._start_approval_watch(
                     step, node_id, None, approval_id, timeout
                 ),
+                rejected_wired=rejected_wired,
+                expired_wired=expired_wired,
             )
+        if result.get("error"):
+            state.step_failure_errors[node_id] = result["error"]
         if result.get("outcome"):
             # A decision: the option picked, or why there was none.
             return str(result["outcome"])
@@ -2676,6 +2821,7 @@ class GraphExecutionEngine:
             org_slug=flow_input.org_slug,
             shared_org_slug=flow_input.shared_org_slug,
             mounted_files=step.get("mounted_files"),
+            transport=step.get("transport"),
             resolved_inputs=flow_input.resolved_inputs,
             literal_input_keys=list(flow_input.literal_input_keys),
             shared_workspace=self._resolve_step_task_queue(node_id) is not None,
@@ -2774,6 +2920,7 @@ class GraphExecutionEngine:
         runtime = self.runtime
         workflow.logger.info(f"Starting until-join monitor: {node_id}")
 
+        raise_if_run_cancelled()
         handle = workflow.start_activity(
             execute_step,
             step_input,
@@ -2818,13 +2965,13 @@ class GraphExecutionEngine:
         """Wait for an until-join monitor's start; why it did not start, or None.
 
         The handler's failed result, or the error the activity failed with
-        after its retries. A cancelled start is raised, not returned: the run
-        is being cancelled, so the step takes no failure edge.
+        after its retries. When the run is being cancelled the error is raised,
+        not returned: the step takes no failure edge.
         """
         try:
             result: StepOutput = await handle
         except Exception as exc:
-            if is_cancelled_exception(exc):
+            if _is_run_cancel(exc):
                 raise
             return exc
         return None if result.success else result
@@ -2889,6 +3036,7 @@ class GraphExecutionEngine:
         """
         if not pending_steps:
             return
+        raise_if_run_cancelled()
 
         workflow.logger.info(
             f"Batch-starting {len(pending_steps)} parallel steps: {[n[0] for n in pending_steps]}"
@@ -2950,6 +3098,7 @@ class GraphExecutionEngine:
                 "policy": node.get("policy") or {},
                 "target_selectors": node.get("target_selectors") or [],
                 "mounted_files": node.get("mounted_files"),
+                "transport": node.get("transport"),
                 "options": node.get("options") if node_type == NODE_TYPE_DECISION else None,
             }
 
@@ -3226,6 +3375,7 @@ class GraphExecutionEngine:
         task that ends the same ways: with the step's result, or with an
         error the drain records as the step's failure.
         """
+        raise_if_run_cancelled()
         if self._uses_durable_sleep(handler_name):
             return asyncio.create_task(
                 self._run_parallel_durable_sleep(step_input, node_id, step_timeout)
@@ -3387,6 +3537,7 @@ class GraphExecutionEngine:
 
         heartbeat_timeout = self._get_activity_heartbeat_timeout(handler_name, step_timeout)
 
+        raise_if_run_cancelled()
         try:
             if self._uses_durable_sleep(handler_name):
                 result = await self._run_durable_sleep(step_input, node_id, step_timeout)
@@ -3404,9 +3555,7 @@ class GraphExecutionEngine:
             # stopped heartbeating, or its worker went away. That is this
             # step's failure, routed like a failed result. Cancelling the run
             # still cancels it.
-            if is_cancelled_exception(error) or not workflow.patched(
-                _PATCH_FOREGROUND_STEP_ACTIVITY_ERROR
-            ):
+            if _is_run_cancel(error) or not workflow.patched(_PATCH_FOREGROUND_STEP_ACTIVITY_ERROR):
                 raise
             error_text = _activity_error_text(error)
             workflow.logger.error(f"Foreground activity {node_id} failed: {error_text}")
@@ -3509,6 +3658,52 @@ class GraphExecutionEngine:
             token.result = {"outcome": outcome, "node_id": node_id}
         return (outcome, token)
 
+    @staticmethod
+    def _note_unrouted_failure(
+        state: GraphExecutionState, node_id: str, outcome: str, error: str | None = None
+    ) -> None:
+        """Remember a step whose failure outcome had no edge to follow.
+
+        Its token is dropped there. If the run then ends without reaching a
+        terminal, the first such step is the one the run failed at. A
+        successful outcome with no edge is not a failure and is not noted.
+        ``error``, when given, becomes the error of a run that ends that way.
+        """
+        if _outcome_completes_token(outcome) or state.unrouted_failure_step_id is not None:
+            return
+        state.unrouted_failure_step_id = node_id
+        state.unrouted_failure_error = error
+
+    def _failed_wait_retires_iteration(self, token: Token | None) -> bool:
+        """Whether a failed wait on ``token`` goes to its parallel loop's policy."""
+        return self.runtime.parallel_loop_frame(token) is not None and workflow.patched(
+            _PATCH_FAILED_WAIT_RETIRES_ITERATION
+        )
+
+    async def _settle_unrouted_failure(
+        self,
+        state: GraphExecutionState,
+        node_id: str,
+        token: Token | None,
+        outcome: str,
+        error: str | None = None,
+    ) -> None:
+        """Account a wait (Pause, approval, window) that failed with no edge to follow.
+
+        Inside a parallel loop its iteration fails and the loop's policy
+        decides what follows; elsewhere the step is noted, for a run that then
+        ends without reaching a terminal.
+        """
+        if _outcome_completes_token(outcome):
+            return
+        if self._failed_wait_retires_iteration(
+            token
+        ) and await self._note_parallel_iteration_failure(
+            state, node_id, token, error or f"ended as '{outcome}'"
+        ):
+            return
+        self._note_unrouted_failure(state, node_id, outcome, error)
+
     # -------------------------------------------------------------------------
     # Monitor termination helpers
     # -------------------------------------------------------------------------
@@ -3596,6 +3791,8 @@ class GraphExecutionEngine:
                 )
                 workflow.logger.info(f"Stopped until-join monitor {monitor_node_id} via activity")
             except Exception as e:
+                if swallows_run_cancel(e):
+                    raise
                 workflow.logger.warning(
                     f"Failed to stop monitor {monitor_node_id} via activity: {e}, "
                     "falling back to handle cancel"
@@ -4109,6 +4306,10 @@ class GraphExecutionEngine:
             next_nodes = runtime.get_next_nodes_with_tokens(node_id, OUTCOME_EXPIRED, p_token)
             for next_id, next_token in next_nodes:
                 state.enqueue(next_id, next_token)
+            if not next_nodes:
+                await self._settle_unrouted_failure(
+                    state, node_id, p_token, OUTCOME_EXPIRED, "Approval timed out"
+                )
 
     # -------------------------------------------------------------------------
     # Maintenance-window waits
@@ -4206,7 +4407,12 @@ class GraphExecutionEngine:
             # Finalize trigger cache (wait_window nodes are single-fire)
             if runtime.get_trigger_limit(node_id) > 0:
                 state.trigger_outcomes[self._state_key(node_id, token)] = outcome
-            for next_id, next_token in runtime.get_next_nodes_with_tokens(node_id, outcome, token):
+            next_nodes = runtime.get_next_nodes_with_tokens(node_id, outcome, token)
+            if not next_nodes:
+                # A missed or cancelled window with no failure edge: the run
+                # fails here if it reaches no terminal.
+                await self._settle_unrouted_failure(state, node_id, token, outcome)
+            for next_id, next_token in next_nodes:
                 state.enqueue(next_id, next_token)
 
     async def _reconcile_waiting_approval_status(self, only_pending_approvals: bool) -> None:
@@ -4376,6 +4582,14 @@ class GraphExecutionEngine:
             next_nodes = runtime.get_next_nodes_with_tokens(node_id, OUTCOME_REJECTED, p_token)
             for next_id, next_token in next_nodes:
                 state.enqueue(next_id, next_token)
+            if not next_nodes:
+                await self._settle_unrouted_failure(
+                    state,
+                    node_id,
+                    p_token,
+                    OUTCOME_REJECTED,
+                    f"Approval rejected: {comment or 'No reason given'}",
+                )
 
     async def _apply_decision_choice(
         self,
@@ -4400,13 +4614,8 @@ class GraphExecutionEngine:
         comment = decision.get("comment")
         node = runtime.get_node(node_id) or {}
         offered = option in decision_option_ids(node)
-        output = {
-            "decision": "decided",
-            "option": option,
-            "label": label,
-            "actor": actor,
-            "comment": comment,
-        }
+        step_result = decision_step_result(option, label, actor, comment)
+        output = step_result["output"]
         outcome = case_outcome(option) if offered else OUTCOME_CANCELLED
         await workflow.execute_activity(
             update_step_status,
@@ -4414,7 +4623,7 @@ class GraphExecutionEngine:
                 step_run_id,
                 StepStatus.SUCCESS.value if offered else StepStatus.FAILED.value,
                 None if offered else f"Option '{option}' is not offered by this decision",
-                output,
+                step_result,
             ],
             start_to_close_timeout=timedelta(seconds=10),
             retry_policy=RetryPolicy(maximum_attempts=3),
@@ -4440,8 +4649,17 @@ class GraphExecutionEngine:
             p_token.result = {"outcome": outcome, "node_id": node_id}
         if runtime.get_trigger_limit(node_id) > 0:
             state.trigger_outcomes[self._state_key(node_id, p_token)] = outcome
-        for next_id, next_token in runtime.get_next_nodes_with_tokens(node_id, outcome, p_token):
+        next_nodes = runtime.get_next_nodes_with_tokens(node_id, outcome, p_token)
+        for next_id, next_token in next_nodes:
             state.enqueue(next_id, next_token)
+        if not next_nodes:
+            await self._settle_unrouted_failure(
+                state,
+                node_id,
+                p_token,
+                outcome,
+                f"Option '{option}' is not offered by this decision",
+            )
 
     async def _drain_parallel_completions(self, state: GraphExecutionState) -> None:
         """Process completed parallel activities."""
@@ -4579,8 +4797,10 @@ class GraphExecutionEngine:
         next_nodes = runtime.get_next_nodes_with_tokens(node_id, OUTCOME_FAILURE, p_token)
         for next_id, next_token in next_nodes:
             state.enqueue(next_id, next_token)
-        if not next_nodes:
-            await self._note_parallel_iteration_failure(state, node_id, p_token, error_text)
+        if not next_nodes and not await self._note_parallel_iteration_failure(
+            state, node_id, p_token, error_text
+        ):
+            self._note_unrouted_failure(state, node_id, OUTCOME_FAILURE)
 
     async def _handle_parallel_success(
         self,
@@ -4709,5 +4929,7 @@ class GraphExecutionEngine:
         next_nodes = runtime.get_next_nodes_with_tokens(node_id, OUTCOME_FAILURE, p_token)
         for next_id, next_token in next_nodes:
             state.enqueue(next_id, next_token)
-        if not next_nodes:
-            await self._note_parallel_iteration_failure(state, node_id, p_token, result.error)
+        if not next_nodes and not await self._note_parallel_iteration_failure(
+            state, node_id, p_token, result.error
+        ):
+            self._note_unrouted_failure(state, node_id, OUTCOME_FAILURE)

@@ -374,7 +374,8 @@ These are the defaults:
   A snapshot is encrypted with the seal key, so it does not replace backing up
   `openbao-seal`.
 - **The audit device writes to stdout.** The right sink for a container, but not
-  retention: ship those logs somewhere durable and access-controlled.
+  retention: ship those logs somewhere durable and access-controlled
+  ([Log Shipping](log-shipping.md)).
 - **Recovery keys need custody.** They are written to their own volume with a
   loud notice, as three shares any two of which make the quorum. Move them off
   the host and give each share to a different person; they are the only way
@@ -416,6 +417,26 @@ planning around:
   compose files.
 - **The daemon itself must start at boot.** Restart policies are worth nothing
   if Docker is not enabled: check `systemctl is-enabled docker`.
+
+## Container logs
+
+Every container keeps its log in a local file rotated at
+`HEGEMONY_LOG_MAX_SIZE` (default `50m`) with at most `HEGEMONY_LOG_MAX_FILES`
+files (default `3`), so no service can fill the disk with its log. The host
+keeps only those files: for retention, search and alerting, ship the logs to a
+SIEM with the `logs` overlay, which has Docker send every line to the
+collector, and set `HEGEMONY_AUDIT_LOG_MIRROR=true` so the audit trail goes
+with them. See [Log Shipping](log-shipping.md).
+
+For the audit log itself, an audit sink is the stronger path: entries go to
+the SIEM in order, at least once, with retries and an `audit_stream.gap` entry
+if retention ever outruns delivery
+([Streaming the log](../features/audit-log.md#streaming-the-log)). In
+production, use TLS (syslog over TLS or HTTPS), keep the sink's credential in
+a secret store rather than an environment variable, and leave
+`HEGEMONY_AUDIT_STREAM_ALLOW_LOCAL_DESTINATIONS` off. Behind several API
+replicas only one sends at a time; set `HEGEMONY_AUDIT_STREAM_INSTANCE_ID` so
+the receiver can tell this deployment from others.
 
 ## Multi-replica deployments
 
@@ -531,13 +552,16 @@ Some of them reach outside the worker, and they are gated in different ways:
 | `hegemony-steps-git` | `git.commit` | Commit an earlier step's text evidence (such as running configurations) to a Git repository over HTTPS and push it, from a container | As `container.run` (it uses its runner); the flow's Egress Policy must allow the Git server on port 443. The login is a secret reference, never a value written in clear |
 | `hegemony-steps-http` | `http.request` | Send HTTP requests from the worker | The flow's Egress Policy. A flow without one can reach any address the worker can, except loopback, link-local (cloud metadata included), unspecified and multicast addresses |
 | `hegemony-steps-netbox` | `netbox.*` | Read and write NetBox objects | As `http.request` (it uses its client) |
+| `hegemony-steps-jira`, `hegemony-steps-servicenow`, `hegemony-steps-glpi` | `jira.issue.*`, `servicenow.change.*`, `glpi.change.*` | Read and write tickets, and decide approvals from a ticket's state | As `http.request` (they use its client) |
+| `hegemony-steps-gnmi` | `gnmi.*` | Read and change device configuration over gNMI, dialled by the worker | Only devices whose access config holds credentials; the organization's trusted CAs; the flow's Egress Policy |
+| `hegemony-steps-napalm` | `napalm.*` | Read and change device configuration over SSH | Only devices whose access config holds SSH credentials; the organization's [trusted host keys](../features/ssh-host-keys.md) |
 | `hegemony-steps-secret` | `secret.write` | Write, swap or delete secrets of the run's organization | Nothing until an organization admin turns on secret writes by steps, and then only under the path prefixes they name ([Secrets](../features/secrets.md)) |
 | `hegemony-steps-inventory` | `inventory.sync` | Start an inventory provider sync | Nothing until an administrator ticks "Flows may sync this provider" on a provider |
 
 Whoever can edit flows decides which of these steps run, so gate flow
 editing with RBAC (see [Trusted input boundaries](#trusted-input-boundaries)).
-Give flows that call `http.request` or `netbox.*` an Egress Policy that names
-only the hosts they need. A `git.commit` step copies what an earlier step read
+Give flows that call `http.request`, `netbox.*` or a ticket step an Egress
+Policy that names only the hosts they need. A `git.commit` step copies what an earlier step read
 from devices into its repository, so whoever can read that repository can read
 the evidence. Keep the devices the earlier steps reach in the flow's Egress
 Policy, narrow the `git.commit` step's own policy to the Git server, and
@@ -558,9 +582,14 @@ RUN uv pip uninstall --python /opt/venv/bin/python hegemony-steps-shell
 USER appuser
 ```
 
-Remove `hegemony-steps-netbox` together with `hegemony-steps-http`, which it
-needs, and `hegemony-steps-ansible`, `hegemony-steps-tf` and
-`hegemony-steps-git` together with `hegemony-steps-container`, which they need. A flow that uses a removed step can no longer run.
+Remove packages that need another one together with it:
+
+- `hegemony-steps-netbox`, `hegemony-steps-jira`, `hegemony-steps-servicenow`
+  and `hegemony-steps-glpi` need `hegemony-steps-http`;
+- `hegemony-steps-ansible`, `hegemony-steps-tf` and `hegemony-steps-git` need
+  `hegemony-steps-container`.
+
+A flow that uses a removed step can no longer run.
 
 ## Trusted input boundaries
 
@@ -1018,6 +1047,8 @@ Before going to production, confirm:
       containers, IPv6, ip6tables and NFLOG
 - [ ] `HEGEMONY_SANDBOX_TOKEN` generated for this stack, and the stack's
       subnet distinct from every other stack and route on the host
+- [ ] Container logs and the audit mirror (`HEGEMONY_AUDIT_LOG_MIRROR`) are
+      shipped to a durable, access-controlled store ([Log Shipping](log-shipping.md))
 - [ ] No service mounts the host Docker socket; each worker's id is its
       Compose container name, or a `HEGEMONY_WORKER_ID` you set
 - [ ] Nothing from the demo repository (its overlays, `.env.demo` or

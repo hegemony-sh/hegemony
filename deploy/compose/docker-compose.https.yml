@@ -17,8 +17,15 @@
 # cross-tenant admin console on a public port. Reach it over an SSH tunnel
 # instead - see docs/operations/temporal-admin-access.md.
 
+# Each service takes its logging from ./logging/ through `extends`: a rotated
+# local json-file by default, or the log-shipping overlay's fluentd when dc.sh
+# or the compose Taskfile set HEGEMONY_LOG_DRIVER (see logging/json-file.yml).
+
 services:
   https-proxy:
+    extends:
+      file: ./logging/${HEGEMONY_LOG_DRIVER:-json-file}.yml
+      service: hegemony-logging
     image: caddy:2.11-alpine
     restart: unless-stopped
     healthcheck:

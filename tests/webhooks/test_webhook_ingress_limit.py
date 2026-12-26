@@ -262,6 +262,19 @@ async def test_a_rate_limited_caller_can_retry_with_its_key_after_the_wait(
     assert await _post(db_session, idempotency_key="second") not in (409, 429)
 
 
+def test_the_wait_counts_what_the_bucket_earned_since_the_refusal(clock: list[float]):
+    """Recording the refusal takes time; the caller is not asked to wait it twice."""
+    bucket = webhooks_service._RateLimitBucket(1)
+    assert bucket.allow()
+    assert not bucket.allow()
+    assert bucket.seconds_until_token() == 60
+
+    clock[0] += 10
+    assert bucket.seconds_until_token() == 50
+    clock[0] += 60
+    assert bucket.seconds_until_token() == 0
+
+
 @pytest.mark.asyncio
 async def test_a_run_limit_passes_its_wait_on_and_frees_the_key(
     db_session: AsyncSession,

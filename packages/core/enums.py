@@ -990,7 +990,23 @@ class AuditResourceType(str, Enum):
     RUNTIME_ENV_KEY = "runtime_env_key"
     TF_STATE = "tf_state"
     AUDIT_LOG = "audit_log"
+    AUDIT_SINK = "audit_sink"
     API_ROUTE = "api_route"
+
+
+class AuditSinkStatus(str, Enum):
+    """Delivery health of an audit stream sink (``apps/api/services/audit_stream``).
+
+    ``healthy``: the last attempt delivered, or none was due yet.
+    ``retrying``: the last attempt failed in a way that may pass; the dispatcher
+    tries again after a backoff. ``failing``: the receiver refused the batch in a
+    way that will not pass until an administrator changes the sink, so the
+    dispatcher stops sending to it. Events are kept in every state.
+    """
+
+    HEALTHY = "healthy"
+    RETRYING = "retrying"
+    FAILING = "failing"
 
 
 class AuditAuthMethod(str, Enum):
@@ -1012,3 +1028,13 @@ class AuditAuthMethod(str, Enum):
     SYSTEM = "system"
     DEV_BYPASS = "dev_bypass"
     PUBLIC = "public"
+
+
+class InstalledPluginState(str, Enum):
+    """How an installed plugin on disk compares with what the API process runs."""
+
+    LOADED = "loaded"
+    # Installed, upgraded or removed since the process started.
+    RESTART_REQUIRED = "restart_required"
+    # The version on disk raised while loading; restarting alone does not help.
+    FAILED = "failed"

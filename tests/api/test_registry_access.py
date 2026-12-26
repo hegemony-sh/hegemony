@@ -31,7 +31,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.rsa import generate_private_key
 from sqlalchemy import select
 
-from apps.api.models import Run, RunAccessToken
+from apps.api.models import AuditLog, Run, RunAccessToken
 from hegemony_registry import lifecycle
 from hegemony_registry.services.registry_tokens import (
     REGISTRY_SERVICE,
@@ -315,6 +315,89 @@ async def test_missing_or_dead_credentials_get_the_basic_challenge(
     assert revoked.status_code == 401
 
 
+def _auth_failures(caplog) -> list[tuple[str, int]]:
+    """The reason and level of each failed login in the audit log stream."""
+    return [
+        (record.audit["reason"], record.levelno)
+        for record in caplog.records
+        if record.name == "hegemony.audit" and record.msg == "auth_failed"
+    ]
+
+
+async def _auth_failed_rows(db) -> list[AuditLog]:
+    rows = await db.execute(select(AuditLog).where(AuditLog.event_type == "auth.failed"))
+    return list(rows.scalars())
+
+
+@pytest.mark.asyncio
+async def test_an_oauth2_login_is_sent_to_get_and_is_no_failed_login(
+    api_client, db_session, default_org, caplog
+):
+    """containerd and BuildKit POST first, and repeat the request as GET on a 404."""
+    caplog.set_level(logging.INFO)
+    run = await _run(db_session, default_org.id)
+    grant = await _grant(api_client, run)
+    scope = "repository:global/alpine:pull"
+
+    for password in (grant["token"], "hgm_run_not-a-token"):
+        posted = await api_client.post(
+            "/registry/token",
+            data={
+                "grant_type": "password",
+                "service": REGISTRY_SERVICE,
+                "client_id": "containerd-client",
+                "scope": scope,
+                "username": "hegemony-run",
+                "password": password,
+            },
+        )
+        # The same answer whatever the login: the POST tells nothing about it.
+        assert posted.status_code == 404
+        assert posted.json()["errors"][0]["code"] == "UNSUPPORTED"
+
+    pulled = await _token(api_client, grant["token"], scope)
+    assert _access(pulled) == {"global/alpine": ("pull",)}
+    assert _auth_failures(caplog) == []
+    assert await _auth_failed_rows(db_session) == []
+    assert "No permission rule" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_refused_credential_is_recorded_as_a_failed_login(
+    api_client, db_session, default_org, caplog
+):
+    caplog.set_level(logging.INFO, logger="hegemony.audit")
+    run = await _run(db_session, default_org.id)
+    run_id = run.id
+    grant = await _grant(api_client, run)
+
+    # Names nobody: the log stream only, as on every other route.
+    assert (await _token(api_client, "hgm_run_not-a-token")).status_code == 401
+    malformed = await _token(api_client, None, authorization="Basic %%%")
+    assert malformed.status_code == 401
+    # Refused for its service name, before the credential is read: no failed login.
+    other = await _token(api_client, None, service="other", authorization="Basic %%%")
+    assert other.status_code == 400
+    assert _auth_failures(caplog) == [
+        ("run_token_unknown", logging.WARNING),
+        ("invalid_authorization_header", logging.INFO),
+    ]
+    assert await _auth_failed_rows(db_session) == []
+
+    # A token that ended with its step names the step: an audit entry.
+    await api_client.delete(
+        f"/internal/runs/{run_id}/step-access/registry",
+        params={"handle": grant["token_id"]},
+        headers={"Authorization": f"Bearer {INTERNAL_TOKEN}"},
+    )
+    assert (await _token(api_client, grant["token"])).status_code == 401
+    [entry] = await _auth_failed_rows(db_session)
+    assert entry.resource_id == "GET /registry/token"
+    assert entry.actor_username == f"run:{run_id}/build"
+    assert entry.actor_auth_method == "run_token"
+    assert entry.details_json["reason"] == "run_token_revoked"
+
+
 @pytest.mark.asyncio
 async def test_the_service_must_be_this_registry(api_client, db_session, default_org):
     run = await _run(db_session, default_org.id)
@@ -485,6 +568,8 @@ async def test_a_state_token_is_not_a_registry_token(api_client, db_session, def
         api_client, minted.json()["token"], f"repository:orgs/{default_org.slug}/x:pull"
     )
     assert answer.status_code == 401
+    [entry] = await _auth_failed_rows(db_session)
+    assert entry.details_json["reason"] == "run_token_wrong_route"
 
 
 @pytest.mark.asyncio

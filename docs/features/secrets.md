@@ -608,6 +608,15 @@ superseded ones; this runbook is for backends you manage yourself.
 
 ### Backend outage response
 
+**Settings → Secret Backends** shows the health of each backend. The
+`connection_checks` [maintenance job](maintenance.md) tests every enabled one
+about every 15 minutes, and **Test Connection** on a backend's page tests it at
+once. When a sign-in the API still holds has ended early, for example because
+its token was revoked, the test signs in again before it reports a failure.
+The reason of a failure is shown to those who may run the test
+(`secret_backend:test`, administrators by default); others see only that it
+fails.
+
 If backend is unreachable or auth fails:
 
 1. Check worker logs for resolution failures (scheme/source context is logged).
@@ -708,6 +717,19 @@ working when you upgrade until you fix the address or set the flag.
 Redirects are never followed, because the token travels in a header that HTTP
 clients replay across hosts. A Vault or OpenBao standby node with request
 forwarding disabled answers with a redirect; point the backend at the active node.
+
+### Option 3: 1Password (an optional plugin)
+
+The images do not bundle the 1Password backend. Install the
+`hegemony-secret-1password` wheel, with its dependencies, for both the api and
+the worker. See its
+[README](https://github.com/hegemony-sh/hegemony-secret-plugins/blob/main/plugins/secret_1password/README.md).
+
+The images run Python 3.14, and its `onepassword-sdk` dependency publishes no
+wheel for Python 3.14 yet. Its source archive holds the SDK's native library
+ready-built, so a wheel builds from it without a compiler. With access to PyPI,
+the install does this on its own. Without it, build the wheel on a connected host
+first. The README gives the steps.
 
 ## Security Notes
 

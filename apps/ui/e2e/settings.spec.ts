@@ -407,6 +407,7 @@ test.describe('Settings and Secrets Smoke @smoke', () => {
       'GET /settings/maintenance/jobs',
       'GET /settings/plugins',
       'GET /settings/extensions',
+      'GET /settings/audit-sinks',
     ];
     await page.route('**/api/auth/capabilities', async (route) => {
       if (route.request().method() !== 'GET') {
@@ -837,6 +838,10 @@ test.describe('Settings and Secrets Smoke @smoke', () => {
     await expect(page.getByRole('heading', { name: 'API Tokens', exact: true })).toBeVisible({
       timeout: 15000,
     });
+    await expect(page.getByRole('link', { name: /^Back to Settings$/ })).toHaveAttribute(
+      'href',
+      '/settings',
+    );
 
     await page.getByRole('button', { name: 'New token' }).click();
     await page.waitForURL('**/settings/api-tokens/new');
@@ -1797,9 +1802,9 @@ test.describe('Settings and Secrets Smoke @smoke', () => {
         exact: true,
       }),
     ).toBeVisible({ timeout: 15000 });
-    // The plugins card moved to /settings/plugins; the page keeps object types + a link.
-    await expect(page.getByText('Object Types', { exact: true })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Installed Plugins' })).toBeVisible();
+    // The plugins card moved to /settings/plugins; the page keeps a type summary + a link.
+    await expect(page.getByText('What installed providers can sync')).toBeVisible();
+    await expect(page.getByRole('link', { name: /Installed Plugins/ })).toBeVisible();
     await expect(page.getByText('primary', { exact: true }).first()).toBeVisible();
 
     await page.getByRole('button', { name: '+ New Provider' }).click();
@@ -1819,7 +1824,7 @@ test.describe('Settings and Secrets Smoke @smoke', () => {
 
     await page.waitForURL('**/settings/inventory-providers/netbox:secondary');
     await expect(page.getByText('secondary', { exact: true }).first()).toBeVisible();
-    await expect(page.getByText('Sync History', { exact: true }).first()).toBeVisible();
+    await expect(page.getByRole('tab', { name: /Sync history/ })).toBeVisible();
 
     await page.getByRole('button', { name: 'Test' }).click();
     await expect(page.getByText('Connection successful')).toBeVisible();
@@ -1842,7 +1847,7 @@ test.describe('Settings and Secrets Smoke @smoke', () => {
     await page.getByRole('button', { name: 'Save Changes' }).click();
 
     await page.waitForURL('**/settings/inventory-providers/netbox:secondary');
-    await expect(page.getByText('45 minutes')).toBeVisible();
+    await expect(page.getByText('Every 45 min').first()).toBeVisible();
   });
 
   test('git repositories use routed create/edit/detail pages', async ({ page }) => {
@@ -2362,7 +2367,7 @@ test.describe('Settings and Secrets Smoke @smoke', () => {
     await expect(page.getByText('Backend unavailable')).toHaveCount(0);
   });
 
-  test('installed plugins route loads with plugin groups', async ({ page }) => {
+  test('installed plugins lists problems first and opens a plugin', async ({ page }) => {
     await page.goto('/settings');
     await waitForSettingsPage(page);
 
@@ -2372,25 +2377,142 @@ test.describe('Settings and Secrets Smoke @smoke', () => {
       .click();
     await page.waitForURL('**/settings/plugins');
 
-    await expect(
-      page.getByRole('heading', { name: 'Installed Plugins', exact: true }),
-    ).toBeVisible();
-    await expect(page.getByText('Secret backends', { exact: true })).toBeVisible();
-    await expect(page.getByText('hegemony-secret-vault')).toBeVisible();
-    await expect(page.getByText('v0.2.0', { exact: true }).first()).toBeVisible();
-    // Load-state badges: installed-after-startup wheels flag a restart with the
-    // still-running version; up-to-date wheels show Loaded.
-    await expect(page.getByText('Restart required — running v0.1.0')).toBeVisible();
-    await expect(page.getByText('Loaded', { exact: true }).first()).toBeVisible();
-    // Standardized type metadata: display names and state badges on the collapsed
-    // rows; description + config fields appear when a type row is expanded.
-    await expect(page.getByText('1Password (Service Account)', { exact: true })).toBeVisible();
-    await expect(page.getByText('Hidden (legacy)', { exact: true })).toBeVisible();
-    await expect(page.getByText('Preset → shoutrrr', { exact: true })).toBeVisible();
-    await expect(page.getByText('Email (SMTP)', { exact: true })).toBeVisible();
-    await expect(page.getByText('address', { exact: true })).toHaveCount(0);
-    await page.getByRole('button', { name: 'HashiCorp Vault (KV v2)', exact: true }).click();
-    await expect(page.getByText('address', { exact: true })).toBeVisible();
+    // A plugin that failed to load is told apart from one that needs a restart.
+    const problems = page.getByRole('region', { name: '2 of 5 plugins need attention' });
+    const failed = problems.getByRole('listitem').filter({ hasText: 'conjur' });
+    await expect(failed.getByText('Failed to load')).toBeVisible();
+    await expect(failed.getByText(/No module named 'conjur_api'/)).toBeVisible();
+    const stale = problems.getByRole('listitem').filter({ hasText: 'vault' });
+    await expect(stale.getByText('Restart required')).toBeVisible();
+    await expect(stale.getByText(/0\.2\.0 is installed, but version 0\.1\.0/)).toBeVisible();
+
+    await problems.getByRole('button', { name: 'How to fix conjur' }).click();
+    const details = page.getByRole('dialog', { name: 'conjur' });
+    await expect(details.getByText(/A restart alone will not fix this/)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(details).toHaveCount(0);
+
+    // Each plugin holds its own types: the vault ones, not its group's 1Password.
+    await page
+      .getByRole('row')
+      .getByRole('button', { name: /^vault\b/ })
+      .click();
+    const vault = page.getByRole('dialog', { name: 'vault' });
+    await expect(vault.getByRole('heading', { name: 'What it adds (2)' })).toBeVisible();
+    await expect(vault.getByText('1Password (Service Account)')).toHaveCount(0);
+    await vault.getByRole('button', { name: /^HashiCorp Vault \(KV v2\) / }).click();
+    await expect(vault.getByText(/address, kv_mount/)).toBeVisible();
+  });
+
+  test('installed plugins opens a step type documentation page', async ({ page }) => {
+    await page.route('**/api/settings/plugins', (route) =>
+      route.fulfill({
+        status: 200,
+        json: {
+          groups: [
+            {
+              group: 'hegemony.step_handlers',
+              label: 'Step handlers',
+              plugins: [
+                {
+                  name: 'netcli',
+                  distribution: 'hegemony-steps-netcli',
+                  version: '0.1.0',
+                  state: 'loaded',
+                  loaded: true,
+                  loaded_version: '0.1.0',
+                  restart_required: false,
+                },
+              ],
+              types: [
+                {
+                  type_name: 'netcli.execute',
+                  plugin: 'netcli',
+                  display_name: 'Execute CLI',
+                  has_docs: true,
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    );
+    await page.route('**/api/flows/step-handler-types/netcli.execute/docs', (route) =>
+      route.fulfill({
+        status: 200,
+        json: {
+          handler_id: 'netcli.execute',
+          markdown: '# Execute CLI\n\nRuns commands on a device.',
+          source_package: 'hegemony_steps_netcli',
+          distribution: 'hegemony-steps-netcli',
+          version: '0.1.0',
+        },
+      }),
+    );
+    await page.goto('/settings/plugins?plugin=hegemony.step_handlers:netcli:hegemony-steps-netcli');
+    await page.getByRole('button', { name: /^Execute CLI / }).click();
+    await page.getByRole('button', { name: 'Documentation for Execute CLI' }).click();
+
+    const help = page.getByRole('dialog', { name: 'Help' });
+    await expect(help.getByRole('button', { name: 'Installed Handlers' })).toBeVisible();
+    await expect(help.getByText('Runs commands on a device.')).toBeVisible();
+  });
+
+  test('installed plugins search finds a plugin by what it adds', async ({ page }) => {
+    await page.goto('/settings/plugins');
+    const search = page.getByRole('textbox', { name: 'Search plugins' });
+    // Typed without a pause: no letter may be lost on the way to the address.
+    await search.pressSequentially('discord', { delay: 0 });
+    await expect(search).toHaveValue('discord');
+    await expect(page).toHaveURL(/\?q=discord$/);
+
+    await expect(page.getByRole('row').filter({ hasText: 'core_transports' })).toBeVisible();
+    await expect(page.getByRole('row').filter({ hasText: 'netbox' })).toHaveCount(0);
+
+    // The search is part of the address, so a link keeps it.
+    await page.reload();
+    await expect(search).toHaveValue('discord');
+    await expect(page.getByRole('row').filter({ hasText: 'netbox' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Clear search' }).click();
+    await expect(page.getByRole('row').filter({ hasText: 'netbox' })).toBeVisible();
+  });
+
+  test('installed plugins says when the API withheld a load error', async ({ page }) => {
+    await page.route('**/api/settings/plugins', (route) =>
+      route.fulfill({
+        status: 200,
+        json: {
+          groups: [
+            {
+              group: 'hegemony.probes',
+              label: 'Probes',
+              plugins: [
+                {
+                  name: 'net',
+                  distribution: 'hegemony-probe-net',
+                  version: null,
+                  state: 'failed',
+                  loaded: false,
+                  restart_required: false,
+                  load_error: null,
+                },
+              ],
+              // Added before the plugin failed, so it is in use.
+              types: [{ type_name: 'icmp_ping', plugin: 'net', display_name: 'Icmp Ping' }],
+            },
+          ],
+        },
+      }),
+    );
+    await page.goto('/settings/plugins');
+    await expect(page.getByText(/Only platform admins can see the error/)).toBeVisible();
+    await expect(page.getByRole('row').filter({ hasText: 'Icmp Ping' })).toBeVisible();
+
+    // A package without version metadata is still installed.
+    await page.getByRole('button', { name: 'How to fix net' }).click();
+    const details = page.getByRole('dialog', { name: 'net' });
+    await expect(details.getByText('Unknown version')).toBeVisible();
+    await expect(details.getByText('Not installed')).toHaveCount(0);
   });
 
   test('settings permissions route loads with table controls', async ({ page }) => {

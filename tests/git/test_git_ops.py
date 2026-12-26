@@ -390,13 +390,13 @@ async def _fake_keygen(*args, **kwargs):
 def scoped_git_auth(monkeypatch):
     backend = _RecordingBackend()
 
-    async def _fake_backends(_db):
+    async def _fake_backends(_db, _refs):
         return {"fake": backend}
 
     async def _no_shared_org(_db):
         return None
 
-    monkeypatch.setattr(git_ops, "_build_api_backends", _fake_backends)
+    monkeypatch.setattr(git_ops, "get_backend_clients", _fake_backends)
     monkeypatch.setattr("apps.api.services.shared_org.resolve_shared_org", _no_shared_org)
     monkeypatch.setattr(asyncio, "create_subprocess_exec", _fake_keygen)
     return backend
@@ -604,3 +604,40 @@ async def test_write_files_and_push_commits_regular_files(tmp_path, monkeypatch)
     assert modes["flows/f/flow.yaml"] == "100644"
     assert modes["untouched"] == "120000"
     assert git(remote, "show", "main:flows/f/flow.yaml") == "name: f\n"
+
+
+@pytest.mark.asyncio
+async def test_api_backends_are_built_off_the_event_loop(db_session, monkeypatch) -> None:
+    """A backend config can read another backend's secret over a blocking client."""
+    import threading
+    from uuid import uuid4
+
+    import packages.core.secret_backends.registry as backend_registry
+    from apps.api.models import SecretBackend
+
+    db_session.add(
+        SecretBackend(
+            id=uuid4(),
+            tag=f"tag_{uuid4().hex[:8]}",
+            scheme="vault",
+            name="Vault",
+            type="vault",
+            is_default=False,
+            enabled=True,
+            read_only=False,
+            config={"url": "https://vault.example"},
+        )
+    )
+    await db_session.commit()
+    built_on: list[threading.Thread] = []
+
+    def build_backend(backend_type, config):
+        built_on.append(threading.current_thread())
+        return object()
+
+    monkeypatch.setattr(backend_registry, "build_backend", build_backend)
+
+    backends = await git_ops.get_backend_clients(db_session, ["{{ secret('vault://git/token') }}"])
+
+    assert set(backends) == {"vault"}
+    assert built_on and built_on[0] is not threading.main_thread()

@@ -7,7 +7,7 @@
 
 WHAT THE UI IMAGE ACTUALLY CONTAINS is the thing to get right here, and it is not
 what ``node_modules`` contains. ``deploy/compose/Dockerfile.ui.prod`` runs
-``npm ci`` and ``npm run build`` in a ``node:24-alpine`` stage, then starts again
+``npm ci`` and ``npm run build`` in a ``node:26-alpine`` stage, then starts again
 from ``nginx:alpine`` and copies in only the built ``dist/``. So no npm package
 ships as a package: what ships is a bundle whose bytes came from the source and
 from the libraries the source imports.

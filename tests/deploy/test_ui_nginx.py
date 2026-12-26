@@ -140,3 +140,120 @@ def test_ui_nginx_streams_file_repository_uploads_up_to_the_api_limit() -> None:
     block = config.split(f"location {FILE_UPLOAD_LOCATION} {{", 1)[1].split("\n    }", 1)[0]
     assert "proxy_request_buffering off;" in block
     assert "rewrite ^/api/(.*)$ /$1 break;" in block
+
+
+#: The location block for resumable (tus) uploads and their chunks.
+RESUMABLE_UPLOAD_LOCATION = "~ ^/api/file-repositories/[^/]+/uploads(/[^/]+)?$"
+
+
+def test_ui_nginx_streams_resumable_upload_chunks() -> None:
+    """Each chunk of a resumable upload is a PATCH of 16 MiB from the UI: under
+    location /api/ it would hit nginx's 1 MiB default with 413. The answer to
+    the last chunk comes only once the API stored the whole file."""
+    config = UI_NGINX_PATH.read_text(encoding="utf-8")
+    assert f"location {RESUMABLE_UPLOAD_LOCATION} {{" in config
+    pattern = RESUMABLE_UPLOAD_LOCATION.removeprefix("~ ")
+    repo_id = "3f2b9c1e-7a4d-4e8b-9c0f-1a2b3c4d5e6f"
+    upload_id = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d"
+    assert re.match(pattern, f"/api/file-repositories/{repo_id}/uploads")
+    assert re.match(pattern, f"/api/file-repositories/{repo_id}/uploads/{upload_id}")
+    assert not re.match(pattern, f"/api/file-repositories/{repo_id}/uploads/{upload_id}/x")
+    assert not re.match(pattern, f"/api/file-repositories/{repo_id}/files/upload")
+    assert _location_body_limit_bytes(config, RESUMABLE_UPLOAD_LOCATION) >= 64 * 1024**2
+    block = config.split(f"location {RESUMABLE_UPLOAD_LOCATION} {{", 1)[1].split("\n    }", 1)[0]
+    assert "proxy_request_buffering off;" in block
+    assert "rewrite ^/api/(.*)$ /$1 break;" in block
+    assert "proxy_read_timeout 3600s;" in block
+
+
+def _access_log_format(config: str) -> str:
+    """The text of the ``hegemony_json`` log format, its quoted parts joined."""
+    body = config.split("log_format hegemony_json escape=json", 1)[1].split(";\n", 1)[0]
+    return "".join(re.findall(r"'([^']*)'", body))
+
+
+def test_ui_nginx_access_log_is_one_json_object_per_line() -> None:
+    """The access log has the shape of the rest of the stack's logs, so the log
+    shipper reads its level (deploy/compose/otel-collector/logs.yaml): JSON,
+    with ts, level, logger and msg as packages/core/logging_setup.py writes."""
+    import json
+
+    config = UI_NGINX_PATH.read_text(encoding="utf-8")
+    fmt = _access_log_format(config)
+    assert "access_log /dev/stdout hegemony_json;" in config
+    # The format must yield valid JSON once nginx fills in the variables;
+    # escape=json makes every value safe inside a JSON string, so the numeric
+    # ones stand in for numbers here and the rest for a plain word.
+    numeric = {"$status", "$body_bytes_sent", "$request_time"}
+    sample = re.sub(
+        r"\$\w+",
+        lambda m: "1" if m.group(0) in numeric else "x",
+        fmt.replace('\\\\\\"', '\\"'),
+    )
+    line = json.loads(sample)
+    assert {"ts", "level", "logger", "msg", "method", "path", "status_code"} <= set(line)
+    assert line["logger"] == "hegemony.ui.access"
+    assert '"level":"$hegemony_log_level"' in fmt
+
+
+def test_ui_nginx_access_log_level_follows_the_status() -> None:
+    config = UI_NGINX_PATH.read_text(encoding="utf-8")
+    block = config.split("map $status $hegemony_log_level {", 1)[1].split("}", 1)[0]
+    assert "~^5     ERROR;" in block
+    assert "~^4     WARNING;" in block
+    assert "default INFO;" in block
+
+
+def test_ui_nginx_access_log_names_no_query_string() -> None:
+    """The SSE streams take their session ticket in the query string, and
+    nginx cannot mask one parameter the way the API does: the access log names
+    the path only, never $request_uri, $args or $request."""
+    fmt = _access_log_format(UI_NGINX_PATH.read_text(encoding="utf-8"))
+    for variable in ("$request_uri", "$args", "$query_string", "$request ", "$request\\"):
+        assert variable not in fmt, variable
+    assert re.search(r"\$request\b(?!_)", fmt) is None
+    assert '"path":"$hegemony_log_path"' in fmt
+
+
+def _nginx_regex(pattern: str) -> re.Pattern[str]:
+    """An nginx (PCRE) map regex as a Python one."""
+    flags = re.IGNORECASE if pattern.startswith("~*") else 0
+    return re.compile(re.sub(r"\(\?<(\w+)>", r"(?P<\1>", pattern.lstrip("~*")), flags)
+
+
+def test_ui_nginx_access_log_masks_webhook_tokens_in_the_path() -> None:
+    """A webhook's trigger URL carries its token in the path; the logged path
+    masks it as apps/api/path_redaction.py does, and keeps the path as the
+    client asked for it, before a location rewrites $uri."""
+    from apps.api.path_redaction import REDACTED
+
+    config = UI_NGINX_PATH.read_text(encoding="utf-8")
+    block = config.split("map $hegemony_request_path $hegemony_log_path {", 1)[1].split("\n}", 1)[0]
+    pattern, replacement = re.findall(r'"([^"]+)"', block)[:2]
+    regex = _nginx_regex(pattern)
+
+    def logged(path: str) -> str:
+        match = regex.match(path)
+        if match is None:
+            return path
+        return re.sub(r"\$\{(\w+)\}", lambda m: match.group(m.group(1)), replacement)
+
+    assert logged("/api/hooks/s3cr3t-token") == f"/api/hooks/{REDACTED}"
+    assert logged("/api/HOOKS/s3cr3t-token/x") == f"/api/HOOKS/{REDACTED}"
+    # A map cannot mask every occurrence, so nothing after the first is kept.
+    assert logged("/api/hooks/first/hooks/second") == f"/api/hooks/{REDACTED}"
+    assert logged("/api/runs/1/events") == "/api/runs/1/events"
+    fmt = _access_log_format(config)
+    assert '"path":"$hegemony_log_path"' in fmt
+    assert "$request_method $hegemony_log_path $server_protocol" in fmt
+    assert "$uri" not in fmt
+    # Taken once, before the rewrites in the /api/ locations and before the SPA
+    # fallback's internal redirect to /index.html.
+    assert 'if ($hegemony_request_path = "") {' in config
+    assert "set $hegemony_request_path $uri;" in config
+
+
+def test_ui_nginx_keeps_health_checks_out_of_the_access_log() -> None:
+    config = UI_NGINX_PATH.read_text(encoding="utf-8")
+    block = config.split("location /nginx-health {", 1)[1].split("\n    }", 1)[0]
+    assert "access_log off;" in block

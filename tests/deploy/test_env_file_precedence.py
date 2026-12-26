@@ -214,6 +214,7 @@ def test_the_compose_taskfile_runs_compose_through_the_helper(tmp_path: Path) ->
         "OVERLAY_FLAGS": "",
         "PROJECT_NAME_FLAG": "",
         "PROFILE_FLAGS": "",
+        "LOG_DRIVER": "json-file",
         "CMD": "config",
     }
     for name, value in filled.items():

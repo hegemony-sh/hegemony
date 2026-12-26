@@ -5,25 +5,38 @@
 
 """Tests for the deployment-wide platform health endpoint."""
 
+import asyncio
+import threading
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from apps.api.auth.org_scope import classify_route
 from apps.api.auth.permissions import lookup_permission
-from apps.api.models import InventoryProviderConfig, Organization, Run, WorkerHeartbeat
+from apps.api.models import (
+    InventoryProviderConfig,
+    Organization,
+    Run,
+    SecretBackend,
+    WorkerHeartbeat,
+)
 from apps.api.routers import dashboard
 from apps.api.routers.dashboard import get_platform_health
 from apps.api.schemas import PlatformSubsystem
+from apps.api.services import connection_checks, secret_clients
 from apps.api.services.worker_build import api_handler_ids
 from apps.api.tenancy import DEFAULT_ORG_ID
 from packages.core.enums import RunStatus
 from packages.core.settings import get_settings
 from packages.core.version import get_build_info
 from tests.tenancy_helpers import org_context_vars
+
+# The fixture below stubs the probe; its own tests call the real one.
+_PROBE_SECRET_BACKENDS = dashboard._probe_secret_backends
 
 
 class _FakeStats:
@@ -82,6 +95,8 @@ def _isolate_probe_cache(monkeypatch):
     so they are stubbed healthy and asserted separately.
     """
     dashboard.reset_probe_cache()
+    monkeypatch.setattr(connection_checks, "_secret_check_executor", None)
+    monkeypatch.setattr(connection_checks, "_secret_checks_running", {})
     monkeypatch.setattr(dashboard, "_probe_secret_backends", _healthy_probe, raising=True)
     monkeypatch.setattr(dashboard, "_probe_object_storage", _healthy_probe, raising=True)
     yield
@@ -368,6 +383,107 @@ async def test_unhealthy_secret_backend_makes_the_platform_unhealthy(
     assert health.subsystems.secrets.status == "unhealthy"
     # Every run that resolves a secret fails while this is down.
     assert health.status == "unhealthy"
+
+
+class _BlockingClient:
+    """A backend whose self-test runs until ``release`` is set."""
+
+    def __init__(self, release: threading.Event):
+        self.release = release
+        self.tests = 0
+
+    def test(self) -> None:
+        self.tests += 1
+        assert self.release.wait(10)
+
+
+@pytest.fixture
+def secret_probe(monkeypatch, db_session: AsyncSession):
+    """Run the real probe over one enabled backend per given client."""
+
+    async def run(*clients: object) -> PlatformSubsystem:
+        by_tag = {f"backend{i}": client for i, client in enumerate(clients)}
+        stored = set((await db_session.execute(select(SecretBackend.tag))).scalars())
+        for tag in by_tag.keys() - stored:
+            db_session.add(
+                SecretBackend(
+                    id=uuid4(), tag=tag, scheme=tag, name=tag, type="vault", enabled=True, config={}
+                )
+            )
+        await db_session.commit()
+
+        async def builder(_db, backend):
+            return lambda: by_tag[backend.tag]
+
+        monkeypatch.setattr(secret_clients, "backend_client_builder", builder)
+        return await _PROBE_SECRET_BACKENDS(db_session)
+
+    return run
+
+
+@pytest.mark.asyncio
+async def test_a_backend_does_not_time_out_waiting_for_the_others(secret_probe, monkeypatch):
+    """Six backends that need each other's checks to run at once: no queueing."""
+    monkeypatch.setattr(dashboard, "SECRET_PROBE_TIMEOUT_SECONDS", 2.0)
+    together = threading.Barrier(6, timeout=5)
+    outcome = await secret_probe(*[SimpleNamespace(test=together.wait) for _ in range(6)])
+    assert outcome == PlatformSubsystem(status="healthy")
+
+
+@pytest.mark.asyncio
+async def test_a_hung_backend_holds_one_thread_however_often_it_is_probed(
+    secret_probe, monkeypatch
+):
+    monkeypatch.setattr(dashboard, "SECRET_PROBE_TIMEOUT_SECONDS", 0.05)
+    release = threading.Event()
+    hung = _BlockingClient(release)
+    try:
+        for _ in range(3):
+            outcome = await secret_probe(hung)
+            assert (outcome.status, outcome.detail) == ("unhealthy", "backend0: timed out")
+        assert hung.tests == 1
+        # A client built from a corrected config is not held up by the old one.
+        fixed = _BlockingClient(release=threading.Event())
+        fixed.release.set()
+        monkeypatch.setattr(dashboard, "SECRET_PROBE_TIMEOUT_SECONDS", 2.0)
+        assert (await secret_probe(fixed)).status == "healthy"
+    finally:
+        release.set()
+
+
+@pytest.mark.asyncio
+async def test_a_client_is_let_go_when_its_check_ends(secret_probe, monkeypatch):
+    """A deleted backend is never probed again, so nothing else would drop its client."""
+    release = threading.Event()
+    slow = _BlockingClient(release)
+    monkeypatch.setattr(dashboard, "SECRET_PROBE_TIMEOUT_SECONDS", 0.05)
+    assert (await secret_probe(slow)).status == "unhealthy"
+    ((_client, check),) = connection_checks._secret_checks_running.values()
+
+    # The replaced check ends while the newer one runs, which must stay known.
+    newer = _BlockingClient(threading.Event())
+    assert (await secret_probe(newer)).status == "unhealthy"
+    release.set()
+    check.result(5)
+    ((client, newer_check),) = connection_checks._secret_checks_running.values()
+    assert client is newer
+
+    newer.release.set()
+    newer_check.result(5)
+    for _ in range(100):
+        if not connection_checks._secret_checks_running:
+            break
+        await asyncio.sleep(0.01)
+    assert connection_checks._secret_checks_running == {}
+
+
+@pytest.mark.asyncio
+async def test_the_probe_prefers_a_plugins_light_health_check(secret_probe):
+    def full_test() -> None:
+        raise AssertionError("test() restarts the client real reads use")
+
+    light = SimpleNamespace(test=full_test, check_health=lambda: None)
+    assert (await secret_probe(light)).status == "healthy"
 
 
 @pytest.mark.asyncio

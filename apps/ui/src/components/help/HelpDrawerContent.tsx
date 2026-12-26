@@ -162,21 +162,21 @@ export default function HelpDrawerContent() {
     setActiveTopic(HANDLERS_TOPIC);
   }, []);
 
-  // A page a field's help link asked for, with the route it was asked on. The
-  // route reset below honours it, so the page still wins when the effects run
+  // The topic a help link asked for, with the route it was asked on. The
+  // route reset below honours it, so the topic still wins when the effects run
   // again (React's development double mount runs the reset after the request
   // was consumed).
-  const requestedPage = React.useRef<{ page: string; pathname: string } | null>(null);
+  const requestedTopic = React.useRef<{ topic: string; pathname: string } | null>(null);
 
   // Reset the active topic whenever the route (and its doc set) changes.
   React.useEffect(() => {
-    const requested = requestedPage.current;
+    const requested = requestedTopic.current;
     if (requested && requested.pathname !== pathname) {
       // A request belongs to the route it was made on; another route starts afresh.
-      requestedPage.current = null;
+      requestedTopic.current = null;
     }
     setActiveTopic(
-      requested && requested.pathname === pathname ? requested.page : (topics[0] ?? null),
+      requested && requested.pathname === pathname ? requested.topic : (topics[0] ?? null),
     );
   }, [pathname, topics]);
 
@@ -187,9 +187,11 @@ export default function HelpDrawerContent() {
   React.useEffect(() => {
     const apply = () => {
       const request = consumeHelpRequest();
-      if (request?.handlerId) openHandlerPage(request.handlerId);
-      else if (request?.page && HELP_TITLES[request.page] !== undefined) {
-        requestedPage.current = { page: request.page, pathname: window.location.pathname };
+      if (request?.handlerId) {
+        requestedTopic.current = { topic: HANDLERS_TOPIC, pathname: window.location.pathname };
+        openHandlerPage(request.handlerId);
+      } else if (request?.page && HELP_TITLES[request.page] !== undefined) {
+        requestedTopic.current = { topic: request.page, pathname: window.location.pathname };
         setActiveTopic(request.page);
       }
     };

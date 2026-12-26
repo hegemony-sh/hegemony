@@ -227,6 +227,8 @@ ui_routes:
   - route: "approvals"
     docs:
       - docs/guides/approvals.md
+      - docs/guides/jira-approvals.md
+      - docs/guides/servicenow-approvals.md
     watch:
       - apps/ui/src/pages/Approvals.tsx
       - apps/ui/src/components/ApprovalDialog.tsx
@@ -372,6 +374,8 @@ ui_routes:
       - docs/guides/plugins.md
     watch:
       - apps/ui/src/pages/SettingsPlugins.tsx
+      - apps/ui/src/components/plugins/**
+      - apps/ui/src/lib/installedPlugins.ts
   - route: "settings/extensions"
     docs:
       - docs/features/extensions.md
@@ -403,6 +407,11 @@ ui_routes:
     watch:
       - apps/ui/src/pages/SettingsSshHostKeys.tsx
       - apps/ui/src/components/ssh-host-keys/*
+  - route: "settings/audit-streaming"
+    docs:
+      - docs/features/audit-log.md
+    watch:
+      - apps/ui/src/pages/SettingsAuditStreaming.tsx
   - route: "settings/trusted-cas"
     docs:
       - docs/features/trusted-cas.md
@@ -480,6 +489,10 @@ subsystems:
       - apps/api/audit_session.py
       - apps/api/auth/access_audit.py
       - apps/api/routers/audit_log.py
+      - apps/api/services/audit_export.py
+      - apps/api/services/audit_sequence.py
+      - apps/api/services/audit_stream/*.py
+      - apps/api/routers/audit_sinks.py
       - apps/api/services/org_provisioning.py
       - packages/core/audit.py
   - id: extensions
@@ -528,6 +541,7 @@ subsystems:
       - docs/features/git-integration.md
     watch:
       - apps/api/services/sync/flow_git/*
+      - apps/api/services/run_sources.py
   - id: ssh-host-keys
     docs:
       - docs/features/ssh-host-keys.md
@@ -651,6 +665,14 @@ subsystems:
       - docs/demo.md
     watch:
       - deploy/compose/Taskfile.yml
+  - id: log-shipping
+    docs:
+      - docs/deployment/log-shipping.md
+    watch:
+      - deploy/compose/docker-compose.logs.yml
+      - deploy/compose/otel-collector/logs.yaml
+      - deploy/compose/otel-collector/logs-export/*
+      - deploy/compose/logging/*
   - id: production-deploy
     docs:
       - docs/deployment/production-hardening.md
@@ -789,6 +811,12 @@ subsystems:
       - scripts/perf/*
       - deploy/compose/docker-compose.perf.yml
       - .github/workflows/perf.yml
+  - id: flow-e2e-tests
+    docs:
+      - docs/development/flow-e2e-tests.md
+    watch:
+      - tests/e2e/*
+      - scripts/e2e/*
 
 # Generated artifacts: freshness is enforced by task docs:verify-sync
 # (strictly stronger than the diff gate); listed here so they are not orphans
@@ -861,6 +889,10 @@ unmapped_ok:
     reason: >-
       Release policy for every public interface (API, settings, flows,
       bundles, database upgrades); no single code area owns it.
+  - path: docs/operations/upgrading.md
+    reason: >-
+      Steps for operators and the points to check per release; written from
+      each release's changes, so no single code area owns it.
   - path: docs/operations/temporal-history-limits.md
     reason: Operational guidance on Temporal limits; not bound to repo code.
   - path: docs/operations/temporal-admin-access.md

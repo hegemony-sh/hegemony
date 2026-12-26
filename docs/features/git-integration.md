@@ -177,6 +177,77 @@ from the remote again when that copy is more than five minutes old. A commit
 pushed in the meantime is not shown until then. **Refresh** fetches the branch
 now. The short commit ID next to the branch name is the commit being shown.
 
+## Pinned run sources
+
+A step can name folders from a registered Git repository in a `sources` list,
+in its config or its params:
+
+```yaml
+sources:
+  - kind: git
+    repository: network-playbooks   # the repository's name in Hegemony
+    ref: main                       # branch, tag or commit; default branch if left out
+    path: ansible/site              # folder in the repository; whole tree if left out
+```
+
+A source can also be a file-repository folder or file (`kind: file`),
+copied into the container or taken by download link; see
+[Files in step containers](file-repositories.md#files-in-step-containers-run-sources).
+
+When a run starts, the API resolves every such source once, before the run is
+created. Each branch or tag resolves to one commit, and every step in the run
+gets that same commit, even if the branch moves while the run is going. The
+API fetches only that commit (Git protocol v2, depth 1), packs the folder as a
+tar archive and stores it in object storage under `run-sources/<run id>/`. The
+run's event log records each source with its commit ID.
+
+- The repository is looked up by name in the run's organization, then in the
+  flow's organization for a shared flow.
+- The run is not created if a source is wrong: an unknown repository, ref or
+  path, a path with `..`, a path over 1024 characters, or a template in any
+  field fails the request with 400. A folder larger than
+  `HEGEMONY_RUN_SOURCE_MAX_BYTES` (256 MiB by default) fails with 413, checked
+  from the commit's file sizes before anything is written. Credentials that
+  cannot be resolved or a Git remote that fails answer 502, and a run with
+  sources fails with 503 when object storage is not configured.
+- Sources are pinned before the flow's run limits are checked, so a slow Git
+  remote never holds the lock those limits take. A run that is then refused,
+  or fails before it is saved, has its stored archives removed.
+- Only regular files and folders go into the archive. Symlinks and special
+  files are left out, and file owners are reset.
+- Workers never talk to the Git remote. They list a run's sources from
+  `/internal/runs/{run_id}/sources` and download each archive from
+  `/internal/runs/{run_id}/sources/{source_id}/archive`, which also sends the
+  archive's SHA-256; the worker checks it and discards a download that does
+  not match or comes without it. While object storage is unreachable the
+  download answers 503, which the worker retries.
+- Deleting a run permanently also deletes its stored archives.
+
+### Sources in the editor and on the run page
+
+`container.run`, `container.build`, `ansible.playbook`, `tf.plan`,
+`tf.apply` and `git.commit` take a **Sources** field under the step's advanced options. Each
+row is a **Git** or a **File Repository** source
+([file sources](file-repositories.md#files-in-step-containers-run-sources)). A Git
+row picks a registered repository and takes an optional ref, folder and mount;
+the step finds the folder read-only at the mount, or at
+`/sources/<repository>` when the mount is left blank. A repository the step
+names that the list no longer has (deleted, or not shared with your
+organization) stays in its row, marked "not found", so it is not dropped
+silently. A run that uses it is refused when it starts.
+
+A step type of your own plugin takes sources when its `config_schema` gives the
+`sources` setting `"x_widget": "git-sources"`; the step SDK's `stage_sources`
+then gets the pinned files. Without that marker the setting is the step's own:
+the platform neither reads nor checks it, so a step type that used the name
+before 1.1 works as it did.
+
+The run page lists a run's pinned sources under **Sources** in its header:
+repository, folder, the ref the step named and the short commit ID it was
+pinned to, with the file count. The same list is
+`GET /runs/{run_id}/sources`, readable by anyone who can read the run
+(`run:view`).
+
 ## Exploded Format
 
 Hegemony stores flows in Git as a directory tree ("exploded format"):

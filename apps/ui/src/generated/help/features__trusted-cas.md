@@ -26,6 +26,10 @@ the system store **plus** that CA. Nothing in the flows has to change.
   verified against: `system+org`, `system`, or `ca_bundle`.
 - `probe.http`: HTTPS checks with Verify TLS certificate on.
 - `http.request`: requests with Verify TLS certificate on.
+- Shell steps on a device reached over
+  [WinRM](../guides/devices.md#winrm-windows-servers), with **Check the
+  host's TLS certificate** on. A failed fetch of the list fails the step
+  before it logs in.
 - The `netbox.*` steps, which send their requests through `http.request`.
 - `container.run`, when the step turns on **Trust the organization's CAs**
   (off by default; see [Container Steps](#container-steps)).
@@ -76,6 +80,11 @@ The subject, the SHA-256 fingerprint and the validity dates are read from
 the certificate. The list marks a certificate that has expired or is not yet
 valid. Only the name of an entry can be changed; a new certificate is a new
 entry. A change applies from the next step that starts.
+
+A company root certificate that is not as strict as newer standards ask, for
+example one without a key usage extension, is accepted as it is. You do not
+have to reissue it. A step still checks the signatures of the chain, the
+validity dates and the host name.
 
 Certificates are public, so they are stored and shown as they are; they are
 not secrets. Adding, renaming and removing an entry is recorded in the

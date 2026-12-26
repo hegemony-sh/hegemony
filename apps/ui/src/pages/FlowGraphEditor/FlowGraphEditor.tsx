@@ -278,6 +278,7 @@ function cloneGraphNode(
           : undefined,
         trigger_limit: data.trigger_limit,
         mounted_files: cloneMountedFiles(data.mounted_files),
+        transport: data.transport,
       };
       break;
     case 'approval':
@@ -655,6 +656,27 @@ function FlowGraphEditorInner({
   ]);
 
   const [lastSavedHash, setLastSavedHash] = useState(initialStateHash);
+  // Each node's data as last saved, for the step panel's edited marks.
+  const savedNodeDataById = useMemo(() => {
+    const byId = new Map<string, FlowGraphNodeData>();
+    try {
+      const saved = JSON.parse(lastSavedHash) as {
+        nodes?: Array<{ id: string; data: FlowGraphNodeData }>;
+      };
+      for (const node of saved.nodes ?? []) byId.set(node.id, node.data);
+    } catch {
+      // The hash is always JSON; an unreadable one only drops the marks.
+    }
+    return byId;
+  }, [lastSavedHash]);
+  // Nodes renamed since the last save: current ID -> the ID it was saved under.
+  // A save makes the current IDs the saved ones, so it starts the map afresh.
+  const [renamedSinceSave, setRenamedSinceSave] = useState<Record<string, string>>({});
+  const [renamesSavedHash, setRenamesSavedHash] = useState(lastSavedHash);
+  if (renamesSavedHash !== lastSavedHash) {
+    setRenamesSavedHash(lastSavedHash);
+    setRenamedSinceSave({});
+  }
   // Counts the resyncs below. A save reads it to tell whether the page's
   // reload of the flow already moved the saved baseline while it was in flight.
   const resyncCountRef = useRef(0);
@@ -1113,6 +1135,14 @@ function FlowGraphEditorInner({
       setSelectedEdgeId((current) => renameNodeIdInEdgeKey(current, nodeId, newNodeId));
       setSelectedNodeId((currentNodeId) => (currentNodeId === nodeId ? newNodeId : currentNodeId));
       setEditingNodeId((currentNodeId) => (currentNodeId === nodeId ? newNodeId : currentNodeId));
+      // Remember the ID the node was saved under, so its panel still finds
+      // the saved values to mark edits against.
+      setRenamedSinceSave((current) => {
+        const next = { ...current };
+        delete next[nodeId];
+        next[newNodeId] = current[nodeId] ?? nodeId;
+        return next;
+      });
       setDeleteConfirm((current) =>
         current.nodeIds.includes(nodeId)
           ? {
@@ -1341,7 +1371,10 @@ function FlowGraphEditorInner({
   const handleEdgeLabelChange = useCallback(
     (
       edgeId: string,
-      change: { label?: string | undefined; label_offset?: EdgeWaypoint | undefined },
+      change: {
+        label?: string | undefined;
+        label_offset?: EdgeWaypoint | undefined;
+      },
     ) => {
       setEdges(
         (eds) =>
@@ -2624,6 +2657,7 @@ function FlowGraphEditorInner({
           flowStepTimeoutSeconds={stepTimeoutSeconds}
           flowTargetRoles={flowTargetRoles}
           definitionOverride={editingDefinitionOverride}
+          savedNodeData={savedNodeDataById.get(renamedSinceSave[editingNodeId] ?? editingNodeId)}
           onUpdate={handleNodeUpdate}
           onRenameNode={handleNodeRename}
           onClose={handleCloseEditor}
@@ -2717,7 +2751,10 @@ function DeletableEdge({
         onWaypointsChange?: (id: string, waypoints: EdgeWaypoint[] | undefined) => void;
         onLabelChange?: (
           id: string,
-          change: { label?: string | undefined; label_offset?: EdgeWaypoint | undefined },
+          change: {
+            label?: string | undefined;
+            label_offset?: EdgeWaypoint | undefined;
+          },
         ) => void;
         waypoints?: EdgeWaypoint[];
         label_offset?: EdgeWaypoint;

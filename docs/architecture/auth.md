@@ -369,7 +369,11 @@ is not a live run token with a registry scope; 400 for another registry's
 service name; and otherwise a signed token carrying the part of the
 requested scopes the step is entitled to. What a token leaves out, zot
 refuses with a fresh challenge. Only run tokens are accepted there, never a
-personal access token or a session.
+personal access token or a session. A refused credential is recorded as
+[below](#recording-refusals), by the endpoint itself. A `POST` to the same
+path (the optional OAuth2 form, which containerd and BuildKit try first) gets
+404 whatever it carries, the token specification's sign to use `GET`; its login
+is not read, so it is neither a sign-in nor a failed one.
 
 - The run token is minted when the worker asks for one container-backed
   step's access (`POST /internal/runs/{run_id}/step-access`), with the scope
@@ -448,10 +452,12 @@ credential, because the HTTP client of a network device sends no header and
 often handles neither a query string nor a redirect. The API streams the
 file, so a target never talks to the object store.
 
-- The token is a run token (`hgm_run_…`) with the scope `file:<file id>`.
-  It opens that one file under its stored name, for at most an hour (ten
-  minutes unless the step asks otherwise). A download that started in time
-  runs to its end.
+- The token is a run token (`hgm_run_…`) with the scope
+  `file:<file id>@<sha256>`. It opens that one file under its stored name,
+  for at most an hour (ten minutes unless the step asks otherwise), and only
+  while the file still has the content it had when the link was issued: a
+  Git sync that replaces a file under the same id ends its links. A download
+  that started in time runs to its end.
 - The worker revokes it when the step is done with it
   (`DELETE /internal/runs/{run_id}/file-links/{token_id}`), and the run's end
   ends it like any run token.
@@ -470,6 +476,15 @@ file, so a target never talks to the object store.
   wrong file name, a file deleted since, an object missing from the store, a
   repository that cannot be reached) answers the same `404`; the reason is in
   the API's log.
+
+A step that takes a file-repository [run source](../features/file-repositories.md#files-in-step-containers-run-sources)
+by link gets the same links, one per file the run pinned, with two
+differences. Their address is the API as step containers reach it
+(`HEGEMONY_SANDBOX_API_BASE_URL`), never a direct download URL, and the
+worker opens that endpoint in the step's egress policy, as it does for
+managed state. The worker also compares each link's SHA-256 with the pinned
+one and fails the step on a mismatch, so a file replaced after the run
+started is never read.
 
 A repository that names a direct download URL (`direct_download_url`)
 changes where the target goes, not who gets a link. For such a repository the
@@ -519,6 +534,21 @@ manage the list under `/trusted-cas` (`trusted_ca:view`, default policy
 `viewer`; `trusted_ca:manage`, `admin`). Adding a CA lets servers whose
 certificates chain to it pass the organization's TLS checks, which is why
 changing the list is an admin action.
+
+### Run Sources Served to Steps
+
+A run's [pinned Git sources](../features/git-integration.md#pinned-run-sources)
+are fetched by the API, never by the worker, with the repository's own
+credentials. The worker lists them with `GET /internal/runs/{run_id}/sources`
+and downloads each archive from
+`GET /internal/runs/{run_id}/sources/{source_id}/archive`, with the worker's
+service token (`internal:resolve`). The API serves only sources recorded for
+that run, so a worker cannot use the routes to read a repository the run's
+flow did not name.
+
+People see the same list, without the archives, from `GET /runs/{run_id}/sources`
+under `run:view`, scoped like `GET /runs/{run_id}`: a run of another
+organization reads as 404. No public route serves an archive's content.
 
 ## Role-Based Access Control
 
@@ -621,9 +651,11 @@ The **Audit Log** column is the `audit_log:view` action (`auditor` policy, so
 organization-scoped: a member reads the entries of the active organization -
 listing and filtering them, opening one, its statistics, and an object's
 **History** card - and never another organization's or the platform's own.
-Only a platform admin reads every organization's entries, and only a platform
-admin runs the retention cleanup (`audit_log:cleanup`). There is no separate
-audit-log export. See [Audit Log](../features/audit-log.md#who-can-see-it).
+Only a platform admin, or a platform auditor token (an unbound personal access
+token whose one scope is `auditor`), reads every organization's entries, and
+only a platform admin runs the retention cleanup (`audit_log:cleanup`). Bulk export in journal
+order is its own action, `audit_log:export` (`auditor` policy), scoped the same
+way. See [Audit Log](../features/audit-log.md#who-can-see-it).
 
 ### Centralized Enforcement Flow
 
@@ -687,7 +719,8 @@ caller can only add entries on the left: the right-most entry outside
 ### Recording Refusals
 
 A refused request never reaches a handler, so the middleware is the only place
-that can record it. Three kinds of refusal get a row in the audit table:
+that can record it (the registry's token endpoint checks its own credential and
+records a refusal the same way). Three kinds of refusal get a row in the audit table:
 
 | Refusal | Entry | Actor |
 |---------|-------|-------|
@@ -766,7 +799,12 @@ The audit log is the one org-scoped surface whose rows the ORM tenancy guard
 does not filter (its `org_id` is nullable, for platform-level entries), so its
 router enforces the boundary itself: every `GET /audit-logs…` handler confines
 a caller who is not a platform admin to the active organization's entries (an
-entry of another organization answers 404, as if absent). Its
+entry of another organization answers 404, as if absent). The one exception is
+a platform auditor token: an unbound PAT whose scopes are exactly `auditor`
+(`is_platform_auditor_token`). It resolves the default organization as a
+placeholder, the middleware refuses it on every org-scoped route outside
+`PLATFORM_AUDITOR_ACTIONS` (`audit_log:view`, `audit_log:export`), and the
+audit-log router adds no organization filter for it. Its
 retention cleanup, `POST /audit-logs/cleanup`, deletes across every
 organization and is therefore classified platform-scoped
 (`PLATFORM_PATH_PATTERNS`), so an organization admin cannot satisfy its `admin`
@@ -776,7 +814,8 @@ A platform-scoped request still resolves the organization it names, but the
 middleware also records it in `platform_request_org_id`, and audit entries
 written on a platform route do not take their organization from it (see
 [Multi-tenancy](multi-tenancy.md#audit)): a platform-wide operation stays a
-platform-level entry that only a platform admin reads.
+platform-level entry that only a platform admin, or a platform auditor
+token, reads.
 
 ### Separation of Duties
 
@@ -1141,6 +1180,7 @@ These routes need it:
 | `org_member:manage` | Add, change and remove an organization member |
 | `api_token:manage` | Issue a personal access token |
 | `platform_configuration:manage` | Change or reset a platform setting under Settings → Platform Configuration |
+| `audit_sink:manage` | Add, change and delete an audit stream sink under Settings → Audit Streaming |
 
 The generated [permissions reference](../reference/rbac.md) marks each route.
 Reading, such as listing backends, tokens or the permission matrix, needs no

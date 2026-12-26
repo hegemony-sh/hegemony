@@ -212,6 +212,13 @@ function FileFieldsCard({ file }: { file: StoredFile }) {
   );
 }
 
+/** The File Repositories page showing *repositoryId*, open at *folderPath*. */
+function fileRepositoryLink(repositoryId: string, folderPath?: string | null): string {
+  const search = new URLSearchParams({ repo: repositoryId });
+  if (folderPath) search.set('folder', folderPath);
+  return `/file-repositories?${search.toString()}`;
+}
+
 export default function FileDetail() {
   const { fileId } = useParams<{ fileId: string }>();
   const navigate = useNavigate();
@@ -237,7 +244,9 @@ export default function FileDetail() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['files'] });
       queryClient.invalidateQueries({ queryKey: queryKeys.fileRepositoryBrowsers });
-      navigate('/file-repositories');
+      navigate(
+        file ? fileRepositoryLink(file.file_repository_id, file.folder_path) : '/file-repositories',
+      );
     },
   });
 
@@ -292,13 +301,15 @@ export default function FileDetail() {
   }
 
   const fileRepository = repositories.find((r) => r.id === file.file_repository_id);
+  // Back to the repository and folder the file is in, not the default one.
+  const backTo = fileRepositoryLink(file.file_repository_id, file.folder_path);
 
   return (
     <div className="space-y-6">
       <PageHeader
         titleEntity="File"
         itemName={file.filename}
-        backTo={{ label: 'File Repositories', to: '/file-repositories' }}
+        backTo={{ label: 'File Repositories', to: backTo }}
       >
         <div className="flex items-center gap-2">
           <Button variant="outline" onClick={handleDownload} className="gap-2">

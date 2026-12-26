@@ -581,6 +581,33 @@ def test_serializer_roundtrips_loop_and_set_vars():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("key", ["params", "config"])
+async def test_validate_rejects_until_join_monitor_in_body(db_session: AsyncSession, key: str):
+    """Wherever the setting sits, the worker runs the monitor until_join: it cannot loop."""
+    monitor = {
+        "id": "mon",
+        "type": "step",
+        "name": "Watch",
+        "handler": "monitor.connectivity",
+        key: {"schedule_mode": "until_join"},
+    }
+    flow = _make_flow(
+        db_session,
+        _loop_graph(
+            body_extra=[monitor],
+            drop_edge_ids=["e3"],
+            extra_edges=[
+                {"id": "e5", "source": "s1", "source_outcome": "success", "target": "mon"},
+                {"id": "e6", "source": "mon", "source_outcome": "success", "target": "le"},
+            ],
+        ),
+    )
+    await db_session.flush()
+    validation = await validate_flow(flow.id, db_session)
+    assert any("until_join monitor 'mon'" in e for e in validation.errors), validation.errors
+
+
+@pytest.mark.asyncio
 async def test_validate_rejects_count_exceeding_max_iterations(db_session: AsyncSession):
     # count mode with an explicit max below count would silently truncate the
     # loop; validation must surface the contradiction.

@@ -82,14 +82,16 @@ On dispatch:
    and `hegemony-release.json` attached as an asset.
 
    The notes come from `scripts/release/changelog-preset.mjs`: the standard
-   `angular` preset with three corrections. A `!` before the colon marks a
+   `angular` preset with four corrections. A `!` before the colon marks a
    breaking change, and its subject becomes the note when there is no
-   `BREAKING CHANGE:` footer. The commit analyzer loads the same preset, so
+   `BREAKING CHANGE:` footer. That footer counts only in capitals and with its
+   colon, so a sentence in a commit body that happens to start a line with
+   those words marks nothing. The commit analyzer loads the same preset, so
    the version and the notes agree. Only numeric `#123` references are
    linked (the generator's GitHub defaults also read a `gh-` prefix), and
    commit trailers such as `Co-Authored-By:` are cut from breaking-change
-   notes, which otherwise run to the end of the commit message. Merged pull
-   requests get the release comment but not the `released` label
+   notes, which otherwise run to the end of the commit message (a note's
+   first line always stays). Merged pull requests get the release comment but not the `released` label
    (`releasedLabels` is off): the label is a `labeled` event, and `ci.yml`
    listens for those, so the label would re-run CI on every merged pull
    request.
@@ -173,7 +175,9 @@ to that bot account.
 The PostgreSQL CI job explicitly runs the Git inventory schema-concurrency
 regression alongside the shared inventory schema-cache tests. Keep new
 PostgreSQL-only tests in that job's file list so the default SQLite suite does
-not silently skip their coverage. The Valkey CI job does the same for the
+not silently skip their coverage: `tests/deploy/test_postgres_ci_modules.py`
+fails when a module that reads `HEGEMONY_TEST_DATABASE_URL` is missing from it,
+or when the autogenerate drift check is not the last module. The Valkey CI job does the same for the
 shared session-ticket store, on the oldest (7.2) and the newest (9.2) Valkey
 release the docs support; it fails when its tests skip.
 
@@ -237,6 +241,12 @@ Every consumer reads this file rather than carrying its own SHA: the
 handler catalog is generated from the pinned wheels), the two release-train
 scripts below, and Renovate. `tests/deploy/test_ci_plugin_pins.py` fails a
 workflow that hardcodes a sibling SHA.
+
+The pinned siblings are hegemony-step-plugins, hegemony-inventory-plugins,
+hegemony-secret-plugins, hegemony-notification-plugins and
+hegemony-audit-sink-plugins; adding one means a pin, an entry in the
+`checkout-siblings` action's default list and in the workflows that pass
+their own, and `SIBLING_REPOS` in `tests/deploy/test_ci_plugin_pins.py`.
 
 The platform installs the plugin packages from PyPI: `uv.lock` records each
 version and its hashes, and the images install exactly those files. The sibling
@@ -317,6 +327,38 @@ their release assets without a credential. It sends a token when
 semantic-release step of `release.yml`; the token travels as a git config
 environment variable and an `Authorization` header — never on a command
 line — and is scrubbed from every message the script prints.
+
+### Plugin wheels for the images' Python
+
+An operator installs a plugin the images do not bundle, such as the 1Password
+secret backend, together with its dependencies, as wheels. An offline install
+builds nothing, and the images carry no compiler. So
+every dependency of a pinned plugin needs a wheel for the Python the api,
+worker and scheduler images run.
+
+`scripts/release/check-plugin-wheels.py` (`task release:plugins:wheels`) checks
+that. For each pinned plugin repository it takes the locked runtime
+dependencies of all its packages from its `uv.lock`, and resolves them with
+wheels only for the images' Python (read from their `FROM python:X.Y-slim`
+lines) on `x86_64-manylinux_2_40`. It runs in CI's *License Compliance* job,
+which runs when a pin, the image Dockerfiles or the dependency set change and
+on every push, and in the release gate, before anything is committed or
+tagged.
+
+Before moving the images to another Python, run it against the new version
+first: `python3 scripts/release/check-plugin-wheels.py --python 3.15`.
+
+A dependency without such a wheel fails the check. When it has a documented
+way round, list it in `EXCEPTIONS` in `scripts/release/wheels.py`, with the
+reason and a pointer to that workaround. An exception that is no longer needed
+fails the check too, so it goes once the wheel exists. There are two today:
+
+- `onepassword-sdk` publishes no wheel for Python 3.14 yet. The secret plugins'
+  1Password README gives the workaround.
+- `pyeapi`, which NAPALM imports, publishes no wheel at all, only an sdist. It is
+  pure Python, so the images build it while they install, and
+  [Plugins](../guides/plugins.md#an-offline-install-of-the-napalm-wheels) gives
+  the workaround for an offline install.
 
 ### Dispatch to the demo
 
@@ -564,8 +606,17 @@ tag `v1.0.0-rc.23` on the first commit, with the note
 `refs/notes/semantic-release-v1.0.0-rc.23` reading `{"channels":["next"]}`,
 is that starting point. It has no GitHub release and no images. Do not delete
 the tag or the note: without them the next candidate would be `1.0.0-rc.1`
-again, and its push would fail. The final `v1.0.0` was never used, and nor was
-any version after it.
+again, and its push would fail. The final `v1.0.0` was never used before this
+repository released it.
+
+`v2.0.0-rc.1` is reserved in the same way. It was released by mistake on
+2026-12-25, from commits that break nothing, and withdrawn: its release and
+tag are deleted, so that `next` continues with `1.1.0-rc.N`. The first real
+candidate of 2.0.0 would be numbered `2.0.0-rc.1` again, and its push would
+fail. Before that release, put a marker tag `v2.0.0-rc.2` on a commit `next`
+already holds, with the note `refs/notes/semantic-release-v2.0.0-rc.2` reading
+`{"channels":["next"]}`; the candidates then start at `2.0.0-rc.3`. Do not add
+the marker earlier: `next` would leave 1.x at its next release.
 
 ## Urgent Fixes
 
@@ -1137,9 +1188,10 @@ repository, so leaving the variable unset costs nothing.
 
 | Workflow | Runner |
 | --- | --- |
-| `ci.yml` | `CI_RUNNER` |
+| `ci.yml` (all jobs but `flow-e2e` and `winrm-roundtrip`) | `CI_RUNNER` |
+| `ci-heavy.yml` (all jobs but `flow-e2e`, docs-screenshots included) | `CI_RUNNER` |
+| `ci.yml` and `ci-heavy.yml`, `flow-e2e` job | GitHub-hosted, always |
 | `ci.yml`, `winrm-roundtrip` job | GitHub-hosted `windows-2025`, always: the target is the runner's own WinRM listener |
-| `ci-heavy.yml` (all jobs, docs-screenshots included) | `CI_RUNNER` |
 | `semgrep.yml` | `CI_RUNNER` |
 | `ruleset-drift.yml` | `CI_RUNNER` |
 | `stack-scan.yml` | `CI_RUNNER` |
@@ -1170,7 +1222,10 @@ it checks nothing out and keeps its dispatch token in its environment, so it
 runs on `CI_RUNNER`. `fuzz_nightly.yml` runs the fuzz harnesses on whatever
 input they find, which has no business on our own host, and its twelve-minute
 jobs cost nothing on GitHub-hosted runners
-([Fuzzing](fuzzing.md)).
+([Fuzzing](fuzzing.md)). The `flow-e2e` job starts a whole stack under a fixed
+compose project, subnet and volume name, which would clash with another run on
+the shared host daemon, and a fork's pull request can start it, so it never
+selects `CI_RUNNER` ([Flow end-to-end tests](flow-e2e-tests.md)).
 
 The host must provide what the jobs assume of `ubuntu-latest`: a Docker
 daemon the runner users may reach, passwordless `sudo` (the kernel egress
@@ -1217,6 +1272,7 @@ sharding again.
 | `task release:verify-version-sync` | Verify package, runtime, OpenAPI, and UI version metadata are in sync |
 | `task release:manifest:check` | Verify the plugin pins, sibling checkouts and `pyproject.toml` version floors are consistent, and that `uv.lock` takes every plugin package from PyPI at its pinned version (what CI runs on every PR) |
 | `task release:lock:check` | Verify `uv.lock` matches `pyproject.toml` (what CI runs on every PR) |
+| `task release:plugins:wheels` | Verify every pinned plugin dependency has a wheel for the images' Python (needs the sibling checkouts and the package index; what CI's License Compliance job and the release gate run) |
 | `task release:manifest:build` | Build `hegemony-release.json` against the plugin release tags (strict; what the release runs) |
 | `task release:floors:sync` | Move the `hegemony-*` version floors to the pinned plugin versions and refresh `uv.lock` |
 | `task release:pins:bump -- <repo> [vX.Y.Z] [--dry-run]` | Move one plugin pin to a release tag and refresh everything derived from it: sibling checkout, floors, `uv.lock`, step-handler fixture, generated docs, then the CI checks (see [Bumping a plugin pin in one command](#bumping-a-plugin-pin-in-one-command)) |

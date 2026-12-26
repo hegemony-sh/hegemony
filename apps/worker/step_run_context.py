@@ -33,6 +33,9 @@ class StepRunBinding:
     #: The run's flow version, for run notifications a handler formats
     #: (None where a caller binds none).
     flow_version: int | None = None
+    #: The step's device-transport override (None: each device's own
+    #: ``access_config.ssh.transport``, then the platform default).
+    transport: str | None = None
 
     @property
     def cancellation_key(self) -> str:

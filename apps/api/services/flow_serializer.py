@@ -25,6 +25,7 @@ from pydantic import BaseModel
 from pydantic_core import PydanticUndefined
 
 from packages.core.flow_definition import normalize_form_key
+from packages.core.step_handlers.registry import is_container_backed_handler
 from packages.core.step_tags import (
     StepTagError,
     coerce_tag_value,
@@ -42,6 +43,7 @@ from ..schemas import (
     StepPolicy,
     graph_annotation_errors,
 )
+from .egress_admission import CONTAINER_ADMISSION_FIELDS
 from .sync._shared.yaml_safe import YAML_NO_WRAP
 
 logger = logging.getLogger(__name__)
@@ -60,6 +62,7 @@ FLOW_DEFAULTS: dict[str, dict[str, Any]] = {
         "handler": None,
         "policy": None,
         "mounted_files": None,
+        "transport": None,
         "trigger_limit": None,
         "join_mode": None,
         "failure_policy": None,
@@ -170,6 +173,81 @@ def _upgrade_node_tags(node: dict) -> None:
     except StepTagError as exc:
         raise ValueError(f"Invalid tags on node '{node.get('id')}': {exc}") from exc
     node["tags"] = tags
+
+
+def _foldable_config_keys(node: dict) -> list[str]:
+    """The keys of a node's deprecated ``config`` that belong in ``params``.
+
+    None on a container-backed step: it reads ``params`` alone, so a save
+    refuses its ``config`` and an import drops it
+    (``egress_admission._strip_container_step_config``). Moving it into
+    ``params`` would turn settings the engine never read into live ones.
+    Container options (:data:`CONTAINER_ADMISSION_FIELDS`) stay where they
+    are on every node for the same reason: admission refuses or drops them
+    there.
+
+    None when ``params`` is there but is not a mapping: replacing it would
+    hide the mistake from the schema check that reports it.
+    """
+    config = node.get("config")
+    if not isinstance(config, dict) or not config:
+        return []
+    if "params" in node and not isinstance(node["params"], dict):
+        return []
+    if is_container_backed_handler(node.get("handler")):
+        return []
+    return [key for key in config if key not in CONTAINER_ADMISSION_FIELDS]
+
+
+def fold_step_config_into_params(node: dict) -> list[str]:
+    """Move a node's deprecated ``config`` keys into ``params`` (in-place).
+
+    ``params`` is the one place for a step's handler settings; the editor
+    reads nothing else. A key in both keeps its ``params`` value, the same
+    ``{**config, **params}`` the worker computes, so what the step runs does
+    not change. ``config`` is left empty, or holding only what
+    :func:`_foldable_config_keys` leaves for admission to refuse or drop.
+    Returns the keys moved, sorted; empty when nothing moved.
+    """
+    keys = _foldable_config_keys(node)
+    if not keys:
+        return []
+    # New maps rather than edits in place: a YAML alias (``config: *shared``)
+    # can hand several nodes the same dict, and deepcopy keeps that sharing.
+    config = node["config"]
+    params = node.get("params")
+    moved = set(keys)
+    merged = {key: config[key] for key in keys}
+    if isinstance(params, dict):
+        merged.update(params)
+    node["params"] = merged
+    node["config"] = {key: value for key, value in config.items() if key not in moved}
+    return sorted(keys)
+
+
+def legacy_step_config_warnings(definition: object, *, flow_name: str) -> list[str]:
+    """One warning per node of *definition* that keeps settings under ``config``.
+
+    Read from the definition as it arrived (a bundle, the YAML tab): hydrating
+    it moves these keys into ``params`` (:func:`deserialize_flow_definition`),
+    and the warning tells the author to do the same in the source. Reads only.
+    """
+    graph = _get_graph(definition) if isinstance(definition, dict) else None
+    nodes = graph.get("nodes") if graph is not None else None
+    warnings: list[str] = []
+    for node in nodes if isinstance(nodes, list) else []:
+        if not isinstance(node, dict):
+            continue
+        keys = sorted(_foldable_config_keys(node))
+        if not keys:
+            continue
+        label = node.get("name") or node.get("id") or "unknown"
+        warnings.append(
+            f"Flow '{flow_name}': step '{label}' sets {', '.join(keys)} under the deprecated "
+            "'config' key; they are stored under 'params' instead (a key in both keeps its "
+            "'params' value). Write them under 'params' in the source."
+        )
+    return warnings
 
 
 def _clean_flow_settings(definition: dict) -> None:
@@ -563,6 +641,10 @@ def serialize_flow_definition(
     edges = graph.get("edges", [])
 
     for node in nodes:
+        # A flow stored before ``config`` was folded on save still holds it:
+        # export it under ``params`` too, so a bundle or Git file is canonical
+        # and its own round trip does not warn.
+        fold_step_config_into_params(node)
         _clean_node(node)
     for edge in edges:
         _clean_edge(edge)
@@ -582,7 +664,8 @@ def deserialize_flow_definition(
 
     Accepts legacy ``interface_graph`` as ``form``; exports use only ``form``.
     Upgrades the retired node shapes (``ui`` sub-dict, ``labels``/``phase``/
-    ``kind`` tags, client-minted edge ids) into the current form.
+    ``kind`` tags, client-minted edge ids, settings under ``config``) into
+    the current form.
 
     Args:
         definition: Raw definition dict (will be deep-copied).
@@ -644,8 +727,10 @@ def deserialize_flow_definition(
     # live state (an explicit override in flow_defaults still wins).
     edge_defaults.setdefault("waypoints", None)
     if node_defaults:
-        # Likewise for node defaults from before ports could move.
+        # Likewise for node defaults from before ports could move, and from
+        # before a step could name its transport (1.1).
         node_defaults.setdefault("port_anchors", None)
+        node_defaults.setdefault("transport", None)
         _apply_defaults_to_items(graph.get("nodes", []), node_defaults)
     if edge_defaults:
         _apply_defaults_to_items(graph.get("edges", []), edge_defaults)
@@ -672,6 +757,10 @@ def deserialize_flow_definition(
         # the editor saves — the same upgrade the ui sub-dict gets above and
         # legacy edge ids get below.
         _upgrade_node_tags(node)
+        # Settings under the deprecated ``config`` key move into ``params``,
+        # the one place the editor reads; the worker merges the two the same
+        # way, so what the step runs does not change.
+        fold_step_config_into_params(node)
 
     for edge in graph.get("edges", []):
         # Legacy edge ids: edges are identified by (source, outcome, target,

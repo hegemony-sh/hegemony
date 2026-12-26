@@ -324,6 +324,7 @@ def ensure_handlers_loaded() -> None:
                 commit_immediately=False, namespace=ep_name
             ),
             on_plugin_loaded=lambda plugin_registry: plugin_registry._commit(),
+            registered_types=_HANDLER_TYPES,
         )
         _loaded = True
 

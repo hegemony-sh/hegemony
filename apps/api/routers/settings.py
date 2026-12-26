@@ -30,17 +30,19 @@ from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from packages.core.enums import AuditResourceType
+from packages.core.enums import AuditResourceType, InstalledPluginState
 from packages.core.secret_backends.registry import (
     deep_thaw,
     is_known_backend_type,
     list_backend_types,
 )
+from packages.core.settings import current_setting_name
 from packages.core.settings_catalog import redact_credentials
 from packages.core.templates import find_secret_ref_schemes
 
 from ..audit import emit_audit_log, entity_to_dict, get_actor_info
-from ..auth import CurrentPrincipal
+from ..auth import CurrentPrincipal, Principal, is_platform_admin, lookup_permission
+from ..auth.org_resolution import platform_roles
 from ..db import get_db
 from ..models import SecretBackend
 from ..schemas import (
@@ -69,6 +71,7 @@ from ..schemas import (
     WorkerEnvironmentReport,
 )
 from ..services import env_registry, platform_configuration as platform_config
+from ..services.connection_checks import record_connection_test
 from ..services.maintenance import list_job_states as list_maintenance_job_states
 from ..services.platform_configuration import build_platform_configuration
 from ..services.secret_backend_validation import (
@@ -296,6 +299,7 @@ async def update_platform_setting(
     This API process applies it at once; the other processes within seconds. A
     setting marked ``restart_required`` applies after a restart.
     """
+    key = current_setting_name(key)
     actor_sub, actor_username = get_actor_info(principal)
     try:
         previous, previous_stored, row = await platform_config.set_setting(
@@ -344,6 +348,7 @@ async def reset_platform_setting(
 
     Removing a value that is not stored changes nothing.
     """
+    key = current_setting_name(key)
     try:
         row = await platform_config.clear_setting(db, key)
     except (
@@ -417,12 +422,29 @@ async def list_maintenance_jobs(
 # =============================================================================
 
 
+def _may_test_backends(principal: Principal) -> bool:
+    """Whether the caller may test secret backends, and so read why a test failed.
+
+    Backends are shared by every organization and the list is open to viewers;
+    the failure text is the external store's own and can name its internals.
+    Resolved through the registry, so an allocation of ``secret_backend:test``
+    moves this with it.
+    """
+    rule = lookup_permission("POST", f"/settings/secrets-backends/{UUID(int=0)}/test")
+    if rule is None:
+        return False
+    if rule.policy == "authenticated":
+        return True
+    return rule.policy == "roles" and bool(platform_roles(principal) & set(rule.required_roles))
+
+
 @router.get(
     "/secrets-backends",
     response_model=list[SecretBackendInfo],
     responses=AUTH_ERROR_RESPONSES,
 )
 async def list_secrets_backends(
+    principal: CurrentPrincipal,
     db: AsyncSession = Depends(get_db),
 ) -> list[SecretBackendInfo]:
     """List all configured secrets backends.
@@ -435,8 +457,11 @@ async def list_secrets_backends(
             SecretBackend.name,
         )
     )
-    backends = result.scalars().all()
-    return [SecretBackendInfo.model_validate(b) for b in backends]
+    infos = [SecretBackendInfo.model_validate(b) for b in result.scalars().all()]
+    if not _may_test_backends(principal):
+        for info in infos:
+            info.last_test_error = None
+    return infos
 
 
 @router.get(
@@ -465,13 +490,25 @@ async def get_secret_backend_types() -> SecretBackendTypesResponse:
     response_model=InstalledPluginsResponse,
     responses=AUTH_ERROR_RESPONSES,
 )
-async def get_installed_plugins() -> InstalledPluginsResponse:
+async def get_installed_plugins(principal: CurrentPrincipal) -> InstalledPluginsResponse:
     """List installed out-of-tree plugin wheels and the types they register, per subsystem.
 
     This is the single consolidated view for plugin-provided types (the dedicated
     per-subsystem type endpoints stay for the forms that render config schemas).
+    Only a platform admin sees why a plugin failed to load.
     """
-    from packages.core.plugin_loader import get_loaded_entry_points, list_entry_point_plugins
+    from packages.core import plugin_docs
+    from packages.core.approval_providers import (
+        APPROVAL_PROVIDER_ENTRY_POINT_GROUP,
+        list_approval_providers,
+    )
+    from packages.core.plugin_loader import (
+        LoadedPluginInfo,
+        get_loaded_entry_points,
+        get_plugin_load_failure,
+        get_type_owners,
+        list_entry_point_plugins,
+    )
     from packages.core.probes.registry import PROBE_ENTRY_POINT_GROUP, list_probe_ids
     from packages.core.secret_backends.registry import SECRET_BACKEND_ENTRY_POINT_GROUP
     from packages.core.step_handlers.registry import (
@@ -484,6 +521,7 @@ async def get_installed_plugins() -> InstalledPluginsResponse:
     )
 
     from ..services import notification_registry
+    from ..services.audit_stream import registry as audit_sink_registry
     from ..services.inventory.registry import (
         INVENTORY_PLUGIN_ENTRY_POINT_GROUP,
         list_provider_types,
@@ -500,33 +538,91 @@ async def get_installed_plugins() -> InstalledPluginsResponse:
         """
         return type_id.replace("_", " ").title()
 
+    show_errors = is_platform_admin(principal)
+    documented_handlers = plugin_docs.handler_ids_with_docs()
+
+    def _plugin(
+        group: str, plugin: LoadedPluginInfo, loaded: dict[str, str | None]
+    ) -> InstalledPluginInfo:
+        failure = get_plugin_load_failure(group, plugin.name, plugin.distribution)
+        # A version installed after the failure has not been tried yet, so there a
+        # restart is the next step.
+        if failure is not None and failure.version == plugin.version:
+            return InstalledPluginInfo(
+                name=plugin.name,
+                distribution=plugin.distribution,
+                version=plugin.version,
+                summary=plugin.summary,
+                state=InstalledPluginState.FAILED,
+                load_error=failure.error if show_errors else None,
+            )
+        # An unknown on-disk version (missing dist metadata) is not comparable;
+        # only a present-but-different version means the process is stale.
+        restart_required = plugin.name not in loaded or (
+            plugin.version is not None and loaded[plugin.name] != plugin.version
+        )
+        return InstalledPluginInfo(
+            name=plugin.name,
+            distribution=plugin.distribution,
+            version=plugin.version,
+            summary=plugin.summary,
+            state=(
+                InstalledPluginState.RESTART_REQUIRED
+                if restart_required
+                else InstalledPluginState.LOADED
+            ),
+            loaded=plugin.name in loaded,
+            loaded_version=loaded.get(plugin.name),
+            restart_required=restart_required,
+        )
+
     def _group(
         group: str, label: str, types: list[InstalledPluginTypeInfo]
     ) -> InstalledPluginGroup:
         # list_entry_point_plugins reads current disk state; loaded reflects this process.
+        installed = list_entry_point_plugins(group)
         loaded = get_loaded_entry_points(group)
+        owners = get_type_owners(group)
+        on_disk = {plugin.name for plugin in installed}
+        removed = [
+            InstalledPluginInfo(
+                name=name,
+                state=InstalledPluginState.RESTART_REQUIRED,
+                loaded=True,
+                loaded_version=version,
+                restart_required=True,
+            )
+            for name, version in loaded.items()
+            if name not in on_disk
+        ]
         return InstalledPluginGroup(
             group=group,
             label=label,
-            plugins=[
-                InstalledPluginInfo(
-                    name=p.name,
-                    distribution=p.distribution,
-                    version=p.version,
-                    loaded=p.name in loaded,
-                    loaded_version=loaded.get(p.name),
-                    # An unknown on-disk version (missing dist metadata) is not comparable;
-                    # only a present-but-different version means the process is stale.
-                    restart_required=p.name not in loaded
-                    or (p.version is not None and loaded.get(p.name) != p.version),
-                )
-                for p in list_entry_point_plugins(group)
-            ],
-            types=types,
+            plugins=sorted(
+                [*(_plugin(group, plugin, loaded) for plugin in installed), *removed],
+                key=lambda plugin: plugin.name,
+            ),
+            types=[t.model_copy(update={"plugin": owners.get(t.type_name)}) for t in types],
         )
 
     return InstalledPluginsResponse(
         groups=[
+            _group(
+                STEP_HANDLER_ENTRY_POINT_GROUP,
+                "Step handlers",
+                [
+                    InstalledPluginTypeInfo(
+                        type_name=t.handler_id,
+                        display_name=t.display_name,
+                        description=t.description,
+                        config_fields=_config_fields(t.config_schema),
+                        hidden=t.hidden,
+                        capabilities=list(t.supported_kinds),
+                        has_docs=t.handler_id in documented_handlers,
+                    )
+                    for t in list_handler_types()
+                ],
+            ),
             _group(
                 INVENTORY_PLUGIN_ENTRY_POINT_GROUP,
                 "Inventory providers",
@@ -571,18 +667,30 @@ async def get_installed_plugins() -> InstalledPluginsResponse:
                 ],
             ),
             _group(
-                STEP_HANDLER_ENTRY_POINT_GROUP,
-                "Step handlers",
+                APPROVAL_PROVIDER_ENTRY_POINT_GROUP,
+                "Approval providers",
                 [
                     InstalledPluginTypeInfo(
-                        type_name=t.handler_id,
+                        type_name=info.provider_id,
+                        display_name=info.title,
+                        description=info.description or None,
+                        config_fields=_config_fields(info.config_schema),
+                    )
+                    for info in list_approval_providers()
+                ],
+            ),
+            _group(
+                audit_sink_registry.AUDIT_SINK_PLUGIN_ENTRY_POINT_GROUP,
+                "Audit sinks",
+                [
+                    InstalledPluginTypeInfo(
+                        type_name=t.sink_type,
                         display_name=t.display_name,
                         description=t.description,
                         config_fields=_config_fields(t.config_schema),
-                        hidden=t.hidden,
-                        capabilities=list(t.supported_kinds),
+                        base_transport=t.base_sink_type,
                     )
-                    for t in list_handler_types()
+                    for t in audit_sink_registry.list_sink_types()
                 ],
             ),
             _group(
@@ -692,41 +800,41 @@ async def test_secrets_backend(
     Builds the client from the stored config and calls the plugin's ``test()``.
     The outcome always comes back with HTTP 200 (``success`` + ``message``) so the
     UI renders pass/fail uniformly; only an unknown backend (404) or a disabled one
-    (409) is an HTTP error.
+    (409) is an HTTP error. It is kept as the backend's health.
     """
     result = await db.execute(select(SecretBackend).where(SecretBackend.id == backend_id))
     backend = result.scalar_one_or_none()
     if not backend:
         raise HTTPException(status_code=404, detail="Backend not found")
 
-    from ..services.secret_clients import get_backend_client_for
+    from ..services.secret_clients import check_backend_client, get_backend_client_for
     from .secrets import _backend_error_detail, _ensure_backend_enabled
 
     _ensure_backend_enabled(backend)
-    backend_client = await get_backend_client_for(db, backend)
-    if backend_client is None:
-        return SecretBackendTestResponse(
-            success=False,
-            message=(
-                f"Failed to initialize secrets backend '{backend.tag}'. "
-                "Check backend configuration."
-            ),
-        )
 
-    try:
+    async def run_test(backend_client: Any) -> None:
         await asyncio.wait_for(
             asyncio.to_thread(backend_client.test),
             timeout=_BACKEND_LIST_TIMEOUT_S,
         )
+
+    message = None
+    try:
+        if not await check_backend_client(
+            backend.id, lambda: get_backend_client_for(db, backend), run_test
+        ):
+            message = (
+                f"Failed to initialize secrets backend '{backend.tag}'. "
+                "Check backend configuration."
+            )
     except TimeoutError:
         logger.error("Backend connectivity test timed out for '%s'", backend.tag)
-        return SecretBackendTestResponse(success=False, message="Connectivity test timed out")
+        message = "Connectivity test timed out"
     except Exception as e:
         logger.warning("Backend connectivity test failed for '%s': %s", backend.tag, e)
-        return SecretBackendTestResponse(
-            success=False, message=_backend_error_detail("Connectivity test failed", e)
-        )
-    return SecretBackendTestResponse(success=True, message=None)
+        message = _backend_error_detail("Connectivity test failed", e)
+    await record_connection_test(db, backend, message)
+    return SecretBackendTestResponse(success=message is None, message=message)
 
 
 @router.get(
@@ -736,6 +844,7 @@ async def test_secrets_backend(
 )
 async def get_secrets_backend(
     backend_id: UUID,
+    principal: CurrentPrincipal,
     db: AsyncSession = Depends(get_db),
 ) -> SecretBackendRead:
     """Get a secrets backend by ID (admin only - includes config)."""
@@ -744,7 +853,7 @@ async def get_secrets_backend(
     if not backend:
         raise HTTPException(status_code=404, detail="Backend not found")
 
-    return _backend_to_read(backend)
+    return _backend_to_read(backend, principal)
 
 
 @router.post(
@@ -843,7 +952,7 @@ async def create_secrets_backend(
     clear_backend_client_cache(backend.id)
 
     logger.info("Backend created: tag=%s, type=%s", backend.tag, backend.type)
-    return _backend_to_read(backend)
+    return _backend_to_read(backend, principal)
 
 
 @router.patch(
@@ -956,7 +1065,7 @@ async def update_secrets_backend(
     clear_backend_client_cache()
 
     logger.info("Backend updated: tag=%s", backend.tag)
-    return _backend_to_read(backend)
+    return _backend_to_read(backend, principal)
 
 
 @router.delete(
@@ -1328,7 +1437,7 @@ async def ensure_internal_vault_backend(db: AsyncSession) -> SecretBackend:
 # =============================================================================
 
 
-def _backend_to_read(backend: SecretBackend) -> SecretBackendRead:
+def _backend_to_read(backend: SecretBackend, principal: Principal) -> SecretBackendRead:
     """Build the read model, redacting stored credential values in ``config``.
 
     Credential fields only accept placeholders now, but a config saved earlier
@@ -1346,6 +1455,8 @@ def _backend_to_read(backend: SecretBackend) -> SecretBackendRead:
             ", ".join(redacted),
         )
     response.config = config
+    if not _may_test_backends(principal):
+        response.last_test_error = None
     return response
 
 

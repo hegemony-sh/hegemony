@@ -67,16 +67,24 @@ EXCLUDED: dict[str, str] = {
     "StepRun": "run history",
     "RunEvent": "run history (event stream)",
     "RunArtifact": "run history (collected evidence)",
+    "RunSource": "run history (Git folders pinned at run start)",
     "Monitor": "run history (monitor instances live under runs)",
     "MonitorSample": "run history (probe time series)",
     "ApprovalRequest": "run history (the gate definition lives in the flow)",
     "AuditLog": "audit journal - immutable by design",
+    "AuditLogSequence": "audit journal bookkeeping - the highest seq given, never imported",
+    "AuditSink": (
+        "platform audit stream destinations: their delivery position belongs to this "
+        "deployment's journal, so a platform admin recreates them under Settings"
+    ),
+    "AuditStreamLease": "audit stream leader bookkeeping, never imported",
     # Operational history and derived state - rebuilt or re-earned, never imported.
     "InventorySyncHistory": "sync history",
     "GitSyncHistory": "sync history and async-push queue",
     "PlatformSyncRun": "sync history",
     "ConfigExchangeLock": "derived layout-ownership claims",
     "ConfigExchangeRun": "config-exchange audit trail",
+    "FileUpload": "unfinished resumable uploads: they expire within hours",
     "ConfigExchangeImportPlan": "derived, TTL-bound plan state",
     "WebhookDelivery": "inbound delivery journal",
     "MaintenanceJob": "runtime job claims and last-run state",

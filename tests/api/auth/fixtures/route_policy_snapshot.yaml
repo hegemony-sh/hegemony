@@ -111,6 +111,8 @@ service:
   - POST /api/v1/monitors/set-status-for-run/{run_id}
   - GET /internal/flows/{flow_id}/attachments
   - GET /internal/runs/{run_id}/attachments
+  - GET /internal/runs/{run_id}/sources
+  - GET /internal/runs/{run_id}/sources/{source_id}/archive
   - GET /internal/runs/{run_id}/registry-credentials
   - GET /internal/runs/{run_id}/trusted-cas
   - GET /internal/flows/{flow_id}/notification-subscriptions
@@ -135,6 +137,7 @@ custom:
   - GET /runs/{run_id}/monitors/stream
   - GET /bff/runs/{run_id}/events/stream
   - GET /registry/token
+  - POST /registry/token
 
 # -----------------------------------------------------------------------------
 # VIEWER - Read-only access (admin, editor, operator, auditor, viewer)
@@ -191,6 +194,7 @@ viewer:
   - GET /runs/filter-options
   - GET /runs/{run_id}
   - GET /runs/{run_id}/tree
+  - GET /runs/{run_id}/sources
   - GET /runs/{run_id}/events
   - GET /runs/{run_id}/approvals
   - GET /runs/{run_id}/artifacts/{artifact_id}/download
@@ -280,6 +284,8 @@ auditor:
   - GET /audit-logs/stats
   - GET /audit-logs/{audit_id}
   - GET /audit-logs/resource/{resource_type}/{resource_id}
+  # Bulk export in journal order, scoped the same way (audit_log:export).
+  - GET /audit-logs/export
 
 # -----------------------------------------------------------------------------
 # APPROVER - Approval decisions (admin, approver) - separate from editor and operator
@@ -317,6 +323,8 @@ operator:
   - GET /inventory/objects/{object_type}
   - GET /inventory/objects/{object_type}/resolve
   - GET /inventory/objects/{object_type}/{object_id}
+  - GET /inventory/objects/{object_type}/{object_id}/referenced-by
+  - GET /inventory/objects/{object_type}/{object_id}/referenced-by/{source_object_type}
   - GET /inventory/plugins
   # Installed plugins overview (all entry-point groups; deployment metadata, no secrets)
   - GET /settings/plugins
@@ -419,6 +427,14 @@ admin:
   # Audit log retention cleanup (every organization). Platform-classified path,
   # so only a platform admin satisfies it.
   - POST /audit-logs/cleanup
+  # Audit stream sinks (platform-wide)
+  - GET /settings/audit-sinks
+  - GET /settings/audit-sinks/types
+  - GET /settings/audit-sinks/{sink_id}
+  - POST /settings/audit-sinks
+  - PATCH /settings/audit-sinks/{sink_id}
+  - DELETE /settings/audit-sinks/{sink_id}
+  - POST /settings/audit-sinks/{sink_id}/test
   # Devices
   - POST /devices
   - POST /devices/bulk/delete
@@ -488,6 +504,10 @@ admin:
   - GET /platform/images/retention/preview
   - POST /platform/images/retention/run
   - POST /file-repositories/{file_repository_id}/files/upload
+  - POST /file-repositories/{file_repository_id}/uploads
+  - GET /file-repositories/{file_repository_id}/uploads/{upload_id}
+  - PATCH /file-repositories/{file_repository_id}/uploads/{upload_id}
+  - DELETE /file-repositories/{file_repository_id}/uploads/{upload_id}
   - POST /file-repositories/{file_repository_id}/files/import
   - POST /file-repositories/{file_repository_id}/folders
   - POST /file-repositories/{file_repository_id}/folders/rename

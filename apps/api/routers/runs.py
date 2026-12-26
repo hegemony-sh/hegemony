@@ -45,6 +45,7 @@ from ..models import (
     Run as RunModel,
     RunArtifact as RunArtifactModel,
     RunEvent as RunEventModel,
+    RunSource,
     RunTarget as RunTargetModel,
     StepRun as StepRunModel,
     WebhookDelivery as WebhookDeliveryModel,
@@ -68,6 +69,7 @@ from ..schemas import (
     RunFilterOptions,
     RunListItem,
     RunListResponse,
+    RunSourceInfo,
     RunTree,
     RunUpdate,
     RunWindowResponse,
@@ -1001,6 +1003,36 @@ async def get_run_tree(
 
 
 @router.get(
+    "/{run_id}/sources",
+    response_model=list[RunSourceInfo],
+    responses={
+        404: {"description": "Run not found", "model": ErrorDetail},
+        **AUTH_ERROR_RESPONSES,
+    },
+)
+async def list_run_sources(
+    run_id: UUID,
+    org: CurrentOrg,
+    db: AsyncSession = Depends(get_db),
+) -> list[RunSourceInfo]:
+    """The sources the run pinned when it started, oldest first.
+
+    One entry per Git repository, ref and folder its steps name, with the
+    commit the run pinned it to, and per file-repository folder or file, with
+    how many files the run pinned, so every step read the same files. The
+    pinned files themselves are not listed. Empty for a run
+    whose steps name no source. Readable exactly where ``GET /runs/{run_id}``
+    is: a run of another organization reads as 404.
+    """
+    from ..services.run_sources import list_run_source_infos
+
+    run = await _get_run_in_org(db, run_id, org, readable=True)
+    if not run:
+        raise HTTPException(status_code=404, detail="Run not found")
+    return await list_run_source_infos(db, run_id, include_files=False)
+
+
+@router.get(
     "/{run_id}/events",
     response_model=PaginatedEventsResponse,
     responses=AUTH_ERROR_RESPONSES,
@@ -1449,7 +1481,9 @@ async def cancel_run(
     """
     from sqlalchemy import update
 
-    run = await _get_run_in_org(db, run_id, org)
+    # Locked until the commit: a second cancel that comes meanwhile waits, then
+    # finds the run cancelled, so run.cancelled is sent once.
+    run = await _get_run_in_org(db, run_id, org, lock=True)
     if not run:
         raise HTTPException(status_code=404, detail="Run not found")
 
@@ -2248,6 +2282,12 @@ async def permanent_delete_run(
                         "error": str(exc),
                     },
                 )
+
+    # The run's pinned source archives go with it, best effort as above.
+    from ..services.run_sources import delete_source_objects
+
+    source_rows = (await db.execute(select(RunSource).where(RunSource.run_id == run_id))).scalars()
+    await delete_source_objects(list(source_rows))
 
     # Emit audit log before deletion
     await emit_audit_log(

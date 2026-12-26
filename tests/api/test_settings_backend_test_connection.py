@@ -21,10 +21,15 @@ from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
+from apps.api.auth import Principal
 from apps.api.models import Base, SecretBackend
 
 # Alias: the endpoint's own name starts with test_, which pytest would collect.
-from apps.api.routers.settings import test_secrets_backend as run_connectivity_test
+from apps.api.routers.settings import (
+    get_secrets_backend,
+    list_secrets_backends,
+    test_secrets_backend as run_connectivity_test,
+)
 from apps.api.services import secret_clients
 
 
@@ -105,6 +110,17 @@ async def test_connectivity_failure_reports_backend_message(db_session: AsyncSes
 
     assert result.success is False
     assert "permission denied" in (result.message or "")
+
+    # The outcome is kept as the backend's health. Why it failed is the store's
+    # own text, so a viewer, who may not run the test, does not get to read it.
+    for role, reads_error in (("admin", True), ("viewer", False)):
+        principal = Principal(sub="u", username="u", realm_roles=[role])
+        (listed,) = await list_secrets_backends(principal, db_session)
+        read = await get_secrets_backend(backend.id, principal, db_session)
+        for shown in (listed, read):
+            assert shown.last_test_ok is False
+            assert shown.last_tested_at is not None
+            assert ("permission denied" in (shown.last_test_error or "")) is reads_error
 
 
 @pytest.mark.asyncio

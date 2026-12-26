@@ -28,14 +28,17 @@ Run an Ansible playbook against the step's target devices, with the inventory an
 | `egress_mode` | string | `""` | Egress policy mode — Outbound firewall for this step's container: 'open' allows everything except Deny rules, 'allow-listed' allows only Allow rules (minus Deny), 'deny-all' blocks all network access. Leave empty to inherit the flow's network policy. |
 | `egress_allow` | array of string |  | Egress allow rules — One rule per line, used with allow-listed mode: CIDR[:port[-port]][/tcp\|udp] or service:port. |
 | `egress_deny` | array of string |  | Egress deny rules — One rule per line, same format as Allow rules. Deny always wins. |
+| `sources` | array of object, or empty | `null` | Sources — Folders of registered Git repositories and file repositories, copied read-only into the container. One entry per folder: kind (git or file), repository (its name on the platform), ref (Git only: branch, tag or commit; blank for the repository's branch), path (folder, or one file of a file repository; blank for the whole tree) and mount (absolute path in the container; defaults to /sources/&lt;repository&gt;). A file source with delivery link is not copied: the container gets a links.json at the mount with one short-lived download link per file, for large files such as software images. The run pins each branch to one commit and each file to its checksum when it starts, so every step sees the same files. |
 | `mounted_files` | array of string, or empty | `null` | Attachments — Which flow attachments are copied into the container under /attachments. Leave at All to copy every attachment; a selector ending in / includes that folder recursively. |
-| `playbook` | string |  | Playbook — Path of the playbook among the flow attachments, e.g. site.yml or ansible/site.yml. It runs from its own folder, so roles/, group_vars/ and ansible.cfg next to it are picked up. (required) |
+| `playbook` | string |  | Playbook — Path of the playbook among the flow attachments, e.g. site.yml or ansible/site.yml, or an absolute path inside a Git source, e.g. /sources/playbooks/site.yml. It runs from its own folder, so roles/, group_vars/ and ansible.cfg next to it are picked up. (required) |
 | `limit` | string | `""` | Limit — Optional host pattern passed to --limit, e.g. a group name or host name. |
 | `check_mode` | boolean | `false` | Check mode (dry run) — Run with --check: report what would change without changing anything. Combine with Show differences to review changes before approving a real run. |
 | `diff` | boolean | `false` | Show differences — Run with --diff so changed files and configuration show before/after. |
+| `syntax_check` | boolean | `false` | Syntax check only — Run with --syntax-check: parse the playbook, its roles and included files without connecting to any host, as a cheap gate before a real run. The step fails when the playbook does not parse. |
 | `tags` | array of string |  | Tags — Only run tasks with these tags (--tags), one per line. |
 | `skip_tags` | array of string |  | Skip tags — Skip tasks with these tags (--skip-tags), one per line. |
 | `extra_vars` | object |  | Extra variables — NAME=value, one per line, passed as extra variables (highest precedence). Values may use templates such as &#123;&#123; inputs.service }}; Ansible reads the result as plain text and does not template it again. |
+| `extra_vars_files` | array of string |  | Extra variables files — YAML or JSON files of variables, one per line, passed as -e @file: attachment paths, or absolute paths inside a Git source. Extra variables above win over them. |
 | `secrets` | object |  | Secrets — NAME=secret reference, one per line: a &#123;&#123; secret('...') }} template or a bare reference such as vault://orgs/acme/secrets/db/password. Each becomes the Ansible variable NAME, passed from a file (never an environment variable or argument) and redacted from output. |
 | `group_secrets` | object |  | Group secrets — GROUP:NAME=secret reference, one per line: the variable NAME for hosts in inventory group GROUP only, e.g. site_emea:api_key=vault://… |
 | `vault_password` | string | `""` | Ansible Vault password — Secret reference holding the password for files encrypted with ansible-vault, so existing repositories run unchanged. |
@@ -44,12 +47,15 @@ Run an Ansible playbook against the step's target devices, with the inventory an
 | `group_by` | array of string |  | Inventory groups — Which groups to derive: role (the flow's role names), platform (platform_ios_xe), site (site_emea, site_emea_nl, …), tag (tag_env_prod), provider (provider_netbox_main). |
 | `extra_inventory` | array of string |  | Extra inventory files — Attachment paths of further inventory sources layered on the generated one (-i), one per line. |
 | `device_credentials` | boolean | `true` | Use device credentials — Give Ansible each device's login from its access configuration. Turn off when the playbook brings its own credentials. |
+| `become_with_login_password` | boolean | `false` | Use the login password for sudo — Give Ansible each device's login password as its become (sudo) password, for servers where the login user may sudo with its own password. The playbook still decides where to become. Network devices keep their enable password. |
 | `host_key_checking` | enum: accept_new, strict, off | `"accept_new"` | Host key checking — accept_new trusts a host's key on first contact within the run and rejects a change; strict needs the keys in the image's known_hosts; off disables checking. |
 | `requirements_file` | string | `""` | Requirements file — Attachment path of a requirements.yml to install with ansible-galaxy before the play (roles and collections). Needs network access to the Galaxy server. |
+| `galaxy_servers` | object |  | Galaxy servers — NAME=https URL, one per line, of the Galaxy or Automation Hub servers the requirements file installs from, tried in this order instead of the configured ones, e.g. hub=https://hub.example.com/api/galaxy/. |
+| `galaxy_tokens` | object |  | Galaxy tokens — NAME=secret reference, one per line: the API token for the Galaxy server of that name. Kept out of the play's environment: ansible-galaxy reads it from a file, and it is redacted from output. |
 | `forks` | integer, or empty | `null` | Forks — How many hosts Ansible works on in parallel (--forks). Unset, the playbook's ansible.cfg decides (Ansible's default is 5). |
 | `verbosity` | integer | `0` | Verbosity — Ansible verbosity: 0 is normal, 1-4 add -v to -vvvv. |
 | `ansible_core_version` | enum: default, 2.19, 2.21 | `"default"` | ansible-core version — The ansible-core series to run: default (ansible-core 2.19 today; a new minor release of the plugins may move it), 2.19 or 2.21. Name a series to stay on it across plugin upgrades; patch releases of that series still arrive. The step output names the exact version that ran (ansible_version). |
-| `image` | string | `"ghcr.io/hegemony-sh/ansible-runner:0.61"` | Execution image — Container image with ansible-playbook and the collections the playbook needs. The default has ansible-core 2.19, or the series ansible-core version names; an image of your own replaces that setting, so set only one. The step output names the version that ran (ansible_version). Any Ansible execution environment image works. |
+| `image` | string | `"ghcr.io/hegemony-sh/ansible-runner:0.73"` | Execution image — Container image with ansible-playbook and the collections the playbook needs. The default has ansible-core 2.19, or the series ansible-core version names; an image of your own replaces that setting, so set only one. The step output names the version that ran (ansible_version). Any Ansible execution environment image works. |
 | `cache_image` | boolean | `true` | Cache image — Keep a copy of the pulled image in the platform registry, under this organization, and use it on later runs. A tag is still checked against the image's registry by digest, and the copy serves when that registry is unreachable. Turn off for an image that must come straight from its registry every time. No effect when the platform runs no registry. |
 
 ## `container.build`
@@ -63,6 +69,7 @@ Build a container image from the flow's attachments on the Docker-in-Docker sand
 | `image` | string |  | Image name — A name such as tools/netbox-sync goes under this organization's namespace (registry.hegemony.internal/orgs/ORG/tools/netbox-sync): pushed to the platform registry when the platform runs one, otherwise built into the sandbox only. A name with its registry in front, such as ghcr.io/acme/netbox-sync, is pushed there with the organization's saved login for that registry. Lowercase, without a tag. (required) |
 | `tags` | array of string |  | Extra tags — Tags to give the image besides run-SHORT_RUN_ID, which every build gets; one per line, e.g. latest or &#123;&#123; inputs.version }}. |
 | `context_dir` | string | `""` | Build context folder — Folder among the flow attachments to build from, e.g. images/netbox-sync. Leave empty for the attachments root. Only the files under it are sent to the build. |
+| `sources` | array of object, or empty | `null` | Source — Build from a folder of a registered Git repository or a file repository instead of the flow attachments: one entry with kind (git or file), repository, ref (Git only; blank for the repository's branch) and path. The run pins it to one commit, or each file to its checksum, when it starts. The build context folder is then a folder inside it. |
 | `dockerfile` | string | `"Dockerfile"` | Dockerfile — Path of the Dockerfile inside the build context folder. |
 | `cache_base_images` | boolean | `true` | Cache base images — Build on copies of the Dockerfile's base images (FROM and COPY --from) kept in the platform registry under this organization, saving a copy on first use, as Cache image does for a container step. A tag is still checked against the image's registry by digest, and a copy serves only once checked to be the image that digest names, so not while that registry is unreachable. Turn off for base images that must come straight from their registries every time. No effect when the platform runs no registry, or when the build targets another platform. |
 | `build_args` | object |  | Build arguments — NAME=value, one per line, for the Dockerfile's ARG instructions. Values may use templates such as &#123;&#123; inputs.version }}. Build arguments are recorded in the image's history: put credentials in Build secrets instead. |
@@ -104,12 +111,14 @@ Run a command inside a Docker container on the Docker-in-Docker sandbox.
 | `trusted_cas` | boolean | `false` | Trust the organization's CAs — Give the container the worker's system trust store plus the organization's trusted CAs (Settings, Trusted CAs) as a read-only file, /hegemony/ca/ca-bundle.pem, and point SSL_CERT_FILE, REQUESTS_CA_BUNDLE and CURL_CA_BUNDLE at it; NODE_EXTRA_CA_CERTS points at /hegemony/ca/org-cas.pem, the organization's CAs alone. These replace the image's own trust store, so it is off by default; a variable set in Environment Variables wins. No effect when the organization trusts no extra CA. |
 | `mounted_artifacts` | array of string, or empty | `null` | Artifacts — Select which upstream step artifacts are copied into the container. Leave at All to make every upstream step artifact available by default. |
 | `mounted_step_outputs` | array of string, or empty | `null` | Step Outputs — Select which upstream step output snapshots are copied into the container. Leave at All to make every upstream predecessor step output available by default. |
+| `sources` | array of object, or empty | `null` | Sources — Folders of registered Git repositories and file repositories, copied read-only into the container. One entry per folder: kind (git or file), repository (its name on the platform), ref (Git only: branch, tag or commit; blank for the repository's branch), path (folder, or one file of a file repository; blank for the whole tree) and mount (absolute path in the container; defaults to /sources/&lt;repository&gt;). A file source with delivery link is not copied: the container gets a links.json at the mount with one short-lived download link per file, for large files such as software images. The run pins each branch to one commit and each file to its checksum when it starts, so every step sees the same files. |
 | `mounted_files` | array of string, or empty | `null` | Attachments — Select which flow attachments are copied into the container under the attachments mount path. Leave at All to copy every flow attachment; a selector ending in / includes that folder recursively. |
 | `artifacts_path` | string | `""` | Artifacts mount path — Absolute path inside the container where upstream step artifacts are copied. Defaults to /artifacts. |
 | `new_artifacts_path` | string | `""` | New artifacts upload path — Absolute path inside the container where newly created files are harvested after the container exits: UTF-8 text files become step artifacts, and every other file is uploaded as a downloadable artifact up to the worker's per-file cap (50 MiB by default). Files the harvest drops are listed in the step's skipped-artifacts report. Defaults to /artifacts/new, or &lt;artifacts_path&gt;/new when you change the artifacts root. |
 | `attachments_path` | string | `""` | Attachments mount path — Absolute path inside the container where attachments are copied. Defaults to /attachments. |
 | `step_outputs_path` | string | `""` | Step outputs mount path — Absolute path inside the container where completed step output snapshots are copied. Defaults to /step_outputs. |
 | `shared_path` | string | `""` | Shared workspace mount path — Absolute path inside the container where the shared run workspace is mounted when this step uses shared or explicit execution affinity. Defaults to /shared. |
+| `shared_read_only` | boolean | `false` | Shared workspace read-only — Mount the shared run workspace read-only, so this step can read what earlier steps left there (a saved plan, say) but cannot change it. |
 
 ## `evidence.assert`
 
@@ -201,6 +210,7 @@ Commit an earlier step's evidence to a Git repository when it changed.
 | `egress_mode` | string | `""` | Egress policy mode — Outbound firewall for this step's container: 'open' allows everything except Deny rules, 'allow-listed' allows only Allow rules (minus Deny), 'deny-all' blocks all network access. Leave empty to inherit the flow's network policy. |
 | `egress_allow` | array of string |  | Egress allow rules — One rule per line, used with allow-listed mode: CIDR[:port[-port]][/tcp\|udp] or service:port. |
 | `egress_deny` | array of string |  | Egress deny rules — One rule per line, same format as Allow rules. Deny always wins. |
+| `sources` | array of object, or empty | `null` | Sources — Folders of registered Git repositories and file repositories, copied read-only into the container. One entry per folder: kind (git or file), repository (its name on the platform), ref (Git only: branch, tag or commit; blank for the repository's branch), path (folder, or one file of a file repository; blank for the whole tree) and mount (absolute path in the container; defaults to /sources/&lt;repository&gt;). A file source with delivery link is not copied: the container gets a links.json at the mount with one short-lived download link per file, for large files such as software images. The run pins each branch to one commit and each file to its checksum when it starts, so every step sees the same files. |
 | `mounted_files` | array of string, or empty | `null` | Attachments — Which flow attachments are copied into the container under /attachments. Leave at All to copy every attachment; a selector ending in / includes that folder recursively. |
 | `repository_url` | string | `""` | Repository URL — The repository's https:// clone URL, without a login. The flow's network policy must allow the step to reach it. |
 | `branch` | string | `"main"` | Branch — The branch to commit to. Defaults to main. |
@@ -213,8 +223,229 @@ Commit an earlier step's evidence to a Git repository when it changed.
 | `author_name` | string | `"Hegemony"` | Author Name — The commit's author and committer name. Defaults to Hegemony. |
 | `author_email` | string | `"hegemony@localhost"` | Author Email — The commit's author and committer email. Defaults to hegemony@localhost. |
 | `trusted_cas` | boolean | `false` | Trust the organization's CAs — Let git trust the organization's trusted CAs (Settings, Trusted CAs) as well as the public ones, for a Git server whose certificate a private CA signed. |
-| `image` | string | `"ghcr.io/hegemony-sh/git-runner:0.61"` | Execution image — Container image with git and /bin/sh. Change it only to pull the default image from a mirror. |
+| `image` | string | `"ghcr.io/hegemony-sh/git-runner:0.73"` | Execution image — Container image with git and /bin/sh. Change it only to pull the default image from a mirror. |
 | `cache_image` | boolean | `true` | Cache image — Keep a copy of the pulled image in the platform registry, under this organization, and use it on later runs. No effect when the platform runs no registry. |
+
+## `glpi.change.comment`
+
+**Comment on GLPI Change** · category: GLPI · kinds: `ACTION`
+
+Add a private or public followup to a GLPI change, such as a run's result or a link to it.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `change` | string |  | Change — The change's id, a whole number such as 42 (the number GLPI shows on the change), or a template such as &#123;&#123; steps.change.output.id }}. (required) |
+| `url` | string |  | GLPI URL — Address GLPI is served at, such as https://glpi.example.com or https://example.com/glpi, without /apirest.php. Change links in the output are built from it. May use templates such as &#123;&#123; vars.GLPI.url }}. (required) |
+| `auth_type` | enum: user_token, basic | `"user_token"` | Authentication — How the step opens a GLPI session. User token, the default, sends the API token of a GLPI user (My settings, API token), which can be revoked on its own. Basic sends a GLPI user's login and password. |
+| `username` | string | `""` | Login — For Basic: the GLPI user's login. May use templates. |
+| `password` | string |  | User Token or Password — The user's API token (User token) or password (Basic): a secret reference such as vault://orgs/acme/secrets/glpi/user_token, a &#123;&#123; secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user a profile with only the rights the flow needs on changes. (required) |
+| `app_token` | string | `""` | App Token — The app token of the GLPI API client (Setup, General, API) this step connects as, as a secret reference, a &#123;&#123; secret('...') }} template or literal text. Empty when that API client has none. |
+| `entity_id` | integer, or empty | `null` | Entity — The id of the GLPI entity to work in (Administration, Entities; 0 is the root entity), with the entities below it. A new change is created in it. Empty uses the user's default entity, as GLPI does at login. |
+| `allow_insecure_auth` | boolean | `false` | Allow credentials over HTTP — Send the token or password to a plain http:// GLPI URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal GLPI that offers no HTTPS. |
+| `verify_tls` | boolean | `true` | Verify TLS certificate — Validate GLPI's certificate on HTTPS. Turn off only for a test GLPI with a self-signed certificate, and prefer CA Bundle. On by default. |
+| `ca_bundle` | string | `""` | CA Bundle — PEM certificates to trust for GLPI instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a &#123;&#123; secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off. |
+| `request_timeout_seconds` | integer | `30` | Request Timeout (sec) — Time limit for each request to GLPI, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120. |
+| `comment` | string | `""` | Comment — The followup's text, as plain text. May use templates such as Run &#123;&#123; run_id }} finished. |
+| `is_private` | boolean | `true` | Private — Add a private followup (the default), which only technicians see, rather than a public one, which the requester sees too. |
+
+## `glpi.change.create`
+
+**Create GLPI Change** · category: GLPI · kinds: `ACTION`
+
+Open a GLPI change with a title, description, urgency, impact, category and other fields, ask users to approve it, and return its id and link for later steps.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `url` | string |  | GLPI URL — Address GLPI is served at, such as https://glpi.example.com or https://example.com/glpi, without /apirest.php. Change links in the output are built from it. May use templates such as &#123;&#123; vars.GLPI.url }}. (required) |
+| `auth_type` | enum: user_token, basic | `"user_token"` | Authentication — How the step opens a GLPI session. User token, the default, sends the API token of a GLPI user (My settings, API token), which can be revoked on its own. Basic sends a GLPI user's login and password. |
+| `username` | string | `""` | Login — For Basic: the GLPI user's login. May use templates. |
+| `password` | string |  | User Token or Password — The user's API token (User token) or password (Basic): a secret reference such as vault://orgs/acme/secrets/glpi/user_token, a &#123;&#123; secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user a profile with only the rights the flow needs on changes. (required) |
+| `app_token` | string | `""` | App Token — The app token of the GLPI API client (Setup, General, API) this step connects as, as a secret reference, a &#123;&#123; secret('...') }} template or literal text. Empty when that API client has none. |
+| `entity_id` | integer, or empty | `null` | Entity — The id of the GLPI entity to work in (Administration, Entities; 0 is the root entity), with the entities below it. A new change is created in it. Empty uses the user's default entity, as GLPI does at login. |
+| `allow_insecure_auth` | boolean | `false` | Allow credentials over HTTP — Send the token or password to a plain http:// GLPI URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal GLPI that offers no HTTPS. |
+| `verify_tls` | boolean | `true` | Verify TLS certificate — Validate GLPI's certificate on HTTPS. Turn off only for a test GLPI with a self-signed certificate, and prefer CA Bundle. On by default. |
+| `ca_bundle` | string | `""` | CA Bundle — PEM certificates to trust for GLPI instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a &#123;&#123; secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off. |
+| `request_timeout_seconds` | integer | `30` | Request Timeout (sec) — Time limit for each request to GLPI, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120. |
+| `name` | string |  | Title — The change's title, one line of at most 255 characters. May use templates such as Upgrade &#123;&#123; inputs.site }}. (required) |
+| `content` | string | `""` | Description — The change's description, as plain text. May use templates. The step adds a last line with its reference, so a retry finds the change it made. |
+| `urgency` | integer | `3` | Urgency — 1 (very low) to 5 (very high); GLPI works out the priority. Defaults to 3. |
+| `impact` | integer | `3` | Impact — 1 (very low) to 5 (very high). Defaults to 3. |
+| `category_id` | integer | `0` | Category — The id of the change's ITIL category (Setup, Dropdowns, ITIL categories). 0, the default, leaves it unset. |
+| `approvers` | array of integer |  | Approvers — Ids of the GLPI users asked to approve the change (Administration, Users), such as 7. Each gets an approval request, unless one is already open for them. Empty asks nobody: GLPI's rules or a person may still ask. |
+| `approval_comment` | string | `""` | Approval Request Comment — The comment sent with each approval request. May use templates. |
+| `fields` | object |  | Other Fields — More change fields as JSON, by GLPI field name, such as {"rolloutplancontent": "Upgrade one node at a time", "backoutplancontent": "Reload the old image", "locations_id": 3}. Values are text, numbers or true/false. The fields above have their own settings. |
+
+## `glpi.change.get`
+
+**Get GLPI Change** · category: GLPI · kinds: `CHECK`
+
+Read a GLPI change's status, approval and chosen fields, and optionally require a status or an approval, such as an accepted change.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `change` | string |  | Change — The change's id, a whole number such as 42 (the number GLPI shows on the change), or a template such as &#123;&#123; steps.change.output.id }}. (required) |
+| `url` | string |  | GLPI URL — Address GLPI is served at, such as https://glpi.example.com or https://example.com/glpi, without /apirest.php. Change links in the output are built from it. May use templates such as &#123;&#123; vars.GLPI.url }}. (required) |
+| `auth_type` | enum: user_token, basic | `"user_token"` | Authentication — How the step opens a GLPI session. User token, the default, sends the API token of a GLPI user (My settings, API token), which can be revoked on its own. Basic sends a GLPI user's login and password. |
+| `username` | string | `""` | Login — For Basic: the GLPI user's login. May use templates. |
+| `password` | string |  | User Token or Password — The user's API token (User token) or password (Basic): a secret reference such as vault://orgs/acme/secrets/glpi/user_token, a &#123;&#123; secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user a profile with only the rights the flow needs on changes. (required) |
+| `app_token` | string | `""` | App Token — The app token of the GLPI API client (Setup, General, API) this step connects as, as a secret reference, a &#123;&#123; secret('...') }} template or literal text. Empty when that API client has none. |
+| `entity_id` | integer, or empty | `null` | Entity — The id of the GLPI entity to work in (Administration, Entities; 0 is the root entity), with the entities below it. A new change is created in it. Empty uses the user's default entity, as GLPI does at login. |
+| `allow_insecure_auth` | boolean | `false` | Allow credentials over HTTP — Send the token or password to a plain http:// GLPI URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal GLPI that offers no HTTPS. |
+| `verify_tls` | boolean | `true` | Verify TLS certificate — Validate GLPI's certificate on HTTPS. Turn off only for a test GLPI with a self-signed certificate, and prefer CA Bundle. On by default. |
+| `ca_bundle` | string | `""` | CA Bundle — PEM certificates to trust for GLPI instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a &#123;&#123; secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off. |
+| `request_timeout_seconds` | integer | `30` | Request Timeout (sec) — Time limit for each request to GLPI, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120. |
+| `fields` | array of string |  | Fields — More fields to read, by GLPI field name, such as rolloutplancontent or time_to_resolve; later steps read steps.&lt;id&gt;.output.fields.&lt;field&gt;. A dropdown, such as locations_id, gives its name. Id, title, status, approval, urgency, impact, priority, category and entity are always read. |
+| `require_status` | array of string |  | Required Status — Statuses the change must have, by value or English name, case ignored, such as 7 (Accepted); the step fails on any other. Empty requires none. |
+| `require_approval` | array of string |  | Required Approval — Approvals the change must have: none, waiting, accepted or refused, case ignored, such as accepted; the step fails on any other. Empty requires none. |
+
+## `glpi.change.update`
+
+**Update GLPI Change** · category: GLPI · kinds: `ACTION`
+
+Move a GLPI change to a status, such as Accepted or Closed, and set other fields, such as its rollout plan.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `change` | string |  | Change — The change's id, a whole number such as 42 (the number GLPI shows on the change), or a template such as &#123;&#123; steps.change.output.id }}. (required) |
+| `url` | string |  | GLPI URL — Address GLPI is served at, such as https://glpi.example.com or https://example.com/glpi, without /apirest.php. Change links in the output are built from it. May use templates such as &#123;&#123; vars.GLPI.url }}. (required) |
+| `auth_type` | enum: user_token, basic | `"user_token"` | Authentication — How the step opens a GLPI session. User token, the default, sends the API token of a GLPI user (My settings, API token), which can be revoked on its own. Basic sends a GLPI user's login and password. |
+| `username` | string | `""` | Login — For Basic: the GLPI user's login. May use templates. |
+| `password` | string |  | User Token or Password — The user's API token (User token) or password (Basic): a secret reference such as vault://orgs/acme/secrets/glpi/user_token, a &#123;&#123; secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user a profile with only the rights the flow needs on changes. (required) |
+| `app_token` | string | `""` | App Token — The app token of the GLPI API client (Setup, General, API) this step connects as, as a secret reference, a &#123;&#123; secret('...') }} template or literal text. Empty when that API client has none. |
+| `entity_id` | integer, or empty | `null` | Entity — The id of the GLPI entity to work in (Administration, Entities; 0 is the root entity), with the entities below it. A new change is created in it. Empty uses the user's default entity, as GLPI does at login. |
+| `allow_insecure_auth` | boolean | `false` | Allow credentials over HTTP — Send the token or password to a plain http:// GLPI URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal GLPI that offers no HTTPS. |
+| `verify_tls` | boolean | `true` | Verify TLS certificate — Validate GLPI's certificate on HTTPS. Turn off only for a test GLPI with a self-signed certificate, and prefer CA Bundle. On by default. |
+| `ca_bundle` | string | `""` | CA Bundle — PEM certificates to trust for GLPI instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a &#123;&#123; secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off. |
+| `request_timeout_seconds` | integer | `30` | Request Timeout (sec) — Time limit for each request to GLPI, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120. |
+| `status` | string | `""` | Status — The status to move the change to: its value, such as 7, or its English name, such as Accepted, case ignored. A change's statuses: 1 New, 9 Evaluation, 10 Approval, 7 Accepted, 4 Pending, 11 Testing, 12 Qualification, 5 Applied, 8 Review, 6 Closed, and from GLPI 11 on 13 Refused and 14 Cancelled. A change already in it is left alone, so a re-run passes. Empty sets only Other Fields. |
+| `fields` | object |  | Other Fields — Fields to set as JSON, by GLPI field name, such as {"rolloutplancontent": "Done in two waves", "urgency": 4}. Values are text, numbers or true/false. Written before the status. |
+
+## `glpi.change.wait`
+
+**Wait For GLPI Change** · category: GLPI · kinds: `WAIT`
+
+Wait until a GLPI change reaches a status or an approval, such as accepted or Accepted, and fail early on another, such as refused or Cancelled.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `change` | string |  | Change — The change's id, a whole number such as 42 (the number GLPI shows on the change), or a template such as &#123;&#123; steps.change.output.id }}. (required) |
+| `url` | string |  | GLPI URL — Address GLPI is served at, such as https://glpi.example.com or https://example.com/glpi, without /apirest.php. Change links in the output are built from it. May use templates such as &#123;&#123; vars.GLPI.url }}. (required) |
+| `auth_type` | enum: user_token, basic | `"user_token"` | Authentication — How the step opens a GLPI session. User token, the default, sends the API token of a GLPI user (My settings, API token), which can be revoked on its own. Basic sends a GLPI user's login and password. |
+| `username` | string | `""` | Login — For Basic: the GLPI user's login. May use templates. |
+| `password` | string |  | User Token or Password — The user's API token (User token) or password (Basic): a secret reference such as vault://orgs/acme/secrets/glpi/user_token, a &#123;&#123; secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user a profile with only the rights the flow needs on changes. (required) |
+| `app_token` | string | `""` | App Token — The app token of the GLPI API client (Setup, General, API) this step connects as, as a secret reference, a &#123;&#123; secret('...') }} template or literal text. Empty when that API client has none. |
+| `entity_id` | integer, or empty | `null` | Entity — The id of the GLPI entity to work in (Administration, Entities; 0 is the root entity), with the entities below it. A new change is created in it. Empty uses the user's default entity, as GLPI does at login. |
+| `allow_insecure_auth` | boolean | `false` | Allow credentials over HTTP — Send the token or password to a plain http:// GLPI URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal GLPI that offers no HTTPS. |
+| `verify_tls` | boolean | `true` | Verify TLS certificate — Validate GLPI's certificate on HTTPS. Turn off only for a test GLPI with a self-signed certificate, and prefer CA Bundle. On by default. |
+| `ca_bundle` | string | `""` | CA Bundle — PEM certificates to trust for GLPI instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a &#123;&#123; secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off. |
+| `request_timeout_seconds` | integer | `30` | Request Timeout (sec) — Time limit for each request to GLPI, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120. |
+| `until_statuses` | array of string |  | Until Statuses — Statuses that end the wait with success, by value or English name, case ignored, such as 7 (Accepted). |
+| `until_approvals` | array of string |  | Until Approvals — Approvals that end the wait with success: none, waiting, accepted or refused, such as accepted. Give these, Until Statuses, or both. |
+| `fail_statuses` | array of string |  | Fail Statuses — Statuses that end the wait with failure at once, such as 14 (Cancelled). Empty waits until success or Max Wait. |
+| `fail_approvals` | array of string |  | Fail Approvals — Approvals that end the wait with failure at once, such as refused. |
+| `poll_interval_seconds` | integer | `60` | Poll Interval (sec) — Seconds from the start of one read of the change to the start of the next. Defaults to 60; at least 15, to spare GLPI. |
+| `max_wait_seconds` | integer | `3600` | Max Wait (sec) — Time limit for the whole step, in seconds; the step fails when the change has not reached Until Statuses or Until Approvals by then. Defaults to 3600; at most 86400 (24 hours). The step's timeout is raised to cover it. |
+
+## `gnmi.cancel_commit`
+
+**gNMI Cancel Commit** · category: Actions · kinds: `ACTION`, `EXECUTE`
+
+Roll back the commit an earlier gNMI Set step left pending.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `port` | integer | `9339` | Port — The gNMI port of a device whose inventory record sets none (access_config.gnmi.port, which wins). Defaults to 9339 (the IANA port); vendors differ: 6030 on Arista EOS, 57400 on Nokia SR Linux and Cisco IOS XR, 32767 on Junos. |
+| `credentials` | enum: device, step, none | `"device"` | Login — Device uses each device's SSH username and password from the inventory. Step uses Username and Password below for every device. None sends no login, for a device that authenticates by client certificate alone. |
+| `username` | string | `""` | Username — The gNMI username for every device. |
+| `password` | string | `""` | Password — The password: a secret reference such as vault://orgs/acme/secrets/gnmi/password, a &#123;&#123; secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. |
+| `use_tls` | boolean | `true` | Use TLS — Encrypt the connection and verify the device's certificate. Off sends gRPC in plaintext, for lab devices only. |
+| `ca_bundle` | string | `""` | CA Bundle — Trust only these certificates for the device, instead of the system authorities and the organization's trusted CAs: PEM text, a secret reference, or a &#123;&#123; secret('...') }} template. For a lab device with a self-signed certificate, give that certificate. Empty trusts the system authorities plus the organization's trusted CAs (Settings, Trusted CAs). |
+| `tls_server_name` | string | `""` | TLS Server Name — The name the device's certificate must carry, when it is not the device's management address. Empty checks the management address. |
+| `client_certificate` | string | `""` | Client Certificate — A certificate the step presents to the device (mutual TLS): PEM text or a secret reference. Set it with Client Key. |
+| `client_key` | string | `""` | Client Key — The private key of Client Certificate: a secret reference such as vault://orgs/acme/secrets/gnmi/client-key, or a &#123;&#123; secret('...') }} template. |
+| `allow_insecure_auth` | boolean | `false` | Allow login without TLS — Send the username and password over a plaintext connection, where anyone on the path can read them. Only for lab devices. |
+| `connect_timeout_seconds` | integer | `15` | Connect Timeout (sec) — How long connecting, the TLS handshake and the first request (Capabilities) may take. Defaults to 15. |
+| `rpc_timeout_seconds` | integer | `120` | Request Timeout (sec) — How long the device may take to answer one request. Defaults to 120. |
+| `change_step` | string | `""` | Change Step — The gnmi.set step that left the commit pending (Commit: confirm in a later step). Its output names each device's commit id. |
+| `max_parallel_devices` | integer | `10` | Max Parallel Devices — Devices worked on at the same time (1 = one after another). Defaults to 10. |
+
+## `gnmi.commit`
+
+**gNMI Confirm Commit** · category: Actions · kinds: `ACTION`, `EXECUTE`
+
+Confirm the commit an earlier gNMI Set step left pending.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `port` | integer | `9339` | Port — The gNMI port of a device whose inventory record sets none (access_config.gnmi.port, which wins). Defaults to 9339 (the IANA port); vendors differ: 6030 on Arista EOS, 57400 on Nokia SR Linux and Cisco IOS XR, 32767 on Junos. |
+| `credentials` | enum: device, step, none | `"device"` | Login — Device uses each device's SSH username and password from the inventory. Step uses Username and Password below for every device. None sends no login, for a device that authenticates by client certificate alone. |
+| `username` | string | `""` | Username — The gNMI username for every device. |
+| `password` | string | `""` | Password — The password: a secret reference such as vault://orgs/acme/secrets/gnmi/password, a &#123;&#123; secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. |
+| `use_tls` | boolean | `true` | Use TLS — Encrypt the connection and verify the device's certificate. Off sends gRPC in plaintext, for lab devices only. |
+| `ca_bundle` | string | `""` | CA Bundle — Trust only these certificates for the device, instead of the system authorities and the organization's trusted CAs: PEM text, a secret reference, or a &#123;&#123; secret('...') }} template. For a lab device with a self-signed certificate, give that certificate. Empty trusts the system authorities plus the organization's trusted CAs (Settings, Trusted CAs). |
+| `tls_server_name` | string | `""` | TLS Server Name — The name the device's certificate must carry, when it is not the device's management address. Empty checks the management address. |
+| `client_certificate` | string | `""` | Client Certificate — A certificate the step presents to the device (mutual TLS): PEM text or a secret reference. Set it with Client Key. |
+| `client_key` | string | `""` | Client Key — The private key of Client Certificate: a secret reference such as vault://orgs/acme/secrets/gnmi/client-key, or a &#123;&#123; secret('...') }} template. |
+| `allow_insecure_auth` | boolean | `false` | Allow login without TLS — Send the username and password over a plaintext connection, where anyone on the path can read them. Only for lab devices. |
+| `connect_timeout_seconds` | integer | `15` | Connect Timeout (sec) — How long connecting, the TLS handshake and the first request (Capabilities) may take. Defaults to 15. |
+| `rpc_timeout_seconds` | integer | `120` | Request Timeout (sec) — How long the device may take to answer one request. Defaults to 120. |
+| `change_step` | string | `""` | Change Step — The gnmi.set step that left the commit pending (Commit: confirm in a later step). Its output names each device's commit id. |
+| `max_parallel_devices` | integer | `10` | Max Parallel Devices — Devices worked on at the same time (1 = one after another). Defaults to 10. |
+
+## `gnmi.get`
+
+**gNMI Get** · category: Checks · kinds: `CHECK`, `EXECUTE`
+
+Read configuration or state data from devices over gNMI.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `port` | integer | `9339` | Port — The gNMI port of a device whose inventory record sets none (access_config.gnmi.port, which wins). Defaults to 9339 (the IANA port); vendors differ: 6030 on Arista EOS, 57400 on Nokia SR Linux and Cisco IOS XR, 32767 on Junos. |
+| `credentials` | enum: device, step, none | `"device"` | Login — Device uses each device's SSH username and password from the inventory. Step uses Username and Password below for every device. None sends no login, for a device that authenticates by client certificate alone. |
+| `username` | string | `""` | Username — The gNMI username for every device. |
+| `password` | string | `""` | Password — The password: a secret reference such as vault://orgs/acme/secrets/gnmi/password, a &#123;&#123; secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. |
+| `use_tls` | boolean | `true` | Use TLS — Encrypt the connection and verify the device's certificate. Off sends gRPC in plaintext, for lab devices only. |
+| `ca_bundle` | string | `""` | CA Bundle — Trust only these certificates for the device, instead of the system authorities and the organization's trusted CAs: PEM text, a secret reference, or a &#123;&#123; secret('...') }} template. For a lab device with a self-signed certificate, give that certificate. Empty trusts the system authorities plus the organization's trusted CAs (Settings, Trusted CAs). |
+| `tls_server_name` | string | `""` | TLS Server Name — The name the device's certificate must carry, when it is not the device's management address. Empty checks the management address. |
+| `client_certificate` | string | `""` | Client Certificate — A certificate the step presents to the device (mutual TLS): PEM text or a secret reference. Set it with Client Key. |
+| `client_key` | string | `""` | Client Key — The private key of Client Certificate: a secret reference such as vault://orgs/acme/secrets/gnmi/client-key, or a &#123;&#123; secret('...') }} template. |
+| `allow_insecure_auth` | boolean | `false` | Allow login without TLS — Send the username and password over a plaintext connection, where anyone on the path can read them. Only for lab devices. |
+| `connect_timeout_seconds` | integer | `15` | Connect Timeout (sec) — How long connecting, the TLS handshake and the first request (Capabilities) may take. Defaults to 15. |
+| `rpc_timeout_seconds` | integer | `120` | Request Timeout (sec) — How long the device may take to answer one request. Defaults to 120. |
+| `paths` | array of string |  | Paths (one per line) — What to read, one gNMI path per line, such as /interfaces/interface[name=Ethernet1]/state. Write origin:/path for another origin (openconfig:/system). A key value from a template is written [name=&#123;&#123; inputs.interface \| tojson }}]. |
+| `data_type` | enum: all, config, state, operational | `"all"` | Data — All reads configuration and state; Config only configuration (read-write) nodes; State only state (read-only) nodes; Operational only state nodes that are not derived from configuration. Defaults to all. |
+| `encoding` | enum: auto, json_ietf, json, proto, ascii | `"auto"` | Encoding — How the device encodes the data. Auto takes JSON_IETF, else JSON, else PROTO, whichever the device lists first in that order. |
+| `max_parallel_devices` | integer | `10` | Max Parallel Devices — Devices worked on at the same time (1 = one after another). Defaults to 10. |
+
+## `gnmi.set`
+
+**gNMI Set** · category: Actions · kinds: `EXECUTE`
+
+Change configuration on devices over gNMI: delete, replace and update paths as one transaction, with a dry run and the values before and after.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `port` | integer | `9339` | Port — The gNMI port of a device whose inventory record sets none (access_config.gnmi.port, which wins). Defaults to 9339 (the IANA port); vendors differ: 6030 on Arista EOS, 57400 on Nokia SR Linux and Cisco IOS XR, 32767 on Junos. |
+| `credentials` | enum: device, step, none | `"device"` | Login — Device uses each device's SSH username and password from the inventory. Step uses Username and Password below for every device. None sends no login, for a device that authenticates by client certificate alone. |
+| `username` | string | `""` | Username — The gNMI username for every device. |
+| `password` | string | `""` | Password — The password: a secret reference such as vault://orgs/acme/secrets/gnmi/password, a &#123;&#123; secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. |
+| `use_tls` | boolean | `true` | Use TLS — Encrypt the connection and verify the device's certificate. Off sends gRPC in plaintext, for lab devices only. |
+| `ca_bundle` | string | `""` | CA Bundle — Trust only these certificates for the device, instead of the system authorities and the organization's trusted CAs: PEM text, a secret reference, or a &#123;&#123; secret('...') }} template. For a lab device with a self-signed certificate, give that certificate. Empty trusts the system authorities plus the organization's trusted CAs (Settings, Trusted CAs). |
+| `tls_server_name` | string | `""` | TLS Server Name — The name the device's certificate must carry, when it is not the device's management address. Empty checks the management address. |
+| `client_certificate` | string | `""` | Client Certificate — A certificate the step presents to the device (mutual TLS): PEM text or a secret reference. Set it with Client Key. |
+| `client_key` | string | `""` | Client Key — The private key of Client Certificate: a secret reference such as vault://orgs/acme/secrets/gnmi/client-key, or a &#123;&#123; secret('...') }} template. |
+| `allow_insecure_auth` | boolean | `false` | Allow login without TLS — Send the username and password over a plaintext connection, where anyone on the path can read them. Only for lab devices. |
+| `connect_timeout_seconds` | integer | `15` | Connect Timeout (sec) — How long connecting, the TLS handshake and the first request (Capabilities) may take. Defaults to 15. |
+| `rpc_timeout_seconds` | integer | `120` | Request Timeout (sec) — How long the device may take to answer one request. Defaults to 120. |
+| `deletes` | array of string |  | Delete (one path per line) — Paths to delete, one per line. Applied first. |
+| `replaces` | array of string |  | Replace (PATH = JSON, one per line) — Paths whose whole content is replaced by the value, one PATH = JSON per line. Anything under the path the value leaves out is removed. Applied after the deletes. |
+| `updates` | array of string |  | Update (PATH = JSON, one per line) — Paths merged with the value, one PATH = JSON per line; what the value leaves out stays as it is. Text values are written in double quotes. A value from a template is written &#123;&#123; inputs.x \| tojson }}. Applied last. |
+| `encoding` | enum: auto, json_ietf, json | `"auto"` | Encoding — How values are sent. Auto takes JSON_IETF (RFC 7951) when the device lists it, else JSON. |
+| `dry_run` | boolean | `false` | Dry run — Connect, read the current values of the paths and show what would be sent, then stop: nothing is changed. gNMI has no device-side check of a change, so a dry run cannot tell whether the device would accept it. |
+| `commit_mode` | enum: direct, check, later | `"direct"` | Commit — Commit directly: the device applies the change at once. Confirm in this step: a confirmed commit (gNMI's commit confirmed extension), confirmed once a second gNMI connection shows the device is still manageable, else cancelled. Confirm in a later step: a confirmed commit left pending for a gnmi.commit step (or gnmi.cancel_commit), which the device rolls back after Confirm Timeout. The two confirmed modes need a device that supports the extension. Defaults to commit directly. |
+| `confirm_timeout_seconds` | integer | `600` | Confirm Timeout (sec) — How long the device waits for the confirmation before it restores the previous configuration (30-86400). Defaults to 600. |
+| `read_back` | boolean | `true` | Read before and after — Read the configuration of every changed path before the change and after it, and report which paths changed. Off sends the change alone. |
+| `max_parallel_devices` | integer | `1` | Max Parallel Devices — Devices worked on at the same time (1 = one after another). Defaults to 1. |
 
 ## `http.request`
 
@@ -384,6 +615,50 @@ Continuously probe targets in the background during a flow run.
 | `url_path` | string | `""` | URL Path — Request path for the HTTP Health check, e.g. /health. Used only when Check Type is HTTP Health; when omitted, /health is probed. |
 | `ping_count` | integer | `3` | Ping Count — Echo requests sent to each target on every ICMP Ping sample. Used only when Check Type is ICMP Ping. Defaults to 3; must be between 1 and 10. |
 | `socks_proxy` | string | `""` | SOCKS Proxy — Optional authenticated SOCKS5 proxy for the TCP-based checks (tcp_connect, http_health), so a monitor can reach targets only accessible through a bastion (e.g. a lab management subnet behind dind:1080). socks5[h]://[user:pass@]host:port. Not usable by icmp_ping or dns_resolve — neither ICMP nor DNS traverses a SOCKS5 CONNECT tunnel, so those checks reject a configured proxy rather than probe the wrong path. |
+
+## `napalm.config`
+
+**NAPALM Config** · category: Actions · kinds: `ACTION`, `EXECUTE`
+
+Change device configuration with NAPALM: merge or replace, diff, dry run and confirmed commit.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `connect_timeout_seconds` | integer | `15` | Connect Timeout (sec) — How long logging in to the device may take. Defaults to 15. |
+| `command_timeout_seconds` | integer | `120` | Command Timeout (sec) — How long the device may take to answer one NAPALM operation (a large configuration, a commit). Defaults to 120. |
+| `allow_legacy_ssh` | boolean | `false` | Allow legacy SSH — Accept weak SSH algorithms and small keys for this step, for old devices. Off: the platform's SSH policy applies. |
+| `config` | string |  | Configuration — The configuration in the device's own syntax. Templates such as &#123;&#123; inputs.service_address }} are filled in before it is sent. (required) |
+| `mode` | enum: merge, replace | `"merge"` | Mode — Merge adds the lines to the running configuration. Replace makes the text the whole configuration: anything it leaves out is removed. Cisco NX-OS supports merge only. Defaults to merge. |
+| `dry_run` | boolean | `false` | Dry run — Only show the difference, then discard it: nothing on the device changes. Use it before an approval, and commit in a later step. |
+| `revert_in_seconds` | integer | `0` | Confirm Within (sec) — 0 commits at once. Otherwise a confirmed commit: the device rolls the change back by itself after this long unless the step confirms it, which it does once a new session shows the device can still be managed. A multiple of 60, from 60 to 86340 (23 h 59 min) on Arista EOS, and to 7200 (2 h) on Cisco IOS, which also needs the archive feature. Cisco NX-OS does not support it. |
+| `max_parallel_devices` | integer | `1` | Max Parallel Devices — Devices worked on at the same time (1 = one after another). Defaults to 1. |
+
+## `napalm.get`
+
+**NAPALM Get** · category: Checks · kinds: `CHECK`, `EXECUTE`
+
+Read vendor-neutral structured data (facts, interfaces, BGP, ...) with NAPALM.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `connect_timeout_seconds` | integer | `15` | Connect Timeout (sec) — How long logging in to the device may take. Defaults to 15. |
+| `command_timeout_seconds` | integer | `120` | Command Timeout (sec) — How long the device may take to answer one NAPALM operation (a large configuration, a commit). Defaults to 120. |
+| `allow_legacy_ssh` | boolean | `false` | Allow legacy SSH — Accept weak SSH algorithms and small keys for this step, for old devices. Off: the platform's SSH policy applies. |
+| `getters` | array of string |  | Getters — What to read, one getter per line, such as facts, interfaces or bgp_neighbors. Each gives the same data shape on every platform. Defaults to facts. |
+| `max_parallel_devices` | integer | `10` | Max Parallel Devices — Devices worked on at the same time (1 = one after another). Defaults to 10. |
+
+## `napalm.rollback`
+
+**NAPALM Rollback** · category: Actions · kinds: `ACTION`, `EXECUTE`
+
+Return devices to the configuration before the last NAPALM commit.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `connect_timeout_seconds` | integer | `15` | Connect Timeout (sec) — How long logging in to the device may take. Defaults to 15. |
+| `command_timeout_seconds` | integer | `120` | Command Timeout (sec) — How long the device may take to answer one NAPALM operation (a large configuration, a commit). Defaults to 120. |
+| `allow_legacy_ssh` | boolean | `false` | Allow legacy SSH — Accept weak SSH algorithms and small keys for this step, for old devices. Off: the platform's SSH policy applies. |
+| `max_parallel_devices` | integer | `1` | Max Parallel Devices — Devices worked on at the same time (1 = one after another). Defaults to 1. |
 
 ## `netbox.ipam.allocate`
 
@@ -795,18 +1070,128 @@ Store files from the run's shared workspace or values in the organization's secr
 | `swap_with` | string | `""` | Swap with — Path of the other secret, under the organization's secret root. Both secrets must exist; each ends up holding the other's keys. |
 | `missing_ok` | boolean | `true` | Succeed when absent — On (the default): deleting a secret that does not exist succeeds. Off: the step fails when there is nothing to delete. |
 
+## `servicenow.change.comment`
+
+**Comment on ServiceNow Change** · category: ServiceNow · kinds: `ACTION`
+
+Add a work note or an additional comment to a ServiceNow change request, such as a run's result or a link to it.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `change` | string |  | Change — The change request's sys_id, or its number such as CHG0030001. Prefer the sys_id, such as &#123;&#123; steps.change.output.sys_id }}: a number can be shared by more than one change, and then the step fails. (required) |
+| `url` | string |  | Instance URL — Address of the ServiceNow instance, such as https://acme.service-now.com, without /api. Record links in the output are built from it. May use templates such as &#123;&#123; vars.SERVICENOW.url }}. (required) |
+| `auth_type` | enum: basic, bearer | `"basic"` | Authentication — How the step signs in. Basic, the default, sends a ServiceNow user's name and password. Bearer sends Password as Authorization: Bearer, for an OAuth access token. |
+| `username` | string | `""` | Username — For Basic: the ServiceNow user's name (user_name). May use templates. |
+| `password` | string |  | Password or Token — The user's password (Basic) or an OAuth access token (Bearer): a secret reference such as vault://orgs/acme/secrets/servicenow/password, a &#123;&#123; secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user only the roles the flow needs, such as itil. (required) |
+| `allow_insecure_auth` | boolean | `false` | Allow password over HTTP — Send the password or token to a plain http:// instance URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal instance that offers no HTTPS. |
+| `verify_tls` | boolean | `true` | Verify TLS certificate — Validate the instance's certificate on HTTPS. Turn off only for a test instance with a self-signed certificate, and prefer CA Bundle. On by default. |
+| `ca_bundle` | string | `""` | CA Bundle — PEM certificates to trust for the instance instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a &#123;&#123; secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off. |
+| `request_timeout_seconds` | integer | `30` | Request Timeout (sec) — Time limit for each request to ServiceNow, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120. |
+| `comment` | string | `""` | Comment — The text to add, as plain text. May use templates such as Run &#123;&#123; run_id }} finished. |
+| `journal_field` | enum: work_notes, comments | `"work_notes"` | Add As — Where the text goes: a work note (work_notes, the default), which only fulfillers see, or an additional comment (comments), which the caller sees too. |
+
+## `servicenow.change.create`
+
+**Create ServiceNow Change** · category: ServiceNow · kinds: `ACTION`
+
+Open a ServiceNow change request with a short description, type, assignment group, configuration item, planned dates and other fields, and return its number and link for later steps.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `url` | string |  | Instance URL — Address of the ServiceNow instance, such as https://acme.service-now.com, without /api. Record links in the output are built from it. May use templates such as &#123;&#123; vars.SERVICENOW.url }}. (required) |
+| `auth_type` | enum: basic, bearer | `"basic"` | Authentication — How the step signs in. Basic, the default, sends a ServiceNow user's name and password. Bearer sends Password as Authorization: Bearer, for an OAuth access token. |
+| `username` | string | `""` | Username — For Basic: the ServiceNow user's name (user_name). May use templates. |
+| `password` | string |  | Password or Token — The user's password (Basic) or an OAuth access token (Bearer): a secret reference such as vault://orgs/acme/secrets/servicenow/password, a &#123;&#123; secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user only the roles the flow needs, such as itil. (required) |
+| `allow_insecure_auth` | boolean | `false` | Allow password over HTTP — Send the password or token to a plain http:// instance URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal instance that offers no HTTPS. |
+| `verify_tls` | boolean | `true` | Verify TLS certificate — Validate the instance's certificate on HTTPS. Turn off only for a test instance with a self-signed certificate, and prefer CA Bundle. On by default. |
+| `ca_bundle` | string | `""` | CA Bundle — PEM certificates to trust for the instance instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a &#123;&#123; secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off. |
+| `request_timeout_seconds` | integer | `30` | Request Timeout (sec) — Time limit for each request to ServiceNow, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120. |
+| `short_description` | string |  | Short Description — The change request's one-line title, at most 160 characters. May use templates such as Upgrade &#123;&#123; inputs.site }}. (required) |
+| `description` | string | `""` | Description — The change request's description, as plain text. May use templates. |
+| `type` | enum: normal, standard, emergency | `"normal"` | Type — The change's type: normal (the default), standard or emergency. |
+| `assignment_group` | string | `""` | Assignment Group — The group the change is assigned to: its name, such as Network, or its sys_id. Empty leaves it unset. A name ServiceNow cannot match is kept as written, without a group, so prefer the sys_id. |
+| `cmdb_ci` | string | `""` | Configuration Item — The configuration item the change is about: its name or sys_id. Empty leaves it unset. May use templates such as &#123;&#123; device.name }}. |
+| `start_date` | string | `""` | Planned Start — When the change is planned to start: 2026-12-20 01:00:00 (UTC) or ISO 8601 with an offset, such as 2026-12-20T02:00:00+01:00. Empty leaves it unset. |
+| `end_date` | string | `""` | Planned End — When the change is planned to end, in the form of Planned Start. Empty leaves it unset. |
+| `fields` | object |  | Other Fields — More change request fields as JSON, by field name, such as {"risk": "3", "justification": "Firmware fix"}. Values are text, numbers or true/false. The fields above have their own settings. |
+
+## `servicenow.change.get`
+
+**Get ServiceNow Change** · category: ServiceNow · kinds: `CHECK`
+
+Read a ServiceNow change request's state, approval and chosen fields, and optionally require a state or an approval, such as an approved change.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `change` | string |  | Change — The change request's sys_id, or its number such as CHG0030001. Prefer the sys_id, such as &#123;&#123; steps.change.output.sys_id }}: a number can be shared by more than one change, and then the step fails. (required) |
+| `url` | string |  | Instance URL — Address of the ServiceNow instance, such as https://acme.service-now.com, without /api. Record links in the output are built from it. May use templates such as &#123;&#123; vars.SERVICENOW.url }}. (required) |
+| `auth_type` | enum: basic, bearer | `"basic"` | Authentication — How the step signs in. Basic, the default, sends a ServiceNow user's name and password. Bearer sends Password as Authorization: Bearer, for an OAuth access token. |
+| `username` | string | `""` | Username — For Basic: the ServiceNow user's name (user_name). May use templates. |
+| `password` | string |  | Password or Token — The user's password (Basic) or an OAuth access token (Bearer): a secret reference such as vault://orgs/acme/secrets/servicenow/password, a &#123;&#123; secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user only the roles the flow needs, such as itil. (required) |
+| `allow_insecure_auth` | boolean | `false` | Allow password over HTTP — Send the password or token to a plain http:// instance URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal instance that offers no HTTPS. |
+| `verify_tls` | boolean | `true` | Verify TLS certificate — Validate the instance's certificate on HTTPS. Turn off only for a test instance with a self-signed certificate, and prefer CA Bundle. On by default. |
+| `ca_bundle` | string | `""` | CA Bundle — PEM certificates to trust for the instance instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a &#123;&#123; secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off. |
+| `request_timeout_seconds` | integer | `30` | Request Timeout (sec) — Time limit for each request to ServiceNow, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120. |
+| `fields` | array of string |  | Fields — More fields to read, by field name, such as risk, start_date or cmdb_ci; later steps read steps.&lt;id&gt;.output.fields.&lt;field&gt;.value and .display_value. Number, state, approval, short description, type and assignment group are always read. |
+| `require_state` | array of string |  | Required State — States the change must be in, by value or name, case ignored, such as -2 (Scheduled) or -1 (Implement); the step fails when it is in any other. Names follow the account's language; values do not. Empty requires none. |
+| `require_approval` | array of string |  | Required Approval — Approval values the change must have, case ignored, such as approved; the step fails on any other. Empty requires none. |
+
+## `servicenow.change.update`
+
+**Update ServiceNow Change** · category: ServiceNow · kinds: `ACTION`
+
+Move a ServiceNow change request to a state, such as Implement or Closed, and set other fields, such as close notes.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `change` | string |  | Change — The change request's sys_id, or its number such as CHG0030001. Prefer the sys_id, such as &#123;&#123; steps.change.output.sys_id }}: a number can be shared by more than one change, and then the step fails. (required) |
+| `url` | string |  | Instance URL — Address of the ServiceNow instance, such as https://acme.service-now.com, without /api. Record links in the output are built from it. May use templates such as &#123;&#123; vars.SERVICENOW.url }}. (required) |
+| `auth_type` | enum: basic, bearer | `"basic"` | Authentication — How the step signs in. Basic, the default, sends a ServiceNow user's name and password. Bearer sends Password as Authorization: Bearer, for an OAuth access token. |
+| `username` | string | `""` | Username — For Basic: the ServiceNow user's name (user_name). May use templates. |
+| `password` | string |  | Password or Token — The user's password (Basic) or an OAuth access token (Bearer): a secret reference such as vault://orgs/acme/secrets/servicenow/password, a &#123;&#123; secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user only the roles the flow needs, such as itil. (required) |
+| `allow_insecure_auth` | boolean | `false` | Allow password over HTTP — Send the password or token to a plain http:// instance URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal instance that offers no HTTPS. |
+| `verify_tls` | boolean | `true` | Verify TLS certificate — Validate the instance's certificate on HTTPS. Turn off only for a test instance with a self-signed certificate, and prefer CA Bundle. On by default. |
+| `ca_bundle` | string | `""` | CA Bundle — PEM certificates to trust for the instance instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a &#123;&#123; secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off. |
+| `request_timeout_seconds` | integer | `30` | Request Timeout (sec) — Time limit for each request to ServiceNow, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120. |
+| `state` | string | `""` | State — The state to move the change to: its name as ServiceNow shows it, such as Implement or Closed (ServiceNow matches the case), or its value, such as -1. A change already in it is left alone, so a re-run passes. Empty sets only Other Fields. |
+| `fields` | object |  | Other Fields — Fields to set as JSON, by field name, such as {"close_code": "successful", "close_notes": "Done"}. Values are text, numbers or true/false. Written before the state. |
+
+## `servicenow.change.wait`
+
+**Wait For ServiceNow Change** · category: ServiceNow · kinds: `WAIT`
+
+Wait until a ServiceNow change request reaches a state or an approval, such as approved or Scheduled, and fail early on another, such as rejected or Canceled.
+
+| Key | Type | Default | Description |
+| --- | --- | --- | --- |
+| `change` | string |  | Change — The change request's sys_id, or its number such as CHG0030001. Prefer the sys_id, such as &#123;&#123; steps.change.output.sys_id }}: a number can be shared by more than one change, and then the step fails. (required) |
+| `url` | string |  | Instance URL — Address of the ServiceNow instance, such as https://acme.service-now.com, without /api. Record links in the output are built from it. May use templates such as &#123;&#123; vars.SERVICENOW.url }}. (required) |
+| `auth_type` | enum: basic, bearer | `"basic"` | Authentication — How the step signs in. Basic, the default, sends a ServiceNow user's name and password. Bearer sends Password as Authorization: Bearer, for an OAuth access token. |
+| `username` | string | `""` | Username — For Basic: the ServiceNow user's name (user_name). May use templates. |
+| `password` | string |  | Password or Token — The user's password (Basic) or an OAuth access token (Bearer): a secret reference such as vault://orgs/acme/secrets/servicenow/password, a &#123;&#123; secret('...') }} template, or literal text. A value resolved from a reference is redacted from the run's logs; literal text is not, so prefer a reference. Give the user only the roles the flow needs, such as itil. (required) |
+| `allow_insecure_auth` | boolean | `false` | Allow password over HTTP — Send the password or token to a plain http:// instance URL. Off by default, because over HTTP it travels unencrypted; turn on only for an internal instance that offers no HTTPS. |
+| `verify_tls` | boolean | `true` | Verify TLS certificate — Validate the instance's certificate on HTTPS. Turn off only for a test instance with a self-signed certificate, and prefer CA Bundle. On by default. |
+| `ca_bundle` | string | `""` | CA Bundle — PEM certificates to trust for the instance instead of the public certificate authorities and the organization's trusted CAs: the PEM text, a secret reference, or a &#123;&#123; secret('...') }} template. Empty trusts the public authorities plus the organization's trusted CAs (Settings, Trusted CAs). Ignored when Verify TLS certificate is off. |
+| `request_timeout_seconds` | integer | `30` | Request Timeout (sec) — Time limit for each request to ServiceNow, in seconds: connecting, sending and reading the whole response. Each retry gets its own. Defaults to 30; 1 to 120. |
+| `until_states` | array of string |  | Until States — States that end the wait with success, by value or name, case ignored, such as -2 (Scheduled) or -1 (Implement). Names follow the account's language; values do not. |
+| `until_approvals` | array of string |  | Until Approvals — Approval values that end the wait with success, case ignored, such as approved. Give these, Until States, or both. |
+| `fail_states` | array of string |  | Fail States — States that end the wait with failure at once, such as 4 (Canceled). Empty waits until success or Max Wait. |
+| `fail_approvals` | array of string |  | Fail Approvals — Approval values that end the wait with failure at once, such as rejected. |
+| `poll_interval_seconds` | integer | `60` | Poll Interval (sec) — Seconds from the start of one read of the change to the start of the next. Defaults to 60; at least 15, to spare the instance. |
+| `max_wait_seconds` | integer | `3600` | Max Wait (sec) — Time limit for the whole step, in seconds; the step fails when the change has not reached Until States or Until Approvals by then. Defaults to 3600; at most 86400 (24 hours). The step's timeout is raised to cover it. |
+
 ## `shell.execute`
 
 **Execute Shell** · category: Actions · kinds: `ACTION`, `EXECUTE`
 
-Run shell commands on Linux/Unix hosts (exit codes, stdout/stderr).
+Run shell commands on Linux, Unix and Windows hosts (exit codes, stdout/stderr).
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `allow_legacy_ssh` | boolean | `false` | Allow legacy SSH algorithms — Enable weak SSH algorithms and small host or login keys for older devices, including the jump host, for every device this step connects to. To allow them for one old device only, set allow_legacy_ssh in that device's SSH access configuration instead. Host-key verification remains enabled. Use only on trusted networks while upgrading the device. |
-| `commands` | array of string |  | Commands (one per line) — Each line runs as its own exec-channel command with its own exit code. A &#123;&#123; }} value must end with \| quote and stand outside quotes, e.g. systemctl restart &#123;&#123; inputs.service \| quote }}, or come in through Environment Variables. With pwsh, values only come in through Environment Variables. |
-| `shell` | enum: default, sh, bash, pwsh | `"default"` | Interpreter — How commands are wrapped on the remote host |
-| `env` | object |  | Environment Variables — KEY=VALUE per line, quoted and set for every command, which reads them as "$KEY" ($env:KEY with pwsh). The safe way to pass run inputs or step results. Names are letters, digits and _ (not starting with a digit). Values appear on the remote command line, so use secrets elsewhere. |
+| `commands` | array of string |  | Commands (one per line) — Each line runs as its own exec-channel command with its own exit code. A &#123;&#123; }} value must end with \| quote and stand outside quotes, e.g. systemctl restart &#123;&#123; inputs.service \| quote }}, or come in through Environment Variables. With pwsh or powershell, values only come in through Environment Variables, read as $env:NAME. On a Windows host, default takes no values at all: use powershell to pass them. |
+| `shell` | enum: default, sh, bash, pwsh, powershell | `"default"` | Interpreter — How commands are wrapped on the remote host. On Windows (WinRM) use default for cmd.exe lines or powershell; sh and bash are refused there |
+| `env` | object |  | Environment Variables — KEY=VALUE per line, quoted and set for every command, which reads them as "$KEY" ($env:KEY with pwsh or powershell). The safe way to pass run inputs or step results. Names are letters, digits and _ (not starting with a digit). Values appear on the remote command line, so use secrets elsewhere. |
 | `fail_fast` | boolean | `true` | Stop on first failure — Skip remaining commands on a device after a non-zero exit code |
 | `command_timeout_seconds` | integer | `60` | Per-command timeout (sec) — Maximum time in seconds each command may run. The limit applies to every command individually, not to the step as a whole; a command that exceeds it fails the device and its remaining commands are skipped. A command also stops when the step's own timeout is about to run out. Defaults to 60 seconds. |
 | `max_parallel_devices` | integer | `1` | Max Parallel Devices — Hosts processed concurrently (1 = sequential) |
@@ -815,16 +1200,16 @@ Run shell commands on Linux/Unix hosts (exit codes, stdout/stderr).
 
 **Download File to Host** · category: Actions · kinds: `ACTION`
 
-Have each Linux/Unix host download a file-repository file with curl, through a short-lived link, and verify its checksum.
+Have each Linux/Unix or Windows host download a file-repository file through a short-lived link, and verify its checksum.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `allow_legacy_ssh` | boolean | `false` | Allow legacy SSH algorithms — Enable weak SSH algorithms and small host or login keys for older devices, including the jump host, for every device this step connects to. To allow them for one old device only, set allow_legacy_ssh in that device's SSH access configuration instead. Host-key verification remains enabled. Use only on trusted networks while upgrading the device. |
 | `file` | object / array of object / string, or empty | `null` | File — The file each host downloads. Pick a file from a file repository, or reference a run-form field such as &#123;&#123; inputs.package }}. |
 | `file_ids` | array of string |  | File by id (legacy) — The file each host downloads, by its id, as older flows store it. Leave empty when File is set. |
-| `dest_dir` | string | `"/var/tmp"` | Destination Directory — Directory on the host the file goes into, as an absolute path. It must exist and the login account must be able to write to it. Defaults to "/var/tmp". |
+| `dest_dir` | string | `"/var/tmp"` | Destination Directory — Directory on the host the file goes into, as an absolute path. It must exist and the login account must be able to write to it. Defaults to "/var/tmp"; on a Windows host use a Windows path such as C:\Windows\Temp. |
 | `dest_filename` | string | `""` | Destination Filename — File name on the host. Leave empty to keep the stored file's name. |
-| `verify_checksum` | boolean | `true` | Verify checksum — Compare the downloaded file's SHA-256 with the stored file's before it takes its place (needs sha256sum on the host). On by default. |
+| `verify_checksum` | boolean | `true` | Verify checksum — Compare the downloaded file's SHA-256 with the stored file's before it takes its place (needs sha256sum on the host, or PowerShell 4 or later on Windows). On by default. |
 | `transfer_timeout_seconds` | integer | `3600` | Transfer timeout (seconds) — How long one host's download may take before it fails. The step timeout must still cover every host. Defaults to one hour. |
 | `max_parallel_devices` | integer | `1` | Max Parallel Devices — Hosts downloading concurrently (1 = sequential) |
 
@@ -837,7 +1222,7 @@ Run a shell command until its output matches a pattern (after a reboot).
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `command` | string | `""` | Command — One command run on every poll, such as 'systemctl is-active nginx'. Its standard output is checked against Pattern; a non-zero exit code never counts as met. A &#123;&#123; }} value must end with \| quote and stand outside quotes, as in shell.execute. |
-| `shell` | enum: default, sh, bash, pwsh | `"default"` | Interpreter — How the command is wrapped on the remote host, as in shell.execute |
+| `shell` | enum: default, sh, bash, pwsh, powershell | `"default"` | Interpreter — How the command is wrapped on the remote host, as in shell.execute |
 | `pattern` | string | `""` | Pattern (regex) — Regular expression (Python syntax) searched for in the command's output. It may match anywhere; anchor it with ^ and $ for a whole line with Scope 'Any line'. Start it with (?i) to ignore case. |
 | `until` | enum: matches, not_matches | `"matches"` | Wait Until — Wait until the output matches the pattern, or until it no longer does (a process gone from a list, an alarm cleared). A command that fails never counts, in either mode. Defaults to Matches. |
 | `match_scope` | enum: output, lines | `"output"` | Match Scope — 'Whole output' searches the whole output at once, so a pattern can span lines. 'Any line' searches each line on its own and counts a match in any of them. Defaults to Whole output. |
@@ -864,9 +1249,11 @@ Apply exactly the plan a tf.plan step saved earlier in the run.
 | `egress_mode` | string | `""` | Egress policy mode — Outbound firewall for this step's container: 'open' allows everything except Deny rules, 'allow-listed' allows only Allow rules (minus Deny), 'deny-all' blocks all network access. Leave empty to inherit the flow's network policy. |
 | `egress_allow` | array of string |  | Egress allow rules — One rule per line, used with allow-listed mode: CIDR[:port[-port]][/tcp\|udp] or service:port. |
 | `egress_deny` | array of string |  | Egress deny rules — One rule per line, same format as Allow rules. Deny always wins. |
+| `sources` | array of object, or empty | `null` | Sources — Folders of registered Git repositories and file repositories, copied read-only into the container. One entry per folder: kind (git or file), repository (its name on the platform), ref (Git only: branch, tag or commit; blank for the repository's branch), path (folder, or one file of a file repository; blank for the whole tree) and mount (absolute path in the container; defaults to /sources/&lt;repository&gt;). A file source with delivery link is not copied: the container gets a links.json at the mount with one short-lived download link per file, for large files such as software images. The run pins each branch to one commit and each file to its checksum when it starts, so every step sees the same files. |
 | `mounted_files` | array of string, or empty | `null` | Attachments — Which flow attachments are copied into the container under /attachments. Leave at All to copy every attachment; a selector ending in / includes that folder recursively. |
 | `stop_grace_seconds` | integer | `120` | Stop grace period (seconds) — How long the tool gets to stop cleanly when the step is cancelled or reaches its timeout: it receives SIGTERM, lets the changes in progress finish, saves the state and releases the lock, and is killed only after this time. At a timeout the time comes out of the step's timeout (at most half of it). 0 stops the tool at once. |
 | `secret_env` | object |  | Secret environment — NAME=secret reference, one per line, exported to the tool's process only (provider credentials such as AWS_SECRET_ACCESS_KEY). A reference is a &#123;&#123; secret('...') }} template or a bare reference such as vault://orgs/acme/secrets/aws/key. Values are redacted from output and never appear in the container's metadata. |
+| `trusted_cas` | boolean | `false` | Trust the organization's CAs — Let the tool and its providers trust the organization's CAs (Settings, Trusted CAs) next to the worker's system trust store, for a private module or provider registry, a provider mirror or a provider API behind an internal CA. The combined bundle is a read-only file, /hegemony/ca/ca-bundle.pem, and SSL_CERT_FILE points at it; it replaces the image's own trust store, so it is off by default. A variable set in Environment Variables wins. No effect when the organization trusts no extra CA. |
 | `plan_step` | string |  | Plan step — The tf.plan step whose saved plan to apply. It must have run in this run. (required) |
 | `state_encryption_key` | string | `""` | State encryption key — OpenTofu only: the same secret reference the plan step used, needed to read the encrypted plan and write encrypted state. |
 | `lock_timeout` | string | `"300s"` | Lock timeout — How long to wait for the state lock (-lock-timeout), e.g. 300s or 5m. |
@@ -886,26 +1273,30 @@ Plan an OpenTofu or Terraform configuration from the flow's attachments and repo
 | `egress_mode` | string | `""` | Egress policy mode — Outbound firewall for this step's container: 'open' allows everything except Deny rules, 'allow-listed' allows only Allow rules (minus Deny), 'deny-all' blocks all network access. Leave empty to inherit the flow's network policy. |
 | `egress_allow` | array of string |  | Egress allow rules — One rule per line, used with allow-listed mode: CIDR[:port[-port]][/tcp\|udp] or service:port. |
 | `egress_deny` | array of string |  | Egress deny rules — One rule per line, same format as Allow rules. Deny always wins. |
+| `sources` | array of object, or empty | `null` | Sources — Folders of registered Git repositories and file repositories, copied read-only into the container. One entry per folder: kind (git or file), repository (its name on the platform), ref (Git only: branch, tag or commit; blank for the repository's branch), path (folder, or one file of a file repository; blank for the whole tree) and mount (absolute path in the container; defaults to /sources/&lt;repository&gt;). A file source with delivery link is not copied: the container gets a links.json at the mount with one short-lived download link per file, for large files such as software images. The run pins each branch to one commit and each file to its checksum when it starts, so every step sees the same files. |
 | `mounted_files` | array of string, or empty | `null` | Attachments — Which flow attachments are copied into the container under /attachments. Leave at All to copy every attachment; a selector ending in / includes that folder recursively. |
 | `stop_grace_seconds` | integer | `120` | Stop grace period (seconds) — How long the tool gets to stop cleanly when the step is cancelled or reaches its timeout: it receives SIGTERM, lets the changes in progress finish, saves the state and releases the lock, and is killed only after this time. At a timeout the time comes out of the step's timeout (at most half of it). 0 stops the tool at once. |
 | `secret_env` | object |  | Secret environment — NAME=secret reference, one per line, exported to the tool's process only (provider credentials such as AWS_SECRET_ACCESS_KEY). A reference is a &#123;&#123; secret('...') }} template or a bare reference such as vault://orgs/acme/secrets/aws/key. Values are redacted from output and never appear in the container's metadata. |
+| `trusted_cas` | boolean | `false` | Trust the organization's CAs — Let the tool and its providers trust the organization's CAs (Settings, Trusted CAs) next to the worker's system trust store, for a private module or provider registry, a provider mirror or a provider API behind an internal CA. The combined bundle is a read-only file, /hegemony/ca/ca-bundle.pem, and SSL_CERT_FILE points at it; it replaces the image's own trust store, so it is off by default. A variable set in Environment Variables wins. No effect when the organization trusts no extra CA. |
 | `engine` | enum: opentofu, terraform | `"opentofu"` | Engine — opentofu (default) or terraform. The apply step uses the same one. |
-| `source_dir` | string | `""` | Configuration folder — Folder among the flow attachments holding the .tf files, e.g. terraform/network. Leave empty for the attachments root. Commit its .terraform.lock.hcl. |
+| `source_dir` | string | `""` | Configuration folder — Folder among the flow attachments holding the .tf files, e.g. terraform/network, or an absolute folder inside a Git source, e.g. /sources/infra/network. Leave empty for the attachments root. Commit its .terraform.lock.hcl. |
 | `state` | enum: managed, backend, ephemeral | `"managed"` | State — managed: Hegemony stores the state (encrypted, locked, versioned) under the state name; any backend block in the configuration is replaced. backend: the configuration's own backend block (S3, Azure, GCS, Consul, PostgreSQL, …), required. ephemeral: local state that lives only for this run, for tests and demos. |
-| `state_name` | string | `""` | State name — Name of the managed state in this organization, e.g. network-core. Every flow and laptop using the same name shares one state (and its lock). |
+| `state_name` | string | `""` | State name — Name of the managed state in this organization, e.g. network-core. Every flow and laptop using the same name shares one state (and its lock). May use a template, such as network-&#123;&#123; inputs.site }}, to keep one state per site or environment; the rendered name must follow the same rules. Anyone who can start the run can then pick any state the template can render to, so prefer a choice input over free text. |
 | `hold_until_apply` | boolean | `false` | Hold the state until apply — Keep the managed state for this run from this plan until the run applies or ends: meanwhile other runs and people cannot lock or change it, so the plan stays valid while the run waits (for an approval, say). Every other flow using the state waits that long. A plan with no changes, or one that fails, ends the hold at once. |
+| `keep_json_plan` | boolean | `false` | Keep the JSON plan — Also leave the plan as JSON (plan.json) in the working directory, for a container.run step that checks it before tf.apply (a policy or scanner step). It holds every value in the plan, secrets included, in clear text: only this run's steps can read it, and it is deleted when the run ends. Needs a shared workspace, like tf.apply. |
 | `backend_config` | object |  | Backend settings — KEY=value, one per line, for a partial backend block (for example bucket=…, key=…). Values may use &#123;&#123; secret('...') }}; they are passed from a file, not the command line. Only for backend state. |
 | `vars` | object |  | Variables — NAME=value, one per line. Values may use templates such as &#123;&#123; inputs.service_name }}; a JSON list or object (["r1","r2"]) is passed as that type. |
 | `secret_vars` | object |  | Secret variables — NAME=secret reference, one per line, for sensitive variables. Always passed as strings (decode a JSON secret with jsondecode() in the configuration), from a file, and redacted from output; like every variable they are stored in the saved plan, which lives only in the run's workspace. |
-| `var_files` | array of string |  | Variable files — Attachment paths of .tfvars or .tfvars.json files, one per line. |
+| `var_files` | array of string |  | Variable files — Attachment paths of .tfvars or .tfvars.json files, one per line, or absolute paths inside a Git source. |
 | `destroy` | boolean | `false` | Plan a destroy — Plan the destruction of every resource the state holds (-destroy). |
 | `refresh_only` | boolean | `false` | Refresh only — Only reconcile state with the real infrastructure (-refresh-only). |
 | `targets` | array of string |  | Targets — Resource addresses to limit the plan to (-target), one per line, e.g. aws_vpc.main or aws_instance.web["blue"]. |
 | `replace` | array of string |  | Replace — Resource addresses to force-replace (-replace), one per line, e.g. aws_instance.web["blue"]. |
+| `git_credentials` | object |  | Git HTTPS credentials — HOST=secret reference, one per line, for modules from private Git repositories over HTTPS, such as git::https://git.example.com/net/mod.git. The secret is a token; the user name is x-access-token unless the entry names one, as in deploy@git.example.com. Used only while init fetches modules, and redacted from output. |
 | `lock_timeout` | string | `"300s"` | Lock timeout — How long to wait for the state lock (-lock-timeout), e.g. 300s or 5m. |
 | `state_encryption_key` | string | `""` | State encryption key — OpenTofu only: secret reference of a passphrase (16+ characters). State and saved plans are then encrypted by OpenTofu before they are written anywhere. |
 | `opentofu_version` | enum: default, 1.12, 1.13 | `"default"` | OpenTofu version — The OpenTofu series to run: default (OpenTofu 1.12 today; a new minor release of the plugins may move it), 1.12 or 1.13. Name a series to stay on it across plugin upgrades; patch releases of that series still arrive. The step output names the exact version that ran (tool_version). The apply step uses the same one. |
-| `image` | string | `""` | Image — Container image with the tool, run as root with a POSIX sh. Leave empty for the engine's default: ghcr.io/hegemony-sh/opentofu-runner:0.61 (OpenTofu 1.12, or the series OpenTofu version names) for OpenTofu, hashicorp/terraform (Terraform 1.16) for Terraform. An image replaces OpenTofu version, so set only one. The step output names the version that ran (tool_version). |
+| `image` | string | `""` | Image — Container image with the tool, run as root with a POSIX sh. Leave empty for the engine's default: ghcr.io/hegemony-sh/opentofu-runner:0.73 (OpenTofu 1.12, or the series OpenTofu version names) for OpenTofu, hashicorp/terraform (Terraform 1.16) for Terraform. An image replaces OpenTofu version, so set only one. The step output names the version that ran (tool_version). |
 | `cache_image` | boolean | `true` | Cache image — Keep a copy of the pulled image in the platform registry, under this organization, and use it on later runs. A tag is still checked against the image's registry by digest, and the copy serves when that registry is unreachable. Turn off for an image that must come straight from its registry every time. No effect when the platform runs no registry. |
 
 ## Internal handlers

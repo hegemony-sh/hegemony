@@ -33,6 +33,7 @@ export type FieldType =
   | 'mounted-artifacts' // Step-level upstream artifact selection (params.mounted_artifacts)
   | 'mounted-step-outputs' // Step-level upstream step output selection (params.mounted_step_outputs)
   | 'repository-file-select' // Select file repository files (single or multi)
+  | 'git-sources' // Folders of registered Git repositories a run pins (sources)
   | 'repository-file-ref' // A {repository, path} file reference, or a template such as {{ inputs.firmware }}
   | 'step-select' // Select from other steps in flow
   | 'destination-select' // Select notification destination
@@ -40,6 +41,7 @@ export type FieldType =
   | 'env-vars' // Textarea that parses KEY=VALUE lines into Record<string,string>
   | 'key-value' // Like env-vars, but a key is any text before the first '=' (e.g. "Ready for Change")
   | 'lines' // Textarea, one value per line, saved as string[] (blank lines dropped)
+  | 'json' // Textarea holding an object or a list as JSON
   | 'inline-files' // Structured editor for {path, content}[] inline files
   | 'cli-prompts' // Structured editor for the {command, expect, answer, repeat}[] a CLI step answers
   | 'run-flow' // Configure a nested flow launch
@@ -81,6 +83,8 @@ export interface FieldSchema {
   fileTypeFilter?: string;
   /** For step-select: filter steps by handler */
   stepHandlerFilter?: string;
+  /** For lines: save a line that is a whole number as a number (the schema's items are integers) */
+  integerItems?: boolean;
   /** For textarea: number of rows */
   rows?: number;
   /** Grid column span (1 or 2 for half/full width) */
@@ -99,8 +103,12 @@ export interface FieldSchema {
   special?: 'target-selectors-ip' | 'target-selectors-roles';
   /** For the target picker: list only the roles the step carries, each removable, and add none. */
   removeOnly?: boolean;
-  /** Render this field under the collapsible "Advanced Options" section instead of the main Step Configuration. */
+  /** Fold this field under "More options" at the end of its card in the step panel. */
   advanced?: boolean;
+  /** Group title (the schema's `x_group`): the step panel lists fields under it, in schema order. */
+  group?: string;
+  /** What applies when the field is left empty (the schema's `x_empty_text`), e.g. "No limit". */
+  emptyText?: string;
   /** Only render this field for users with the `admin` role. Used to hide capabilities that can escape the worker sandbox (host socket, --privileged, host PID/mounts, etc.). */
   adminOnly?: boolean;
   /** VariablePicker context for text/textarea fields. Defaults to the flow step
@@ -220,9 +228,13 @@ function fieldTypeFor(prop: JsonRecord): FieldType {
     case 'boolean':
       return 'checkbox';
     case 'array':
-      // A list of strings is one value per line; it was a single text box,
+      // A list of plain values is one value per line; it was a single text box,
       // which saved one string where the schema wants a list.
-      return isRecord(prop.items) && prop.items.type === 'string' ? 'lines' : 'text';
+      return isRecord(prop.items) && ['string', 'integer'].includes(String(prop.items.type))
+        ? 'lines'
+        : 'json';
+    case 'object':
+      return 'json';
     default:
       return typeof prop.x_rows === 'number' ? 'textarea' : 'text';
   }
@@ -242,12 +254,19 @@ function fieldSchemaFrom(key: string, rawProp: JsonRecord, required: boolean): F
   if (typeof prop.minimum === 'number') field.min = prop.minimum;
   if (typeof prop.maximum === 'number') field.max = prop.maximum;
   if (typeof prop.x_step === 'number') field.step = prop.x_step;
+  if (field.type === 'lines' && isRecord(prop.items) && prop.items.type === 'integer') {
+    field.integerItems = true;
+  }
   if (typeof prop.x_rows === 'number') field.rows = prop.x_rows;
   if (prop.x_col_span === 1 || prop.x_col_span === 2 || prop.x_col_span === 3) {
     field.colSpan = prop.x_col_span;
   }
   if (required) field.required = true;
   if (prop.x_advanced === true) field.advanced = true;
+  if (typeof prop.x_group === 'string' && prop.x_group.trim()) field.group = prop.x_group.trim();
+  if (typeof prop.x_empty_text === 'string' && prop.x_empty_text.trim()) {
+    field.emptyText = prop.x_empty_text.trim();
+  }
   if (prop.x_admin_only === true) field.adminOnly = true;
   if (typeof prop.x_step_handler_filter === 'string') {
     field.stepHandlerFilter = prop.x_step_handler_filter;

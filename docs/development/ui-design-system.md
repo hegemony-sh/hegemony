@@ -191,6 +191,9 @@ All list views must use the **DataTable** primitive:
    - Devices, Runs, Flows, Sites, Credentials
    - Consistent column structure
    - Built-in sorting, filtering (when needed)
+   - The filter row shows only when at least one column is filterable
+   - `paged={false}` shows every row with no page controls, for a caller
+     that pages on its own (for example **Load more**)
 
 2. **Column Structure**
 
@@ -397,6 +400,7 @@ For table pages that support multi-record mutations:
 - Keep destructive bulk actions behind `ConfirmDialog` and describe whether the action is restorable or permanent.
 - Preserve partial-success feedback in the page error area and keep failed row IDs selected so users can retry or inspect them.
 - Exclude provider-backed/read-only records from selection with disabled checkboxes and continue to expose row-level read-only affordances.
+- Rows that are never selectable by kind (the folders and `..` of a file list) show no checkbox at all: pass `unselectableRows="hidden"`.
 
 Inventory list pages that mix local and provider-backed records should expose compact source filter buttons (`All Sources`, `local`, provider ID) above the active table, matching the Devices and Sites pages.
 
@@ -501,6 +505,24 @@ Use these primitives for all UI development:
        { label: 'Edit', onClick: () => handleEdit(item) },
        { label: 'Delete', onClick: () => handleDelete(item), variant: 'destructive' },
      ]}
+   />;
+   ```
+
+   - **RowContextMenu** opens the same actions on a right-click of the row.
+     Pass it to `DataTable` through `wrapRow`, so the "…" button and the
+     right-click menu never drift apart. It is built on the shadcn
+     `ContextMenu` primitive (`@/components/ui/context-menu`).
+
+   ```tsx
+   import { RowContextMenu } from '@/components';
+
+   <DataTable
+     columns={columns}
+     data={rows}
+     keyAccessor="id"
+     wrapRow={(row, rowElement) => (
+       <RowContextMenu actions={actionsFor(row)}>{rowElement}</RowContextMenu>
+     )}
    />;
    ```
 
@@ -715,6 +737,19 @@ This avoids silent failures and keeps action feedback consistent across detail v
      Repositories page and the file picker dialog show the same browser
    - Pass `selectionMode` for a picker, or `onFileClick` and `actions` for a
      page; call `browser.refresh()` after an upload, move or delete
+   - A page adds `showFolderTree` (a resizable **FolderTree** beside the
+     list), `fileActions` (the row menu, also on right-click) and
+     `selectionMode="bulk"` with `bulkActions` (checkboxes and a
+     `BulkActionToolbar`)
+   - `onDropFiles(files, destination)` lets files be dragged onto a folder
+     in the tree or the list. It uses native drag and drop and marks the
+     drag with `TREE_MOVE_MIME`, as **FileTree** (flow attachments) does, so
+     an `UploadDropzone` ignores it
+   - `onUploadFiles(files, destination)` takes files dragged in from the
+     computer: on the list they go to the open folder, on a tree folder to
+     that folder. Each `DroppedFile` keeps its path inside a dropped folder.
+     The list is wrapped in an `UploadDropzone` in file mode (`onFiles`),
+     which shows the drop overlay
 
    ```tsx
    import { FileRepositoryBrowser } from '@/components';
@@ -731,6 +766,73 @@ This avoids silent failures and keeps action feedback consistent across detail v
      onSelectionChange={(ids) => setSelectedIds(ids)}
    />;
    ```
+
+8. **FolderTree** (`@/components`)
+   - A collapsible tree of folder paths with file counts; the open folder is
+     marked with `aria-current` and its parents are expanded
+   - Used beside the file list and in the move dialog of the File
+     Repositories page
+   - Clicking a folder opens it and unfolds it; clicking the open folder
+     again folds it
+   - `drop={{ canDrop, onDrop }}` lets each folder, the root too, take a
+     drag: `canDrop(path, event)` answers `'move'`, `'copy'` or `false`, and
+     the folder under the drag gets the same highlight as FileTree
+
+   ```tsx
+   import { FolderTree } from '@/components';
+
+   <FolderTree
+     label="Folders"
+     folders={browser.folders}
+     currentPath={folderPath}
+     onNavigate={setFolderPath}
+   />;
+   ```
+
+9. **UploadProgressPanel** (`@/components`) with **useFileUploads**
+   (`@/hooks/useFileUploads`)
+   - A queue of uploads into a file repository: two at a time, each with
+     progress, cancel and retry, and the API's reason when one fails
+   - The panel sits at the bottom right with **Cancel all** and **Tags for
+     this batch**; it closes once its files are done and dismissed
+   - Every upload on a page goes through one queue, dropped files and the
+     Upload dialog alike; `uploads.active` says whether to guard leaving
+
+   ```tsx
+   import { UploadProgressPanel } from '@/components';
+   import { useFileUploads } from '@/hooks/useFileUploads';
+
+   const uploads = useFileUploads(repositoryId, () => browser.refresh());
+   uploads.add(files.map((file) => ({ file, folder: folderPath })));
+   <UploadProgressPanel uploads={uploads} />;
+   ```
+
+### Step Panel Sections
+
+The flow editor's step panel (`pages/FlowGraphEditor/NodeEditorPanel/StepPanelSections.tsx`)
+is one scrolling column of cards, built from `Card`, `Collapsible`, `Badge` and `Popover`:
+
+- `PanelSection` - a card with an icon, a title, status badges and a one-line summary
+  while folded; a named region, so tests find it with `getByRole('region', { name })`
+- `SectionNav` - chips in the sticky panel header that open a card and scroll to it
+- `ProblemBar` - names the first empty required field, with a **Go to** link
+- `FieldFrame` - the frame around one field: a red bar for **Required**, a primary
+  bar and "was … · Undo" for **Edited** (differs from the last save), **Reset** on hover
+  for **Set** (a value of its own), and help behind a **Help** popover
+- `FieldGroups` - plain group titles (no nested boxes), with rarely used fields folded
+  under **More options**
+
+Use those four words only (Set, Edited, Default / From the flow, Required), so a mark
+means the same everywhere. An empty box says what applies instead of an example.
+
+```tsx
+<PanelSection id="execution" icon={Gauge} title="Execution" summary={summary}
+  status={{ set: 1, edited: 1 }} open={open} onOpenChange={setOpen}>
+  <FieldFrame id="timeout" helpText={help} edited={{ was: '300', onUndo }}>
+    <Input id="step-timeout-override" placeholder="From the flow: 600s" />
+  </FieldFrame>
+</PanelSection>
+```
 
 ### When to Create a New Primitive
 
