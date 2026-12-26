@@ -75,6 +75,16 @@ def is_platform_admin(principal: Principal) -> bool:
     return principal.has_role("admin")
 
 
+def platform_roles(principal: Principal) -> frozenset[str]:
+    """The caller's roles on a platform route.
+
+    Bound PAT scopes are organization-local. In particular, their ``admin``
+    scope must not satisfy an admin policy on a platform route.
+    """
+    roles = frozenset(principal.all_roles)
+    return roles if is_platform_admin(principal) else roles - {"admin"}
+
+
 #: The org-scoped actions a platform auditor token may call. Every other
 #: org-scoped route refuses it, so it reads the audit log of every organization
 #: and nothing else. Platform routes keep their usual role check.

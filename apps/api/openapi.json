@@ -18074,7 +18074,7 @@
                     "file-repositories"
                 ],
                 "summary": "Test File Repository Connection",
-                "description": "Probe the repository's bucket with its effective connection identity.\n\nAlways returns HTTP 200; failures are encoded in ``ok``/``error_kind``.\nShared-org repositories 404 like other mutations \u2014 tenants must not be\nable to probe the owning org's credentials.",
+                "description": "Probe the repository's bucket with its effective connection identity.\n\nAlways returns HTTP 200; failures are encoded in ``ok``/``error_kind``.\nThe outcome is kept as the repository's health.\nShared-org repositories 404 like other mutations \u2014 tenants must not be\nable to probe the owning org's credentials.",
                 "operationId": "test_file_repository_connection_file_repositories__file_repository_id__test_connection_post",
                 "parameters": [
                     {
@@ -28533,7 +28533,7 @@
                     "settings"
                 ],
                 "summary": "Test Secrets Backend",
-                "description": "Run the backend's connectivity/authentication self-test (admin only).\n\nBuilds the client from the stored config and calls the plugin's ``test()``.\nThe outcome always comes back with HTTP 200 (``success`` + ``message``) so the\nUI renders pass/fail uniformly; only an unknown backend (404) or a disabled one\n(409) is an HTTP error.",
+                "description": "Run the backend's connectivity/authentication self-test (admin only).\n\nBuilds the client from the stored config and calls the plugin's ``test()``.\nThe outcome always comes back with HTTP 200 (``success`` + ``message``) so the\nUI renders pass/fail uniformly; only an unknown backend (404) or a disabled one\n(409) is an HTTP error. It is kept as the backend's health.",
                 "operationId": "test_secrets_backend_settings_secrets_backends__backend_id__test_post",
                 "parameters": [
                     {
@@ -28611,6 +28611,18 @@
                 "summary": "Get Secrets Backend",
                 "description": "Get a secrets backend by ID (admin only - includes config).",
                 "operationId": "get_secrets_backend_settings_secrets_backends__backend_id__get",
+                "security": [
+                    {
+                        "HTTPBearer": []
+                    },
+                    {
+                        "OAuth2": [
+                            "openid",
+                            "profile",
+                            "email"
+                        ]
+                    }
+                ],
                 "parameters": [
                     {
                         "name": "backend_id",
@@ -28664,19 +28676,7 @@
                             }
                         }
                     }
-                },
-                "security": [
-                    {
-                        "HTTPBearer": []
-                    },
-                    {
-                        "OAuth2": [
-                            "openid",
-                            "profile",
-                            "email"
-                        ]
-                    }
-                ]
+                }
             },
             "patch": {
                 "tags": [
@@ -41578,6 +41578,43 @@
                             }
                         ],
                         "title": "Last Connected At"
+                    },
+                    "last_tested_at": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "format": "date-time"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Last Tested At",
+                        "description": "When the connection was last tested, in the background or by hand; null when it was not tested since its settings last changed"
+                    },
+                    "last_test_ok": {
+                        "anyOf": [
+                            {
+                                "type": "boolean"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Last Test Ok",
+                        "description": "Whether the last connection test passed; null when there is none"
+                    },
+                    "last_test_error": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Last Test Error",
+                        "description": "Why the last connection test failed; null on shared rows"
                     },
                     "created_at": {
                         "type": "string",
@@ -57131,6 +57168,43 @@
                         "title": "Read Only",
                         "description": "Whether secret writes to this backend are rejected",
                         "default": false
+                    },
+                    "last_tested_at": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "format": "date-time"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Last Tested At",
+                        "description": "When the connection was last tested, in the background or by hand; null when it was not tested since its settings last changed"
+                    },
+                    "last_test_ok": {
+                        "anyOf": [
+                            {
+                                "type": "boolean"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Last Test Ok",
+                        "description": "Whether the last connection test passed; null when there is none"
+                    },
+                    "last_test_error": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Last Test Error",
+                        "description": "Why the last connection test failed; null for a caller who may not test the backend"
                     }
                 },
                 "type": "object",
@@ -57260,6 +57334,43 @@
                             }
                         ],
                         "title": "Description"
+                    },
+                    "last_tested_at": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "format": "date-time"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Last Tested At",
+                        "description": "When the connection was last tested, in the background or by hand; null when it was not tested since its settings last changed"
+                    },
+                    "last_test_ok": {
+                        "anyOf": [
+                            {
+                                "type": "boolean"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Last Test Ok",
+                        "description": "Whether the last connection test passed; null when there is none"
+                    },
+                    "last_test_error": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Last Test Error",
+                        "description": "Why the last connection test failed; null for a caller who may not test the backend"
                     },
                     "created_at": {
                         "type": "string",

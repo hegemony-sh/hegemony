@@ -27,7 +27,7 @@ from apps.api.models import (
 from apps.api.routers import dashboard
 from apps.api.routers.dashboard import get_platform_health
 from apps.api.schemas import PlatformSubsystem
-from apps.api.services import secret_clients
+from apps.api.services import connection_checks, secret_clients
 from apps.api.services.worker_build import api_handler_ids
 from apps.api.tenancy import DEFAULT_ORG_ID
 from packages.core.enums import RunStatus
@@ -95,8 +95,8 @@ def _isolate_probe_cache(monkeypatch):
     so they are stubbed healthy and asserted separately.
     """
     dashboard.reset_probe_cache()
-    monkeypatch.setattr(dashboard, "_secret_probe_executor", None)
-    monkeypatch.setattr(dashboard, "_secret_probes_running", {})
+    monkeypatch.setattr(connection_checks, "_secret_check_executor", None)
+    monkeypatch.setattr(connection_checks, "_secret_checks_running", {})
     monkeypatch.setattr(dashboard, "_probe_secret_backends", _healthy_probe, raising=True)
     monkeypatch.setattr(dashboard, "_probe_object_storage", _healthy_probe, raising=True)
     yield
@@ -412,10 +412,10 @@ def secret_probe(monkeypatch, db_session: AsyncSession):
             )
         await db_session.commit()
 
-        async def client_for(_db, backend):
-            return by_tag[backend.tag]
+        async def builder(_db, backend):
+            return lambda: by_tag[backend.tag]
 
-        monkeypatch.setattr(secret_clients, "get_backend_client_for", client_for)
+        monkeypatch.setattr(secret_clients, "backend_client_builder", builder)
         return await _PROBE_SECRET_BACKENDS(db_session)
 
     return run
@@ -458,23 +458,23 @@ async def test_a_client_is_let_go_when_its_check_ends(secret_probe, monkeypatch)
     slow = _BlockingClient(release)
     monkeypatch.setattr(dashboard, "SECRET_PROBE_TIMEOUT_SECONDS", 0.05)
     assert (await secret_probe(slow)).status == "unhealthy"
-    ((_client, check),) = dashboard._secret_probes_running.values()
+    ((_client, check),) = connection_checks._secret_checks_running.values()
 
     # The replaced check ends while the newer one runs, which must stay known.
     newer = _BlockingClient(threading.Event())
     assert (await secret_probe(newer)).status == "unhealthy"
     release.set()
     check.result(5)
-    ((client, newer_check),) = dashboard._secret_probes_running.values()
+    ((client, newer_check),) = connection_checks._secret_checks_running.values()
     assert client is newer
 
     newer.release.set()
     newer_check.result(5)
     for _ in range(100):
-        if not dashboard._secret_probes_running:
+        if not connection_checks._secret_checks_running:
             break
         await asyncio.sleep(0.01)
-    assert dashboard._secret_probes_running == {}
+    assert connection_checks._secret_checks_running == {}
 
 
 @pytest.mark.asyncio

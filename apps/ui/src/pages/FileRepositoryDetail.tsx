@@ -29,6 +29,7 @@ import {
   testFileRepositoryConnection,
 } from '@/api/client';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
+import { ConnectionHealthFacts } from '@/components/ConnectionHealth';
 import { Button } from '@/components/ui/button';
 import { PermissionButton } from '@/components/PermissionButton';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -279,6 +280,7 @@ export default function FileRepositoryDetail() {
               {repo.managed && <ManagedBadge />}
               {repo.shared && <SharedBadge onClick={switchToSharedOrg} />}
             </div>
+            <ConnectionHealthFacts test={repo} />
             <div>
               <p className="text-xs text-muted-foreground">Kind</p>
               <p className="font-medium uppercase">{repo.kind}</p>

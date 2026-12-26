@@ -51,7 +51,9 @@ class StorageConnectionError(Exception):
         self.error_kind = error_kind
 
 
-async def build_owning_org_resolver(db: AsyncSession, repo: FileRepository) -> TemplateResolver:
+async def build_owning_org_resolver(
+    db: AsyncSession, repo: FileRepository, *, timeout: float | None = None
+) -> TemplateResolver:
     """Template resolver confined to the repository's OWNING org's namespace.
 
     The scope comes from ``repo.org_id`` — deliberately not the request's org
@@ -66,11 +68,13 @@ async def build_owning_org_resolver(db: AsyncSession, repo: FileRepository) -> T
     per-repository credential refs at ``orgs/<shared-slug>/…`` and run the
     shared org's keys (in custom-credential mode, against any bucket).
     """
-    return await build_org_scoped_resolver(db, repo.org_id, (repo.config or {}).values())
+    return await build_org_scoped_resolver(
+        db, repo.org_id, (repo.config or {}).values(), timeout=timeout
+    )
 
 
 async def build_org_scoped_resolver(
-    db: AsyncSession, org_id: UUID, refs: Iterable[object]
+    db: AsyncSession, org_id: UUID, refs: Iterable[object], *, timeout: float | None = None
 ) -> TemplateResolver:
     """Template resolver confined to organization ``org_id``'s secret namespace.
 
@@ -81,7 +85,8 @@ async def build_org_scoped_resolver(
     Paths outside ``orgs/`` resolve for the default organization only.
 
     ``refs`` holds the references the caller will resolve (other values are ignored):
-    the resolver reaches only the backends they name.
+    the resolver reaches only the backends they name. ``timeout`` bounds building
+    their clients (see :func:`get_backend_clients`).
     """
     owning_slug = await db.scalar(select(Organization.slug).where(Organization.id == org_id))
     shared_slug: str | None = None
@@ -93,7 +98,7 @@ async def build_org_scoped_resolver(
             or get_settings().shared_org_secret_scope == SHARED_SECRET_SCOPE_ALWAYS
         ):
             shared_slug = slug
-    backends = await get_backend_clients(db, refs)
+    backends = await get_backend_clients(db, refs, timeout=timeout)
     return TemplateResolver(
         backends=backends,
         secret_org_scope=owning_slug,

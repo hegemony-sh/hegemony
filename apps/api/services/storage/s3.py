@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote, urlsplit
@@ -39,7 +40,19 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+#: Longest reading a repository's two credentials may take together, building the
+#: clients of the backends that hold them included.
+CREDENTIAL_READ_TIMEOUT_SECONDS = 30.0
+
 _TEST_CONNECTION_TIMEOUT_SECONDS = 10.0
+# The timeout above ends the wait, not the thread. With botocore's defaults (60
+# seconds a try, five tries) a test of an endpoint that does not answer would
+# hold a thread of the shared pool for minutes, and tests repeat unasked.
+_TEST_CLIENT_CONFIG: dict[str, Any] = {
+    "retries": {"total_max_attempts": 2, "mode": "standard"},
+    "connect_timeout": 4,
+    "read_timeout": 10,
+}
 
 # Matches schemas.GIT_SECRET_REF_MAX_LENGTH — the shared budget for secret
 # template refs across subsystems.
@@ -175,14 +188,27 @@ async def resolve_s3_connection(db: AsyncSession, repo: FileRepository) -> S3Con
     if not uses_custom_credentials(config):
         return platform_connection()
 
-    from .connections import build_owning_org_resolver
+    from .connections import StorageConnectionError, build_owning_org_resolver
 
-    resolver = await build_owning_org_resolver(db, repo)
+    deadline = time.monotonic() + CREDENTIAL_READ_TIMEOUT_SECONDS
     access_key: str | None = None
     secret_key: str | None = None
     try:
-        access_key = resolver.resolve_string(str(config["access_key_id_ref"]))
-        secret_key = resolver.resolve_string(str(config["secret_access_key_ref"]))
+        resolver = await build_owning_org_resolver(
+            db, repo, timeout=CREDENTIAL_READ_TIMEOUT_SECONDS
+        )
+
+        def read_credentials() -> tuple[str, str]:
+            return (
+                resolver.resolve_string(str(config["access_key_id_ref"])),
+                resolver.resolve_string(str(config["secret_access_key_ref"])),
+            )
+
+        # Secret backends answer over blocking clients: read on a thread, so a
+        # slow one does not hold up every other request.
+        access_key, secret_key = await asyncio.wait_for(
+            asyncio.to_thread(read_credentials), timeout=deadline - time.monotonic()
+        )
         return S3Connection(
             endpoint_url=repo.endpoint_url,
             region=str(config.get("region") or get_settings().s3_region),
@@ -191,6 +217,11 @@ async def resolve_s3_connection(db: AsyncSession, repo: FileRepository) -> S3Con
             external_url=str(config["external_url"]) if config.get("external_url") else None,
             is_platform=False,
         )
+    except TimeoutError as exc:
+        raise StorageConnectionError(
+            f"File repository '{repo.name}' connection failed (reading its credentials timed out)",
+            error_kind="network",
+        ) from exc
     finally:
         access_key = None
         secret_key = None
@@ -265,7 +296,7 @@ async def test_s3_connection(
     from ..s3_client import get_s3_client
 
     def _probe() -> None:
-        client = get_s3_client(conn)
+        client = get_s3_client(conn, config_overrides=_TEST_CLIENT_CONFIG)
         client.head_bucket(Bucket=repo.bucket)
         client.list_objects_v2(Bucket=repo.bucket, Prefix=repo.prefix, MaxKeys=1)
 
