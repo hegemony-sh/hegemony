@@ -52,9 +52,10 @@ test.describe('Step settings that hold JSON', () => {
     const step = await openStepSettings(page, 'glpi.change.create', {});
     const approvers = step.handlerCard.getByLabel('Approvers');
 
-    await approvers.fill('7\n12');
+    // The last one is too large for a JavaScript number, which would round it.
+    await approvers.fill('7\n12\n9007199254740993');
     await approvers.blur();
 
-    expect(await step.saveAndReadParams()).toEqual({ approvers: [7, 12] });
+    expect(await step.saveAndReadParams()).toEqual({ approvers: [7, 12, '9007199254740993'] });
   });
 });

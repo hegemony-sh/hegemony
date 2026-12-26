@@ -2809,6 +2809,11 @@ function TextField({
   );
 }
 
+/** A whole number as a number. One too large to hold exactly stays as typed, not rounded. */
+function wholeNumberOrText(line: string): number | string {
+  return /^-?\d+$/.test(line) && Number.isSafeInteger(Number(line)) ? Number(line) : line;
+}
+
 // Textarea field
 function TextareaField({
   field,
@@ -2892,7 +2897,7 @@ function TextareaField({
         .split('\n')
         .map((l) => l.trim())
         .filter(Boolean)
-        .map((l) => (field.integerItems && /^-?\d+$/.test(l) ? Number(l) : l));
+        .map((l) => (field.integerItems ? wholeNumberOrText(l) : l));
       onChange(field.key, lines.length > 0 ? lines : undefined);
     } else if (field.type === 'env-vars' || field.type === 'key-value') {
       // Parse KEY=VALUE lines into Record<string,string>
