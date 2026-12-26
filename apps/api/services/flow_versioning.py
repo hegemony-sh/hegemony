@@ -38,6 +38,28 @@ class PersistedDraftState:
     is_dirty: bool
 
 
+def _without_unset_transports(definition_json: dict[str, Any]) -> dict[str, Any]:
+    """``definition_json`` without the ``transport`` keys that are null.
+
+    Flows stored before 1.1 have no such key on their nodes, and a save since
+    writes null. Both mean the same, so saving an old flow as it is must not
+    turn it into an uncommitted draft.
+    """
+    graph = definition_json.get("graph")
+    if not isinstance(graph, dict):
+        return definition_json
+    nodes = graph.get("nodes")
+    if not isinstance(nodes, list):
+        return definition_json
+    kept = [
+        {key: value for key, value in node.items() if key != "transport" or value is not None}
+        if isinstance(node, dict)
+        else node
+        for node in nodes
+    ]
+    return {**definition_json, "graph": {**graph, "nodes": kept}}
+
+
 def compute_flow_state_hash(
     definition_json: dict[str, Any],
     attachments: Sequence[tuple[str, str]],
@@ -45,7 +67,7 @@ def compute_flow_state_hash(
     """Compute a stable hash for a flow definition plus its attachment set."""
     serialized = json.dumps(
         {
-            "definition": definition_json,
+            "definition": _without_unset_transports(definition_json),
             "attachments": [
                 {"filename": filename, "content_hash": content_hash}
                 for filename, content_hash in sorted(attachments, key=lambda item: item[0])

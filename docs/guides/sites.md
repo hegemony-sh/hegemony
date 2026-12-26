@@ -50,7 +50,8 @@ Click a row to open the site's detail page. It shows the site's info, full path
 - **Referenced by** - for a provider-sourced site, the other inventory objects
   that point at it (a NetBox rack, prefix or VLAN at that site), grouped by type
   and relationship with a count. Open a group to list its objects. The list
-  appears after the site's provider has synced once on this version.
+  appears after the site's provider has synced once on this version, and only for
+  users who may browse inventory objects.
 
 ## Provider-sourced sites
 

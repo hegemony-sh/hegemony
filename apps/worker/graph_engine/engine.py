@@ -213,6 +213,14 @@ _PATCH_CANCELLED_RUN_STAYS_CANCELLED = "cancelled-run-stays-cancelled"
 # before the patch replays, and carries on, as it recorded.
 _PATCH_CANCELLED_APPROVAL_WATCH_ENDS = "cancelled-approval-watch-ends"
 
+# Workflow patch: a cancelled run starts no more work. Temporal delivers a
+# cancel once, and an update that may fail without failing the run (a loop's
+# progress, the saved variables) swallowed one that landed on it. The run then
+# carried on, changing devices, while the UI showed it cancelled. The engine
+# now asks before it starts a node or a step and before it waits. A run that
+# lost its cancel before the patch replays as it recorded.
+_PATCH_CANCELLED_RUN_STARTS_NOTHING = "cancelled-run-starts-nothing"
+
 # Limit for each of the sleep step's two activities: rendering the settings
 # (step outputs, secrets) or saving the evidence, each with its own retries.
 _SLEEP_ACTIVITY_TIMEOUT = timedelta(seconds=60)
@@ -236,6 +244,17 @@ def swallows_run_cancel(error: BaseException) -> bool:
     carries on after a failed activity re-raises when this is true.
     """
     return is_cancelled_exception(error) and run_is_cancelled()
+
+
+def raise_if_run_cancelled() -> None:
+    """End the run here if someone cancelled it and the cancel got lost.
+
+    Call it before work or a wait that a cancelled run must not start.
+    """
+    if workflow.cancellation_reason() is not None and workflow.patched(
+        _PATCH_CANCELLED_RUN_STARTS_NOTHING
+    ):
+        raise TemporalCancelledError("Run cancelled")
 
 
 def _is_run_cancel(error: BaseException) -> bool:
@@ -584,6 +603,8 @@ class GraphExecutionEngine:
                         "long run may still hit the server's history limits"
                     )
 
+                raise_if_run_cancelled()
+
                 # Check pause before scheduling new work
                 await wf._wait_if_paused(run_id)
 
@@ -601,6 +622,7 @@ class GraphExecutionEngine:
                     # and the next outer iteration parks on the pause.
                     if wf._is_paused:
                         break
+                    raise_if_run_cancelled()
                     dequeued = state.dequeue()
                     if dequeued is None:
                         break
@@ -853,6 +875,7 @@ class GraphExecutionEngine:
                 # (always consumed by _process_window_waits), a wait that is
                 # due, and one timer for the earliest window start.
                 if only_pending_approvals or only_pending_windows:
+                    raise_if_run_cancelled()
                     with contextlib.suppress(TimeoutError):
                         await workflow.wait_condition(
                             lambda: (
@@ -1651,6 +1674,7 @@ class GraphExecutionEngine:
                         start_to_close_timeout=timedelta(seconds=10),
                         retry_policy=RetryPolicy(maximum_attempts=2),
                     )
+                raise_if_run_cancelled()
                 await workflow.sleep(wait_sec)
             self._reset_loop_body(state, node_id)
             if token is None:
@@ -2896,6 +2920,7 @@ class GraphExecutionEngine:
         runtime = self.runtime
         workflow.logger.info(f"Starting until-join monitor: {node_id}")
 
+        raise_if_run_cancelled()
         handle = workflow.start_activity(
             execute_step,
             step_input,
@@ -3011,6 +3036,7 @@ class GraphExecutionEngine:
         """
         if not pending_steps:
             return
+        raise_if_run_cancelled()
 
         workflow.logger.info(
             f"Batch-starting {len(pending_steps)} parallel steps: {[n[0] for n in pending_steps]}"
@@ -3349,6 +3375,7 @@ class GraphExecutionEngine:
         task that ends the same ways: with the step's result, or with an
         error the drain records as the step's failure.
         """
+        raise_if_run_cancelled()
         if self._uses_durable_sleep(handler_name):
             return asyncio.create_task(
                 self._run_parallel_durable_sleep(step_input, node_id, step_timeout)
@@ -3510,6 +3537,7 @@ class GraphExecutionEngine:
 
         heartbeat_timeout = self._get_activity_heartbeat_timeout(handler_name, step_timeout)
 
+        raise_if_run_cancelled()
         try:
             if self._uses_durable_sleep(handler_name):
                 result = await self._run_durable_sleep(step_input, node_id, step_timeout)

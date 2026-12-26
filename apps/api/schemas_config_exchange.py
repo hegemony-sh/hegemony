@@ -64,6 +64,7 @@ from packages.core.enums import (
     WebhookAuthMode,
 )
 from packages.core.flow_definition import graph_size_error
+from packages.core.settings import current_setting_name
 
 from .device_attributes import DeviceAttributes
 from .schemas import (
@@ -872,6 +873,12 @@ class PlatformSettingBundle(StrictBaseModel):
         ...,
         description="The value; null for a setting whose type allows unset",
     )
+
+    @field_validator("key")
+    @classmethod
+    def _current_name(cls, value: str) -> str:
+        """Take a setting an older export names by its former name."""
+        return current_setting_name(value)
 
 
 class OrgMemberBundle(StrictBaseModel):

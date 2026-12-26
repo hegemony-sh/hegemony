@@ -26,6 +26,20 @@ _LEGACY_TICKET_STORE_ENV = {
     for suffix in ("URL", "SOCKET_CONNECT_TIMEOUT_SECONDS", "SOCKET_TIMEOUT_SECONDS")
 }
 
+# Settings renamed since 1.0 that can be stored under Settings -> Platform
+# Configuration: old name -> new name. An export made before the rename, or a
+# script that writes the setting, still uses the old one.
+_RENAMED_SETTINGS = {
+    f"bff_ticket_redis_{suffix}": f"bff_ticket_valkey_{suffix}"
+    for suffix in ("socket_connect_timeout_seconds", "socket_timeout_seconds")
+}
+
+
+def current_setting_name(name: str) -> str:
+    """The name of a setting today, given that name or the one it had in 1.0."""
+    return _RENAMED_SETTINGS.get(name, name)
+
+
 # Placeholder tokens shipped in .env examples and the demo stack.
 # Production must never run with one of these well-known values.
 KNOWN_PLACEHOLDER_TOKENS = frozenset(
@@ -1010,12 +1024,13 @@ class Settings(BaseSettings):
     # BFF session-ticket storage backend
     # Ticket store variables used the older store's name until 1.1. Those
     # names are still read when the new ones are unset, so an existing
-    # deployment keeps working; the docs only name the new ones.
+    # deployment keeps working; the docs list them as deprecated aliases.
     bff_ticket_store: str = Field(
         default="memory",
         description=(
             "Backend for BFF session tickets: 'memory' (single API instance only) or "
-            "'valkey' (required for load-balanced/multi-replica deployments). "
+            "'valkey' (required for load-balanced/multi-replica deployments); 'redis' is a "
+            "deprecated alias of 'valkey'. "
             "Env: HEGEMONY_BFF_TICKET_STORE"
         ),
     )
@@ -1035,7 +1050,8 @@ class Settings(BaseSettings):
         ),
         description=(
             "Valkey connection URL for the BFF ticket store, e.g. valkey://valkey:6379/0. "
-            "Required when bff_ticket_store='valkey'. Env: HEGEMONY_BFF_TICKET_VALKEY_URL"
+            "Required when bff_ticket_store='valkey'. Env: HEGEMONY_BFF_TICKET_VALKEY_URL "
+            f"(deprecated alias: {_LEGACY_TICKET_STORE_ENV['URL']})"
         ),
     )
     bff_ticket_valkey_socket_connect_timeout_seconds: float = Field(
@@ -1048,7 +1064,8 @@ class Settings(BaseSettings):
         description=(
             "Socket connect timeout in seconds for the Valkey-backed BFF ticket store. "
             "Keep this short so ticket issuance/consumption fails fast when Valkey is "
-            "unreachable. Env: HEGEMONY_BFF_TICKET_VALKEY_SOCKET_CONNECT_TIMEOUT_SECONDS"
+            "unreachable. Env: HEGEMONY_BFF_TICKET_VALKEY_SOCKET_CONNECT_TIMEOUT_SECONDS "
+            f"(deprecated alias: {_LEGACY_TICKET_STORE_ENV['SOCKET_CONNECT_TIMEOUT_SECONDS']})"
         ),
     )
     bff_ticket_valkey_socket_timeout_seconds: float = Field(
@@ -1061,7 +1078,8 @@ class Settings(BaseSettings):
         description=(
             "Socket read/write timeout in seconds for the Valkey-backed BFF ticket store. "
             "Keep this short so SSE auth degrades quickly when Valkey is unhealthy. "
-            "Env: HEGEMONY_BFF_TICKET_VALKEY_SOCKET_TIMEOUT_SECONDS"
+            "Env: HEGEMONY_BFF_TICKET_VALKEY_SOCKET_TIMEOUT_SECONDS "
+            f"(deprecated alias: {_LEGACY_TICKET_STORE_ENV['SOCKET_TIMEOUT_SECONDS']})"
         ),
     )
 

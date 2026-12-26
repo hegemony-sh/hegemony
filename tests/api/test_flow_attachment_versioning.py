@@ -5,6 +5,7 @@
 
 """Tests for flow-version-tied attachment behavior."""
 
+import copy
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import uuid4
@@ -285,6 +286,38 @@ async def test_versioning_info_is_dirty_when_attachments_change_without_graph_ch
 
     assert versioning_info.is_dirty is True
     assert versioning_info.draft_hash != versioning_info.committed_hash
+
+
+@pytest.mark.asyncio
+async def test_saving_a_flow_committed_on_1_0_as_it_is_leaves_it_committed(
+    db_session: AsyncSession,
+    sample_flow,
+) -> None:
+    """1.0 stored nodes without ``transport``; a save today writes it as null."""
+    sample_flow.definition_json = _graph_definition()
+    await db_session.commit()
+    await commit_flow(
+        flow_id=sample_flow.id,
+        principal=_StubPrincipal(),
+        request=FlowCommitRequest(message="v1"),
+        db=db_session,
+    )
+    definition = copy.deepcopy(sample_flow.definition_json)
+    for node in definition["graph"]["nodes"]:
+        node["transport"] = None
+    sample_flow.definition_json = definition
+    await db_session.commit()
+
+    info = await get_versioning_info(flow_id=sample_flow.id, org=DEFAULT_ORG_CTX, db=db_session)
+    assert info.is_dirty is False
+
+    definition = copy.deepcopy(definition)
+    definition["graph"]["nodes"][1]["transport"] = "netmiko"
+    sample_flow.definition_json = definition
+    await db_session.commit()
+
+    info = await get_versioning_info(flow_id=sample_flow.id, org=DEFAULT_ORG_CTX, db=db_session)
+    assert info.is_dirty is True
 
 
 @pytest.mark.asyncio

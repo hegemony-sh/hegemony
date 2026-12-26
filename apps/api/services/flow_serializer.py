@@ -727,8 +727,10 @@ def deserialize_flow_definition(
     # live state (an explicit override in flow_defaults still wins).
     edge_defaults.setdefault("waypoints", None)
     if node_defaults:
-        # Likewise for node defaults from before ports could move.
+        # Likewise for node defaults from before ports could move, and from
+        # before a step could name its transport (1.1).
         node_defaults.setdefault("port_anchors", None)
+        node_defaults.setdefault("transport", None)
         _apply_defaults_to_items(graph.get("nodes", []), node_defaults)
     if edge_defaults:
         _apply_defaults_to_items(graph.get("edges", []), edge_defaults)

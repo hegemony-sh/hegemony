@@ -125,7 +125,10 @@ file could not be stored yet (the object store was unreachable), an empty
 
 A file whose content is already stored is not stored again: the panel says
 where it already is. A different file under a name the folder already has is
-refused (`409 Conflict`); rename one of them or pick another folder.
+refused (`409 Conflict`); rename one of them or pick another folder. Hegemony
+1.0 accepted it; see
+[Upgrading Hegemony](../operations/upgrading.md#what-works-differently) for
+scripts that relied on that.
 
 A file can be up to 4 GiB (`HEGEMONY_IMAGE_REPO_MAX_IMAGE_SIZE_BYTES`). The
 UI's web server passes uploads of up to 8 GiB straight to the API, so an

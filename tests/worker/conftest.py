@@ -14,6 +14,20 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
+def _nothing_cancelled_outside_a_workflow(monkeypatch):
+    """Let engine code run outside Temporal: there, nobody has cancelled the run.
+
+    Inside a real workflow the question still goes to Temporal.
+    """
+    from temporalio import workflow
+
+    ask_temporal = workflow.cancellation_reason
+    monkeypatch.setattr(
+        workflow, "cancellation_reason", lambda: ask_temporal() if workflow.in_workflow() else None
+    )
+
+
+@pytest.fixture(autouse=True)
 def _disable_engine_api_pull(monkeypatch):
     """Force container.run pulls onto the mocked-CLI path in unit tests.
 

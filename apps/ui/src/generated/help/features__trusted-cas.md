@@ -81,6 +81,11 @@ the certificate. The list marks a certificate that has expired or is not yet
 valid. Only the name of an entry can be changed; a new certificate is a new
 entry. A change applies from the next step that starts.
 
+A company root certificate that is not as strict as newer standards ask, for
+example one without a key usage extension, is accepted as it is. You do not
+have to reissue it. A step still checks the signatures of the chain, the
+validity dates and the host name.
+
 Certificates are public, so they are stored and shown as they are; they are
 not secrets. Adding, renaming and removing an entry is recorded in the
 [audit log](audit-log.md) as a `trusted_ca` change.

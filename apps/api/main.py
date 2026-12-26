@@ -27,6 +27,7 @@ from packages.core import (
     setup_metrics,
     setup_tracing,
 )
+from packages.core.tls import accept_private_cas_as_in_1_0
 
 from .audit_context import bind_audit_context, system_audit_context
 from .auth import RBACMiddleware
@@ -109,6 +110,7 @@ from .temporal_client import get_temporal_client
 # Initialize settings, logging, and tracing
 settings = get_settings()
 setup_logging(settings.log_level)
+accept_private_cas_as_in_1_0()
 setup_tracing("hegemony-api")
 setup_metrics("hegemony-api")
 

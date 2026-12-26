@@ -889,6 +889,10 @@ unmapped_ok:
     reason: >-
       Release policy for every public interface (API, settings, flows,
       bundles, database upgrades); no single code area owns it.
+  - path: docs/operations/upgrading.md
+    reason: >-
+      Steps for operators and the points to check per release; written from
+      each release's changes, so no single code area owns it.
   - path: docs/operations/temporal-history-limits.md
     reason: Operational guidance on Temporal limits; not bound to repo code.
   - path: docs/operations/temporal-admin-access.md

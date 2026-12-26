@@ -41,7 +41,7 @@ services:
     extends:
       file: ./logging/${HEGEMONY_LOG_DRIVER:-json-file}.yml
       service: hegemony-logging
-    image: keycloak/keycloak:26.8.2
+    image: keycloak/keycloak:26.8.4
     restart: unless-stopped
     depends_on:
       postgres-keycloak:

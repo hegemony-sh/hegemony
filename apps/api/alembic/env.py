@@ -20,8 +20,11 @@ from apps.api.extension_migrations import platform_autogenerate_includes
 
 # Get database URL from centralized settings
 from packages.core import get_settings
+from packages.core.tls import accept_private_cas_as_in_1_0
 
 settings = get_settings()
+# The database may have a certificate from a private CA.
+accept_private_cas_as_in_1_0()
 
 # this is the Alembic Config object
 config = context.config

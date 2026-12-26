@@ -341,6 +341,9 @@ async def test_the_engine_follows_the_expired_edge_to_its_terminal(monkeypatch):
                 is_continue_as_new_suggested=lambda: False, get_current_history_length=lambda: 0
             )
 
+        def cancellation_reason(self) -> str | None:
+            return None
+
         async def execute_activity(self, activity_fn, *args, **kwargs):
             name = getattr(activity_fn, "__name__", "")
             activities.append(name)

@@ -401,4 +401,44 @@ test.describe('Site relations and ordering', () => {
       `/inventory/netbox.rack/${rackObject.id}`,
     );
   });
+
+  test('a user who may not browse inventory objects sees no Referenced by card', async ({
+    page,
+  }) => {
+    const site = createSite({
+      id: 'site-ams01',
+      name: 'Amsterdam 01',
+      provider_id: 'netbox:primary',
+      external_id: '1',
+      source_object_id: '00000000-0000-4000-8000-000000009001',
+      source_object_type: 'netbox.site',
+    });
+    await setupApiMocks(page, { sites: [site], devices: [] });
+    await page.route('**/api/auth/capabilities', (route) =>
+      route.fulfill({
+        status: 200,
+        json: {
+          items: [
+            {
+              method: 'GET',
+              path: '/inventory/objects/{object_type}/{object_id}/referenced-by',
+              allowed: false,
+              policy: 'operator',
+              scope: 'org',
+            },
+          ],
+        },
+      }),
+    );
+    let asked = 0;
+    await page.route('**/api/inventory/objects/*/*/referenced-by', async (route) => {
+      asked += 1;
+      await route.fulfill({ status: 403, json: { detail: 'Requires operator' } });
+    });
+
+    await page.goto(`/sites/${site.id}`);
+    await expect(page.getByLabel('Include devices at child sites')).toBeVisible();
+    await expect(page.getByText('Referenced by')).toHaveCount(0);
+    expect(asked).toBe(0);
+  });
 });
