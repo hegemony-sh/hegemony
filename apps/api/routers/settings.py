@@ -807,24 +807,26 @@ async def test_secrets_backend(
     if not backend:
         raise HTTPException(status_code=404, detail="Backend not found")
 
-    from ..services.secret_clients import get_backend_client_for
+    from ..services.secret_clients import check_backend_client, get_backend_client_for
     from .secrets import _backend_error_detail, _ensure_backend_enabled
 
     _ensure_backend_enabled(backend)
-    backend_client = await get_backend_client_for(db, backend)
-    if backend_client is None:
-        message = (
-            f"Failed to initialize secrets backend '{backend.tag}'. Check backend configuration."
-        )
-        await record_connection_test(db, backend, message)
-        return SecretBackendTestResponse(success=False, message=message)
 
-    message = None
-    try:
+    async def run_test(backend_client: Any) -> None:
         await asyncio.wait_for(
             asyncio.to_thread(backend_client.test),
             timeout=_BACKEND_LIST_TIMEOUT_S,
         )
+
+    message = None
+    try:
+        if not await check_backend_client(
+            backend.id, lambda: get_backend_client_for(db, backend), run_test
+        ):
+            message = (
+                f"Failed to initialize secrets backend '{backend.tag}'. "
+                "Check backend configuration."
+            )
     except TimeoutError:
         logger.error("Backend connectivity test timed out for '%s'", backend.tag)
         message = "Connectivity test timed out"

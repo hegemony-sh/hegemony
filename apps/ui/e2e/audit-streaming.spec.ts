@@ -212,6 +212,30 @@ test.describe('Audit streaming settings page @smoke', () => {
     });
   });
 
+  test('a sink whose plugin is gone can only be turned off', async ({ page }) => {
+    await openPage(page, [sink({ sink_type: 'removed-sink' })]);
+
+    await page.getByRole('button', { name: 'Edit Corporate SIEM' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Edit Corporate SIEM' });
+    await expect(dialog).toContainText("'removed-sink' is not installed");
+    await expect(dialog.getByLabel('Name')).toBeDisabled();
+    const save = dialog.getByRole('button', { name: 'Save' });
+    await expect(save).toBeDisabled();
+
+    await dialog.getByRole('checkbox', { name: 'Enabled' }).click();
+    const patched = page.waitForRequest((request) => request.method() === 'PATCH');
+    await save.click();
+    // The server refuses every other field while the plugin is missing.
+    expect((await patched).postDataJSON()).toEqual({ enabled: false });
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole('row', { name: /Corporate SIEM/ })).toContainText('Disabled');
+
+    // Turning it on again needs the plugin.
+    await page.getByRole('button', { name: 'Edit Corporate SIEM' }).click();
+    await expect(dialog.getByRole('checkbox', { name: 'Enabled' })).toBeDisabled();
+    await expect(save).toBeDisabled();
+  });
+
   test('the connection test result and delete reach the admin', async ({ page }) => {
     await openPage(page, [sink()]);
 

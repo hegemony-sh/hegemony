@@ -19,6 +19,7 @@ from uuid import uuid4
 import pytest
 import pytest_asyncio
 from fastapi import HTTPException
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
 
@@ -29,10 +30,13 @@ from apps.api.routers.settings import (
     INTERNAL_VAULT_TAG,
     _validate_placeholder_refs,
     create_secrets_backend,
+    # Alias: pytest would collect the endpoint, whose name starts with test_.
+    test_secrets_backend as run_connectivity_test,
     update_secrets_backend,
 )
 from apps.api.schemas import SecretBackendCreate, SecretBackendUpdate
 from apps.api.services import secret_clients
+from apps.api.services.connection_checks import check_secret_backends
 from packages.core.secret_backends import registry as reg
 from packages.core.templates import find_secret_ref_schemes
 from tests.tenancy_helpers import DEFAULT_ORG_CTX
@@ -509,6 +513,53 @@ async def test_a_cached_client_whose_sign_in_ended_is_replaced(
     with pytest.raises(PermissionError):
         later["op"].read("denied")
     assert len(_ConsumerClient.built) == 3
+
+
+async def _checked(db: AsyncSession, backend: SecretBackend) -> str | None:
+    """What the background check finds."""
+    return (await check_secret_backends(db, [backend], timeout=5))[backend.id]
+
+
+async def _tested_by_hand(db: AsyncSession, backend: SecretBackend) -> str | None:
+    """What the "Test connection" button finds."""
+    return (await run_connectivity_test(backend.id, db)).message
+
+
+@pytest.mark.parametrize("find_failure", [_checked, _tested_by_hand])
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("stored_backends")
+async def test_a_connection_test_does_not_fail_for_a_sign_in_that_ended(
+    db_session: AsyncSession, monkeypatch, find_failure
+) -> None:
+    """It reports what a read would find, and a read signs in again."""
+    ended: set[int] = set()
+    refused = False
+
+    def use(self, _path: str = "") -> dict[str, str]:
+        if refused or id(self) in ended:
+            raise PermissionError("permission denied")
+        return {"token": "first"}
+
+    monkeypatch.setattr(_StoreClient, "read", use)
+    monkeypatch.setattr(_ConsumerClient, "test", use, raising=False)
+    backend = await db_session.scalar(select(SecretBackend).where(SecretBackend.scheme == "op"))
+    assert backend is not None
+    assert await find_failure(db_session, backend) is None
+    assert (len(_StoreClient.built), len(_ConsumerClient.built)) == (1, 1)
+
+    # Both sign-ins ended early: the backend's, and that of the one holding its token.
+    ended |= {id(_StoreClient.built[0]), id(_ConsumerClient.built[0])}
+    assert await find_failure(db_session, backend) is None
+    assert (len(_StoreClient.built), len(_ConsumerClient.built)) == (2, 2)
+
+    # A backend that refuses every sign-in is failing, and is asked once per test
+    # from then on: a store may lock an account after a few refusals.
+    monkeypatch.setattr(_StoreClient, "read", lambda _self, _path: {"token": "first"})
+    refused = True
+    assert "permission denied" in (await find_failure(db_session, backend) or "")
+    assert len(_ConsumerClient.built) == 3
+    assert "permission denied" in (await find_failure(db_session, backend) or "")
+    assert len(_ConsumerClient.built) == 4
 
 
 @pytest.mark.asyncio

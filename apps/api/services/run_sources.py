@@ -5,7 +5,9 @@
 
 """Run sources: files a run's steps take from a repository, pinned when the run starts.
 
-A step names its sources in its configuration, under ``sources``::
+A step names its sources in its configuration, under ``sources`` (a step type
+whose own schema gives that name to something else keeps it, see
+:func:`_takes_run_sources`)::
 
     {"sources": [{"kind": "git", "repository": "network-automation",
                   "ref": "main", "path": "ansible"},
@@ -57,7 +59,7 @@ import logging
 import shutil
 import tarfile
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -68,6 +70,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from packages.core.settings import get_settings
+from packages.core.step_handlers.registry import get_handler_type
 
 from ..models import FileRepository, FileRepositoryFolder, GitRepository, RunSource, StoredFile
 from ..schemas import RunSourceFile, RunSourceInfo
@@ -76,6 +79,9 @@ from . import git_ops
 logger = logging.getLogger(__name__)
 
 SOURCES_KEY = "sources"
+#: The ``x_widget`` a step type's config schema gives its ``sources`` setting
+#: when that holds run sources; the flow editor picks its field by it too.
+SOURCES_WIDGET = "git-sources"
 GIT_SOURCE_KIND = "git"
 FILE_SOURCE_KIND = "file"
 
@@ -185,14 +191,33 @@ def _parse_git_source(node_id: str, entry: dict[str, Any]) -> GitSourceSpec:
     )
 
 
+def _takes_run_sources(handler: Any) -> bool:
+    """Whether the ``sources`` setting of a ``handler`` step names run sources.
+
+    A plugin's step type may use that name for a setting of its own, as it could
+    before run sources existed, so only a schema that marks the setting with
+    :data:`SOURCES_WIDGET` makes it one. A step type this API does not know is
+    taken to: it cannot say otherwise, and no flow with one can be saved.
+    """
+    info = get_handler_type(handler) if isinstance(handler, str) else None
+    if info is None:
+        return True
+    properties = info.config_schema.get("properties")
+    setting = properties.get(SOURCES_KEY) if isinstance(properties, Mapping) else None
+    return isinstance(setting, Mapping) and setting.get("x_widget") == SOURCES_WIDGET
+
+
 def _source_entries(definition: Any) -> Iterator[tuple[str, dict[str, Any]]]:
     """Every ``sources`` entry of ``definition``'s steps, with its step's id.
 
     Reads ``sources`` from each node's ``config`` and ``params`` (the worker
-    gives a step both). Raises :class:`RunSourceError` (400) for a setting
-    that is not a list of objects.
+    gives a step both), unless its step type keeps that name for itself.
+    Raises :class:`RunSourceError` (400) for a setting that is not a list of
+    objects.
     """
     for node in _graph_nodes(definition):
+        if not _takes_run_sources(node.get("handler")):
+            continue
         node_id = str(node.get("id") or "?")
         for container in (node.get("config"), node.get("params")):
             entries = container.get(SOURCES_KEY) if isinstance(container, dict) else None
