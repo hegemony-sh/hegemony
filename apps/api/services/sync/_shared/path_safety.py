@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import stat
 from pathlib import Path
 
 from .errors import UnsafePathError
@@ -42,8 +41,7 @@ def safe_join(root: Path, relative_path: str) -> Path:
     partial = root
     for part in Path(normalized).parts:
         partial = partial / part
-        if partial.exists():
-            ensure_not_symlink(partial)
+        ensure_not_symlink(partial)
     resolved = candidate.resolve()
     root_resolved = root.resolve()
     if not resolved.is_relative_to(root_resolved):
@@ -52,6 +50,10 @@ def safe_join(root: Path, relative_path: str) -> Path:
 
 
 def ensure_not_symlink(path: Path) -> None:
-    mode = path.lstat().st_mode
-    if stat.S_ISLNK(mode):
+    """Raise if ``path`` is a symlink, a dangling one included; a missing path passes.
+
+    One look, not "does it exist" and then "what is it": the Git cache replaces
+    trees while other requests resolve paths in them.
+    """
+    if path.is_symlink():
         raise UnsafePathError(f"Symlink path is not allowed: {path.name}")
