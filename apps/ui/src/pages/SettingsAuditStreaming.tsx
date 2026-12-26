@@ -108,6 +108,9 @@ function SinkDialog({ open, sink, types, onOpenChange, onSaved }: SinkDialogProp
     [types, sinkType],
   );
 
+  // Without its plugin a sink can only be turned off: the server cannot check any other change.
+  const pluginMissing = sink !== null && !types.some((item) => item.sink_type === sink.sink_type);
+
   useEffect(() => {
     if (!open) return;
     setError(null);
@@ -142,11 +145,13 @@ function SinkDialog({ open, sink, types, onOpenChange, onSaved }: SinkDialogProp
   };
 
   const canSubmit =
-    name.trim() !== '' &&
-    sinkType !== '' &&
-    typeInfo !== undefined &&
-    Object.keys(configErrors).length === 0 &&
-    !saving;
+    !saving &&
+    (pluginMissing
+      ? sink.enabled && !enabled
+      : name.trim() !== '' &&
+        sinkType !== '' &&
+        typeInfo !== undefined &&
+        Object.keys(configErrors).length === 0);
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -155,12 +160,12 @@ function SinkDialog({ open, sink, types, onOpenChange, onSaved }: SinkDialogProp
     setError(null);
     try {
       const saved = sink
-        ? await updateAuditSink(sink.id, {
-            name: name.trim(),
-            event_format: eventFormat,
-            config,
-            enabled,
-          })
+        ? await updateAuditSink(
+            sink.id,
+            pluginMissing
+              ? { enabled }
+              : { name: name.trim(), event_format: eventFormat, config, enabled },
+          )
         : await createAuditSink({
             name: name.trim(),
             sink_type: sinkType,
@@ -209,6 +214,7 @@ function SinkDialog({ open, sink, types, onOpenChange, onSaved }: SinkDialogProp
               onChange={(e) => setName(e.target.value)}
               placeholder="Corporate SIEM"
               maxLength={100}
+              disabled={pluginMissing}
               required
             />
           </div>
@@ -251,10 +257,11 @@ function SinkDialog({ open, sink, types, onOpenChange, onSaved }: SinkDialogProp
             </div>
           </div>
 
-          {editing && !typeInfo && (
+          {pluginMissing && (
             <div className="rounded-md border border-destructive/30 bg-destructive/10 px-4 py-2 text-sm text-destructive">
               The plugin that provides &apos;{sink.sink_type}&apos; is not installed, so this sink
               cannot be edited or deliver until it is.
+              {sink.enabled && ' You can only turn it off.'}
             </div>
           )}
 
@@ -293,6 +300,7 @@ function SinkDialog({ open, sink, types, onOpenChange, onSaved }: SinkDialogProp
               <Checkbox
                 id="audit-sink-enabled"
                 checked={enabled}
+                disabled={pluginMissing && !sink.enabled}
                 onCheckedChange={(value) => setEnabled(value === true)}
               />
               <Label htmlFor="audit-sink-enabled">Enabled</Label>

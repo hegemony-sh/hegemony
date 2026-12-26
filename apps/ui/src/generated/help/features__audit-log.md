@@ -460,8 +460,10 @@ received, even past `HEGEMONY_AUDIT_RETENTION_DAYS`, for at most
 are deleted as usual, and the sink's next delivery records an
 `audit_stream.gap` entry (action `prune`, outcome `failure`) naming the
 missing `seq` range, so the receiver can tell a gap from silence. A disabled
-sink holds nothing. `HEGEMONY_AUDIT_STREAM_ENABLED=false` stops the sending
-loop on an instance, for example on a read-only replica.
+sink holds nothing. A sink whose plugin is no longer installed can still be
+turned off or deleted, but not changed otherwise.
+`HEGEMONY_AUDIT_STREAM_ENABLED=false` stops the sending loop on an instance,
+for example on a read-only replica.
 
 ### Monitoring the stream
 
