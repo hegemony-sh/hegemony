@@ -1028,3 +1028,13 @@ class AuditAuthMethod(str, Enum):
     SYSTEM = "system"
     DEV_BYPASS = "dev_bypass"
     PUBLIC = "public"
+
+
+class InstalledPluginState(str, Enum):
+    """How an installed plugin on disk compares with what the API process runs."""
+
+    LOADED = "loaded"
+    # Installed, upgraded or removed since the process started.
+    RESTART_REQUIRED = "restart_required"
+    # The version on disk raised while loading; restarting alone does not help.
+    FAILED = "failed"

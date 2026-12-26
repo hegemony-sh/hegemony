@@ -9,6 +9,9 @@ from unittest.mock import patch
 
 from packages.core.plugin_loader import (
     LoadedPluginInfo,
+    PluginLoadFailure,
+    get_plugin_load_failure,
+    get_type_owners,
     list_entry_point_plugins,
     load_entry_point_plugins,
 )
@@ -58,6 +61,45 @@ def test_load_skips_failing_plugin_and_continues():
         load_entry_point_plugins("hegemony.test_group", object(), kind="test")
 
     assert seen == ["good"]
+
+
+def test_load_records_failures_and_the_plugin_behind_each_type():
+    group = "hegemony.test_owners"
+    registry: dict[str, object] = {"built_in": object()}
+
+    def register_two(reg):
+        reg.update(one=object(), two=object())
+
+    def register_then_fail(reg):
+        reg["partial"] = object()
+        raise RuntimeError("plugin is broken")
+
+    eps = [
+        _FakeEntryPoint("good", register_two, dist=_FakeDist("hegemony-good", "1.0.0")),
+        _FakeEntryPoint("bad", register_then_fail, dist=_FakeDist("hegemony-bad", "2.0.0")),
+    ]
+    with patch("importlib.metadata.entry_points", return_value=eps):
+        load_entry_point_plugins(group, registry, registered_types=registry)
+
+    # What a plugin registered before failing stays live, so it is attributed too.
+    assert get_type_owners(group) == {"one": "good", "two": "good", "partial": "bad"}
+    assert get_plugin_load_failure(group, "good", "hegemony-good") is None
+    assert get_plugin_load_failure(group, "bad", "hegemony-bad") == PluginLoadFailure(
+        version="2.0.0", error="RuntimeError: plugin is broken"
+    )
+
+
+def test_type_belongs_to_the_plugin_that_replaced_it():
+    group = "hegemony.test_replaced_types"
+    registry: dict[str, object] = {}
+    eps = [
+        _FakeEntryPoint("first", lambda reg: reg.update(kept=object(), shared=object())),
+        _FakeEntryPoint("second", lambda reg: reg.update(shared=object())),
+    ]
+    with patch("importlib.metadata.entry_points", return_value=eps):
+        load_entry_point_plugins(group, registry, registered_types=registry)
+
+    assert get_type_owners(group) == {"kept": "first", "shared": "second"}
 
 
 def test_load_raises_if_discovery_fails():

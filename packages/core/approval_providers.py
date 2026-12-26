@@ -97,6 +97,7 @@ def ensure_approval_providers_loaded() -> None:
             APPROVAL_PROVIDER_ENTRY_POINT_GROUP,
             ApprovalProviderRegistry(),
             kind="approval provider",
+            registered_types=_PROVIDERS,
         )
         _loaded = True
 

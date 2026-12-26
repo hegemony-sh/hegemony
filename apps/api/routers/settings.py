@@ -30,7 +30,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from packages.core.enums import AuditResourceType
+from packages.core.enums import AuditResourceType, InstalledPluginState
 from packages.core.secret_backends.registry import (
     deep_thaw,
     is_known_backend_type,
@@ -40,7 +40,7 @@ from packages.core.settings_catalog import redact_credentials
 from packages.core.templates import find_secret_ref_schemes
 
 from ..audit import emit_audit_log, entity_to_dict, get_actor_info
-from ..auth import CurrentPrincipal
+from ..auth import CurrentPrincipal, is_platform_admin
 from ..db import get_db
 from ..models import SecretBackend
 from ..schemas import (
@@ -465,13 +465,25 @@ async def get_secret_backend_types() -> SecretBackendTypesResponse:
     response_model=InstalledPluginsResponse,
     responses=AUTH_ERROR_RESPONSES,
 )
-async def get_installed_plugins() -> InstalledPluginsResponse:
+async def get_installed_plugins(principal: CurrentPrincipal) -> InstalledPluginsResponse:
     """List installed out-of-tree plugin wheels and the types they register, per subsystem.
 
     This is the single consolidated view for plugin-provided types (the dedicated
     per-subsystem type endpoints stay for the forms that render config schemas).
+    Only a platform admin sees why a plugin failed to load.
     """
-    from packages.core.plugin_loader import get_loaded_entry_points, list_entry_point_plugins
+    from packages.core import plugin_docs
+    from packages.core.approval_providers import (
+        APPROVAL_PROVIDER_ENTRY_POINT_GROUP,
+        list_approval_providers,
+    )
+    from packages.core.plugin_loader import (
+        LoadedPluginInfo,
+        get_loaded_entry_points,
+        get_plugin_load_failure,
+        get_type_owners,
+        list_entry_point_plugins,
+    )
     from packages.core.probes.registry import PROBE_ENTRY_POINT_GROUP, list_probe_ids
     from packages.core.secret_backends.registry import SECRET_BACKEND_ENTRY_POINT_GROUP
     from packages.core.step_handlers.registry import (
@@ -484,6 +496,7 @@ async def get_installed_plugins() -> InstalledPluginsResponse:
     )
 
     from ..services import notification_registry
+    from ..services.audit_stream import registry as audit_sink_registry
     from ..services.inventory.registry import (
         INVENTORY_PLUGIN_ENTRY_POINT_GROUP,
         list_provider_types,
@@ -500,33 +513,91 @@ async def get_installed_plugins() -> InstalledPluginsResponse:
         """
         return type_id.replace("_", " ").title()
 
+    show_errors = is_platform_admin(principal)
+    documented_handlers = plugin_docs.handler_ids_with_docs()
+
+    def _plugin(
+        group: str, plugin: LoadedPluginInfo, loaded: dict[str, str | None]
+    ) -> InstalledPluginInfo:
+        failure = get_plugin_load_failure(group, plugin.name, plugin.distribution)
+        # A version installed after the failure has not been tried yet, so there a
+        # restart is the next step.
+        if failure is not None and failure.version == plugin.version:
+            return InstalledPluginInfo(
+                name=plugin.name,
+                distribution=plugin.distribution,
+                version=plugin.version,
+                summary=plugin.summary,
+                state=InstalledPluginState.FAILED,
+                load_error=failure.error if show_errors else None,
+            )
+        # An unknown on-disk version (missing dist metadata) is not comparable;
+        # only a present-but-different version means the process is stale.
+        restart_required = plugin.name not in loaded or (
+            plugin.version is not None and loaded[plugin.name] != plugin.version
+        )
+        return InstalledPluginInfo(
+            name=plugin.name,
+            distribution=plugin.distribution,
+            version=plugin.version,
+            summary=plugin.summary,
+            state=(
+                InstalledPluginState.RESTART_REQUIRED
+                if restart_required
+                else InstalledPluginState.LOADED
+            ),
+            loaded=plugin.name in loaded,
+            loaded_version=loaded.get(plugin.name),
+            restart_required=restart_required,
+        )
+
     def _group(
         group: str, label: str, types: list[InstalledPluginTypeInfo]
     ) -> InstalledPluginGroup:
         # list_entry_point_plugins reads current disk state; loaded reflects this process.
+        installed = list_entry_point_plugins(group)
         loaded = get_loaded_entry_points(group)
+        owners = get_type_owners(group)
+        on_disk = {plugin.name for plugin in installed}
+        removed = [
+            InstalledPluginInfo(
+                name=name,
+                state=InstalledPluginState.RESTART_REQUIRED,
+                loaded=True,
+                loaded_version=version,
+                restart_required=True,
+            )
+            for name, version in loaded.items()
+            if name not in on_disk
+        ]
         return InstalledPluginGroup(
             group=group,
             label=label,
-            plugins=[
-                InstalledPluginInfo(
-                    name=p.name,
-                    distribution=p.distribution,
-                    version=p.version,
-                    loaded=p.name in loaded,
-                    loaded_version=loaded.get(p.name),
-                    # An unknown on-disk version (missing dist metadata) is not comparable;
-                    # only a present-but-different version means the process is stale.
-                    restart_required=p.name not in loaded
-                    or (p.version is not None and loaded.get(p.name) != p.version),
-                )
-                for p in list_entry_point_plugins(group)
-            ],
-            types=types,
+            plugins=sorted(
+                [*(_plugin(group, plugin, loaded) for plugin in installed), *removed],
+                key=lambda plugin: plugin.name,
+            ),
+            types=[t.model_copy(update={"plugin": owners.get(t.type_name)}) for t in types],
         )
 
     return InstalledPluginsResponse(
         groups=[
+            _group(
+                STEP_HANDLER_ENTRY_POINT_GROUP,
+                "Step handlers",
+                [
+                    InstalledPluginTypeInfo(
+                        type_name=t.handler_id,
+                        display_name=t.display_name,
+                        description=t.description,
+                        config_fields=_config_fields(t.config_schema),
+                        hidden=t.hidden,
+                        capabilities=list(t.supported_kinds),
+                        has_docs=t.handler_id in documented_handlers,
+                    )
+                    for t in list_handler_types()
+                ],
+            ),
             _group(
                 INVENTORY_PLUGIN_ENTRY_POINT_GROUP,
                 "Inventory providers",
@@ -571,18 +642,30 @@ async def get_installed_plugins() -> InstalledPluginsResponse:
                 ],
             ),
             _group(
-                STEP_HANDLER_ENTRY_POINT_GROUP,
-                "Step handlers",
+                APPROVAL_PROVIDER_ENTRY_POINT_GROUP,
+                "Approval providers",
                 [
                     InstalledPluginTypeInfo(
-                        type_name=t.handler_id,
+                        type_name=info.provider_id,
+                        display_name=info.title,
+                        description=info.description or None,
+                        config_fields=_config_fields(info.config_schema),
+                    )
+                    for info in list_approval_providers()
+                ],
+            ),
+            _group(
+                audit_sink_registry.AUDIT_SINK_PLUGIN_ENTRY_POINT_GROUP,
+                "Audit sinks",
+                [
+                    InstalledPluginTypeInfo(
+                        type_name=t.sink_type,
                         display_name=t.display_name,
                         description=t.description,
                         config_fields=_config_fields(t.config_schema),
-                        hidden=t.hidden,
-                        capabilities=list(t.supported_kinds),
+                        base_transport=t.base_sink_type,
                     )
-                    for t in list_handler_types()
+                    for t in audit_sink_registry.list_sink_types()
                 ],
             ),
             _group(

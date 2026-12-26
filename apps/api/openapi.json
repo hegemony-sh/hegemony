@@ -28390,7 +28390,7 @@
                     "settings"
                 ],
                 "summary": "Get Installed Plugins",
-                "description": "List installed out-of-tree plugin wheels and the types they register, per subsystem.\n\nThis is the single consolidated view for plugin-provided types (the dedicated\nper-subsystem type endpoints stay for the forms that render config schemas).",
+                "description": "List installed out-of-tree plugin wheels and the types they register, per subsystem.\n\nThis is the single consolidated view for plugin-provided types (the dedicated\nper-subsystem type endpoints stay for the forms that render config schemas).\nOnly a platform admin sees why a plugin failed to load.",
                 "operationId": "get_installed_plugins_settings_plugins_get",
                 "responses": {
                     "200": {
@@ -45921,7 +45921,7 @@
                     "plugins"
                 ],
                 "title": "InstalledPluginGroup",
-                "description": "Installed plugins for one entry-point group, plus the types registered in-process.\n\nTypes are listed per group, not per plugin: one entry point may register several\ntype strings (e.g. the vault wheel registers three), so the registries do not\nrecord which distribution a given type came from."
+                "description": "Installed plugins for one entry-point group, plus the types registered in-process.\n\nOne plugin may register several types (e.g. the vault wheel registers three); each\ntype names its plugin in ``plugin``."
             },
             "InstalledPluginInfo": {
                 "properties": {
@@ -45949,7 +45949,23 @@
                                 "type": "null"
                             }
                         ],
-                        "title": "Version"
+                        "title": "Version",
+                        "description": "Version on disk; null when removed since startup, or unknown"
+                    },
+                    "summary": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Summary",
+                        "description": "The package's own one-line description"
+                    },
+                    "state": {
+                        "$ref": "#/components/schemas/InstalledPluginState"
                     },
                     "loaded": {
                         "type": "boolean",
@@ -45971,20 +45987,55 @@
                         "type": "boolean",
                         "title": "Restart Required",
                         "default": false
+                    },
+                    "load_error": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Load Error",
+                        "description": "Why the plugin failed to load. Null for callers who are not platform admins: the text can name internal paths and hosts."
                     }
                 },
                 "type": "object",
                 "required": [
-                    "name"
+                    "name",
+                    "state"
                 ],
                 "title": "InstalledPluginInfo",
-                "description": "Identity of one installed out-of-tree plugin wheel (entry point).\n\n``version`` is what is installed on disk right now; ``loaded``/``loaded_version``\nreflect what this API process registered at startup. A wheel installed or upgraded\nafter startup sets ``restart_required`` (workers load plugins the same way, so\nrestart them too)."
+                "description": "Identity of one installed out-of-tree plugin wheel (entry point).\n\n``version`` is what is installed on disk right now; ``loaded``/``loaded_version``\nreflect what this API process registered at startup. A wheel installed, upgraded or\nremoved after startup sets ``restart_required`` (workers load plugins the same way, so\nrestart them too). A wheel that raised while loading is ``failed`` instead: a restart\nalone would fail the same way."
+            },
+            "InstalledPluginState": {
+                "type": "string",
+                "enum": [
+                    "loaded",
+                    "restart_required",
+                    "failed"
+                ],
+                "title": "InstalledPluginState",
+                "description": "How an installed plugin on disk compares with what the API process runs."
             },
             "InstalledPluginTypeInfo": {
                 "properties": {
                     "type_name": {
                         "type": "string",
                         "title": "Type Name"
+                    },
+                    "plugin": {
+                        "anyOf": [
+                            {
+                                "type": "string"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Plugin",
+                        "description": "Name of the plugin that registered the type; null when none did"
                     },
                     "display_name": {
                         "type": "string",
@@ -46037,6 +46088,11 @@
                         },
                         "type": "array",
                         "title": "Supported Resources"
+                    },
+                    "has_docs": {
+                        "type": "boolean",
+                        "title": "Has Docs",
+                        "default": false
                     }
                 },
                 "type": "object",
@@ -46045,7 +46101,7 @@
                     "display_name"
                 ],
                 "title": "InstalledPluginTypeInfo",
-                "description": "Standardized metadata for one type registered by a plugin group.\n\nThe core fields (type_name, display_name, description, config_fields) apply to every\nsubsystem; the remaining fields are subsystem-specific and keep their defaults where\nnot applicable (hidden: secret-backend legacy aliases; base_transport: notification\npresets; capabilities/supported_resources: inventory providers)."
+                "description": "Standardized metadata for one type registered by a plugin group.\n\nThe core fields (type_name, display_name, description, config_fields) apply to every\nsubsystem; the remaining fields are subsystem-specific and keep their defaults where\nnot applicable (hidden: secret-backend legacy aliases and internal step handlers;\nbase_transport: notification presets; capabilities/supported_resources: inventory\nproviders; has_docs: step handlers)."
             },
             "InstalledPluginsResponse": {
                 "properties": {

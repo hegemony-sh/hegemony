@@ -334,6 +334,7 @@ export const apiDefaults = {
     restart_required: false,
   },
   InstalledPluginTypeInfo: {
+    has_docs: false,
     hidden: false,
   },
   InterfaceNode: {

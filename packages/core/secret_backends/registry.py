@@ -222,6 +222,7 @@ def ensure_backends_loaded() -> None:
             kind="secret backend",
             registry_factory=lambda: SecretBackendRegistry(commit_immediately=False),
             on_plugin_loaded=lambda plugin_registry: plugin_registry._commit(),
+            registered_types=_BACKEND_TYPES,
         )
         _loaded = True
 
