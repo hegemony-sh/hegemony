@@ -4101,6 +4101,13 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 const MAX_UPLOAD_RETRY_AFTER_MS = 30_000;
 
 /** A lost connection or a server that may answer later: worth another try. */
+/**
+ * Refusals that say nothing against the upload itself: the session ended
+ * (401), the request took too long (408), the upload is busy (409), or the
+ * caller is rate limited (429). What arrived is kept for the next try.
+ */
+const KEEP_UPLOAD_STATUSES = new Set([401, 408, 409, 429]);
+
 function isRetryableUploadError(error: unknown): boolean {
   if (error instanceof DOMException && error.name === 'AbortError') return false;
   if (!(error instanceof ApiError)) return true;
@@ -4308,12 +4315,10 @@ export async function resumableUploadFile(
       void deleteFileUpload(fileRepositoryId, uploadId);
     } else if (
       error instanceof ApiError &&
-      error.status !== 409 &&
-      error.status !== 429 &&
+      !KEEP_UPLOAD_STATUSES.has(error.status) &&
       error.status < 500
     ) {
-      // Refused for good (too large, not allowed): nothing to resume. A rate
-      // limit (429) is not: what arrived is kept for the next try.
+      // Refused for good (too large, not allowed): nothing to resume.
       forget();
       if (error.status !== 404) void deleteFileUpload(fileRepositoryId, uploadId);
     }

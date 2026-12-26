@@ -1019,44 +1019,50 @@ test.describe('File Repositories Page', () => {
     expect(requests[2].at - requests[1].at).toBeGreaterThanOrEqual(2900);
   });
 
-  test('a rate limit too long to wait out ends the upload without discarding it', async ({
-    page,
-  }) => {
-    await page.goto('/file-repositories');
-    await waitForFileRepositoriesPage(page);
+  for (const { what, status, headers, detail } of [
+    {
+      what: 'a rate limit too long to wait out',
+      status: 429,
+      headers: { 'Retry-After': '3600' },
+      detail: 'Too many requests',
+    },
+    { what: 'a session that ended', status: 401, headers: {}, detail: 'Token has expired' },
+  ]) {
+    test(`${what} ends the upload without discarding it`, async ({ page }) => {
+      await page.goto('/file-repositories');
+      await waitForFileRepositoriesPage(page);
 
-    let chunks = 0;
-    let discarded = 0;
-    await page.route('**/api/file-repositories/*/uploads/*', async (route) => {
-      const method = route.request().method();
-      if (method === 'DELETE') discarded += 1;
-      if (method === 'PATCH') {
-        chunks += 1;
-        await route.fulfill({
-          status: 429,
-          headers: { 'Retry-After': '3600' },
-          json: { detail: 'Too many requests' },
-        });
-        return;
-      }
-      await route.fallback();
+      let chunks = 0;
+      let discarded = 0;
+      await page.route('**/api/file-repositories/*/uploads/*', async (route) => {
+        const method = route.request().method();
+        if (method === 'DELETE') discarded += 1;
+        if (method === 'PATCH') {
+          chunks += 1;
+          await route.fulfill({
+            status,
+            headers,
+            json: { detail },
+          });
+          return;
+        }
+        await route.fallback();
+      });
+
+      await dropFromComputer(page.getByRole('region', { name: 'File upload drop zone' }), [
+        { name: 'limited.bin', content: 'limited bytes' },
+      ]);
+      await expect(page.getByRole('region', { name: 'Uploads' }).getByText(detail)).toBeVisible();
+      expect(chunks).toBe(1);
+      expect(discarded).toBe(0);
+      // Remembered, so the same file goes on from where it stopped.
+      const remembered = await page.evaluate(
+        () =>
+          Object.keys(localStorage).filter((key) => key.startsWith('hegemony.fileUpload:')).length,
+      );
+      expect(remembered).toBe(1);
     });
-
-    await dropFromComputer(page.getByRole('region', { name: 'File upload drop zone' }), [
-      { name: 'limited.bin', content: 'limited bytes' },
-    ]);
-    await expect(
-      page.getByRole('region', { name: 'Uploads' }).getByText('Too many requests'),
-    ).toBeVisible();
-    expect(chunks).toBe(1);
-    expect(discarded).toBe(0);
-    // Remembered, so the same file goes on from where it stopped.
-    const remembered = await page.evaluate(
-      () =>
-        Object.keys(localStorage).filter((key) => key.startsWith('hegemony.fileUpload:')).length,
-    );
-    expect(remembered).toBe(1);
-  });
+  }
 
   test('the same file with other attributes starts a new upload after a reload', async ({
     page,
