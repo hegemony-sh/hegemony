@@ -269,7 +269,8 @@ class _ReusedClient:
             fresh = self._sign_in_again()
             if fresh is None:
                 raise
-            logger.info(
+            # Semgrep FP: logs the backend's tag and the error's class name, never a value.
+            logger.info(  # nosemgrep: python-logger-credential-disclosure
                 "Secret backend '%s' failed a read with its cached client (%s); "
                 "reading again with a new one",
                 self._row.tag,
