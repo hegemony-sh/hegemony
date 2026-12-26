@@ -1,3 +1,40 @@
+# [1.1.0-rc.10](https://github.com/hegemony-sh/hegemony/compare/v1.1.0-rc.9...v1.1.0-rc.10) (2026-12-26)
+
+
+### Bug Fixes
+
+* **api:** accept the 1.0 names of the renamed ticket store settings ([4973d6a](https://github.com/hegemony-sh/hegemony/commit/4973d6a6a948af06a019fd10abd4c6b1c5f62e9f))
+* **api:** announce a run cancelled twice at once only once ([9b8ec08](https://github.com/hegemony-sh/hegemony/commit/9b8ec080e4f2bdca6f9672b8df96b8d406494d01))
+* **api:** keep connection checks off the event loop and in time ([4820d2f](https://github.com/hegemony-sh/hegemony/commit/4820d2faea402f35474132f670dc9fd5589665c7))
+* **api:** leave a plugin's own sources setting to its step ([a8a6345](https://github.com/hegemony-sh/hegemony/commit/a8a63450e2d2e4484a89368f09cd3325caebc0b0))
+* **api:** mark a harmless log line for the security scan ([4e64cf5](https://github.com/hegemony-sh/hegemony/commit/4e64cf5c69c3bdc5aa3e4e6ad60624a01af59464))
+* **api:** read repository credentials off the event loop ([f90aac2](https://github.com/hegemony-sh/hegemony/commit/f90aac2943957ff9bd1d98c64fc16355e43d7f32))
+* **api:** sign in again before a secret backend counts as failing ([0b4051c](https://github.com/hegemony-sh/hegemony/commit/0b4051c392d7ff64f3e6ad10ee5f7c39147b4c01))
+* **api:** sign in again when a cached secret backend login ended early ([31b304e](https://github.com/hegemony-sh/hegemony/commit/31b304eb97dea4037639b625c49eb3d353e52707))
+* **auth:** record no failed login for another registry's service name ([9074020](https://github.com/hegemony-sh/hegemony/commit/9074020d8223c514f1fbf4d3d8822dda22aa2153))
+* **auth:** stop counting the registry's POST login as a failed one ([b5b9b30](https://github.com/hegemony-sh/hegemony/commit/b5b9b30ce024c45289d5d80d9fd81acdb2ef0e9b))
+* **deps:** update Keycloak to 26.8.4 and OpenBao to 2.7.4 ([568e913](https://github.com/hegemony-sh/hegemony/commit/568e9135112b8ca2a77f1bce5d7384ff1c3689da))
+* **security:** accept the private CAs that 1.0 accepted ([6e5580b](https://github.com/hegemony-sh/hegemony/commit/6e5580badfc4b26aee932cb3ba65fbd2f8bece46))
+* **sync:** accept a cache path that another request removes ([fd8ddfc](https://github.com/hegemony-sh/hegemony/commit/fd8ddfca7a77df4fb9a3a1ca1d992b495d138a87))
+* **sync:** show a flow from 1.0 as unchanged when it is ([2ef4b05](https://github.com/hegemony-sh/hegemony/commit/2ef4b057f361a7ad58b40f993b2ac8e05be6c9e5))
+* **ui:** give the API tokens page its Back to Settings link ([8552a88](https://github.com/hegemony-sh/hegemony/commit/8552a88e3f77f9bf8a6629b5b5eb1e0963fec7d2))
+* **ui:** keep a file upload when the session ends ([6bc9e5e](https://github.com/hegemony-sh/hegemony/commit/6bc9e5edf8cca1eae9f92f6406a45a50078b1c3e))
+* **ui:** keep a whole number too large for JavaScript as typed ([2f75a81](https://github.com/hegemony-sh/hegemony/commit/2f75a816e82f09a236f4ea287158124c0507f06d))
+* **ui:** keep objects and lists in step settings intact ([d5147b5](https://github.com/hegemony-sh/hegemony/commit/d5147b5f8cd056c6817d6caec523e89990411502))
+* **ui:** keep run graph nodes clickable during live updates ([1410505](https://github.com/hegemony-sh/hegemony/commit/1410505f6682c5983a57fd9a39271c22541b7df4))
+* **ui:** keep the run graph while the same run loads again ([aca55ea](https://github.com/hegemony-sh/hegemony/commit/aca55ea26c1ac7210f94496e3d83ed17409f0873))
+* **ui:** let an audit sink whose plugin is gone be turned off ([4f677e5](https://github.com/hegemony-sh/hegemony/commit/4f677e5ed26dcc039843d85e8063ff797b26a3c7))
+* **ui:** show Referenced by only to users who may read it ([a04cab7](https://github.com/hegemony-sh/hegemony/commit/a04cab72a348f542dc70f476724f60bd180adca5))
+* **worker:** end the approval watch when the workflow cancels it ([43bd044](https://github.com/hegemony-sh/hegemony/commit/43bd0443d1e70515126c6434253b3367fdfe36b1))
+* **worker:** keep a run cancelled when a step was running ([eb17d29](https://github.com/hegemony-sh/hegemony/commit/eb17d295b1cf29390b42be2d9e0ed8a9e53621ed))
+* **worker:** start no more steps once a run is cancelled ([e145081](https://github.com/hegemony-sh/hegemony/commit/e145081613f34f5e320e12e318b623b0f2f55bb8))
+
+
+### Features
+
+* **api,ui:** show the health of secret backends and file repositories ([b23898b](https://github.com/hegemony-sh/hegemony/commit/b23898b4a752d3cb468283c5e20205f32408eb9f))
+* **ui,api:** show plugin load errors and what each plugin adds ([55c4259](https://github.com/hegemony-sh/hegemony/commit/55c42591ab247269580da7c2c296dc7156e98112))
+
 # [1.1.0-rc.9](https://github.com/hegemony-sh/hegemony/compare/v1.1.0-rc.8...v1.1.0-rc.9) (2026-12-25)
 
 
