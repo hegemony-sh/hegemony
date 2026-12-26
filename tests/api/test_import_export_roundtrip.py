@@ -1766,6 +1766,24 @@ class TestPlatformSettingImport:
         assert [(row.key, row.value) for row in rows] == [("pat_max_lifetime_days", 60)]
 
     @pytest.mark.asyncio
+    async def test_import_takes_a_setting_under_its_1_0_name(self, db_session: AsyncSession):
+        """An export made before the rename still imports, and again changes nothing."""
+        from apps.api.models import PlatformSettingOverride
+
+        old = _make_yaml(
+            platform_settings=[{"key": "bff_ticket_redis_socket_timeout_seconds", "value": 4.0}]
+        )
+        result = await import_yaml(ImportRequest(yaml_content=old), None, db_session)
+        assert result.success, result.platform_settings.errors
+        rows = (await db_session.execute(select(PlatformSettingOverride))).scalars().all()
+        assert [(row.key, row.value) for row in rows] == [
+            ("bff_ticket_valkey_socket_timeout_seconds", 4.0)
+        ]
+
+        again = await import_yaml(ImportRequest(yaml_content=old), None, db_session)
+        assert again.platform_settings.skipped == 1
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("key", "value", "reason"),
         [

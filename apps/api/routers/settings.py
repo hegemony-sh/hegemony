@@ -36,6 +36,7 @@ from packages.core.secret_backends.registry import (
     is_known_backend_type,
     list_backend_types,
 )
+from packages.core.settings import current_setting_name
 from packages.core.settings_catalog import redact_credentials
 from packages.core.templates import find_secret_ref_schemes
 
@@ -296,6 +297,7 @@ async def update_platform_setting(
     This API process applies it at once; the other processes within seconds. A
     setting marked ``restart_required`` applies after a restart.
     """
+    key = current_setting_name(key)
     actor_sub, actor_username = get_actor_info(principal)
     try:
         previous, previous_stored, row = await platform_config.set_setting(
@@ -344,6 +346,7 @@ async def reset_platform_setting(
 
     Removing a value that is not stored changes nothing.
     """
+    key = current_setting_name(key)
     try:
         row = await platform_config.clear_setting(db, key)
     except (
