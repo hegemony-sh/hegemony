@@ -71,7 +71,7 @@ def test_categories_are_distinct() -> None:
         ("docker:30-dind", "docker-dind"),
         ("docker:29-cli", "docker-cli"),
         ("caddy:2.11-alpine", "caddy-alpine"),
-        ("keycloak/keycloak:26.8.2", "keycloak-keycloak"),
+        ("keycloak/keycloak:26.8.4", "keycloak-keycloak"),
         ("ghcr.io/project-zot/zot:v2.1.21", "ghcr-io-project-zot-zot"),
         ("temporalio/ui:2.59.0", "temporalio-ui"),
         ("localhost:5000/team/image:1.2", "localhost-5000-team-image"),

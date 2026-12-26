@@ -75,7 +75,7 @@ _VERSION = re.compile(r"^v?[0-9][0-9.]*")
 def category(image: str) -> str:
     """A stable slug of the image name and its tag's variant, without the
     version: ``docker:29-dind`` is ``docker-dind``, ``caddy:2.11-alpine`` is
-    ``caddy-alpine``, ``keycloak/keycloak:26.8.2`` is ``keycloak-keycloak``."""
+    ``caddy-alpine``, ``keycloak/keycloak:26.8.4`` is ``keycloak-keycloak``."""
     name = image.split("@", 1)[0]
     last = name.rsplit("/", 1)[-1]
     if ":" in last:

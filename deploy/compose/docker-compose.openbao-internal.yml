@@ -62,7 +62,7 @@ services:
     entrypoint: ["/bin/sh", "-ec", "/openbao/prep.sh"]
     environment:
       # Must match the uid/gid OpenBao runs as inside its image, or the server cannot
-      # read its own seal key. These match openbao/openbao:2.7.3; re-check on an image
+      # read its own seal key. These match openbao/openbao:2.7.4; re-check on an image
       # bump. See the note in prep.sh.
       OPENBAO_UID: "${OPENBAO_UID:-100}"
       OPENBAO_GID: "${OPENBAO_GID:-1000}"
@@ -159,7 +159,7 @@ services:
     extends:
       file: ./logging/${HEGEMONY_LOG_DRIVER:-json-file}.yml
       service: hegemony-logging
-    image: openbao/openbao:2.7.3
+    image: openbao/openbao:2.7.4
     restart: unless-stopped
     # config.hcl is a bind mount, and Compose does not recreate a container because the
     # contents of a mounted file changed -- so an upgraded stack would keep running the
@@ -227,7 +227,7 @@ services:
     extends:
       file: ./logging/${HEGEMONY_LOG_DRIVER:-json-file}.yml
       service: hegemony-logging
-    image: openbao/openbao:2.7.3
+    image: openbao/openbao:2.7.4
     restart: unless-stopped
     user: root
     depends_on:
@@ -369,7 +369,7 @@ services:
     extends:
       file: ./logging/json-file.yml
       service: hegemony-logging
-    image: openbao/openbao:2.7.3
+    image: openbao/openbao:2.7.4
     profiles: ["openbao-token"]
     restart: "no"
     user: root
