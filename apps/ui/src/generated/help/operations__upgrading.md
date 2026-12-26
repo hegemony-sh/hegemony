@@ -144,6 +144,12 @@ in Docker's own configuration, it no longer applies to Hegemony. Use the
 changes its database at the first start, so to go back you need the backup of
 that database too.
 
+**Connections are tested in the background.** Each enabled secret backend and
+each file repository is tested about every 15 minutes, and Settings shows the
+result as its health. Every test calls the service. If one limits or charges
+for calls, raise `HEGEMONY_MAINTENANCE_CONNECTION_CHECK_INTERVAL_SECONDS`, or
+set it to `0` to turn the tests off.
+
 **Metrics are off until you set their address**,
 `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`.
 
