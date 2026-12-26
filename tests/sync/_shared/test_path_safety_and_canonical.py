@@ -5,11 +5,11 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 import pytest
 
+from apps.api.services.sync._shared import path_safety
 from apps.api.services.sync._shared.canonical import (
     canonical_json,
     canonical_yaml_bytes,
@@ -46,14 +46,14 @@ def test_safe_join_accepts_a_path_removed_meanwhile(
     """The Git cache replaces an entry's tree while other requests resolve its path."""
     entry = tmp_path / "entry"
     entry.mkdir()
-    lstat = Path.lstat
+    ensure_not_symlink = path_safety.ensure_not_symlink
 
-    def removed_then_lstat(path: Path) -> os.stat_result:
+    def removed_then_checked(path: Path) -> None:
         if path == entry:
             entry.rmdir()
-        return lstat(path)
+        ensure_not_symlink(path)
 
-    monkeypatch.setattr(Path, "lstat", removed_then_lstat)
+    monkeypatch.setattr(path_safety, "ensure_not_symlink", removed_then_checked)
     assert safe_join(tmp_path, "entry") == tmp_path.resolve() / "entry"
     assert not entry.exists()
 
