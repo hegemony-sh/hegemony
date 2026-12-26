@@ -77,7 +77,7 @@ import type {
 } from '@/api/contract';
 
 /** Textarea types parsed on blur, so typing is never normalized under the cursor. */
-const DEFERRED_PARSE_TYPES = new Set(['commands', 'lines', 'env-vars', 'key-value']);
+const DEFERRED_PARSE_TYPES = new Set(['commands', 'lines', 'env-vars', 'key-value', 'json']);
 const SELECTED_FILE_ROW_CLASS_NAME =
   'flex items-center justify-between rounded-md border bg-muted/50 px-3 py-2 text-sm';
 const DEFAULT_RUN_FLOW_RUN_NAME = '{{ run_name }}_{{ some_random_short_hash }}';
@@ -108,6 +108,21 @@ interface GraphSchemaFieldProps {
   nodeId?: string;
   /** In-memory flow definition for picker overrides (unsaved graph). Caller must memoize. */
   definitionOverride?: Record<string, unknown>;
+}
+
+/** Whether a stored value is an object or a list, which only JSON text shows in full. */
+function isStructured(value: unknown): value is object {
+  return typeof value === 'object' && value !== null;
+}
+
+/** The object or list that `text` holds as JSON; undefined when it holds neither. */
+function parseStructured(text: string): object | undefined {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return isStructured(parsed) ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -357,7 +372,7 @@ export function GraphSchemaField({
       return (
         <TextField
           field={field}
-          value={value as string | undefined}
+          value={value}
           onChange={handleChange}
           disabled={disabled}
           flowId={flowId}
@@ -371,10 +386,11 @@ export function GraphSchemaField({
     case 'lines': // One value per line, string[]
     case 'env-vars': // KEY=VALUE lines parsed into Record<string,string>
     case 'key-value': // name=value lines, any name, Record<string,string>
+    case 'json': // An object or a list, edited as JSON text
       return (
         <TextareaField
           field={field}
-          value={value as string | string[] | Record<string, string> | undefined}
+          value={value}
           onChange={handleChange}
           disabled={disabled}
           flowId={flowId}
@@ -2721,32 +2737,46 @@ function TextField({
   definitionOverride,
 }: {
   field: FieldSchema;
-  value: string | undefined;
+  value: unknown;
   onChange: (key: string, value: unknown) => void;
   disabled?: boolean;
   flowId?: string;
   nodeId?: string;
   definitionOverride?: Record<string, unknown>;
 }) {
-  const [localValue, setLocalValue] = useState(value ?? '');
+  // A setting that takes text or a list, or any JSON, may hold an object or a
+  // list from the flow's YAML: show it as JSON and keep it one.
+  const storedText = isStructured(value) ? JSON.stringify(value) : String(value ?? '');
+  const [localValue, setLocalValue] = useState(storedText);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    setLocalValue(value ?? '');
-  }, [value]);
+    setLocalValue(storedText);
+  }, [storedText]);
+
+  const save = useCallback(
+    (text: string) => {
+      if (isStructured(value)) {
+        if (text !== storedText) onChange(field.key, parseStructured(text) ?? (text || undefined));
+        return;
+      }
+      onChange(field.key, text || undefined);
+    },
+    [value, storedText, field.key, onChange],
+  );
 
   const handleInsert = useCallback(
     (insertText: string) => {
       const { value: newVal, cursorPos } = insertAtCursor(inputRef.current, localValue, insertText);
       setLocalValue(newVal);
-      onChange(field.key, newVal || undefined);
+      save(newVal);
       // Restore cursor after React re-render
       requestAnimationFrame(() => {
         inputRef.current?.setSelectionRange(cursorPos, cursorPos);
         inputRef.current?.focus();
       });
     },
-    [localValue, field.key, onChange],
+    [localValue, save],
   );
 
   return (
@@ -2770,7 +2800,7 @@ function TextField({
         id={field.key}
         value={localValue}
         onChange={(e) => setLocalValue(e.target.value)}
-        onBlur={() => onChange(field.key, localValue || undefined)}
+        onBlur={() => save(localValue)}
         placeholder={field.placeholder}
         disabled={disabled}
       />
@@ -2790,7 +2820,7 @@ function TextareaField({
   definitionOverride,
 }: {
   field: FieldSchema;
-  value: string | string[] | Record<string, string> | undefined;
+  value: unknown;
   onChange: (key: string, value: unknown) => void;
   disabled?: boolean;
   flowId?: string;
@@ -2798,15 +2828,21 @@ function TextareaField({
   definitionOverride?: Record<string, unknown>;
 }) {
   // Convert stored value to display string
-  const toDisplayString = (v: typeof value): string => {
+  const toDisplayString = (v: unknown): string => {
+    // A list or a map this field does not edit line by line is shown as JSON.
+    // A plain text area gets one too: a setting that takes any JSON (an HTTP
+    // step's JSON body) may hold an object from the flow's YAML.
+    if (isStructured(v) && (field.type === 'json' || field.type === 'textarea')) {
+      return JSON.stringify(v, null, 2);
+    }
     if (Array.isArray(v)) return v.join('\n');
-    if (v !== null && typeof v === 'object') {
+    if (isStructured(v)) {
       // Record<string,string> → KEY=VALUE lines
       return Object.entries(v)
         .map(([k, val]) => `${k}=${val}`)
         .join('\n');
     }
-    return (v as string) ?? '';
+    return String(v ?? '');
   };
 
   const stringValue = toDisplayString(value);
@@ -2829,7 +2865,7 @@ function TextareaField({
       setLocalValue(newVal);
       // For commands/env-vars, only update localValue; defer onChange to handleBlur
       // to avoid silent normalization (dropping blank lines/malformed entries).
-      if (!DEFERRED_PARSE_TYPES.has(field.type)) {
+      if (!DEFERRED_PARSE_TYPES.has(field.type) && !isStructured(value)) {
         onChange(field.key, newVal || undefined);
       }
       requestAnimationFrame(() => {
@@ -2837,7 +2873,7 @@ function TextareaField({
         textareaRef.current?.setSelectionRange(cursorPos, cursorPos);
       });
     },
-    [localValue, field.key, field.type, onChange],
+    [localValue, value, field.key, field.type, onChange],
   );
 
   const handleBlur = () => {
@@ -2855,7 +2891,8 @@ function TextareaField({
       const lines = localValue
         .split('\n')
         .map((l) => l.trim())
-        .filter(Boolean);
+        .filter(Boolean)
+        .map((l) => (field.integerItems && /^-?\d+$/.test(l) ? Number(l) : l));
       onChange(field.key, lines.length > 0 ? lines : undefined);
     } else if (field.type === 'env-vars' || field.type === 'key-value') {
       // Parse KEY=VALUE lines into Record<string,string>
@@ -2887,6 +2924,11 @@ function TextareaField({
         setEnvParseWarning(null);
       }
       onChange(field.key, Object.keys(record).length > 0 ? record : undefined);
+    } else if (field.type === 'json' || isStructured(value)) {
+      // Text that is not JSON is kept as typed, so nothing is lost; a JSON field says so.
+      if (localValue !== stringValue || typeof value === 'string') {
+        onChange(field.key, parseStructured(localValue) ?? localValue);
+      }
     } else {
       onChange(field.key, localValue || undefined);
     }
@@ -2921,6 +2963,12 @@ function TextareaField({
       />
       {field.helperText && <p className="text-xs text-muted-foreground">{field.helperText}</p>}
       {envParseWarning && <p className="text-xs text-warning">{envParseWarning}</p>}
+      {field.type === 'json' && typeof value === 'string' && value.trim() !== '' && (
+        <p className="text-xs text-destructive">
+          This is text, not JSON, so the step will not accept it. Write it like{' '}
+          {'{"name": "value"}'}.
+        </p>
+      )}
     </div>
   );
 }
