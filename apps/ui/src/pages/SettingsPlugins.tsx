@@ -6,175 +6,297 @@
 /**
  * SettingsPlugins - the consolidated overview of installed out-of-tree plugins.
  *
- * For each entry-point group (inventory providers, notification transports, secret
- * backends) it lists the plugin packages discovered in the API environment and the full
- * metadata of every type registered in the running process. Type rows are collapsed to
- * one line (display name + state badges) and expand to the type code, description,
- * subsystem badges, and config fields, so a group with many types stays scannable.
+ * Plugins that failed to load or wait for a restart are listed first, with what
+ * to do. Below them, one table holds every plugin, grouped by kind, with the
+ * types it adds; the search also finds a plugin by those types. A row opens a
+ * side panel with the plugin's details.
  *
- * Types are shown per group, not per plugin: one entry point may register several type
- * strings, so the registries do not record which distribution a given type came from.
+ * The page describes the API process only: workers load their own copies of the
+ * plugins and do not report them yet.
  */
+import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ChevronRight, Puzzle } from 'lucide-react';
+import { AlertTriangle, CircleCheck, Puzzle, Search, X } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
 
 import { getInstalledPlugins } from '@/api/client';
-import type { InstalledPluginGroup, InstalledPluginTypeInfo } from '@/api/contract';
 import { RequirePermission } from '@/auth';
+import { DataTable, type Column, type TableGrouping } from '@/components/DataTable';
 import { EmptyState } from '@/components/EmptyState';
-import { Badge } from '@/components/ui/badge';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import { PluginDetailsSheet } from '@/components/plugins/PluginDetailsSheet';
+import { PLUGIN_STATE_LABELS, PluginStateBadge } from '@/components/plugins/PluginStateBadge';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { PageHeader } from '@/layout/PageHeader';
+import {
+  pluginProblem,
+  pluginRows,
+  rowMatches,
+  typeMatches,
+  type PluginRow,
+} from '@/lib/installedPlugins';
 
-function TypeRow({ type }: { type: InstalledPluginTypeInfo }) {
-  const fields = type.config_fields ?? [];
+/** How many types a row names before it counts the rest. */
+const TYPES_SHOWN = 3;
+
+const GROUPING: TableGrouping<PluginRow> = {
+  groupOf: (row) => ({
+    key: row.group,
+    label: row.groupLabel,
+    hint: row.groupHint,
+    rank: row.groupRank,
+  }),
+};
+
+function AddedTypes({ row, query }: { row: PluginRow; query: string }) {
+  if (row.types.length === 0) {
+    return <span className="text-muted-foreground">Nothing until it is loaded</span>;
+  }
+  const isHit = (type: PluginRow['types'][number]) => query !== '' && typeMatches(type, query);
+  // Matches first, or the reason a row was found could be hidden in "and 2 more".
+  const ordered = [...row.types.filter(isHit), ...row.types.filter((type) => !isHit(type))];
+  const more = ordered.length - TYPES_SHOWN;
   return (
-    <Collapsible>
-      <CollapsibleTrigger className="group flex w-full items-center gap-2 p-2.5 text-left text-sm transition-colors hover:bg-accent">
-        <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-90" />
-        <span className="min-w-0 flex-1 truncate font-medium">{type.display_name}</span>
-        <span className="flex shrink-0 items-center gap-1">
-          {type.hidden && <Badge variant="warning">Hidden (legacy)</Badge>}
-          {type.base_transport ? (
-            <Badge variant="secondary">Preset → {type.base_transport}</Badge>
-          ) : null}
-        </span>
-      </CollapsibleTrigger>
-      <CollapsibleContent>
-        <div className="space-y-2 pb-3 pl-9 pr-3">
-          <div className="flex flex-wrap gap-1">
-            <Badge variant="outline">{type.type_name}</Badge>
-            {(type.capabilities ?? []).map((capability) => (
-              <Badge key={capability} variant="secondary">
-                {capability}
-              </Badge>
-            ))}
-            {(type.supported_resources ?? []).map((resource) => (
-              <Badge key={resource} variant="outline">
-                {resource}
-              </Badge>
-            ))}
-          </div>
-          {type.description && <p className="text-xs text-muted-foreground">{type.description}</p>}
-          {fields.length > 0 && (
-            <div className="space-y-1">
-              <p className="text-xs font-medium text-muted-foreground">Config fields</p>
-              <div className="flex flex-wrap gap-1">
-                {fields.map((field) => (
-                  <Badge key={field} variant="outline" className="text-xs font-normal">
-                    {field}
-                  </Badge>
-                ))}
-              </div>
-            </div>
+    <span>
+      {ordered.slice(0, TYPES_SHOWN).map((type, index) => (
+        <span key={type.type_name}>
+          {index > 0 && ', '}
+          {isHit(type) ? (
+            <mark className="rounded-sm bg-primary/20 px-0.5 font-medium text-foreground">
+              {type.display_name}
+            </mark>
+          ) : (
+            type.display_name
           )}
-        </div>
-      </CollapsibleContent>
-    </Collapsible>
+        </span>
+      ))}
+      {more > 0 && <span className="text-muted-foreground"> and {more} more</span>}
+    </span>
   );
 }
 
-function PluginGroupCard({ group }: { group: InstalledPluginGroup }) {
-  const types = group.types ?? [];
+function VersionCell({ row }: { row: PluginRow }) {
+  const { plugin } = row;
+  if (plugin.state === 'restart_required' && plugin.loaded) {
+    return (
+      <span className="whitespace-nowrap">
+        <span className="text-muted-foreground">{plugin.loaded_version ?? 'unknown'} → </span>
+        {plugin.version ?? 'removed'}
+      </span>
+    );
+  }
+  return plugin.version ?? <span className="text-muted-foreground">unknown</span>;
+}
+
+function PluginProblems({
+  rows,
+  total,
+  onOpen,
+}: {
+  rows: PluginRow[];
+  total: number;
+  onOpen: (row: PluginRow) => void;
+}) {
+  if (rows.length === 0) {
+    return (
+      <p className="flex items-center gap-2 text-sm">
+        <CircleCheck aria-hidden="true" className="h-4 w-4 shrink-0 text-success" />
+        All {total} plugins are loaded.
+      </p>
+    );
+  }
   return (
-    <Card>
-      <CardHeader>
-        <div className="flex items-start justify-between gap-2">
-          <CardTitle className="text-base">{group.label}</CardTitle>
-          <span className="shrink-0 text-xs text-muted-foreground">
-            {group.plugins.length} plugin{group.plugins.length === 1 ? '' : 's'} · {types.length}{' '}
-            type{types.length === 1 ? '' : 's'}
-          </span>
-        </div>
-        <CardDescription>
-          <code className="text-xs">{group.group}</code>
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        {group.plugins.length === 0 ? (
-          <EmptyState
-            title="No plugins installed"
-            description="Install plugin wheels advertising this entry-point group to add types."
-          />
-        ) : (
-          <div className="divide-y divide-border rounded-md border border-border">
-            {group.plugins.map((plugin) => (
-              <div key={plugin.name} className="space-y-1 p-2.5">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <p className="min-w-24 flex-1 truncate text-sm font-medium">{plugin.name}</p>
-                  <span className="flex flex-wrap items-center gap-1">
-                    {plugin.version ? (
-                      <Badge variant="secondary">v{plugin.version}</Badge>
-                    ) : (
-                      <Badge variant="outline">version unknown</Badge>
-                    )}
-                    {plugin.restart_required ? (
-                      <Badge variant="warning">
-                        {plugin.loaded && plugin.loaded_version
-                          ? `Restart required — running v${plugin.loaded_version}`
-                          : 'Restart required'}
-                      </Badge>
-                    ) : (
-                      <Badge variant="success">Loaded</Badge>
-                    )}
-                  </span>
-                </div>
-                <p className="truncate text-xs text-muted-foreground">
-                  {plugin.distribution ?? 'unknown package'}
-                </p>
-              </div>
-            ))}
-          </div>
-        )}
-        {types.length > 0 && (
-          <div className="space-y-2">
-            <p className="text-sm font-medium">Registered types</p>
-            <div className="divide-y divide-border rounded-md border border-border">
-              {types.map((type) => (
-                <TypeRow key={type.type_name} type={type} />
-              ))}
-            </div>
-          </div>
-        )}
-      </CardContent>
-    </Card>
+    <section
+      aria-labelledby="plugin-problems"
+      className="rounded-md border border-warning/30 bg-card"
+    >
+      <h2
+        id="plugin-problems"
+        className="flex items-center gap-2 px-4 py-3 text-sm font-medium text-foreground"
+      >
+        <AlertTriangle aria-hidden="true" className="h-4 w-4 shrink-0 text-warning" />
+        {rows.length} of {total} plugins {rows.length === 1 ? 'needs' : 'need'} attention
+      </h2>
+      <ul className="divide-y divide-border border-t border-border">
+        {rows.map((row) => (
+          <li key={row.key} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2.5">
+            <span className="w-36 shrink-0">
+              <PluginStateBadge state={row.plugin.state} />
+            </span>
+            <span className="w-44 shrink-0 text-sm">
+              <span className="block font-medium">{row.plugin.name}</span>
+              <span className="block text-xs text-muted-foreground">{row.groupLabel}</span>
+            </span>
+            <span className="line-clamp-2 min-w-48 flex-1 break-words text-sm text-muted-foreground">
+              {pluginProblem(row.plugin)?.what}
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              aria-label={`How to fix ${row.plugin.name}`}
+              onClick={() => onOpen(row)}
+            >
+              How to fix
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
 function SettingsPluginsContent() {
-  const { data, isLoading, isError } = useQuery({
+  const [params, setParams] = useSearchParams();
+  const [search, setSearch] = useState(() => params.get('q') ?? '');
+  const [openKey, setOpenKey] = useState(() => params.get('plugin'));
+  const query = search.trim().toLowerCase();
+
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['installed-plugins'],
     queryFn: getInstalledPlugins,
   });
 
-  const groups = data?.groups ?? [];
+  const rows = useMemo(() => pluginRows(data?.groups ?? []), [data]);
+  const visibleRows = useMemo(
+    () => (query === '' ? rows : rows.filter((row) => rowMatches(row, query))),
+    [query, rows],
+  );
+  const problems = useMemo(
+    () => [
+      ...rows.filter((row) => row.plugin.state === 'failed'),
+      ...rows.filter((row) => row.plugin.state === 'restart_required'),
+    ],
+    [rows],
+  );
+  const openRow = rows.find((row) => row.key === openKey) ?? null;
+
+  // The query string follows the search and the open plugin, so either can be
+  // linked. It is not where they live: the router applies a change a moment
+  // later, and an input that waits for it loses letters typed quickly.
+  useEffect(() => {
+    const next = new URLSearchParams(params);
+    if (search === '') next.delete('q');
+    else next.set('q', search);
+    if (openKey === null) next.delete('plugin');
+    else next.set('plugin', openKey);
+    if (next.toString() !== params.toString()) setParams(next, { replace: true });
+  }, [openKey, params, search, setParams]);
+
+  const openDetails = (row: PluginRow) => setOpenKey(row.key);
+
+  const columns = useMemo<Column<PluginRow>[]>(
+    () => [
+      {
+        id: 'plugin',
+        header: 'Plugin',
+        // A link-like button, so the row also opens from the keyboard; the
+        // click itself is the row's own.
+        accessor: ({ plugin }) => (
+          <button
+            type="button"
+            className="rounded-sm text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <span className="block font-medium">{plugin.name}</span>
+            <span className="block text-xs text-muted-foreground">
+              {plugin.distribution ?? 'unknown package'}
+            </span>
+          </button>
+        ),
+        sortValue: ({ plugin }) => plugin.name,
+        className: 'w-[280px]',
+      },
+      {
+        id: 'adds',
+        header: 'Adds',
+        accessor: (row) => <AddedTypes row={row} query={query} />,
+      },
+      {
+        id: 'version',
+        header: 'Version',
+        accessor: (row) => <VersionCell row={row} />,
+        className: 'w-[160px]',
+      },
+      {
+        id: 'status',
+        header: 'Status',
+        accessor: ({ plugin }) => <PluginStateBadge state={plugin.state} />,
+        sortValue: ({ plugin }) => PLUGIN_STATE_LABELS[plugin.state],
+        filterValue: ({ plugin }) => PLUGIN_STATE_LABELS[plugin.state],
+        filterType: 'select',
+        className: 'w-[180px]',
+      },
+    ],
+    [query],
+  );
 
   return (
     <div className="space-y-6">
       <PageHeader title="Installed Plugins" backTo={{ label: 'Settings', to: '/settings' }} />
       <p className="text-sm text-muted-foreground">
-        Out-of-tree plugin packages discovered in this API environment, grouped by subsystem, with
-        every registered type and its configuration fields (expand a type for details). Workers
-        install the same wheels; restart both after installing so each registry reloads its entry
-        points.
+        The plugins this API runs and what each one adds. Whoever operates the platform installs
+        them; this page only shows them. Workers need most of the same plugins, but are not checked
+        here.
       </p>
 
       {isError ? (
         <EmptyState
           icon={<Puzzle className="h-8 w-8" />}
           title="Could not load installed plugins"
-          description="The installed-plugins endpoint is unavailable."
+          description="The API did not answer. Try again in a moment."
+          action={
+            <Button variant="outline" size="sm" onClick={() => void refetch()}>
+              Try again
+            </Button>
+          }
         />
       ) : isLoading ? (
-        <p className="text-sm text-muted-foreground">Loading…</p>
+        <p role="status" className="text-sm text-muted-foreground">
+          Loading…
+        </p>
+      ) : rows.length === 0 ? (
+        <EmptyState
+          icon={<Puzzle className="h-8 w-8" />}
+          title="No plugins installed"
+          description="Without plugins there are no steps, secret backends or notification types to use."
+        />
       ) : (
-        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2 xl:grid-cols-3">
-          {groups.map((group) => (
-            <PluginGroupCard key={group.group} group={group} />
-          ))}
-        </div>
+        <>
+          <PluginProblems rows={problems} total={rows.length} onOpen={openDetails} />
+          <div className="relative w-full sm:w-80">
+            <Search
+              aria-hidden="true"
+              className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+            />
+            <Input
+              aria-label="Search plugins"
+              placeholder="Search plugins and what they add"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              className="h-9 pl-8 pr-8"
+            />
+            {search !== '' && (
+              <button
+                type="button"
+                aria-label="Clear search"
+                onClick={() => setSearch('')}
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-sm p-0.5 text-muted-foreground opacity-70 hover:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+          <DataTable
+            columns={columns}
+            data={visibleRows}
+            keyAccessor="key"
+            onRowClick={openDetails}
+            grouping={GROUPING}
+            emptyMessage="No plugin matches."
+          />
+        </>
       )}
+
+      <PluginDetailsSheet row={openRow} onClose={() => setOpenKey(null)} />
     </div>
   );
 }

@@ -60,6 +60,7 @@ from packages.core.enums import (
     FlowAnnotationColor,
     FlowAnnotationKind,
     FlowGraphNodeType,
+    InstalledPluginState,
     InterfaceEdgeSemanticType,
     InterfaceNodeKind,
     InterfaceProblemSeverity,
@@ -5684,17 +5685,29 @@ class InstalledPluginInfo(BaseModel):
     """Identity of one installed out-of-tree plugin wheel (entry point).
 
     ``version`` is what is installed on disk right now; ``loaded``/``loaded_version``
-    reflect what this API process registered at startup. A wheel installed or upgraded
-    after startup sets ``restart_required`` (workers load plugins the same way, so
-    restart them too).
+    reflect what this API process registered at startup. A wheel installed, upgraded or
+    removed after startup sets ``restart_required`` (workers load plugins the same way, so
+    restart them too). A wheel that raised while loading is ``failed`` instead: a restart
+    alone would fail the same way.
     """
 
     name: str
     distribution: str | None = None
-    version: str | None = None
+    version: str | None = Field(
+        None, description="Version on disk; null when removed since startup, or unknown"
+    )
+    summary: str | None = Field(None, description="The package's own one-line description")
+    state: InstalledPluginState
     loaded: bool = False
     loaded_version: str | None = None
     restart_required: bool = False
+    load_error: str | None = Field(
+        None,
+        description=(
+            "Why the plugin failed to load. Null for callers who are not platform admins: "
+            "the text can name internal paths and hosts."
+        ),
+    )
 
 
 class InstalledPluginTypeInfo(BaseModel):
@@ -5702,11 +5715,15 @@ class InstalledPluginTypeInfo(BaseModel):
 
     The core fields (type_name, display_name, description, config_fields) apply to every
     subsystem; the remaining fields are subsystem-specific and keep their defaults where
-    not applicable (hidden: secret-backend legacy aliases; base_transport: notification
-    presets; capabilities/supported_resources: inventory providers).
+    not applicable (hidden: secret-backend legacy aliases and internal step handlers;
+    base_transport: notification presets; capabilities/supported_resources: inventory
+    providers; has_docs: step handlers).
     """
 
     type_name: str
+    plugin: str | None = Field(
+        None, description="Name of the plugin that registered the type; null when none did"
+    )
     display_name: str
     description: str | None = None
     config_fields: list[str] = Field(default_factory=list)
@@ -5714,14 +5731,14 @@ class InstalledPluginTypeInfo(BaseModel):
     base_transport: str | None = None
     capabilities: list[str] = Field(default_factory=list)
     supported_resources: list[str] = Field(default_factory=list)
+    has_docs: bool = False
 
 
 class InstalledPluginGroup(BaseModel):
     """Installed plugins for one entry-point group, plus the types registered in-process.
 
-    Types are listed per group, not per plugin: one entry point may register several
-    type strings (e.g. the vault wheel registers three), so the registries do not
-    record which distribution a given type came from.
+    One plugin may register several types (e.g. the vault wheel registers three); each
+    type names its plugin in ``plugin``.
     """
 
     group: str

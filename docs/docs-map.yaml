@@ -374,6 +374,8 @@ ui_routes:
       - docs/guides/plugins.md
     watch:
       - apps/ui/src/pages/SettingsPlugins.tsx
+      - apps/ui/src/components/plugins/**
+      - apps/ui/src/lib/installedPlugins.ts
   - route: "settings/extensions"
     docs:
       - docs/features/extensions.md

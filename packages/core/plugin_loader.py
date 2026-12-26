@@ -15,8 +15,9 @@ upgrade drivers, and leaf step handlers — reuse this shared machinery:
   registry facade. A failure in one plugin (bad import, duplicate registration) is logged
     and skipped — but discovery failures themselves are surfaced because the host cannot
     trust an incomplete plugin set.
-- :func:`list_entry_point_plugins` reports what is installed, for diagnostics / a future
-  "installed plugins" API.
+- :func:`list_entry_point_plugins` reports what is installed. Together with what the
+  loader recorded (:func:`get_loaded_entry_points`, :func:`get_plugin_load_failure`,
+  :func:`get_type_owners`) it feeds **Settings → Installed Plugins**.
 
 Each subsystem owns its registry facade and entry-point group name; this module is
 deliberately agnostic about what gets registered.
@@ -25,7 +26,7 @@ deliberately agnostic about what gets registered.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
@@ -36,6 +37,24 @@ logger = logging.getLogger(__name__)
 _LOADED_ENTRY_POINTS: dict[str, dict[str, str | None]] = {}
 
 
+@dataclass(frozen=True, slots=True)
+class PluginLoadFailure:
+    """Why an installed plugin did not load, and the version that failed."""
+
+    version: str | None
+    error: str
+
+
+# Entry points whose load raised in THIS process, per group, by (name, distribution).
+# The distribution is part of the key because two wheels may claim one name: the first
+# loads and the second fails on the duplicate.
+_FAILED_ENTRY_POINTS: dict[str, dict[tuple[str, str | None], PluginLoadFailure]] = {}
+# The entry point that registered each type id, per group.
+_TYPE_OWNERS: dict[str, dict[str, str]] = {}
+# An exception message has no length limit of its own (pydantic lists every field).
+_MAX_ERROR_LENGTH = 1000
+
+
 def load_entry_point_plugins(
     group: str,
     registry: object,
@@ -44,6 +63,7 @@ def load_entry_point_plugins(
     registry_factory: Callable[[], object] | None = None,
     registry_factory_with_name: Callable[[str], object] | None = None,
     on_plugin_loaded: Callable[[object], None] | None = None,
+    registered_types: Mapping[str, object] | None = None,
 ) -> None:
     """Load plugins from an entry-point ``group`` into ``registry``.
 
@@ -65,6 +85,10 @@ def load_entry_point_plugins(
     staged registrations into shared state. Neither hook is invoked if ``register()``
     raises, so a failed plugin's own registry (and anything staged on it) is simply
     discarded.
+
+    ``registered_types`` (if given) is the subsystem's shared registry itself, by type id.
+    Comparing it around each plugin tells which plugin added or replaced which type (see
+    :func:`get_type_owners`).
     """
     try:
         from importlib.metadata import entry_points
@@ -79,6 +103,9 @@ def load_entry_point_plugins(
         raise
 
     for ep in eps:
+        dist = getattr(ep, "dist", None)
+        version = getattr(dist, "version", None)
+        types_before = dict(registered_types or {})
         try:
             if registry_factory_with_name is not None:
                 plugin_registry = registry_factory_with_name(ep.name)
@@ -90,16 +117,45 @@ def load_entry_point_plugins(
             register_fn(plugin_registry)
             if on_plugin_loaded is not None:
                 on_plugin_loaded(plugin_registry)
-            dist = getattr(ep, "dist", None)
-            _LOADED_ENTRY_POINTS.setdefault(group, {})[ep.name] = getattr(dist, "version", None)
+            _LOADED_ENTRY_POINTS.setdefault(group, {})[ep.name] = version
             logger.info("Loaded %s plugin: %s", kind, ep.name)
-        except Exception:
+        except Exception as exc:
             logger.exception("Failed to load %s plugin: %s", kind, ep.name)
+            _FAILED_ENTRY_POINTS.setdefault(group, {})[(ep.name, getattr(dist, "name", None))] = (
+                PluginLoadFailure(
+                    version=version,
+                    error=f"{type(exc).__name__}: {exc}"[:_MAX_ERROR_LENGTH],
+                )
+            )
+        if registered_types is not None:
+            # After a failure too: without a staging registry, a plugin that fails
+            # partway leaves the types it had already registered. Some registries let a
+            # later plugin replace a type, so the entry counts, not only its id.
+            owners = _TYPE_OWNERS.setdefault(group, {})
+            for type_id, entry in registered_types.items():
+                if types_before.get(type_id) is not entry:
+                    owners[type_id] = ep.name
 
 
 def get_loaded_entry_points(group: str) -> dict[str, str | None]:
     """Entry points successfully loaded into this process for ``group`` (name -> version)."""
     return dict(_LOADED_ENTRY_POINTS.get(group, {}))
+
+
+def get_plugin_load_failure(
+    group: str, name: str, distribution: str | None
+) -> PluginLoadFailure | None:
+    """Why this process could not load a plugin, or None when it did not fail.
+
+    The error is the exception's own text: it can name internal paths and hosts, so show
+    it to platform admins only.
+    """
+    return _FAILED_ENTRY_POINTS.get(group, {}).get((name, distribution))
+
+
+def get_type_owners(group: str) -> dict[str, str]:
+    """The entry point that registered each type id of ``group`` in this process."""
+    return dict(_TYPE_OWNERS.get(group, {}))
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,6 +165,13 @@ class LoadedPluginInfo:
     name: str
     distribution: str | None
     version: str | None
+    #: The wheel's one-line description of itself.
+    summary: str | None = None
+
+
+def _summary(dist: object) -> str | None:
+    metadata = getattr(dist, "metadata", None)
+    return metadata.get("Summary") if metadata is not None else None
 
 
 def list_entry_point_plugins(group: str) -> list[LoadedPluginInfo]:
@@ -132,6 +195,7 @@ def list_entry_point_plugins(group: str) -> list[LoadedPluginInfo]:
                 name=ep.name,
                 distribution=getattr(dist, "name", None),
                 version=getattr(dist, "version", None),
+                summary=_summary(dist),
             )
         )
     return sorted(plugins, key=lambda plugin: plugin.name)

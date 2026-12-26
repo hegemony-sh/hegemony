@@ -11,10 +11,10 @@ Source: docs/guides/plugins.md (transformed for the in-app Help drawer).
 
 Hegemony's capabilities are extended by plugin packages - Python wheels
 installed alongside the platform. **Settings → Installed Plugins** shows
-what this instance has: every discovered package and every type it
-registers, grouped by subsystem.
+what this instance has: every installed plugin and every type it adds,
+grouped by subsystem.
 
-## The six plugin subsystems
+## The eight plugin subsystems
 
 | Group | Adds |
 |---|---|
@@ -22,16 +22,43 @@ registers, grouped by subsystem.
 | Inventory providers | External inventory sources (NetBox and similar) that sync sites, devices, and other object types. |
 | Notification transports | Ways to deliver notifications (email, chat services, webhooks). |
 | Secret backends | Places secrets can be stored and resolved from. |
+| Approval providers | Outside systems, such as Jira or ServiceNow, that can decide an approval. |
+| Audit sinks | Outside systems the audit log is streamed to. |
 | Probes | Check types used by connectivity monitors. |
 | Device transports | How CLI steps talk to devices (for example netmiko for network gear, asyncssh for Linux hosts). Only the transports shipped with Hegemony are supported. |
 
-Each package shows its version and a health badge: **Loaded** means the
-running process matches what is on disk; **Restart required** means a
-newer version was installed but the process still runs the old one.
+One package can add to several subsystems and then has a row in each: the
+Jira steps package also adds an approval provider.
 
-Expand any registered type to see its description, capabilities, and
-configuration fields - useful when filling in provider or destination
-forms elsewhere in Settings.
+## Find problems
+
+Each plugin has a status:
+
+| Status | Meaning | What to do |
+|---|---|---|
+| **Loaded** | The API runs the version that is installed. | Nothing. |
+| **Restart required** | The plugin was installed, upgraded or removed after the API started. | Restart the API and the workers. |
+| **Failed to load** | The installed version raised an error when the API loaded it, so some or all of what it adds is missing. | Install a working version with everything it depends on, then restart the API and the workers. A restart alone fails the same way. |
+
+Plugins that need attention are listed at the top of the page. **How to fix**
+opens the plugin with the reason and the steps. Only platform admins see the
+error text of a plugin that failed to load, because it can name internal paths
+and hosts; the API log has the full traceback.
+
+The statuses describe the API only. The page does not check the workers, so
+make sure they have the same packages. Inventory providers and audit sinks run
+in the API and are not needed on the workers.
+
+## Find what a plugin adds
+
+The search box finds a plugin by its name, its package, or anything it adds:
+search for `slack` to see which plugin brings Slack notifications.
+
+Select a plugin to see its package, its installed and running versions, and
+every type it adds. Expand a type for its description and configuration
+fields, which is useful when filling in provider or destination forms
+elsewhere in Settings. Step types whose package has a documentation page link
+to it.
 
 ## Plugins shipped with Hegemony
 
@@ -128,8 +155,7 @@ readable; install the wheel on the API before editing it.
 - Audit sink types (`hegemony.audit_sinks`, built on
   `hegemony-audit-sink-sdk`) appear when adding a sink under
   **Settings → Audit Streaming** - see
-  [streaming the log](../features/audit-log.md#streaming-the-log). They are
-  not listed under **Installed Plugins** yet.
+  [streaming the log](../features/audit-log.md#streaming-the-log).
 
 Device transports are different from the other groups: they are not an
 extension point for other parties. A transport is handed device passwords and
