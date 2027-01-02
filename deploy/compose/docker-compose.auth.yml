@@ -99,7 +99,7 @@ services:
     extends:
       file: ./logging/${HEGEMONY_LOG_DRIVER:-json-file}.yml
       service: hegemony-logging
-    image: curlimages/curl:8.23.0
+    image: curlimages/curl:8.24.0
     depends_on:
       keycloak:
         condition: service_healthy
