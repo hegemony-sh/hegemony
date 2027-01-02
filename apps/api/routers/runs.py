@@ -38,6 +38,7 @@ from ..auth.org_resolution import effective_org_roles
 from ..auth.principal import Principal
 from ..auth.step_up import step_up_challenge, step_up_refusal
 from ..db import async_session_factory, get_db
+from ..list_filters import MAX_LIST_FILTER_VALUES
 from ..models import (
     ApprovalRequest as ApprovalRequestModel,
     FlowDefinition,
@@ -421,16 +422,23 @@ async def list_runs(
     name: str | None = Query(None, description="Filter by run name (contains match)"),
     flow_name: str | None = Query(None, description="Filter by flow name (contains match)"),
     statuses: list[str] | None = Query(
-        None, description="Filter by exact status (repeatable; matches any of the given values)"
+        None,
+        max_length=MAX_LIST_FILTER_VALUES,
+        description="Filter by exact status (repeatable; matches any of the given values)",
     ),
     flow_names: list[str] | None = Query(
-        None, description="Filter by exact flow name (repeatable; matches any of the given values)"
+        None,
+        max_length=MAX_LIST_FILTER_VALUES,
+        description="Filter by exact flow name (repeatable; matches any of the given values)",
     ),
     triggered_by: list[Literal["manual", "schedule", "webhook", "subflow"]] | None = Query(
-        None, description="Filter by trigger kind (repeatable; matches any of the given values)"
+        None,
+        max_length=MAX_LIST_FILTER_VALUES,
+        description="Filter by trigger kind (repeatable; matches any of the given values)",
     ),
     created_by: list[str] | None = Query(
         None,
+        max_length=MAX_LIST_FILTER_VALUES,
         description=(
             "Filter by the actor recorded when the run was created (repeatable; "
             "matches any of the given values). Runs record the username, falling "

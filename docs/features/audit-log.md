@@ -66,7 +66,8 @@ and the open entry are all in the URL, so a filtered investigation or a
 single entry can be bookmarked or pasted into a ticket. Opening a link whose
 entry no longer exists (retention removed it) shows a notice rather than an
 empty dialog. Resource pages link into the log with their own object
-pre-filtered.
+pre-filtered. Each repeatable filter accepts at most 100 values; a request
+with more than 100 values for one filter is rejected with 422.
 
 ## What is recorded
 

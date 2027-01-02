@@ -26,6 +26,7 @@ from packages.core.settings import get_settings
 from ..audit import cleanup_old_audit_logs, retention_deletable_clause
 from ..auth.dependencies import CurrentOrg
 from ..db import get_db
+from ..list_filters import MAX_LIST_FILTER_VALUES
 from ..models import AuditLog as AuditLogModel
 from ..schemas import (
     AUTH_ERROR_RESPONSES,
@@ -184,21 +185,28 @@ async def list_audit_logs(
     start_date: datetime | None = None,
     end_date: datetime | None = None,
     actions: list[str] | None = Query(
-        None, description="Filter by exact action (repeatable; matches any of the given values)"
+        None,
+        max_length=MAX_LIST_FILTER_VALUES,
+        description="Filter by exact action (repeatable; matches any of the given values)",
     ),
     outcomes: list[str] | None = Query(
-        None, description="Filter by exact outcome (repeatable; matches any of the given values)"
+        None,
+        max_length=MAX_LIST_FILTER_VALUES,
+        description="Filter by exact outcome (repeatable; matches any of the given values)",
     ),
     resource_types: list[str] | None = Query(
         None,
+        max_length=MAX_LIST_FILTER_VALUES,
         description="Filter by exact resource type (repeatable; matches any of the given values)",
     ),
     event_types: list[str] | None = Query(
         None,
+        max_length=MAX_LIST_FILTER_VALUES,
         description="Filter by exact event type (repeatable; matches any of the given values)",
     ),
     org_ids: list[UUID | Literal["platform"]] | None = Query(
         None,
+        max_length=MAX_LIST_FILTER_VALUES,
         description="Filter by organization (repeatable; matches any of the given values; "
         "'platform' matches platform-level entries without an organization)",
     ),
@@ -332,16 +340,25 @@ async def export_audit_logs(
     ),
     start_date: datetime | None = Query(None, description="Only entries at or after this time"),
     end_date: datetime | None = Query(None, description="Only entries at or before this time"),
-    actions: list[str] | None = Query(None, description="Filter by exact action (repeatable)"),
-    outcomes: list[str] | None = Query(None, description="Filter by exact outcome (repeatable)"),
+    actions: list[str] | None = Query(
+        None, max_length=MAX_LIST_FILTER_VALUES, description="Filter by exact action (repeatable)"
+    ),
+    outcomes: list[str] | None = Query(
+        None, max_length=MAX_LIST_FILTER_VALUES, description="Filter by exact outcome (repeatable)"
+    ),
     resource_types: list[str] | None = Query(
-        None, description="Filter by exact resource type (repeatable)"
+        None,
+        max_length=MAX_LIST_FILTER_VALUES,
+        description="Filter by exact resource type (repeatable)",
     ),
     event_types: list[str] | None = Query(
-        None, description="Filter by exact event type (repeatable)"
+        None,
+        max_length=MAX_LIST_FILTER_VALUES,
+        description="Filter by exact event type (repeatable)",
     ),
     org_ids: list[UUID | Literal["platform"]] | None = Query(
         None,
+        max_length=MAX_LIST_FILTER_VALUES,
         description="Filter by organization (repeatable; 'platform' matches platform-level "
         "entries without an organization)",
     ),

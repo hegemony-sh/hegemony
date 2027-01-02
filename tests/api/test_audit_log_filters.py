@@ -11,6 +11,7 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from apps.api.list_filters import MAX_LIST_FILTER_VALUES
 from apps.api.models import AuditLog as AuditLogModel
 from apps.api.routers.audit_log import get_audit_log_filter_options, list_audit_logs
 from tests.tenancy_helpers import DEFAULT_ORG_CTX
@@ -226,3 +227,35 @@ async def test_list_audit_logs_event_types_and_resource_name_filters(
 
     options = await get_audit_log_filter_options(org=DEFAULT_ORG_CTX, db=db_session)
     assert options.event_types == ["authz.denied", "run.started"]
+
+
+# Every repeatable list filter on the audit list, the audit export and the
+# run list is capped, so a query string cannot grow the SQL IN (...) list
+# without bound. org_ids values must be UUIDs and triggered_by values one of
+# its literals, or validation would refuse them for the wrong reason.
+_CAPPED_LIST_FILTERS = [
+    ("/audit-logs", "actions", "create"),
+    ("/audit-logs", "outcomes", "success"),
+    ("/audit-logs", "resource_types", "device"),
+    ("/audit-logs", "event_types", "entity.change"),
+    ("/audit-logs", "org_ids", "11111111-1111-4111-8111-111111111111"),
+    ("/audit-logs/export", "actions", "create"),
+    ("/audit-logs/export", "outcomes", "success"),
+    ("/audit-logs/export", "resource_types", "device"),
+    ("/audit-logs/export", "event_types", "entity.change"),
+    ("/audit-logs/export", "org_ids", "11111111-1111-4111-8111-111111111111"),
+    ("/runs", "statuses", "COMPLETED"),
+    ("/runs", "flow_names", "nightly"),
+    ("/runs", "triggered_by", "manual"),
+    ("/runs", "created_by", "alice"),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("url", "param", "value"), _CAPPED_LIST_FILTERS)
+async def test_repeatable_list_filters_are_capped(api_client, url, param, value) -> None:
+    at_cap = await api_client.get(url, params=[(param, value)] * MAX_LIST_FILTER_VALUES)
+    assert at_cap.status_code == 200, at_cap.text
+
+    over_cap = await api_client.get(url, params=[(param, value)] * (MAX_LIST_FILTER_VALUES + 1))
+    assert over_cap.status_code == 422, over_cap.text
