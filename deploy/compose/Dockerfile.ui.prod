@@ -27,7 +27,7 @@
 # makes the build reproducible, which is what the bill of materials claims
 # about the bundle it lists.
 # Re-resolve with: docker buildx imagetools inspect node:26-alpine
-FROM node:26-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS builder
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS builder
 
 # See Dockerfile.ui for why the npm pin stays and why 11.21.2 rather than 12.
 ARG NPM_VERSION=11.21.2
@@ -87,7 +87,7 @@ RUN npm run build
 # one is conveyed: its Alpine userland ships in the published ui image, so the
 # bill of materials names it as content and must be able to say which bytes.
 # Re-resolve with: docker buildx imagetools inspect nginx:alpine
-FROM nginx:alpine@sha256:15306c4d74667b1bc983f3683fd35331b2eceb1325c860df6905b568b3a0ebbb
+FROM nginx:alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
 
 # Apply security patches (CVE-2026-22184: zlib). The publish build reuses
 # cached layers, so an unchanged `apk upgrade` line can keep the packages of
